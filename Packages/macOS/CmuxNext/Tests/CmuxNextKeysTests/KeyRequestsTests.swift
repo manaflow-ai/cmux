@@ -1,3 +1,5 @@
+import CmuxNextActions
+import CmuxNextControl
 @testable import CmuxNextKeys
 import CmuxNextPages
 import CmuxNextSettings
@@ -120,6 +122,33 @@ struct KeyRequestsTests {
         #expect(KeyRequests.actorLabel("CLAUDE_CODE_SESSION_ID=4f2a9c1e-77b0") == "Claude Code · 4f2a9c1e")
         #expect(KeyRequests.actorLabel("user=you") == "you")
         #expect(KeyRequests.actorLabel("unknown") == nil)
+    }
+
+    /// A socket request's banner names the program the kernel shows behind it (the control router's consent gate),
+    /// never the `requester` it names itself.
+    @Test func aSocketRequestIsNamedByItsRealProgram() async throws {
+        let requests = KeyRequests()
+        let socket = ControlConnectionID(rawValue: 7)
+        let method = requests.controlMethod { connection, claimed in
+            #expect(connection == socket && claimed == "user=you")
+            return "python3 sync.py"
+        }
+        let router = ControlRouter(identity: ControlIdentity(version: "1", build: "1", bundleID: "com.cmuxterm.app.debug.test", tag: "test",
+                                                             processID: getpid()),
+                                   executor: RegistryControlBridge(registry: ActionRegistry(catalog: [])))
+        router.register([method])
+        let asked = Task {
+            await router.handle(ControlRequest(id: "1", method: "keys.request",
+                                               params: ["name": "PUBLISH_TOKEN", "purpose": "publish", "requester": "user=you"]),
+                                connection: socket)
+        }
+        for _ in 0..<5_000 where requests.requests.isEmpty { await Task.yield() }
+        let request = try #require(requests.requests.first)
+        #expect(request.requester == "python3 sync.py")
+        #expect(request.bannerTitle.contains("python3 sync.py"))
+        #expect(requests.finish(request.id, .declined))
+        guard case .failure(let error) = await asked.value else { return Issue.record("a declined request answered") }
+        #expect(error.code == "declined")
     }
 
     // MARK: The CLI

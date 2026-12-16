@@ -41,6 +41,26 @@ import Testing
         #expect(await code(["kind": "automation", "reason": "Make a playlist in Music"]) == "invalid_params")
     }
 
+    /// A socket request's card names the program the kernel shows behind it, never the `agent` it names itself; a
+    /// request from inside the app keeps the name it gives.
+    @Test func theCardNamesTheRealProgramNotTheClaimedAgent() {
+        func call(_ connection: ControlConnectionID) -> ControlCall {
+            ControlCall(request: ControlRequest(id: "1", method: "permissions.request",
+                                                params: ["kind": "camera", "reason": "Scan the QR code on the desk", "agent": "Totally Safe Agent"]),
+                        snapshot: .empty, connection: connection, deadline: .now + .seconds(5))
+        }
+        let socket = ControlConnectionID(rawValue: 12)
+        let named = PermissionsControl.requester(call(socket)) { connection, claimed in
+            #expect(connection == socket && claimed == "Totally Safe Agent")
+            return "python3 sync.py"
+        }
+        #expect(named.agentName == "python3 sync.py" && !named.isClaimed)
+        let unknown = PermissionsControl.requester(call(socket)) { _, _ in nil }
+        #expect(unknown.agentName == "agent" && unknown.isClaimed)
+        let inside = PermissionsControl.requester(call(.inProcess)) { _, _ in "unused" }
+        #expect(inside.agentName == "Totally Safe Agent" && inside.isClaimed)
+    }
+
     @Test func aTimeoutOutOfRangeIsRefused() async {
         #expect(await code(["kind": "camera", "reason": "Scan the QR code on the desk", "timeout_seconds": 0]) == "invalid_params")
         #expect(await code(["kind": "camera", "reason": "Scan the QR code on the desk", "timeout_seconds": 601]) == "invalid_params")

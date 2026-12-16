@@ -128,6 +128,9 @@ public final class ControlService {
         bridge.attach(to: router)
         let server = ControlSocketServer(configuration: configuration, router: router)
         server.setSessionConsent(sessionConsent)
+        // From the first connection on, a sensitive request from a program that needs the person's OK is refused
+        // until the app installs the gate that asks them.
+        router.installConsentGate(.starting(server: server))
         try server.start()
         return ControlService(server: server, router: router, bridge: bridge)
     }

@@ -366,6 +366,7 @@
         "CmuxNextComputerUse",
         "CmuxNextComputerUsePreview",
         "CmuxNextControl",
+        "CmuxNextControlConsent",
         "CmuxNextCookieImport",
         "CmuxNextCrashReporting",
         "CmuxNextDaemon",
@@ -1152,6 +1153,29 @@
         "CMUXAuthCore"
       ]
     },
+    "CmuxNextControlConsent": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextControlConsent",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextDesign",
+        "CmuxNextDevices",
+        "CmuxNextWakeups"
+      ],
+      "packages": []
+    },
+    "CmuxNextControlConsentTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextControlConsentTests",
+      "targets": [
+        "CmuxNextControl",
+        "CmuxNextControlConsent",
+        "CmuxNextDesign"
+      ],
+      "packages": [],
+      "reads": []
+    },
     "CmuxNextControlTests": {
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextControlTests",
@@ -1870,6 +1894,8 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextKeysTests",
       "targets": [
+        "CmuxNextActions",
+        "CmuxNextControl",
         "CmuxNextKeys",
         "CmuxNextPages",
         "CmuxNextSettings"

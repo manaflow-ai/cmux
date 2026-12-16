@@ -16534,6 +16534,3806 @@
           }
         }
       }
+    },
+    "control.consent.title.terminalCommands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to run commands in your cmux terminals?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بتشغيل أوامر في طرفيات cmux؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ pokreće naredbe u tvojim cmux terminalima?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at køre kommandoer i dine cmux-terminaler?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, Befehle in deinen cmux-Terminals auszuführen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ ejecute comandos en tus terminales de cmux?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à exécuter des commandes dans vos terminaux cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di eseguire comandi nei tuoi terminali cmux?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ に cmux ターミナルでのコマンド実行を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ ដំណើរការពាក្យបញ្ជានៅក្នុងទែមីណាល់ cmux របស់អ្នកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 cmux 터미널에서 명령을 실행하도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å kjøre kommandoer i cmux-terminalene dine?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na uruchamianie poleceń w terminalach cmux?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ execute comandos nos seus terminais do cmux?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ выполнять команды в ваших терминалах cmux?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ เรียกใช้คำสั่งในเทอร์มินัล cmux ของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının cmux terminallerinizde komut çalıştırmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ виконувати команди у ваших терміналах cmux?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ chạy lệnh trong các terminal cmux của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”在你的 cmux 终端中运行命令吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」在你的 cmux 終端機中執行指令嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.browserPages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to read and script your browser pages?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بقراءة صفحات المتصفح والتحكم فيها بالبرامج النصية؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ čita tvoje stranice preglednika i upravlja njima skriptama?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at læse og styre dine browsersider med scripts?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, deine Browserseiten zu lesen und per Skript zu steuern?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ lea y controle con scripts tus páginas del navegador?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à lire et piloter par script vos pages de navigateur ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di leggere e controllare tramite script le tue pagine del browser?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ にブラウザのページの読み取りとスクリプト操作を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ អាន និងគ្រប់គ្រងទំព័រកម្មវិធីរុករករបស់អ្នកដោយស្គ្រីបឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 브라우저 페이지를 읽고 스크립트로 제어하도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å lese og styre nettlesersidene dine med skript?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na czytanie stron przeglądarki i sterowanie nimi skryptami?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ leia e controle por script suas páginas do navegador?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ читать страницы вашего браузера и управлять ими скриптами?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ อ่านและควบคุมหน้าเบราว์เซอร์ของคุณด้วยสคริปต์ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının tarayıcı sayfalarınızı okumasına ve betiklerle yönetmesine izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ читати сторінки вашого браузера й керувати ними скриптами?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ đọc và điều khiển bằng script các trang trình duyệt của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”读取并用脚本操作你的浏览器页面吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」讀取並用指令碼操作你的瀏覽器頁面嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.browserCookies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to read your browser's cookies and site data?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بقراءة ملفات تعريف الارتباط وبيانات المواقع في متصفحك؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ čita kolačiće i podatke stranica tvog preglednika?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at læse din browsers cookies og webstedsdata?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, die Cookies und Websitedaten deines Browsers zu lesen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ lea las cookies y los datos de sitios de tu navegador?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à lire les cookies et les données de site de votre navigateur ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di leggere i cookie e i dati dei siti del tuo browser?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ にブラウザの Cookie とサイトデータの読み取りを許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ អានខូគី និងទិន្នន័យគេហទំព័ររបស់កម្មវិធីរុករកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 브라우저의 쿠키와 사이트 데이터를 읽도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å lese nettleserens informasjonskapsler og nettstedsdata?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na czytanie plików cookie i danych witryn przeglądarki?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ leia os cookies e os dados de sites do seu navegador?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ читать файлы cookie и данные сайтов вашего браузера?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ อ่านคุกกี้และข้อมูลเว็บไซต์ของเบราว์เซอร์ของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının tarayıcınızın çerezlerini ve site verilerini okumasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ читати файли cookie і дані сайтів вашого браузера?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ đọc cookie và dữ liệu trang web của trình duyệt?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”读取浏览器的 Cookie 和网站数据吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」讀取瀏覽器的 Cookie 和網站資料嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.localFiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to have cmux read files on this Mac?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بأن يجعل cmux يقرأ ملفات على هذا الـ Mac؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ natjera cmux da čita datoteke na ovom Macu?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at få cmux til at læse filer på denne Mac?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, cmux Dateien auf diesem Mac lesen zu lassen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ haga que cmux lea archivos de este Mac?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à faire lire des fichiers de ce Mac par cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di far leggere a cmux i file su questo Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ が cmux にこの Mac のファイルを読ませることを許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ ធ្វើឱ្យ cmux អានឯកសារនៅលើ Mac នេះឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 cmux를 통해 이 Mac의 파일을 읽도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å få cmux til å lese filer på denne Macen?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na zlecanie cmux odczytu plików na tym Macu?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ faça o cmux ler arquivos neste Mac?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ поручать cmux чтение файлов на этом Mac?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ ให้ cmux อ่านไฟล์บน Mac เครื่องนี้ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının cmux'a bu Mac'teki dosyaları okutmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ доручати cmux читання файлів на цьому Mac?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ yêu cầu cmux đọc tệp trên máy Mac này?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”让 cmux 读取这台 Mac 上的文件吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」讓 cmux 讀取這台 Mac 上的檔案嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.accountSignIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to use your cmux account sign-in?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ باستخدام تسجيل الدخول إلى حساب cmux؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ koristi prijavu tvog cmux računa?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at bruge login til din cmux-konto?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, die Anmeldung deines cmux-Kontos zu verwenden?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ use el inicio de sesión de tu cuenta de cmux?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à utiliser la connexion de votre compte cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di usare l’accesso del tuo account cmux?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ に cmux アカウントのサインインの使用を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ ប្រើការចូលគណនី cmux របស់អ្នកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 cmux 계정 로그인을 사용하도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å bruke påloggingen til cmux-kontoen din?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na używanie logowania do konta cmux?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ use o login da sua conta do cmux?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ использовать вход в вашу учетную запись cmux?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ ใช้การลงชื่อเข้าบัญชี cmux ของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının cmux hesabınızın oturum açma bilgisini kullanmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ використовувати вхід до вашого облікового запису cmux?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ dùng thông tin đăng nhập tài khoản cmux của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”使用你的 cmux 账户登录吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」使用你的 cmux 帳號登入嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.cloudKeys": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to make keys for your cmux Cloud account?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بإنشاء مفاتيح لحساب cmux Cloud؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ pravi ključeve za tvoj cmux Cloud račun?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at oprette nøgler til din cmux Cloud-konto?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, Schlüssel für dein cmux-Cloud-Konto zu erstellen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ cree claves para tu cuenta de cmux Cloud?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à créer des clés pour votre compte cmux Cloud ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di creare chiavi per il tuo account cmux Cloud?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ に cmux Cloud アカウントのキーの作成を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ បង្កើតសោសម្រាប់គណនី cmux Cloud របស់អ្នកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 cmux Cloud 계정용 키를 만들도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å lage nøkler for cmux Cloud-kontoen din?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na tworzenie kluczy do konta cmux Cloud?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ crie chaves para sua conta do cmux Cloud?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ создавать ключи для вашей учетной записи cmux Cloud?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ สร้างกุญแจสำหรับบัญชี cmux Cloud ของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının cmux Cloud hesabınız için anahtar oluşturmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ створювати ключі для вашого облікового запису cmux Cloud?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ tạo khóa cho tài khoản cmux Cloud của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”为你的 cmux Cloud 账户创建密钥吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」為你的 cmux Cloud 帳號建立金鑰嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.secrets": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to send secrets from your Keychain?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بإرسال أسرار من سلسلة المفاتيح؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ šalje tajne iz tvog privjeska za ključeve?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at sende hemmeligheder fra din nøglering?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, Geheimnisse aus deinem Schlüsselbund zu senden?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ envíe secretos de tu llavero?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à envoyer des secrets de votre trousseau ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di inviare segreti dal tuo portachiavi?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ にキーチェーンのシークレットの送信を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ ផ្ញើអាថ៌កំបាំងពីខ្សែសោរបស់អ្នកឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 키체인의 비밀 정보를 보내도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å sende hemmeligheter fra nøkkelringen din?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na wysyłanie sekretów z pęku kluczy?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ envie segredos das suas Chaves?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ отправлять секреты из вашей связки ключей?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ ส่งความลับจากพวงกุญแจของคุณไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının anahtar zincirinizdeki sırları göndermesine izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ надсилати секрети з вашої в'язки ключів?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ gửi bí mật từ Chuỗi khóa của bạn?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”发送钥匙串中的机密吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」傳送鑰匙圈中的機密嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.microphone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to turn on the microphone?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %@ بتشغيل الميكروفون؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %@ uključi mikrofon?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %@ at tænde mikrofonen?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ erlauben, das Mikrofon einzuschalten?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %@ active el micrófono?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %@ à activer le micro ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %@ di attivare il microfono?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ にマイクをオンにすることを許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %@ បើកមីក្រូហ្វូនឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 앱이 마이크를 켜도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %@ å slå på mikrofonen?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %@ na włączenie mikrofonu?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %@ ligue o microfone?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %@ включать микрофон?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %@ เปิดไมโครโฟนไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uygulamasının mikrofonu açmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %@ вмикати мікрофон?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %@ bật micrô?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%@”打开麦克风吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%@」開啟麥克風嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.title.unreviewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %1$@ to use %2$@?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هل تسمح لـ %1$@ باستخدام %2$@؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoliti da %1$@ koristi %2$@?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillade %1$@ at bruge %2$@?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ erlauben, %2$@ zu verwenden?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Permitir que %1$@ use %2$@?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser %1$@ à utiliser %2$@ ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consentire a %1$@ di usare %2$@?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ に %2$@ の使用を許可しますか?"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ %1$@ ប្រើ %2$@ ឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 앱이 %2$@을(를) 사용하도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vil du tillate %1$@ å bruke %2$@?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwolić aplikacji %1$@ na użycie %2$@?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir que %1$@ use %2$@?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить %1$@ использовать %2$@?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ %1$@ ใช้ %2$@ ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ uygulamasının %2$@ kullanmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити %1$@ використовувати %2$@?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép %1$@ dùng %2$@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许“%1$@”使用 %2$@ 吗?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許「%1$@」使用 %2$@ 嗎?"
+          }
+        }
+      }
+    },
+    "control.consent.signedBy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed by %1$@ (team %2$@)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "موقّع من %1$@ (الفريق %2$@)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Potpisao %1$@ (tim %2$@)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signeret af %1$@ (team %2$@)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signiert von %1$@ (Team %2$@)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Firmado por %1$@ (equipo %2$@)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signé par %1$@ (équipe %2$@)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Firmato da %1$@ (team %2$@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ (チーム %2$@) が署名しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ចុះហត្ថលេខាដោយ %1$@ (ក្រុម %2$@)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@(팀 %2$@)이(가) 서명했습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signert av %1$@ (team %2$@)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podpisane przez %1$@ (zespół %2$@)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Assinado por %1$@ (equipe %2$@)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подписано: %1$@ (команда %2$@)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ลงนามโดย %1$@ (ทีม %2$@)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "İmzalayan: %1$@ (ekip %2$@)."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Підписано: %1$@ (команда %2$@)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Được ký bởi %1$@ (nhóm %2$@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由 %1$@(团队 %2$@)签名。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "由 %1$@(團隊 %2$@)簽署。"
+          }
+        }
+      }
+    },
+    "control.consent.signedByApple": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of macOS, signed by Apple."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "جزء من macOS، موقّع من Apple."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dio macOS-a, potpisao Apple."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En del af macOS, signeret af Apple."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Teil von macOS, von Apple signiert."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Parte de macOS, firmado por Apple."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fait partie de macOS, signé par Apple."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Parte di macOS, firmato da Apple."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS の一部で、Apple が署名しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ជាផ្នែកមួយនៃ macOS ចុះហត្ថលេខាដោយ Apple។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS의 일부이며 Apple이 서명했습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En del av macOS, signert av Apple."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Część macOS, podpisane przez Apple."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Parte do macOS, assinado pela Apple."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Часть macOS, подписано Apple."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เป็นส่วนหนึ่งของ macOS ลงนามโดย Apple"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS'in bir parçası, Apple tarafından imzalanmış."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Частина macOS, підписано Apple."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thuộc macOS, được Apple ký."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 的一部分,由 Apple 签名。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "macOS 的一部分,由 Apple 簽署。"
+          }
+        }
+      }
+    },
+    "control.consent.builtHere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed on this Mac, not by a developer: your answer covers this build only."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "موقّع على هذا الـ Mac وليس من مطوّر: إجابتك تشمل هذا الإصدار فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Potpisano na ovom Macu, ne od strane programera: tvoj odgovor važi samo za ovu verziju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signeret på denne Mac, ikke af en udvikler: dit svar gælder kun denne version."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auf diesem Mac signiert, nicht von einem Entwickler: Deine Antwort gilt nur für diesen Build."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Firmado en este Mac, no por un desarrollador: tu respuesta solo vale para esta compilación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signé sur ce Mac, pas par un développeur : votre réponse ne vaut que pour cette version."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Firmato su questo Mac, non da uno sviluppatore: la tua risposta vale solo per questa build."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "開発元ではなくこの Mac で署名されています。この回答はこのビルドにだけ適用されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ចុះហត្ថលេខានៅលើ Mac នេះ មិនមែនដោយអ្នកអភិវឌ្ឍទេ៖ ចម្លើយរបស់អ្នកអនុវត្តចំពោះកំណែនេះតែប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "개발자가 아닌 이 Mac에서 서명되었습니다. 이 응답은 이 빌드에만 적용됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Signert på denne Macen, ikke av en utvikler: svaret ditt gjelder bare denne versjonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podpisane na tym Macu, nie przez dewelopera: Twoja odpowiedź dotyczy tylko tej kompilacji."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Assinado neste Mac, não por um desenvolvedor: sua resposta vale só para esta compilação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подписано на этом Mac, а не разработчиком: ваш ответ относится только к этой сборке."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ลงนามบน Mac เครื่องนี้ ไม่ใช่โดยนักพัฒนา: คำตอบของคุณใช้กับบิลด์นี้เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir geliştirici tarafından değil, bu Mac'te imzalanmış: yanıtınız yalnızca bu derleme için geçerlidir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Підписано на цьому Mac, а не розробником: ваша відповідь стосується лише цієї збірки."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Được ký trên máy Mac này, không phải bởi nhà phát triển: câu trả lời của bạn chỉ áp dụng cho bản dựng này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在这台 Mac 上签名,而非由开发者签名:你的回答只适用于这个版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在這台 Mac 上簽署,而非由開發者簽署:你的回答只適用於這個版本。"
+          }
+        }
+      }
+    },
+    "control.consent.fromTerminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It runs in a cmux terminal."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعمل في طرفية cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Radi u cmux terminalu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kører i en cmux-terminal."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Es läuft in einem cmux-Terminal."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se ejecuta en un terminal de cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il s’exécute dans un terminal cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Viene eseguito in un terminale cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ターミナルで動作しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាដំណើរការនៅក្នុងទែមីណាល់ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 터미널에서 실행 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kjører i en cmux-terminal."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Działa w terminalu cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele é executado em um terminal do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Работает в терминале cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทำงานในเทอร์มินัล cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir cmux terminalinde çalışıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Працює в терміналі cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chương trình chạy trong một terminal cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它在 cmux 终端中运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它在 cmux 終端機中執行。"
+          }
+        }
+      }
+    },
+    "control.consent.fromOutside": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It runs outside cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعمل خارج cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Radi izvan cmuxa."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kører uden for cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Es läuft außerhalb von cmux."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se ejecuta fuera de cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il s’exécute en dehors de cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Viene eseguito fuori da cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux の外で動作しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាដំណើរការនៅខាងក្រៅ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 외부에서 실행 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Den kjører utenfor cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Działa poza cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ele é executado fora do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Работает вне cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทำงานนอก cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux dışında çalışıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Працює поза cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chương trình chạy bên ngoài cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它在 cmux 之外运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它在 cmux 之外執行。"
+          }
+        }
+      }
+    },
+    "control.consent.interpreter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ runs scripts and commands: allowing it allows every one it runs, not only this one."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يشغّل %@ برامج نصية وأوامر: السماح له يسمح بكل ما يشغّله، لا بهذا فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ pokreće skripte i naredbe: ako ga dozvoliš, dozvoljavaš sve što pokrene, ne samo ovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ kører scripts og kommandoer: tillader du den, tillader du alt, den kører, ikke kun dette."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ führt Skripte und Befehle aus: Wenn du es erlaubst, erlaubst du alle, die es ausführt, nicht nur diesen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ejecuta scripts y comandos: permitirlo permite todos los que ejecute, no solo este."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ exécute des scripts et des commandes : l’autoriser autorise tous ceux qu’il exécute, pas seulement celui-ci."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ esegue script e comandi: consentirlo consente tutti quelli che esegue, non solo questo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ はスクリプトとコマンドを実行します。許可すると、これだけでなく実行するすべてが許可されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ដំណើរការស្គ្រីប និងពាក្យបញ្ជា៖ ការអនុញ្ញាតវាគឺអនុញ្ញាតអ្វីៗទាំងអស់ដែលវាដំណើរការ មិនមែនតែមួយនេះទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@은(는) 스크립트와 명령을 실행합니다. 허용하면 이것뿐 아니라 실행하는 모든 것이 허용됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ kjører skript og kommandoer: tillater du den, tillater du alt den kjører, ikke bare dette."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ uruchamia skrypty i polecenia: zezwolenie na to zezwala na wszystko, co uruchomi, nie tylko na to."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ executa scripts e comandos: permitir isso permite todos que ele executar, não só este."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ выполняет скрипты и команды: разрешив его, вы разрешаете все, что он выполняет, а не только это."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ เรียกใช้สคริปต์และคำสั่ง: การอนุญาตหมายถึงอนุญาตทุกอย่างที่มันเรียกใช้ ไม่ใช่แค่รายการนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ betikler ve komutlar çalıştırır: ona izin vermek yalnızca bunu değil, çalıştırdığı her şeyi kapsar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ виконує скрипти й команди: дозволивши його, ви дозволяєте все, що він виконує, а не лише це."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ chạy script và lệnh: cho phép nó là cho phép mọi thứ nó chạy, không chỉ lần này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 会运行脚本和命令:允许它就允许它运行的所有内容,而不只是这一个。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 會執行指令碼和指令:允許它就允許它執行的所有內容,而不只是這一個。"
+          }
+        }
+      }
+    },
+    "control.consent.remembered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux remembers your answer for this program. Review or take it back with cmux app access."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يتذكر cmux إجابتك لهذا البرنامج. راجعها أو اسحبها باستخدام cmux app access."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux pamti tvoj odgovor za ovaj program. Pregledaj ga ili povuci pomoću cmux app access."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux husker dit svar for dette program. Se det eller træk det tilbage med cmux app access."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux merkt sich deine Antwort für dieses Programm. Mit cmux app access kannst du sie prüfen oder zurücknehmen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux recuerda tu respuesta para este programa. Revísala o retírala con cmux app access."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux retient votre réponse pour ce programme. Consultez-la ou retirez-la avec cmux app access."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ricorda la tua risposta per questo programma. Puoi rivederla o revocarla con cmux app access."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux はこのプログラムへの回答を記憶します。cmux app access で確認または取り消せます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ចងចាំចម្លើយរបស់អ្នកសម្រាប់កម្មវិធីនេះ។ ពិនិត្យ ឬដកវាវិញដោយប្រើ cmux app access។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 프로그램에 대한 응답을 기억합니다. cmux app access로 확인하거나 취소할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux husker svaret ditt for dette programmet. Se det eller trekk det tilbake med cmux app access."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux zapamiętuje Twoją odpowiedź dla tego programu. Przejrzyj ją lub cofnij za pomocą cmux app access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux lembra sua resposta para este programa. Revise ou revogue com cmux app access."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux запоминает ваш ответ для этой программы. Просмотреть или отозвать его можно через cmux app access."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux จะจำคำตอบของคุณสำหรับโปรแกรมนี้ ตรวจดูหรือเพิกถอนได้ด้วย cmux app access"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu program için yanıtınızı hatırlar. cmux app access ile gözden geçirebilir veya geri alabilirsiniz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux запам'ятовує вашу відповідь для цієї програми. Переглянути чи відкликати її можна через cmux app access."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ghi nhớ câu trả lời của bạn cho chương trình này. Xem lại hoặc thu hồi bằng cmux app access."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 会记住你对这个程序的回答。可用 cmux app access 查看或撤销。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 會記住你對這個程式的回答。可用 cmux app access 檢視或撤銷。"
+          }
+        }
+      }
+    },
+    "control.consent.label.program": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executable"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الملف التنفيذي"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Izvršna datoteka"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eksekverbar fil"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ausführbare Datei"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ejecutable"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Exécutable"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eseguibile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "実行ファイル"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ឯកសារដែលអាចដំណើរការបាន"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "실행 파일"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kjørbar fil"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plik wykonywalny"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Executável"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Исполняемый файл"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไฟล์ปฏิบัติการ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Çalıştırılabilir dosya"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Виконуваний файл"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tệp thực thi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "可执行文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "執行檔"
+          }
+        }
+      }
+    },
+    "control.consent.label.running": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يشغّل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokreće"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kører"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Führt aus"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ejecuta"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Exécute"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Esegue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "実行中"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំពុងដំណើរការ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "실행 중"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kjører"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uruchamia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Executando"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Выполняет"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "กำลังเรียกใช้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Çalıştırıyor"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Виконує"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đang chạy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在執行"
+          }
+        }
+      }
+    },
+    "control.consent.label.request": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asked for"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "طلب"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zatraženo"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bad om"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Angefragt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Solicitó"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Demande"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Richiesta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要求"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បានស្នើ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "요청"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ba om"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prośba o"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pediu"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Запрос"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ขอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "İstenen"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Запит"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã yêu cầu"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要求"
+          }
+        }
+      }
+    },
+    "control.caller.fromTerminal": {
+      "comment": "Who asked: a program's name (claude, python3 sync.py) that runs in a cmux terminal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, from a cmux terminal"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@، من طرفية cmux"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, iz cmux terminala"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, fra en cmux-terminal"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, aus einem cmux-Terminal"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, desde un terminal de cmux"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, depuis un terminal cmux"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, da un terminale cmux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@（cmux ターミナルから）"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ពីទែមីណាល់ cmux"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, cmux 터미널에서"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, fra en cmux-terminal"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, z terminala cmux"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, de um terminal do cmux"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ из терминала cmux"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ จากเทอร์มินัล cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, bir cmux terminalinden"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ з термінала cmux"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@, từ một terminal cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@（来自 cmux 终端）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@（來自 cmux 終端機）"
+          }
+        }
+      }
+    },
+    "control.consent.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "سماح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillad"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwól"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "İzin Ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許"
+          }
+        }
+      }
+    },
+    "control.consent.dontAllow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't Allow"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "عدم السماح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ne dozvoli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillad ikke"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nicht erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No permitir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ne pas autoriser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Non consentire"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "許可しない"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "មិនអនុញ្ញាត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "허용 안 함"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ikke tillat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nie zezwalaj"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Não permitir"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не разрешать"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่อนุญาต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "İzin Verme"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не дозволяти"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không cho phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "不允许"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "不允許"
+          }
+        }
+      }
+    },
+    "control.consent.declined": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The person did not allow %1$@ to use %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يسمح الشخص لـ %1$@ باستخدام %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba nije dozvolila da %1$@ koristi %2$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen tillod ikke %1$@ at bruge %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Person hat %1$@ nicht erlaubt, %2$@ zu verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona no permitió que %1$@ use %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La personne n’a pas autorisé %1$@ à utiliser %2$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona non ha consentito a %1$@ di usare %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ による %2$@ の使用は許可されませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បុគ្គលនោះមិនបានអនុញ្ញាតឱ្យ %1$@ ប្រើ %2$@ ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@의 %2$@ 사용이 허용되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen tillot ikke %1$@ å bruke %2$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba nie zezwoliła aplikacji %1$@ na użycie %2$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A pessoa não permitiu que %1$@ use %2$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Человек не разрешил %1$@ использовать %2$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บุคคลนั้นไม่อนุญาตให้ %1$@ ใช้ %2$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kişi %1$@ uygulamasının %2$@ kullanmasına izin vermedi."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Людина не дозволила %1$@ використовувати %2$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Người dùng không cho phép %1$@ dùng %2$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人未允许 %1$@ 使用 %2$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人未允許 %1$@ 使用 %2$@。"
+          }
+        }
+      }
+    },
+    "control.consent.declinedRecently": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The person declined %1$@ for %2$@ less than 2 minutes ago; cmux did not ask again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "رفض الشخص %1$@ لـ %2$@ قبل أقل من دقيقتين؛ لم يسأل cmux مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba je odbila %1$@ za %2$@ prije manje od 2 minute; cmux nije ponovo pitao."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen afviste %1$@ for %2$@ for under 2 minutter siden; cmux spurgte ikke igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Person hat %1$@ für %2$@ vor weniger als 2 Minuten abgelehnt; cmux hat nicht erneut gefragt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona rechazó %1$@ para %2$@ hace menos de 2 minutos; cmux no volvió a preguntar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La personne a refusé %1$@ pour %2$@ il y a moins de 2 minutes ; cmux n’a pas redemandé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona ha rifiutato %1$@ per %2$@ meno di 2 minuti fa; cmux non ha chiesto di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ による %2$@ は 2 分以内に拒否されたため、cmux は再度確認しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បុគ្គលនោះបានបដិសេធ %1$@ សម្រាប់ %2$@ តិចជាង 2 នាទីមុន; cmux មិនបានសួរម្តងទៀតទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@의 %2$@ 요청이 2분 이내에 거절되어 cmux가 다시 묻지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen avslo %1$@ for %2$@ for under 2 minutter siden; cmux spurte ikke igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba odrzuciła %1$@ dla %2$@ mniej niż 2 minuty temu; cmux nie zapytał ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A pessoa recusou %1$@ para %2$@ há menos de 2 minutos; o cmux não perguntou de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Человек отклонил %1$@ для %2$@ менее 2 минут назад; cmux не стал спрашивать снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บุคคลนั้นปฏิเสธ %1$@ สำหรับ %2$@ เมื่อไม่ถึง 2 นาทีที่แล้ว cmux จึงไม่ได้ถามอีก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kişi %1$@ için %2$@ isteğini 2 dakikadan kısa süre önce reddetti; cmux tekrar sormadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Людина відхилила %1$@ для %2$@ менш ніж 2 хвилини тому; cmux не питав знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Người dùng đã từ chối %1$@ cho %2$@ chưa đầy 2 phút trước; cmux không hỏi lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人在不到 2 分钟前拒绝了 %1$@ 的 %2$@ 请求;cmux 没有再次询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人在不到 2 分鐘前拒絕了 %1$@ 的 %2$@ 要求;cmux 沒有再次詢問。"
+          }
+        }
+      }
+    },
+    "control.consent.timedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The person did not answer cmux's question about %1$@ using %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يُجب الشخص عن سؤال cmux بشأن استخدام %1$@ لـ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba nije odgovorila na cmux pitanje o tome da %1$@ koristi %2$@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen svarede ikke på cmux' spørgsmål om %1$@ og %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Person hat die Frage von cmux zu %1$@ und %2$@ nicht beantwortet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona no respondió a la pregunta de cmux sobre %1$@ y %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La personne n’a pas répondu à la question de cmux sur %1$@ et %2$@."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La persona non ha risposto alla domanda di cmux su %1$@ e %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ による %2$@ についての cmux の確認に応答がありませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បុគ្គលនោះមិនបានឆ្លើយសំណួររបស់ cmux អំពី %1$@ ប្រើ %2$@ ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@의 %2$@ 사용에 대한 cmux의 질문에 응답이 없었습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Personen svarte ikke på cmux sitt spørsmål om %1$@ og %2$@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Osoba nie odpowiedziała na pytanie cmux o użycie %2$@ przez %1$@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A pessoa não respondeu à pergunta do cmux sobre %1$@ e %2$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Человек не ответил на вопрос cmux об использовании %2$@ программой %1$@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บุคคลนั้นไม่ได้ตอบคำถามของ cmux เรื่อง %1$@ ใช้ %2$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kişi, cmux'ın %1$@ ve %2$@ hakkındaki sorusunu yanıtlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Людина не відповіла на запитання cmux про використання %2$@ програмою %1$@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Người dùng không trả lời câu hỏi của cmux về việc %1$@ dùng %2$@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人没有回答 cmux 关于 %1$@ 使用 %2$@ 的询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此人沒有回答 cmux 關於 %1$@ 使用 %2$@ 的詢問。"
+          }
+        }
+      }
+    },
+    "control.consent.notReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux is still starting and cannot ask the person about %1$@ using %2$@ yet; try again in a moment."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يزال cmux قيد البدء ولا يمكنه بعد سؤال الشخص عن استخدام %1$@ لـ %2$@؛ حاول مرة أخرى بعد قليل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux se još pokreće i još ne može pitati osobu o tome da %1$@ koristi %2$@; pokušaj ponovo za trenutak."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux starter stadig og kan endnu ikke spørge personen om %1$@ og %2$@; prøv igen om lidt."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux startet noch und kann die Person noch nicht zu %1$@ und %2$@ fragen; versuche es gleich noch einmal."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux aún se está iniciando y todavía no puede preguntar a la persona sobre %1$@ y %2$@; inténtalo de nuevo en un momento."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux démarre encore et ne peut pas encore interroger la personne sur %1$@ et %2$@ ; réessayez dans un instant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux si sta ancora avviando e non può ancora chiedere alla persona di %1$@ e %2$@; riprova tra un momento."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux はまだ起動中のため、%1$@ による %2$@ についてまだ確認できません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux នៅតែកំពុងចាប់ផ្តើម ហើយមិនទាន់អាចសួរបុគ្គលនោះអំពី %1$@ ប្រើ %2$@ បានទេ; សូមព្យាយាមម្តងទៀតបន្តិចទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 아직 시작 중이어서 %1$@의 %2$@ 사용에 대해 아직 물어볼 수 없습니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux starter fortsatt og kan ikke spørre personen om %1$@ og %2$@ ennå; prøv igjen om litt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux wciąż się uruchamia i nie może jeszcze zapytać osoby o użycie %2$@ przez %1$@; spróbuj ponownie za chwilę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux ainda está iniciando e ainda não pode perguntar à pessoa sobre %1$@ e %2$@; tente de novo em instantes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux еще запускается и пока не может спросить человека об использовании %2$@ программой %1$@; повторите попытку чуть позже."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ยังเริ่มทำงานไม่เสร็จและยังถามบุคคลนั้นเรื่อง %1$@ ใช้ %2$@ ไม่ได้ ลองอีกครั้งในอีกสักครู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux hâlâ başlıyor ve kişiye %1$@ ve %2$@ hakkında henüz soramıyor; biraz sonra tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ще запускається і поки не може спитати людину про використання %2$@ програмою %1$@; спробуйте ще раз за мить."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux vẫn đang khởi động và chưa thể hỏi người dùng về việc %1$@ dùng %2$@; hãy thử lại sau giây lát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在启动,暂时无法就 %1$@ 使用 %2$@ 询问此人;请稍后再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 仍在啟動,暫時無法就 %1$@ 使用 %2$@ 詢問此人;請稍後再試。"
+          }
+        }
+      }
+    },
+    "control.consent.unsigned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ has no valid code signature, so cmux cannot ask the person to allow it to use %2$@. Use a signed program, or sign this one (codesign -s - PATH)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يحمل %1$@ توقيع رمز صالحًا، لذا لا يمكن لـ cmux أن يسأل الشخص السماح له باستخدام %2$@. استخدم برنامجًا موقّعًا أو وقّع هذا البرنامج (codesign -s - PATH)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ nema važeći potpis koda, pa cmux ne može pitati osobu da mu dozvoli korištenje %2$@. Koristi potpisan program ili potpiši ovaj (codesign -s - PATH)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ har ingen gyldig kodesignatur, så cmux kan ikke bede personen om at tillade den at bruge %2$@. Brug et signeret program, eller signer dette (codesign -s - PATH)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ hat keine gültige Codesignatur, daher kann cmux die Person nicht fragen, ob es %2$@ verwenden darf. Verwende ein signiertes Programm oder signiere dieses (codesign -s - PATH)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ no tiene una firma de código válida, así que cmux no puede pedir a la persona que le permita usar %2$@. Usa un programa firmado o firma este (codesign -s - PATH)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ n’a pas de signature de code valide : cmux ne peut donc pas demander à la personne de l’autoriser à utiliser %2$@. Utilisez un programme signé ou signez celui-ci (codesign -s - PATH)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ non ha una firma del codice valida, quindi cmux non può chiedere alla persona di consentirgli di usare %2$@. Usa un programma firmato o firma questo (codesign -s - PATH)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ には有効なコード署名がないため、cmux は %2$@ の使用の許可を確認できません。署名済みのプログラムを使うか、このプログラムに署名してください (codesign -s - PATH)。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ គ្មានហត្ថលេខាកូដត្រឹមត្រូវទេ ដូច្នេះ cmux មិនអាចសុំឱ្យបុគ្គលនោះអនុញ្ញាតឱ្យវាប្រើ %2$@ បានទេ។ សូមប្រើកម្មវិធីដែលបានចុះហត្ថលេខា ឬចុះហត្ថលេខាលើកម្មវិធីនេះ (codesign -s - PATH)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@에는 유효한 코드 서명이 없어 cmux가 %2$@ 사용 허용을 물어볼 수 없습니다. 서명된 프로그램을 사용하거나 이 프로그램에 서명하세요(codesign -s - PATH)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ har ingen gyldig kodesignatur, så cmux kan ikke be personen om å tillate den å bruke %2$@. Bruk et signert program, eller signer dette (codesign -s - PATH)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ nie ma prawidłowego podpisu kodu, więc cmux nie może poprosić osoby o zezwolenie na użycie %2$@. Użyj podpisanego programu albo podpisz ten (codesign -s - PATH)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ não tem uma assinatura de código válida, então o cmux não pode pedir à pessoa que permita que ele use %2$@. Use um programa assinado ou assine este (codesign -s - PATH)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "У %1$@ нет действительной подписи кода, поэтому cmux не может попросить человека разрешить ей использовать %2$@. Используйте подписанную программу или подпишите эту (codesign -s - PATH)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ ไม่มีลายเซ็นโค้ดที่ถูกต้อง cmux จึงขอให้บุคคลนั้นอนุญาตให้ใช้ %2$@ ไม่ได้ ใช้โปรแกรมที่ลงนามแล้ว หรือลงนามโปรแกรมนี้ (codesign -s - PATH)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ geçerli bir kod imzasına sahip değil, bu yüzden cmux kişiden %2$@ kullanımına izin vermesini isteyemiyor. İmzalı bir program kullanın veya bunu imzalayın (codesign -s - PATH)."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ не має чинного підпису коду, тому cmux не може попросити людину дозволити їй використовувати %2$@. Використайте підписану програму або підпишіть цю (codesign -s - PATH)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ không có chữ ký mã hợp lệ nên cmux không thể xin người dùng cho phép nó dùng %2$@. Hãy dùng chương trình đã ký hoặc ký chương trình này (codesign -s - PATH)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 没有有效的代码签名,因此 cmux 无法请此人允许它使用 %2$@。请使用已签名的程序,或为此程序签名(codesign -s - PATH)。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$@ 沒有有效的程式碼簽署,因此 cmux 無法請此人允許它使用 %2$@。請使用已簽署的程式,或為此程式簽署(codesign -s - PATH)。"
+          }
+        }
+      }
+    },
+    "control.consent.unidentified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux could not tell which program asked for %@, so it did not ask the person. Run it from a program that waits for its answer."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يتمكن cmux من معرفة البرنامج الذي طلب %@، لذا لم يسأل الشخص. شغّله من برنامج ينتظر الإجابة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nije mogao utvrditi koji je program zatražio %@, pa nije pitao osobu. Pokreni ga iz programa koji čeka odgovor."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke se, hvilket program der bad om %@, så personen blev ikke spurgt. Kør det fra et program, der venter på svaret."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux konnte nicht erkennen, welches Programm %@ angefragt hat, und hat die Person daher nicht gefragt. Starte es aus einem Programm, das auf die Antwort wartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no pudo saber qué programa solicitó %@, así que no preguntó a la persona. Ejecútalo desde un programa que espere su respuesta."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux n’a pas pu déterminer quel programme a demandé %@ et n’a donc pas interrogé la personne. Lancez-le depuis un programme qui attend sa réponse."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non è riuscito a capire quale programma ha chiesto %@, quindi non ha chiesto alla persona. Eseguilo da un programma che attende la risposta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux は %@ を要求したプログラムを特定できなかったため、確認しませんでした。応答を待つプログラムから実行してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចដឹងថាកម្មវិធីណាបានស្នើ %@ ទេ ដូច្នេះវាមិនបានសួរបុគ្គលនោះទេ។ សូមដំណើរការវាពីកម្មវិធីដែលរង់ចាំចម្លើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 %@을(를) 요청한 프로그램을 알 수 없어 묻지 않았습니다. 응답을 기다리는 프로그램에서 실행하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke se hvilket program som ba om %@, så personen ble ikke spurt. Kjør det fra et program som venter på svaret."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie rozpoznał, który program poprosił o %@, więc nie zapytał osoby. Uruchom go z programu, który czeka na odpowiedź."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não conseguiu saber qual programa pediu %@, então não perguntou à pessoa. Execute-o a partir de um programa que espere a resposta."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не удалось определить, какая программа запросила %@, поэтому он не спросил человека. Запустите ее из программы, которая ждет ответа."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่ทราบว่าโปรแกรมใดขอ %@ จึงไม่ได้ถามบุคคลนั้น เรียกใช้จากโปรแกรมที่รอคำตอบ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux %@ isteğini hangi programın yaptığını anlayamadı, bu yüzden kişiye sormadı. Yanıtı bekleyen bir programdan çalıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не зміг визначити, яка програма запитала %@, тому не спитав людину. Запустіть її з програми, яка чекає на відповідь."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không xác định được chương trình nào đã yêu cầu %@ nên đã không hỏi người dùng. Hãy chạy từ một chương trình chờ câu trả lời."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法判断是哪个程序请求了 %@,因此没有询问此人。请从会等待回答的程序中运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法判斷是哪個程式要求了 %@,因此沒有詢問此人。請從會等待回答的程式中執行。"
+          }
+        }
+      }
+    },
+    "control.consent.terminalCommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs the person's OK for the program that asks, and a cmux command run as a terminal's own command has no such program. Run it from the terminal's shell."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يحتاج %@ إلى موافقة الشخص على البرنامج الذي يطلب، وأمر cmux الذي يعمل كأمر خاص بطرفية ليس له برنامج كهذا. شغّله من صدفة الطرفية."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ treba odobrenje osobe za program koji traži, a cmux naredba pokrenuta kao vlastita naredba terminala nema takav program. Pokreni je iz ljuske terminala."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ kræver personens ok til programmet, der spørger, og en cmux-kommando, der køres som en terminals egen kommando, har intet sådant program. Kør den fra terminalens shell."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ braucht das OK der Person für das anfragende Programm, und ein cmux-Befehl, der als eigener Befehl eines Terminals läuft, hat kein solches Programm. Starte ihn aus der Shell des Terminals."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ necesita el visto bueno de la persona para el programa que lo pide, y un comando de cmux ejecutado como comando propio de un terminal no tiene ese programa. Ejecútalo desde el shell del terminal."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ a besoin de l’accord de la personne pour le programme qui demande, et une commande cmux lancée comme commande propre d’un terminal n’en a pas. Lancez-la depuis le shell du terminal."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ richiede l’ok della persona per il programma che lo chiede, e un comando cmux eseguito come comando proprio di un terminale non ha un programma simile. Eseguilo dalla shell del terminale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ には要求したプログラムへの許可が必要ですが、ターミナル自体のコマンドとして実行された cmux コマンドにはそのプログラムがありません。ターミナルのシェルから実行してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ត្រូវការការយល់ព្រមពីបុគ្គលនោះសម្រាប់កម្មវិធីដែលស្នើ ហើយពាក្យបញ្ជា cmux ដែលដំណើរការជាពាក្យបញ្ជាផ្ទាល់របស់ទែមីណាល់ គ្មានកម្មវិធីបែបនេះទេ។ សូមដំណើរការវាពី shell របស់ទែមីណាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@에는 요청한 프로그램에 대한 허락이 필요하지만, 터미널 자체 명령으로 실행된 cmux 명령에는 그런 프로그램이 없습니다. 터미널의 셸에서 실행하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ trenger personens ok for programmet som spør, og en cmux-kommando som kjøres som en terminals egen kommando, har ikke noe slikt program. Kjør den fra terminalens skall."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ wymaga zgody osoby dla programu, który prosi, a polecenie cmux uruchomione jako własne polecenie terminala nie ma takiego programu. Uruchom je z powłoki terminala."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ precisa do ok da pessoa para o programa que pede, e um comando do cmux executado como comando próprio de um terminal não tem esse programa. Execute-o pelo shell do terminal."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Для %@ нужно согласие человека на запрашивающую программу, а у команды cmux, запущенной как собственная команда терминала, такой программы нет. Запустите ее из оболочки терминала."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ ต้องได้รับความยินยอมจากบุคคลนั้นสำหรับโปรแกรมที่ขอ และคำสั่ง cmux ที่ทำงานเป็นคำสั่งของเทอร์มินัลเองไม่มีโปรแกรมเช่นนั้น เรียกใช้จากเชลล์ของเทอร์มินัล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ isteyen program için kişinin onayına ihtiyaç duyar; terminalin kendi komutu olarak çalışan bir cmux komutunun böyle bir programı yoktur. Terminalin kabuğundan çalıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Для %@ потрібна згода людини на програму, що запитує, а команда cmux, запущена як власна команда термінала, такої програми не має. Запустіть її з оболонки термінала."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ cần người dùng đồng ý cho chương trình đưa ra yêu cầu, và một lệnh cmux chạy như lệnh riêng của terminal không có chương trình như vậy. Hãy chạy từ shell của terminal."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 需要此人对发出请求的程序表示同意,而作为终端自身命令运行的 cmux 命令没有这样的程序。请从终端的 shell 中运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 需要此人對發出要求的程式表示同意,而作為終端機自身指令執行的 cmux 指令沒有這樣的程式。請從終端機的 shell 中執行。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

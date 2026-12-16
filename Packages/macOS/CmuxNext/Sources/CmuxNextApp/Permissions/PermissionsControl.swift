@@ -16,11 +16,11 @@ enum PermissionsControl {
     static let defaultTimeout = 300
     static let maximumTimeout = 600
 
-    static func methods(services: AppServices) -> [ControlMethod] {
+    static func methods(services: AppServices, router: ControlRouter? = nil) -> [ControlMethod] {
         [
             // Main actor: the request store and the card are main-actor; the wait runs in the follow-up.
-            .mainActor("permissions.request") { [weak services] call in
-                let request = try parse(call)
+            .mainActor("permissions.request") { [weak services, weak router] call in
+                let request = try parse(call) { ControlConsentGate.askerName(on: router, $0, claimed: $1) }
                 let timeout = try timeoutSeconds(call.request.params)
                 guard let service = services?.agentPermissions else { return .value(.null) }
                 guard service.canGrant(request.kind) else {
@@ -50,7 +50,7 @@ enum PermissionsControl {
 
     // MARK: Params
 
-    private static func parse(_ call: ControlCall) throws -> PermissionRequest {
+    private static func parse(_ call: ControlCall, asker: (ControlConnectionID, String?) -> String?) throws -> PermissionRequest {
         let params = call.request.params
         guard let name = params["kind"]?.stringValue else { throw ControlError.invalidParams("kind is required", data: ["param": "kind"]) }
         guard let kind = PermissionKind(rawValue: name) else { throw unknownKind(name) }
@@ -60,7 +60,7 @@ enum PermissionsControl {
         if kind == .automation, target?.isEmpty ?? true {
             throw ControlError.invalidParams("automation needs target (the bundle id of the app to control)", data: ["param": "target"])
         }
-        let request = PermissionRequest(kind: kind, reason: reason, prompt: prompt, requester: requester(call), target: target)
+        let request = PermissionRequest(kind: kind, reason: reason, prompt: prompt, requester: requester(call, asker: asker), target: target)
         if request.reasonCheck.verdict == .noReason {
             throw ControlError.invalidParams("reason must say why, in at least \(PermissionReasonCheck.minimumReasonLength) characters",
                                              data: ["param": "reason"])
@@ -76,15 +76,13 @@ enum PermissionsControl {
         return seconds
     }
 
-    /// The requester: the workspace from the caller's terminal or chat tab in the app's own
-    /// topology; the agent name as the caller claims it (`agent`), else the tab's agent.
-    private static func requester(_ call: ControlCall) -> PermissionRequester {
+    /// The requester: the workspace from the caller's terminal or chat tab in the app's own topology; for a socket
+    /// request only the program the kernel shows behind it (`asker`), else the name it claims (`agent`), else the tab's agent.
+    static func requester(_ call: ControlCall, asker: (ControlConnectionID, String?) -> String?) -> PermissionRequester {
         let caller = call.request.params["caller"]?.objectValue
         let terminal = caller?["terminal_id"]?.stringValue
         let session = caller?["agent_session"]?.stringValue
-        var workspaceName: String?
-        var workspaceID: String?
-        var tabAgent: String?
+        var workspaceName: String?, workspaceID: String?, tabAgent: String?
         if terminal != nil || session != nil {
             search: for workspace in call.snapshot.topology.workspaces {
                 for pane in workspace.panes {
@@ -98,9 +96,10 @@ enum PermissionsControl {
                 }
             }
         }
-        let claimed = call.request.params["agent"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        return PermissionRequester(agentName: claimed ?? tabAgent ?? "agent", agentID: session ?? terminal,
-                                   workspaceName: workspaceName, workspaceID: workspaceID, isClaimed: claimed != nil || tabAgent == nil)
+        let claimed = call.request.params["agent"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }, socket = call.connection != .inProcess
+        let named = socket ? asker(call.connection, claimed ?? tabAgent) : claimed ?? tabAgent
+        return PermissionRequester(agentName: named ?? "agent", agentID: session ?? terminal, workspaceName: workspaceName,
+                                   workspaceID: workspaceID, isClaimed: socket ? named == nil : claimed != nil || tabAgent == nil)
     }
 
     private static func unknownKind(_ name: String) -> ControlError {

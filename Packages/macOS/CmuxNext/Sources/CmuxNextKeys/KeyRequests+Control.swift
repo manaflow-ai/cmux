@@ -14,11 +14,13 @@ import Foundation
 /// connection drops (Ctrl-C), when the same agent or another asks again for the same name, when
 /// 16 others wait, or after ``KeyRequests/longestWait``.
 extension KeyRequests {
-    /// The `keys.request` control method, answered from this list.
-    package var controlMethod: ControlMethod {
+    /// The `keys.request` control method, answered from this list. `asker` names who sent a socket request
+    /// (``ControlConsentGate/askerName(_:claimed:)``): the banner shows that program, never the name the request gives.
+    package func controlMethod(asker: @escaping @Sendable (ControlConnectionID, String?) -> String? = { $1 }) -> ControlMethod {
         let requests = self
         return ControlMethod.async("keys.request") { call in
-            let ask = try KeyRequestParams(call.params)
+            var ask = try KeyRequestParams(call.params)
+            ask.requester = asker(call.connection, ask.requester) ?? "unknown"
             let id = KeyRequests.newID()
             // A closed connection (Ctrl-C) ends the request: nobody waits for the answer.
             let abandon: @MainActor @Sendable () -> Void = { [weak requests] in requests?.abandon(id) }

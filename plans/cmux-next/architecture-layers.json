@@ -130,6 +130,7 @@
     "CmuxNextFloating": {"layer": "ui"},
     "CmuxNextPopups": {"layer": "ui"},
     "CmuxNextAgentPermissions": {"layer": "ui"},
+    "CmuxNextControlConsent": {"layer": "ui"},
     "CmuxNextChiefViews": {"layer": "ui"},
     "CmuxNextGitHubViewer": {"layer": "ui"},
     "CmuxNextAccounts": {"layer": "ui"},

@@ -108,6 +108,7 @@ fn scope_text(args: &[String]) -> Option<String> {
             return Some(format!("{}\n", super::super::app::WEB_CAS_USAGE));
         }
         ["app", "share", ..] => return Some(format!("{}\n", messages.app_share.usage)),
+        ["app", "access", ..] => return Some(format!("{}\n", super::super::app::access::USAGE)),
         [scope, ..] if super::super::app::APP_SCOPES.contains(scope) => app_usage(scope, messages)?,
         _ => return None,
     };
@@ -159,6 +160,7 @@ usage: cmux app ping | identify | capabilities
        cmux app clicks [--limit <n>]            (your last clicks: the window each reached, what took it, the page's focus)
        cmux app machines [--no-refresh]         (the Machines section's machines and their link state)
        cmux app hangs [--limit <n>]             (main-thread stalls: counts over 100 and 250 ms, max, busy share)
+       cmux app access [list] | revoke <key> [--use <use>]  (programs you allowed on cmux's card to run terminal commands, read cookies, ...)
        cmux app try . [--from APP] | . --extract | . --stop  (your working tree in a copy of your NIGHTLY: no dev build)
        cmux app try <PR|branch|sha> [--dry-run] | undo | status  (another commit's cmux in this app, live when it can)
        cmux app versions [--limit N]            (the recent builds: * this one, kept, pulled)
