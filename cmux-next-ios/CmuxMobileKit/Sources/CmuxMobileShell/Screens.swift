@@ -197,8 +197,6 @@ struct WorkspacesScreen: View {
                         }
                         .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
                         .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
-                        // Under a kept page the list is out of VoiceOver's reach, UIKit views and all.
-                        .background(StackAccessibilityHidden(keptTop != nil))
                 }
                 .modifier(KeptPageParallax(covered: keptTop != nil, width: proxy.size.width, drag: keptDrag))
                 .accessibilityHidden(keptTop != nil)
@@ -253,8 +251,6 @@ struct WorkspacesScreen: View {
         }, drag: keptDrag)
         return NavigationStack(path: over) {
             workspace(ws, splitDetail: nil, kept: control)
-                // Off screen, its UIKit views too are out of VoiceOver's reach.
-                .background(StackAccessibilityHidden(!up))
                 #if DEBUG
                 .background(KeptPageShownProbe(shown: up))
                 #endif
