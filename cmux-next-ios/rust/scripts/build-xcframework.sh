@@ -179,13 +179,12 @@ else
   rm -rf "$patched"
   mv "$staged" "$patched"
 fi
-# The saved lock lives in this checkout's own target/ (not the shared CARGO_TARGET_DIR) and
-# exists only while the lock is patched; restore-ios-patch-lock.sh reads a leftover one as a
-# killed run's.
-lock_orig="$rust_dir/target/ios-patches/Cargo.lock.orig"
+# The saved lock lives in cmux-tui's own target/ (not the shared CARGO_TARGET_DIR) and exists only
+# while the lock is patched; restore-ios-patch-lock.sh reads a leftover one as a killed run's.
+lock_orig="$tui_dir/target/ios-patches/Cargo.lock.orig"
 mkdir -p "$(dirname "$lock_orig")"
-cp Cargo.lock "$lock_orig"
-restore_lock() { cp "$lock_orig" "$rust_dir/Cargo.lock"; rm -f "$lock_orig"; }
+cp "$tui_dir/Cargo.lock" "$lock_orig"
+restore_lock() { cp "$lock_orig" "$tui_dir/Cargo.lock"; rm -f "$lock_orig"; }
 trap restore_lock EXIT
 # An untrapped signal ends bash without its EXIT trap: exit through it instead.
 trap 'exit 129' HUP
