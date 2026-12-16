@@ -51,11 +51,7 @@ fn compound_readback_only_probes_relevant_alternatives_until_success() {
             Some(true),
             vec![1, 2],
         ),
-        (
-            vec![(true, Some(false)), (false, Some(true)), (true, None)],
-            None,
-            vec![0, 2],
-        ),
+        (vec![(true, Some(false)), (false, Some(true)), (true, None)], None, vec![0, 2]),
         (vec![(false, Some(true))], None, vec![]),
         (vec![(true, Some(true)), (true, None)], Some(true), vec![0]),
     ] {
@@ -302,7 +298,8 @@ fn peek_readback_does_not_resurrect_an_evicted_token() {
     let first = checks.lock().unwrap().add(scroll());
     assert_eq!(
         Checks::peek_with(&checks, first.token, |check| {
-            let mut guard = checks.try_lock().expect("the probe must run outside the registry lock");
+            let mut guard =
+                checks.try_lock().expect("the probe must run outside the registry lock");
             for _ in 0..KEPT {
                 guard.add(scroll());
             }

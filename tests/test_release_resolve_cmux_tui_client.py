@@ -31,7 +31,7 @@ FAKE_PIN = textwrap.dedent(
     #!/usr/bin/env bash
     # Tree {KEY} is published only after cmux-tui-tree-request.yml was dispatched.
     state="$FAKE_STATE"
-    echo "pin $*" >> "$state/calls"
+    echo "pin $* x86=${{CMUX_TUI_TREE_REQUIRE_X86_64:-0}}" >> "$state/calls"
     case "$1" in
       key) echo {KEY} ;;
       verify-key) [[ -f "$state/dispatched" ]] && {{ echo commit={PUBLISHER}; exit 0; }}; exit 1 ;;
@@ -48,7 +48,7 @@ FAKE_GH = textwrap.dedent(
     """\
     #!/usr/bin/env bash
     echo "gh $*" >> "$FAKE_STATE/calls"
-    [[ "$1 $2 $3" == "workflow run cmux-tui-tree-request.yml" ]] && touch "$FAKE_STATE/dispatched"
+    [[ "$1 $2 $3" == "workflow run cmux-tui-tree-request.yml" || "$1 $2 $3" == "workflow run cmux-tui-artifacts.yml" ]] && touch "$FAKE_STATE/dispatched"
     exit 0
     """
 )
@@ -60,7 +60,11 @@ def write_exec(path: Path, text: str) -> None:
 
 
 class ResolveReleaseClientTest(unittest.TestCase):
-    def run_script(self, event: str) -> tuple[subprocess.CompletedProcess[str], str, str]:
+    def run_script(
+        self,
+        event: str,
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], str, str]:
         tmp = Path(tempfile.mkdtemp(prefix="release-tui-"))
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
@@ -81,6 +85,11 @@ class ResolveReleaseClientTest(unittest.TestCase):
             "GITHUB_REPOSITORY": "manaflow-ai/cmux",
         }
         env.pop("GH_TOKEN_SPARES", None)
+        env.pop("CMUX_TUI_TREE_REQUIRE_X86_64", None)
+        env.pop("RELEASE_VARIANTS", None)
+        env.pop("PREPARE_TAG", None)
+        if extra_env:
+            env.update(extra_env)
         proc = subprocess.run(["bash", str(SCRIPT)], env=env, text=True, capture_output=True, timeout=60)
         calls = (tmp / "calls").read_text() if (tmp / "calls").exists() else ""
         output = out.read_text() if out.exists() else ""
@@ -93,7 +102,7 @@ class ResolveReleaseClientTest(unittest.TestCase):
         lines = calls.splitlines()
         request = f"gh workflow run cmux-tui-tree-request.yml --repo manaflow-ai/cmux --ref feat-cmux-next -f commit={SHA}"
         self.assertIn(request, lines)
-        self.assertLess(lines.index(request), lines.index("pin resolve-exact"), calls)
+        self.assertLess(lines.index(request), lines.index("pin resolve-exact x86=0"), calls)
         self.assertNotIn("cmux-tui-artifacts.yml", calls, "the request published the tree; no branch dispatch")
         self.assertIn(f"source_commit={SHA}", output.splitlines())
         self.assertIn(f"key={KEY}", output.splitlines())
@@ -134,6 +143,43 @@ class ResolveReleaseClientTest(unittest.TestCase):
             workflow["jobs"]["generate-ios-screenshots"]["with"]["ref"],
             "${{ github.sha }}",
         )
+
+    def test_requires_x86_64_when_release_targets_intel_or_prepared_universal(self) -> None:
+        proc, calls, _ = self.run_script(
+            "workflow_dispatch",
+            {"RELEASE_VARIANTS": "arm64 x86_64 universal", "PREPARE_TAG": "v2.0.0"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("pin resolve-exact x86=1", calls.splitlines())
+
+        proc_uni_prep, calls_uni_prep, _ = self.run_script(
+            "workflow_dispatch",
+            {"RELEASE_VARIANTS": "universal", "PREPARE_TAG": "v2.0.0"},
+        )
+        self.assertEqual(proc_uni_prep.returncode, 0, proc_uni_prep.stderr)
+        self.assertIn("pin resolve-exact x86=1", calls_uni_prep.splitlines())
+
+        proc_uni_dry, calls_uni_dry, _ = self.run_script(
+            "workflow_dispatch",
+            {"RELEASE_VARIANTS": "universal", "PREPARE_TAG": ""},
+        )
+        self.assertEqual(proc_uni_dry.returncode, 0, proc_uni_dry.stderr)
+        self.assertIn("pin resolve-exact x86=0", calls_uni_dry.splitlines())
+
+        proc_arm, calls_arm, _ = self.run_script(
+            "workflow_dispatch",
+            {"RELEASE_VARIANTS": "arm64", "PREPARE_TAG": "v2.0.0"},
+        )
+        self.assertEqual(proc_arm.returncode, 0, proc_arm.stderr)
+        self.assertIn("pin resolve-exact x86=0", calls_arm.splitlines())
+
+    def test_release_workflow_passes_variants_and_prepare_tag_to_resolver(self) -> None:
+        workflow = yaml.safe_load(RELEASE.read_text())
+        steps = workflow["jobs"]["resolve-release-cmux-tui-client"]["steps"]
+        resolve_step = next(s for s in steps if s.get("id") == "resolve")
+        env = resolve_step.get("env") or {}
+        self.assertEqual(env.get("RELEASE_VARIANTS"), "${{ needs.resolve-variants.outputs.variants }}")
+        self.assertEqual(env.get("PREPARE_TAG"), "${{ inputs.prepare_tag }}")
 
 
 if __name__ == "__main__":

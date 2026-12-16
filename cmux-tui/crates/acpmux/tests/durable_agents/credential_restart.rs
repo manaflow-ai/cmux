@@ -7,6 +7,10 @@
 
 use super::*;
 
+#[path = "kept_keyring.rs"]
+mod kept_keyring;
+use kept_keyring::keyring_keeps;
+
 const TOKEN: &str = "sk-ant-oat01-journey-45776-token";
 const NAME: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
@@ -280,7 +284,9 @@ async fn recovery_reusing_a_login_before_adoption_restarts_the_old_host_before_t
     let mut rpc = daemon.rpc().await;
     let before = rpc.call("agent/credentials.update", json!({"sessionId": chat})).await;
     assert_eq!(before["connection"], "claude-token");
-    assert_eq!(before["held"], false, "the old host has yet to be adopted");
+    // The old host has yet to be adopted: nothing is taken from it. Only the credential the
+    // user keyring kept for the chat is held (`restore_kept_credential`).
+    assert_eq!(before["held"], keyring_keeps(&chat), "the old host has yet to be adopted");
     let status = rpc
         .call(
             "_acpmux/agent_login/start",

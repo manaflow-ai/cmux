@@ -86,6 +86,26 @@ export async function disconnectStackMembers({
   const allIds = collectMemberIds(members);
 
   for (const member of members) {
+    const row = member.kind === "connection" ? member.connection : member.account;
+    const agy =
+      member.kind === "connection"
+        ? member.connection.id === "antigravity-login" ||
+          (member.connection.kind === "subscription" && member.connection.families.includes("antigravity"))
+        : member.account.family === "antigravity" && !member.account.key;
+    if (!cloud && agy) {
+      const reply = await store.runAccountSignIn({
+        action: row.id === "antigravity-login" ? ACCOUNT_ACTIONS.signOut : ACCOUNT_ACTIONS.remove,
+        account: row.id,
+        provider: "antigravity",
+      });
+      if (!reply.ok || reply.value.error || reply.value.reason) {
+        return {
+          ok: false,
+          error: userMessage(reply.ok ? (reply.value.error ?? reply.value.reason) : reply.error, SETTINGS_SENTENCES),
+        };
+      }
+      continue;
+    }
     if (member.kind === "connection") {
       const conn = member.connection;
       if (conn.kind === "native-login") continue;

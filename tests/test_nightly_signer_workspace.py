@@ -45,7 +45,8 @@ class SignerWorkspace(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(data))
             (inputs / "inputs.tar").write_bytes(buf.getvalue())
             env = dict(os.environ, GITHUB_WORKSPACE=str(ws), RUNNER_TEMP=str(tmp / "runner-temp"), HOME=str(tmp),
-                       DOWNLOADED="success", WANT_SHA256=hashlib.sha256(buf.getvalue()).hexdigest())
+                       DOWNLOADED="success", WANT_SHA256=hashlib.sha256(buf.getvalue()).hexdigest(),
+                       GITHUB_ENV=str(tmp / "github-env"))
             env.pop("PWD", None)  # the runner starts bash with a PWD that is not the step's directory
             done = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step_script()],
                                   cwd=ws, env=env, capture_output=True, text=True, timeout=60)
