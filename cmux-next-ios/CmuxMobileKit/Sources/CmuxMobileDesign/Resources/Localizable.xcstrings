@@ -1,6 +1,126 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "In cmux on your Mac, turn on %@.": {
+      "comment": "Connect your Mac, step 2; %@ is the bold settings path “Settings → Mobile → Allow iPhone Connections”.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In cmux on your Mac, turn on %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiviere in cmux auf deinem Mac %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dans cmux sur votre Mac, activez %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En cmux en tu Mac, activa %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في cmux على جهاز Mac، فعّل %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の cmux で %@ をオンにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac의 cmux에서 %@을(를) 켜세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上的 cmux 中，打开 %@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上的 cmux 中，開啟 %@。"
+          }
+        }
+      }
+    },
+    "Click %@ when your Mac asks about this %@.": {
+      "comment": "Connect your Mac, step 3; the first %@ is the bold button name “Allow”, the second this device’s kind (iPhone).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click %1$@ when your Mac asks about this %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klicke auf %1$@, wenn dein Mac nach diesem %2$@ fragt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cliquez sur %1$@ lorsque votre Mac vous interroge sur cet %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haz clic en %1$@ cuando tu Mac pregunte por este %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انقر على %1$@ عندما يسألك جهاز Mac عن %2$@ هذا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac がこの %2$@ について確認したら %1$@ をクリックしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 이 %2$@에 대해 물으면 %1$@을(를) 클릭하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当 Mac 询问此 %2$@ 时，点按 %1$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當 Mac 詢問此 %2$@ 時，按一下 %1$@。"
+          }
+        }
+      }
+    },
     "Account Settings": {
       "comment": "ConnectMac.swift: button in the Connect a Mac steps that opens the cmux account settings.",
       "extractionState": "manual",

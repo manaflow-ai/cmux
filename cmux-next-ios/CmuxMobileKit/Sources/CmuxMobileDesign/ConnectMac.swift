@@ -118,11 +118,11 @@ public struct ConnectMacSteps: View {
                     step(1, signInText)
                 }
                 // A Mac with connections disabled has not registered with the account either.
-                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections", bundle: .module).fontWeight(.semibold))."))
+                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections", bundle: .module).fontWeight(.semibold)).", bundle: .module))
             }
             if let approvals {
                 if showsSteps {
-                    step(3, Text("Click \(Text("Allow", bundle: .module).fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name)."))
+                    step(3, Text("Click \(Text("Allow", bundle: .module).fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name).", bundle: .module))
                 }
                 approvalRows(approvals)
                     .padding(.top, showsSteps ? 6 : 0)
