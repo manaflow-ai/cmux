@@ -855,50 +855,6 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
-      # The native leg (the macOS fallback, or a feat-cmux-next push leg on a free mini) built
-      # into cmux-tui/target, which actions/checkout's clean empties every job, so every one
-      # compiled cold: run 44947539922's fallback took 2h01m here and the job timeout cancelled
-      # it before it shipped. On an owned Mac it now starts from an APFS clone of the target the
-      # last successful native build on that Mac kept ("Keep the warm Mac target" below);
-      # scripts/ci/cmux-tui-mac-warm-target.sh prints "mac warm target: hit, ..." or "miss (...)".
-      - name: Start from this Mac's warm target
-        if: ${{ (matrix.cross == false && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
-        env:
-          LTO: ${{ inputs.lto }}
-        shell: bash
-        run: |
-          scripts/ci/cmux-tui-mac-warm-target.sh restore ${{ matrix.build_target }} \
-            || echo "warning: mac warm target restore failed; building as is" >&2
-
-      - name: Build cmux-tui (native)
-        if: ${{ (matrix.cross == false) && steps.stored.outputs.hit != 'true' }}
-        env:
-          CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
-          PACKAGE_NPM: ${{ inputs.package_npm }}
-          CMUX_TUI_RELEASE_PROFILE: ${{ inputs.release_profile }}
-        working-directory: cmux-tui
-        shell: bash
-        run: |
-          # Package artifacts must build and stamp the checked-out submodule,
-          # independent of any self-hosted runner source override.
-          unset CMUX_GHOSTTY_SRC
-          CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"
-          CMUX_TUI_GHOSTTY_COMMIT="$(git -C ../ghostty-next rev-parse HEAD)"
-          export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT CMUX_TUI_DISTRIBUTION_VERSION
-          if [[ "$PACKAGE_NPM" == "true" ]]; then
-            CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"
-            export CMUX_TUI_NPM_BOOTSTRAP_VERSION
-          fi
-          # macOS: line tables in a separate .dSYM per binary (the published binary
-          # gets no DWARF), kept as cmux-tui-dsyms-<target> and uploaded to Sentry by
-          # cmux-tui-artifacts.yml, so crashes in cmux-tui and acpmux symbolicate.
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
-          fi
-          # Six cargo builds, at once with 40 GiB of memory or more, else one after another
-          # (a 16 GB mini ran out of memory building them at once).
-          ../scripts/ci/cmux-tui-mac-cargo-builds.sh ${{ matrix.build_target }}
-
       # The macOS legs built on Linux get the same warm start as the Linux musl
       # legs: their own cache per target, saved only by feat-cmux-next pushes. Its
       # key adds the cross toolchain (clang, lld, Zig, the SDK version label, and
@@ -918,6 +874,86 @@ jobs:
           bash scripts/ci/apt-ensure.sh clang-19 lld-19 llvm-19
           key="$({ clang-19 --version | head -1; ld.lld-19 --version; zig version; echo "sdk $XC_SDK_VERSION"; } | sha256sum | cut -c1-16)"
           { echo "sdk=$XC_SDK_VERSION"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
+
+      # The native leg (the macOS fallback, or a feat-cmux-next push leg on a free mini) built
+      # into cmux-tui/target, which actions/checkout's clean empties every job, so every one
+      # compiled cold: run 44947539922's fallback took 2h01m here and the job timeout cancelled
+      # it before it shipped. On an owned Mac it now starts from an APFS clone of the target the
+      # last successful native build on that Mac kept ("Keep the warm Mac target" below);
+      # scripts/ci/cmux-tui-mac-warm-target.sh prints "mac warm target: hit, ..." or "miss (...)".
+      - name: Start from this Mac's warm target
+        if: ${{ (matrix.cross == false && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
+        env:
+          LTO: ${{ inputs.lto }}
+        shell: bash
+        run: |
+          scripts/ci/cmux-tui-mac-warm-target.sh restore ${{ matrix.build_target }} \
+            || echo "warning: mac warm target restore failed; building as is" >&2
+
+      # Per-binary crate-subgraph CAS: probe R2 for each binary's transitive-crate
+      # content hash before compiling. Verified hits restore in ~1 s and skip
+      # `cargo build --bin <name>` via a transparent cargo shim; misses compile and
+      # save back to R2 on feat-cmux-next.
+      - name: Probe and restore per-binary CAS from R2
+        id: bin-cas-probe
+        if: ${{ (inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && format('{0}', vars.CMUX_TUI_BIN_CAS) != '0') && steps.stored.outputs.hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          CAS_TARGET: ${{ matrix.build_target }}
+          LTO: ${{ inputs.lto }}
+          BIN_CAS_PROFILE: ${{ inputs.release_profile }}
+          DEV_PROFILE: ${{ inputs.dev_profile }}
+          DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
+          DARWIN_CROSS_KEY: ${{ steps.darwin-cross.outputs.key }}
+          CMUX_SERVER_RELEASE_KEYS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          acpmux_features=""
+          if [[ -x scripts/ci/acpmux-build-features.sh && -f cmux-tui/crates/acpmux/Cargo.toml ]]; then
+            acpmux_features="$(scripts/ci/acpmux-build-features.sh cmux-tui/crates/acpmux/Cargo.toml "$CAS_TARGET" acpmux || true)"
+          fi
+          python3 scripts/cmux-next/tui_binary_cas.py probe \
+            --target "$CAS_TARGET" \
+            --lto "$LTO" \
+            --release-profile "$BIN_CAS_PROFILE" \
+            --acpmux-features "$acpmux_features" \
+            --state "$RUNNER_TEMP/tui-binary-cas/state.json" \
+            --cas-dir "$RUNNER_TEMP/tui-binary-cas" \
+            --shim-dir "$RUNNER_TEMP/tui-binary-cas/shim"
+
+      - name: Build cmux-tui (native)
+        if: ${{ (matrix.cross == false) && steps.stored.outputs.hit != 'true' }}
+        env:
+          CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
+          PACKAGE_NPM: ${{ inputs.package_npm }}
+          CMUX_TUI_RELEASE_PROFILE: ${{ inputs.release_profile }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
+        working-directory: cmux-tui
+        shell: bash
+        run: |
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
+          # Package artifacts must build and stamp the checked-out submodule,
+          # independent of any self-hosted runner source override.
+          unset CMUX_GHOSTTY_SRC
+          CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"
+          CMUX_TUI_GHOSTTY_COMMIT="$(git -C ../ghostty-next rev-parse HEAD)"
+          export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT CMUX_TUI_DISTRIBUTION_VERSION
+          if [[ "$PACKAGE_NPM" == "true" ]]; then
+            CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"
+            export CMUX_TUI_NPM_BOOTSTRAP_VERSION
+          fi
+          # macOS: line tables in a separate .dSYM per binary (the published binary
+          # gets no DWARF), kept as cmux-tui-dsyms-<target> and uploaded to Sentry by
+          # cmux-tui-artifacts.yml, so crashes in cmux-tui and acpmux symbolicate.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
+          fi
+          # Six cargo builds, at once with 40 GiB of memory or more, else one after another
+          # (a 16 GB mini ran out of memory building them at once).
+          ../scripts/ci/cmux-tui-mac-cargo-builds.sh ${{ matrix.build_target }}
 
       # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes and queued dispatches
       # (both musl targets and the macOS targets built on Linux): the previous build's whole target dir and cargo
@@ -1056,7 +1092,7 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-linux-${{ matrix.target }}${{ inputs.lto == 'thin' && '-thin' || '' }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+          save-if: ${{ (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' }}
 
       # Off Blacksmith the GitHub store above misses (it is full and churns in minutes), so the dependency
       # builds of the three shipped legs that run on pool hosts (aarch64-apple-darwin built on Linux, and both
@@ -1066,7 +1102,7 @@ jobs:
       # of a 22.6 min aarch64 leg in run 45443556021 (2026-11-24), which the channel point waits for.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ (github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-linux.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && (!startsWith(runner.name, 'blacksmith') || (matrix.darwin_on_linux && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/') || github.ref == 'refs/heads/main' || matrix.target == 'x86_64-apple-darwin'))) && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-linux.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           LEG: ${{ matrix.target }}-${{ inputs.lto }}
@@ -1312,9 +1348,12 @@ jobs:
           MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
+          TUI_BIN_CAS_STATE: ${{ steps.bin-cas-probe.outputs.state }}
         working-directory: cmux-tui
         shell: bash
         run: |
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # Package artifacts must build and stamp the checked-out submodule,
           # independent of any self-hosted runner source override.
           unset CMUX_GHOSTTY_SRC
@@ -1406,10 +1445,20 @@ jobs:
           # cmux-tui's additive dependency features (32 of 638 packages, e.g. clap env), the same acpmux build that
           # cmux-tui's own `acpmux` multicall name runs. Fat legs lock the two bins' fat-LTO rustc
           # (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh), so they never link at once.
-          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone"
+          acpmux_cas_hit=false
+          if [[ -n "${TUI_BIN_CAS_STATE:-}" && -f "${TUI_BIN_CAS_STATE:-}" ]] && \
+              python3 ../scripts/cmux-next/tui_binary_cas.py is-hit --state "$TUI_BIN_CAS_STATE" --bin acpmux-standalone; then
+            acpmux_cas_hit=true
+          fi
+          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
           lead="$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
-          # In the combined command the features are package-qualified (cargo picks them per package).
-          lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+          if [[ "$acpmux_cas_hit" != true ]]; then
+            lead_bins+=" acpmux-standalone"
+            # In the combined command the features are package-qualified (cargo picks them per package).
+            lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+          else
+            echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from Linux lead cargo group"
+          fi
           # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, acpmux, cmux-tui-core, both bins).
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
@@ -1437,6 +1486,9 @@ jobs:
           # acpmux-standalone is the acpmux program with its build id stamped in the binary
           # only: `-p acpmux` stamps the acpmux lib, and every new commit recompiled it, 209 s
           # of a warm leg (run 43497362002). "Stage binary" reads it as acpmux.
+          if [[ "$acpmux_cas_hit" == true ]]; then
+            python3 ../scripts/cmux-next/tui_binary_cas.py restore-into --state "$TUI_BIN_CAS_STATE" --bin acpmux-standalone --target-dir "$PWD/target"
+          fi
           cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
 
       # A Linux cross build red with a rustc compile error (`error[E`) on a feat-cmux-next push: the check
@@ -1470,9 +1522,11 @@ jobs:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
           CMUX_TUI_RELEASE_PROFILE: ${{ inputs.release_profile }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         working-directory: cmux-tui
         shell: bash
         run: |
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # Xcode's macOS SDK natively supports cross-architecture builds.
           # cargo-zigbuild cannot resolve SDK frameworks when the host is arm64.
           unset CMUX_GHOSTTY_SRC
@@ -1503,10 +1557,12 @@ jobs:
           CLOUD_SERVER_CROSS: ${{ matrix.cross }}
           CLOUD_SERVER_TARGET: ${{ matrix.build_target }}
           RUNNER_OS: ${{ runner.os }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         working-directory: first-party-apps/cloud/server
         shell: bash
         run: |
           set -euo pipefail
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # The common target directory gives staging one predictable path.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
@@ -1524,10 +1580,12 @@ jobs:
         if: ${{ (runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           BROWSER_HOST_TARGET: ${{ matrix.build_target }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         working-directory: cmux-tui
         shell: bash
         run: |
           set -euo pipefail
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # `cmux-browser-host version` reports this commit.
           CMUX_BUILD_SHA="$(git -C .. rev-parse HEAD)"
           export CMUX_BUILD_SHA
@@ -1549,10 +1607,12 @@ jobs:
         if: ${{ (runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         working-directory: cmux-tui
         shell: bash
         run: |
           set -euo pipefail
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # Its own Cargo workspace; the common target dir gives staging one path.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
           # A cached copy from an earlier build must not be staged after a failure.
@@ -1566,7 +1626,7 @@ jobs:
       # push-only save-if never wrote an entry and every leg, base and pull request, built cold
       # ("No cache found", cargo 18-22 min; jobs 136816451772, 137080163013, 2026-11-21/22).
       - name: Restore the macOS-on-Linux cargo cache
-        if: ${{ (matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (matrix.darwin_on_linux && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.r2-cargo-target.outputs.cache-matched-key == '' && (startsWith(runner.name, 'blacksmith') || github.repository != 'manaflow-ai/cmux')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1576,7 +1636,7 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-darwin-on-linux-${{ matrix.target }}
           key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'first-party-apps/cloud/server/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+          save-if: ${{ (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' }}
 
       # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
       # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
@@ -1632,9 +1692,11 @@ jobs:
           RELEASE_PROFILE: ${{ inputs.release_profile }}
           RC_INTEL_OWNED_CROSS: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && github.repository == 'manaflow-ai/cmux' && matrix.target == 'x86_64-apple-darwin' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) }}
           GH_TOKEN: ${{ github.token }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         shell: bash
         run: |
           set -euo pipefail
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           # The runner may have a 7 GiB XFS slot while df / shows 140+ GiB free (RC job 149895349505).
           # This is a last-resort check before Cargo, not the allocator's full cold-build reservation.
           # Keep it inside the cross-build step so its existing native fallback handles this refusal.
@@ -1701,10 +1763,12 @@ jobs:
           AGENT_PLUGIN_CROSS: ${{ matrix.cross }}
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
           RUNNER_OS: ${{ runner.os }}
+          TUI_BIN_CAS_SHIM_DIR: ${{ steps.bin-cas-probe.outputs.shim_dir }}
         working-directory: cmux-tui
         shell: bash
         run: |
           set -euo pipefail
+          [[ -z "${TUI_BIN_CAS_SHIM_DIR:-}" ]] || export PATH="$TUI_BIN_CAS_SHIM_DIR:$PATH"
           plugin_manifest="bindings/examples/rust-agent-screen-detection/Cargo.toml"
           # The reference plugin is its own Cargo workspace. Use the common
           # target directory so staging has one predictable path and the
@@ -1870,7 +1934,7 @@ jobs:
       - name: Verify non-npm binaries disable SSH auto-install
         if: runner.os == 'Linux' && matrix.target == 'x86_64-unknown-linux-musl' && inputs.package_npm == false
         env:
-          STORED_BUILD_COMMIT: ${{ steps.stored.outputs.hit == 'true' && steps.stored.outputs.commit || '' }}
+          STORED_BUILD_COMMIT: ${{ steps.stored.outputs.hit == 'true' && steps.stored.outputs.commit || steps.bin-cas-probe.outputs.cmux_tui_build_commit || '' }}
         shell: bash
         run: |
           CMUX_TUI_PROBE="$(dist/cmux-tui-${{ matrix.target }} remote-probe --json)"
@@ -1956,6 +2020,27 @@ jobs:
       # delta's archive is written. Job 140250090793 (x86_64 musl, pool) ran the VM's disk to zero in
       # the save below and the runner died writing its _diag log; r2-cache.sh now also skips a save
       # without room for its archive.
+      # Save only the newly compiled (cache-missed) binaries to R2 per-binary CAS on feat-cmux-next
+      # before r2-cargo-strip removes target/<triple>/release binaries.
+      - name: Save per-binary CAS artifacts to R2
+        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && format('{0}', vars.CMUX_TUI_BIN_CAS) != '0' && steps.bin-cas-probe.outputs.state != '' && steps.bin-cas-probe.outputs.misses != '' && steps.stored.outputs.hit != 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          TUI_BIN_CAS_STATE: ${{ steps.bin-cas-probe.outputs.state }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/cmux-next/tui_binary_cas.py save \
+            --state "$TUI_BIN_CAS_STATE" \
+            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" \
+            --build-commit "$(git rev-parse HEAD)" \
+            --work-dir "$RUNNER_TEMP/tui-binary-cas/save-work"
+
       - name: Pack the workspace delta
         id: r2-cargo-ws-pack
         if: ${{ (success() && steps.r2-cargo-ws-apply.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request') && steps.stored.outputs.hit != 'true' }}

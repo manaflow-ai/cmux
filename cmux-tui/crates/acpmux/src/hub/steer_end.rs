@@ -60,6 +60,34 @@ enum HandoffOutcome {
     PublishFallback(Value),
 }
 
+/// One turn's prompt-to-steer handoffs on an agent that answers the earlier prompt at once
+/// ([`answers_earlier_prompt_early`]): the turn, the next prompt's number, the prompts not
+/// answered yet, and the earlier prompt's `end_turn` kept for a turn that fails after it.
+#[derive(Default)]
+struct HandoffSteer {
+    turn_id: String,
+    next_gen: u64,
+    live: std::collections::BTreeSet<u64>,
+    fallback: Option<Value>,
+}
+
+/// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
+/// chats ever hold one) and let go once no prompt of the turn waits and nothing is kept.
+static HANDOFFS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, HandoffSteer>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, HandoffSteer>> {
+    HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Lets go of chat `id`'s handoffs once no prompt waits and nothing is kept.
+fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
+    if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {
+        all.remove(id);
+    }
+}
+
 struct HandoffSlot<'a> {
     session: &'a Session,
     turn_id: &'a str,
@@ -72,20 +100,22 @@ impl<'a> HandoffSlot<'a> {
     }
 
     fn enter(&self, steer: bool) {
-        let mut now =
-            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut all = handoffs();
         let g = if !steer {
-            now.handoff.turn_id.clear();
-            now.handoff.turn_id.push_str(self.turn_id);
-            now.handoff.next_gen = 1;
-            now.handoff.live.clear();
-            now.handoff.live.insert(0);
-            now.handoff.fallback = None;
+            let h = all.entry(self.session.id.clone()).or_default();
+            h.turn_id.clear();
+            h.turn_id.push_str(self.turn_id);
+            h.next_gen = 1;
+            h.live.clear();
+            h.live.insert(0);
+            h.fallback = None;
             0
-        } else if now.handoff.turn_id == self.turn_id {
-            let g = now.handoff.next_gen;
-            now.handoff.next_gen = g.saturating_add(1);
-            now.handoff.live.insert(g);
+        } else if let Some(h) = all.get_mut(&self.session.id)
+            && h.turn_id == self.turn_id
+        {
+            let g = h.next_gen;
+            h.next_gen = g.saturating_add(1);
+            h.live.insert(g);
             g
         } else {
             return;
@@ -98,34 +128,36 @@ impl<'a> HandoffSlot<'a> {
         if g == NO_HANDOFF_SEQ {
             return HandoffOutcome::Normal;
         }
-        let mut now =
-            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if now.handoff.turn_id != self.turn_id {
+        let mut all = handoffs();
+        let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id) else {
             return HandoffOutcome::Normal;
-        }
-        now.handoff.live.remove(&g);
-        let has_newer = now.handoff.live.iter().any(|&other| other > g);
-        if has_newer
+        };
+        h.live.remove(&g);
+        let has_newer = h.live.iter().any(|&other| other > g);
+        let outcome = if has_newer
             && let Ok(value) = answer
             && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
         {
-            now.handoff.fallback = Some(value.clone());
-            return HandoffOutcome::WaitForNewer;
-        }
-        if !has_newer && now.handoff.live.is_empty() {
+            h.fallback = Some(value.clone());
+            HandoffOutcome::WaitForNewer
+        } else if !has_newer && h.live.is_empty() {
             if let Ok(value) = answer
                 && ends_turn(value)
-                && now.handoff.fallback.take().is_some()
+                && h.fallback.take().is_some()
             {
-                return HandoffOutcome::PublishFinal(value.clone());
-            }
-            if answer.is_err()
-                && let Some(fallback) = now.handoff.fallback.take()
+                HandoffOutcome::PublishFinal(value.clone())
+            } else if answer.is_err()
+                && let Some(fallback) = h.fallback.take()
             {
-                return HandoffOutcome::PublishFallback(fallback);
+                HandoffOutcome::PublishFallback(fallback)
+            } else {
+                HandoffOutcome::Normal
             }
-        }
-        HandoffOutcome::Normal
+        } else {
+            HandoffOutcome::Normal
+        };
+        release_idle(&mut all, &self.session.id);
+        outcome
     }
 }
 
@@ -136,13 +168,15 @@ impl Drop for HandoffSlot<'_> {
             return;
         }
         let fallback = {
-            let mut now =
-                self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if now.handoff.turn_id != self.turn_id {
+            let mut all = handoffs();
+            let Some(h) = all.get_mut(&self.session.id).filter(|h| h.turn_id == self.turn_id)
+            else {
                 return;
-            }
-            now.handoff.live.remove(&g);
-            if now.handoff.live.is_empty() { now.handoff.fallback.take() } else { None }
+            };
+            h.live.remove(&g);
+            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
+            release_idle(&mut all, &self.session.id);
+            fallback
         };
         if let Some(fallback) = fallback {
             self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
