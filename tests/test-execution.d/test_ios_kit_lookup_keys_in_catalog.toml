@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_kit_lookup_keys_in_catalog.py"
+lane = "linux-guard"
