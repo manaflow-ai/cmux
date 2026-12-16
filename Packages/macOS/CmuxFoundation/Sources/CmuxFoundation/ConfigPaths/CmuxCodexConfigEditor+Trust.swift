@@ -197,7 +197,11 @@ extension CmuxCodexConfigEditor {
                 continue
             }
             let endIndex = codexHookTrustTableEndIndex(in: lines, after: index)
-            lines.removeSubrange(index..<endIndex)
+            let comments = lines[(index + 1)..<endIndex].filter { line in
+                line.drop(while: { $0 == " " || $0 == "\t" }).first == "#"
+            }
+            lines.replaceSubrange(index..<endIndex, with: comments)
+            index += comments.count
         }
     }
 
