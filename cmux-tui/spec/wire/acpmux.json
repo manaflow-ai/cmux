@@ -1007,6 +1007,9 @@
     "feature:harnessUpdatePrepare": [
       "method:_acpmux/harness/update/prepare"
     ],
+    "feature:inferenceMode": [
+      "field:_meta.acpmux#inferenceMode"
+    ],
     "feature:journalRestorePages": [
       "field:_meta.acpmux#throughSeq"
     ],

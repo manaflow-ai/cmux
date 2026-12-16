@@ -30,6 +30,7 @@ const HERMETIC: daemon_env::Process =
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
+use acpmux::protocol::params::RESERVED_INFERENCE;
 use acpmux::rpc::method;
 use acpmux::server::serve_connection;
 use cmux_wire_lockstep::{Dir, Manifest, OldPeer, Tap, assert_manifest_current, base_manifest};
@@ -129,7 +130,7 @@ fn manifest() -> Manifest {
     for c in acpmux::capabilities::CAPABILITIES {
         gate(c.id.to_owned(), c.wire);
     }
-    for f in acpmux::peer::PEER_FEATURES {
+    for f in acpmux::peer::PEER_FEATURES.iter().chain([&RESERVED_INFERENCE]) {
         gate(format!("feature:{}", f.id), f.gates);
     }
     for o in acpmux::capabilities::CLIENT_OPT_INS {
@@ -591,6 +592,32 @@ async fn a_new_peer_link_dials_the_oldest_daemon() {
 
 // ---------------------------------------------------------------------------------------------
 // The feature table is the reply's list.
+
+/// The relay can parse the field before the daemon can serve it. Neither a start, a
+/// model switch nor a fork may silently turn a pinned choice into a default request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_only_inference_is_never_advertised_or_dropped() {
+    let _ = HERMETIC;
+    let mut c = Client::open(hub());
+    let init = c.call(1, method::INITIALIZE, json!({"protocolVersion": 1})).await;
+    let listed = init["result"]["_meta"]["acpmux"]["features"].as_array().unwrap();
+    assert!(!listed.contains(&json!(RESERVED_INFERENCE.id)));
+    let mut id = 2;
+    for method in [
+        method::SESSION_NEW,
+        method::SESSION_SET_MODEL,
+        method::ACP_SESSION_FORK,
+        method::SESSION_FORK,
+    ] {
+        for mode in [json!("free"), json!("free_zdr"), json!("zdr"), Value::Null, json!(true)] {
+            let params = json!({"_meta": {"acpmux": {"inferenceMode": mode}}});
+            let reply = c.call(id, method, params).await;
+            assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
+            assert_eq!(reply["error"]["message"], "Update cmux to use this inference mode.");
+            id += 1;
+        }
+    }
+}
 
 /// `peer::PEER_FEATURES` holds exactly what `initialize` lists: a feature a new daemon lists
 /// without a row would gate nothing in the manifest.

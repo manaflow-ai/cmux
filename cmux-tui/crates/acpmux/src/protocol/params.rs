@@ -74,6 +74,23 @@ impl JsonSchema for AcpmuxRequestMeta {
     }
 }
 
+/// The pane relay ships before the daemon that can honor this field. Reserve its wire gate
+/// without adding it to either side's handshake. Move it to PEER_FEATURES with the handler.
+pub const RESERVED_INFERENCE: crate::peer::PeerFeature =
+    crate::peer::PeerFeature { id: "inferenceMode", gates: &["field:_meta.acpmux#inferenceMode"] };
+
+/// Refuse a pinned operation before a fork rewrite, local launch or peer forward can lose its
+/// privacy choice. Older clients send no such field and continue on their existing path.
+pub(crate) fn check_reserved_route(params: &Value) -> Result<(), crate::rpc::RpcError> {
+    let meta = params.get("_meta").and_then(|m| m.get("acpmux"));
+    if meta.and_then(|m| m.get(RESERVED_INFERENCE.id)).is_some() {
+        return Err(crate::rpc::RpcError::invalid_params(
+            "Update cmux to use this inference mode.",
+        ));
+    }
+    Ok(())
+}
+
 /// [`AcpmuxRequestMeta`]'s keys.
 pub const ACPMUX_REQUEST_META: &[&str] = &[
     "abi",
@@ -119,6 +136,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "harnessFrom",
     "host",
     "ifNameTaken",
+    RESERVED_INFERENCE.id,
     "inlineParts",
     "interrupt",
     "linkWaitMs",
