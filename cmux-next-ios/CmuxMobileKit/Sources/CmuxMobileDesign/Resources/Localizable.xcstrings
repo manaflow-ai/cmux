@@ -2473,7 +2473,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld of %#@macs@ online"
+            "value": "%1$lld of %2$#@macs@ online"
           },
           "substitutions": {
             "macs": {
@@ -2501,7 +2501,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld von %#@macs@ online"
+            "value": "%1$lld von %2$#@macs@ online"
           },
           "substitutions": {
             "macs": {
@@ -2529,7 +2529,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld sur %#@macs@ en ligne"
+            "value": "%1$lld sur %2$#@macs@ en ligne"
           },
           "substitutions": {
             "macs": {
@@ -2557,7 +2557,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld de %#@macs@ en línea"
+            "value": "%1$lld de %2$#@macs@ en línea"
           },
           "substitutions": {
             "macs": {
@@ -2585,7 +2585,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld من %#@macs@ متصلة"
+            "value": "%1$lld من %2$#@macs@ متصلة"
           },
           "substitutions": {
             "macs": {
@@ -2613,7 +2613,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中%1$lld台がオンライン"
+            "value": "%2$#@macs@中%1$lld台がオンライン"
           },
           "substitutions": {
             "macs": {
@@ -2641,7 +2641,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac %#@macs@ 중 %1$lld대 온라인"
+            "value": "Mac %2$#@macs@ 중 %1$lld대 온라인"
           },
           "substitutions": {
             "macs": {
@@ -2669,7 +2669,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中有 %1$lld 台在线"
+            "value": "%2$#@macs@中有 %1$lld 台在线"
           },
           "substitutions": {
             "macs": {
@@ -2697,7 +2697,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中有 %1$lld 台上線"
+            "value": "%2$#@macs@中有 %1$lld 台上線"
           },
           "substitutions": {
             "macs": {

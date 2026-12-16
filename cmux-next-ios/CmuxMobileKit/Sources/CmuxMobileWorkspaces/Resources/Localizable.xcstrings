@@ -8844,7 +8844,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld of %#@macs@ online"
+            "value": "%1$lld of %2$#@macs@ online"
           },
           "substitutions": {
             "macs": {
@@ -8872,7 +8872,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld von %#@macs@ online"
+            "value": "%1$lld von %2$#@macs@ online"
           },
           "substitutions": {
             "macs": {
@@ -8900,7 +8900,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld sur %#@macs@ en ligne"
+            "value": "%1$lld sur %2$#@macs@ en ligne"
           },
           "substitutions": {
             "macs": {
@@ -8928,7 +8928,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld de %#@macs@ en línea"
+            "value": "%1$lld de %2$#@macs@ en línea"
           },
           "substitutions": {
             "macs": {
@@ -8956,7 +8956,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld من %#@macs@ متصلة"
+            "value": "%1$lld من %2$#@macs@ متصلة"
           },
           "substitutions": {
             "macs": {
@@ -8984,7 +8984,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中%1$lld台がオンライン"
+            "value": "%2$#@macs@中%1$lld台がオンライン"
           },
           "substitutions": {
             "macs": {
@@ -9012,7 +9012,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac %#@macs@ 중 %1$lld대 온라인"
+            "value": "Mac %2$#@macs@ 중 %1$lld대 온라인"
           },
           "substitutions": {
             "macs": {
@@ -9040,7 +9040,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中有 %1$lld 台在线"
+            "value": "%2$#@macs@中有 %1$lld 台在线"
           },
           "substitutions": {
             "macs": {
@@ -9068,7 +9068,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@macs@中有 %1$lld 台上線"
+            "value": "%2$#@macs@中有 %1$lld 台上線"
           },
           "substitutions": {
             "macs": {
@@ -16338,7 +16338,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Layout of %#@panes@: %2$@"
+            "value": "Layout of %1$#@panes@: %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16366,7 +16366,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anordnung von %#@panes@: %2$@"
+            "value": "Anordnung von %1$#@panes@: %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16394,7 +16394,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disposition de %#@panes@ : %2$@"
+            "value": "Disposition de %1$#@panes@ : %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16422,7 +16422,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Distribución de %#@panes@: %2$@"
+            "value": "Distribución de %1$#@panes@: %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16450,7 +16450,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تخطيط %#@panes@: %2$@"
+            "value": "تخطيط %1$#@panes@: %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16502,7 +16502,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@panes@のレイアウト：%2$@"
+            "value": "%1$#@panes@のレイアウト：%2$@"
           },
           "substitutions": {
             "panes": {
@@ -16524,7 +16524,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "패인 %#@panes@ 레이아웃: %2$@"
+            "value": "패인 %1$#@panes@ 레이아웃: %2$@"
           },
           "substitutions": {
             "panes": {
@@ -16546,7 +16546,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@panes@的布局：%2$@"
+            "value": "%1$#@panes@的布局：%2$@"
           },
           "substitutions": {
             "panes": {
@@ -16568,7 +16568,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%#@panes@的佈局：%2$@"
+            "value": "%1$#@panes@的佈局：%2$@"
           },
           "substitutions": {
             "panes": {
