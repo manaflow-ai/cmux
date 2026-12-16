@@ -198,17 +198,11 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
-             - render {{html | path | pair, title?, id?}}: show a self-contained HTML page live \
-             as a card above your answer (inline html, a zero-token local .html `path` such as \
-             one built by `bun run gallery:card <entry>[/<variant>] --out /tmp/card.html`, or \
-             `pair: [{{path|html, label?}}, {{path|html, label?}}]` for side-by-side Before/After \
-             interactive cards; add action buttons with <button data-cmux-run='...'> or \
-             <button data-cmux-open='...'> — cmux always confirms natively before running).\n\
-             - See or snap a web UI: `acpmux_look {{}}` grabs a quick frame of your preview tab; \
-             `browser_repl_eval {{code}}` drives background tabs and captures guarded PNGs \
-             (`screenshot(tab)`, `previewProof`, `verifyFlow`; never `cmux browser ... screenshot`, \
-             which is person-only). In a reply, `Before: ![Before](/abs/a.png) After: ![After](/abs/b.png)` \
-             draws side-by-side images and two `.mp4` links get a synchronized Compare player.\n\
+             - render {{html | path | pair, title?, id?}}: a self-contained HTML page live above \
+             your answer: inline html, a local .html path (`bun run gallery:card E --out F`), or \
+             `pair: [{{path|html, label?}} x2]` side by side (Before/After); data-cmux-run and \
+             data-cmux-open buttons confirm natively. In a reply, `![a](/a.png) ![b](/b.png)` sit \
+             side by side, two .mp4 links get a Compare player; `acpmux_look {{}}` snaps a frame.\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
