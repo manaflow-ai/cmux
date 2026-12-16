@@ -25,47 +25,28 @@ const INLINE_MATH =
 /// space (`$5` is a price), or a backslash at the very end (`\(`, `\[` or `\$` arriving).
 const OPEN_MATH = /\$\$|\\\(|(?<!\\)\$(?![({])(?=[^\s\d$]|$)|\\$/;
 
-const DOLLARS_OPEN_RE = /^\s*\$\$(.*)$/;
-const DISPLAY_OPEN_RE = /^\s*\\\[/;
-const DISPLAY_CLOSE_RE = /\\\]\s*$/;
-const DOLLARS_CLOSE_RE = /\$\$/;
-
-/// The index of the line that opens a display equation not yet closed (-1 when none), whether the
-/// last line closes one, and the fence depth before the last line when no display stays open.
-function scanDisplayAndFence(lines: string[]): { open: number; closesLast: boolean; fenceBeforeLast: number } {
+/// The index of the line that opens a display equation not yet closed (-1 when none), and
+/// whether the last line closes one (it is the equation's, not inline math).
+function openDisplay(lines: string[]): { open: number; closesLast: boolean } {
   let fence = 0;
-  let fenceBeforeLast = 0;
   let open = -1;
-  let closer: RegExp = DOLLARS_CLOSE_RE;
-  const lastIndex = lines.length - 1;
+  let closer: RegExp = /\$\$/;
   for (let index = 0; index < lines.length; index += 1) {
-    if (index === lastIndex) fenceBeforeLast = fence;
     const line = lines[index]!;
     if (open >= 0) {
       if (closer.test(line)) {
         open = -1;
-        if (index === lastIndex) return { open, closesLast: true, fenceBeforeLast };
+        if (index === lines.length - 1) return { open, closesLast: true };
       }
       continue;
     }
     fence = fenceStep(fence, line);
     if (fence) continue;
-    const dollars = DOLLARS_OPEN_RE.exec(line);
-    if (dollars && !dollars[1]!.includes("$$")) [open, closer] = [index, DOLLARS_CLOSE_RE];
-    else if (DISPLAY_OPEN_RE.test(line) && !DISPLAY_CLOSE_RE.test(line)) [open, closer] = [index, DISPLAY_CLOSE_RE];
+    const dollars = line.match(/^\s*\$\$(.*)$/);
+    if (dollars && !dollars[1]!.includes("$$")) [open, closer] = [index, /\$\$/];
+    else if (/^\s*\\\[/.test(line) && !/\\\]\s*$/.test(line)) [open, closer] = [index, /\\\]\s*$/];
   }
-  return { open, closesLast: false, fenceBeforeLast };
-}
-
-/// Whether `line` inside a `fence`-backtick open fence is a partial closer or indent that should
-/// be held back (equivalent to `^\s*(?:`{1,${fence}}[^`]*)?$`, without compiling a RegExp).
-export function isHeldFenceTail(line: string, fence: number): boolean {
-  const trimmed = line.replace(/^\s+/, "");
-  if (trimmed.length === 0) return true;
-  if (trimmed.charCodeAt(0) !== 96) return false;
-  let ticks = 0;
-  while (ticks < trimmed.length && trimmed.charCodeAt(ticks) === 96) ticks += 1;
-  return ticks <= fence && trimmed.indexOf("`", ticks) < 0;
+  return { open, closesLast: false };
 }
 
 /// A last line that is still only a block marker: a list marker (`-`, `*`, `+`, `1.`, or digits
@@ -102,24 +83,13 @@ function closedMath(line: string): string {
   return open < 0 ? line : line.slice(0, open);
 }
 
-const isRow = (line: string | undefined) => line !== undefined && /^\s*\|/.test(line);
-
 export function safeTail(tail: string): string {
-  const rawLines = tail.split("\n");
-  const display = scanDisplayAndFence(rawLines);
-  let lines: string[];
-  let fence: number;
-  if (display.open >= 0) {
-    lines = rawLines.slice(0, display.open);
-    lines.push("");
-    fence = 0;
-    for (let index = 0; index < lines.length - 1; index += 1) fence = fenceStep(fence, lines[index]!);
-  } else {
-    lines = rawLines;
-    fence = display.fenceBeforeLast;
-  }
+  const display = openDisplay(tail.split("\n"));
+  const lines = display.open >= 0 ? tail.split("\n").slice(0, display.open).concat("") : tail.split("\n");
+  let fence = 0;
+  for (let index = 0; index < lines.length - 1; index += 1) fence = fenceStep(fence, lines[index]!);
   let last = lines.at(-1) ?? "";
-  if (fence > 0 && isHeldFenceTail(last, fence)) {
+  if (fence > 0 && new RegExp(`^\\s*(?:\`{1,${fence}}[^\`]*)?$`).test(last)) {
     // In a fence, a closer still being typed (or the indent before one) is held with the newline
     // before it: the open card draws the lines the closed one will, so it never shrinks a line.
     // A code line that starts with a backtick (a shell or Markdown sample) and has no second one
@@ -131,11 +101,13 @@ export function safeTail(tail: string): string {
     if (!display.closesLast) last = closedMath(last);
     if (MARKER_LINE.test(last)) last = "";
     if (/^\s*\|/.test(last)) last = "";
-    const header = lines.length - 2;
-    if (header >= 0 && isRow(lines[header]) && !isRow(lines[header - 1])) lines[header] = "";
-    else if (header > 0 && /^\s*\|?\s*:?-/.test(lines[header]!) && isRow(lines[header - 1])) {
+    const complete = lines.slice(0, -1);
+    const header = complete.length - 1;
+    const isRow = (line: string | undefined) => line !== undefined && /^\s*\|/.test(line);
+    if (header >= 0 && isRow(complete[header]) && !isRow(complete[header - 1])) lines[header] = "";
+    else if (header > 0 && /^\s*\|?\s*:?-/.test(complete[header]!) && isRow(complete[header - 1])) {
       // A separator row still being typed holds its header back too.
-      if (!/-\s*\|/.test(lines[header]!)) lines[header] = lines[header - 1] = "";
+      if (!/-\s*\|/.test(complete[header]!)) lines[header] = lines[header - 1] = "";
     }
     // A `[` is held only while it can still become a link (or an image): `[text`, `[text]` at
     // the end, `[text](url` before its `)`. `[^1] more` and `[x] text` can no longer.
