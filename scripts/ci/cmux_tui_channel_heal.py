@@ -123,23 +123,6 @@ def cloud_candidate(lag_min: float | None, runs: list[Run], now: float, *, lag_b
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing cmux-tui/ change {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
-    # STRANDED DAEMON TESTS: a run whose `cmux_next_ daemon tests` job failed or timed out ends "cancelled" (its
-    # sibling jobs are cancelled with it), not "failure", and every later run of the other trees already deferred to
-    # it while it ran. 2026-12-16 10:31Z-11:43Z run 49775095675 (tree 82d245cbff2b, #85577) timed out at 65 min, the
-    # channel stayed on 841ebf74 for 2 h while queued push runs held every tick at "waiting", and only a hand
-    # `gh run rerun --failed` at 12:04Z moved it (it passed, the channel moved at 12:2xZ). The heal only reran a
-    # newest-completed "failure", so a cancelled run with a red daemon-tests job was never a candidate. Such a run
-    # is rerun whatever is in flight: its tree is already published, a rerun reuses it, and the point is forward-only.
-    reads = 0
-    for r in runs:
-        if r.status != "completed" or r.conclusion != "cancelled":
-            continue
-        if r.attempt >= max_attempt or now - r.created >= rerun_max_age_h * 3600 or reads >= DAEMON_RED_READS:
-            continue
-        reads += 1
-        if daemon_red(r.id):
-            return "rerun", r.id, (f"lag {lag_txt}; cancelled run {r.id} (attempt {r.attempt}) has a failed or timed-out "
-                                   "daemon-tests job, so its published tree has no marker")
     for r in runs:
         if r.status in IN_FLIGHT and (r.attempt > 1 or r.event == "workflow_dispatch"):
             return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}, attempt {r.attempt}) is {r.status}"
@@ -184,6 +167,23 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing commit {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
+    # STRANDED DAEMON TESTS: a run whose `cmux_next_ daemon tests` job failed or timed out ends "cancelled" (its
+    # sibling jobs are cancelled with it), not "failure", and every later run of the other trees already deferred to
+    # it while it ran. 2026-12-16 10:31Z-11:43Z run 49775095675 (tree 82d245cbff2b, #85577) timed out at 65 min, the
+    # channel stayed on 841ebf74 for 2 h while queued push runs held every tick at "waiting", and only a hand
+    # `gh run rerun --failed` at 12:04Z moved it (it passed, the channel moved at 12:2xZ). The heal only reran a
+    # newest-completed "failure", so a cancelled run with a red daemon-tests job was never a candidate. Such a run
+    # is rerun whatever is in flight: its tree is already published, a rerun reuses it, and the point is forward-only.
+    reads = 0
+    for r in runs:
+        if r.status != "completed" or r.conclusion != "cancelled":
+            continue
+        if r.attempt >= max_attempt or now - r.created >= rerun_max_age_h * 3600 or reads >= DAEMON_RED_READS:
+            continue
+        reads += 1
+        if daemon_red(r.id):
+            return "rerun", r.id, (f"lag {lag_txt}; cancelled run {r.id} (attempt {r.attempt}) has a failed or timed-out "
+                                   "daemon-tests job, so its published tree has no marker")
     # STARVED: feat-cmux-next pushes land about once a minute and each starts a run, so some push run is always
     # queued or running and "waiting" alone never let this job act. 2026-11-29 10Z-21Z almost no tree published
     # (windowed builds replaced in the one feat-push group, musl red from the #65619 chunks/c/ asset) while every
