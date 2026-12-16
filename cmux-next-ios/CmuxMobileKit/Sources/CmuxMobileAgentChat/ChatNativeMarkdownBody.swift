@@ -24,6 +24,11 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     /// Settings → Terminal → Wrap code and diff lines (the code card's lines).
     @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
 
+    /// About how many characters of text one label draws (about 600 pt at a phone's width): a body's text is cut
+    /// at paragraph ends into labels this long, so the one coming into view draws only its own part
+    /// (`NativeMarkdownView.fillsNearWindow`).
+    nonisolated static let pieceLength = 1_000
+
     /// Bodies longer than this draw natively; shorter ones stay `MarkdownView`.
     static let minBytes = 1_400
     /// Between a text run and a code card, as `MarkdownView`'s blocks.
@@ -95,7 +100,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
                                        wrapCode: Bool) -> Drawn {
         let styles = NativeTextStyles(category: category)
         guard code else {
-            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: 5)
+            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
             return Drawn(parts: [.text(layout, y: 0)], height: layout.height)
         }
         var parts: [Drawn.Part] = []
@@ -108,7 +113,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         }
         func flush() {
             guard !run.isEmpty else { return }
-            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: 5)
+            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
             run = []
             parts.append(.text(layout, y: place(layout.height)))
         }

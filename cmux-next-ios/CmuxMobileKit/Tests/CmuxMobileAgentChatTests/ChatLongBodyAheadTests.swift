@@ -124,7 +124,9 @@ import UIKit
         let body = try #require(view.subviews.compactMap { $0 as? NativeMarkdownView }.first)
         body.layoutIfNeeded()
         let labels = body.subviews.compactMap { $0 as? UILabel }.filter { !$0.isHidden }
-        #expect(labels.count > 20)
+        // Cut into labels of about `pieceLength` characters at paragraph ends, each where its lines are.
+        #expect(labels.count > 8)
+        for (upper, lower) in zip(labels, labels.dropFirst()) { #expect(lower.frame.minY >= upper.frame.maxY - 0.5) }
         // Every label on screen has its text; far below it, they wait.
         for label in labels where label.convert(label.bounds, to: window).intersects(window.bounds) {
             #expect((label.attributedText?.length ?? 0) > 0)

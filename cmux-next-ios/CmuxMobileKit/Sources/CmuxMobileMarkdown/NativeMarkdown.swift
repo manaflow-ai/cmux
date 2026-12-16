@@ -114,12 +114,17 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// `lineSpacing`: text lines the font's own height plus this apart, as SwiftUI's `.lineSpacing` sets
     /// them (the chat's `InlineText`, 5 pt), instead of markdown.css's 1.6 line height (the Feed's). The
     /// chat's long agent message drew 7.45% taller than its SwiftUI card with the Feed's (verifier 007).
+    ///
+    /// `pieceLength`: a run of text longer than about this many characters is cut at paragraph ends into labels
+    /// of about this length, each placed where its lines are in the whole run (the chat's long agent messages:
+    /// one label of 9,000 pt was drawn whole, on screen or not, the frame it came into view).
     public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles,
-                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
         let document = MarkdownDocument(parsing: markdown)
         if document.needsWebRenderer { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
         var builder = Builder(width: width, styles: styles)
         builder.lineSpacing = lineSpacing
+        builder.pieceLength = pieceLength
         for block in document.blocks { builder.add(block.kind) }
         return builder.finish()
     }
@@ -127,10 +132,11 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// `make` for blocks already parsed: a run of a document's blocks laid out alone (the chat draws its code
     /// blocks as its own card between such runs, `ChatNativeMarkdownBody`).
     public static func make(blocks: [MarkdownBlock.Kind], width: CGFloat, styles: NativeTextStyles,
-                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
+                            lineSpacing: CGFloat? = nil, pieceLength: Int? = nil) -> NativeMarkdownLayout {
         if blocks.contains(where: \.needsWebRenderer) { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
         var builder = Builder(width: width, styles: styles)
         builder.lineSpacing = lineSpacing
+        builder.pieceLength = pieceLength
         for kind in blocks { builder.add(kind) }
         return builder.finish()
     }
@@ -160,6 +166,8 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         var runTop: CGFloat = 0
         /// `make`'s `lineSpacing`: nil keeps markdown.css's line height.
         var lineSpacing: CGFloat?
+        /// `make`'s `pieceLength`: nil keeps a run in one label.
+        var pieceLength: Int?
 
         init(width: CGFloat, styles: NativeTextStyles) {
             self.width = width
@@ -273,11 +281,63 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
             guard run.length > 0 else { return }
             let text = NSAttributedString(attributedString: run)
             let size = nativeTextSize(text, width: width)
-            blocks.append(.text(text, CGRect(x: 0, y: runTop + halfLeading(body, lineHeight), width: width, height: size.height)))
+            let top = runTop + halfLeading(body, lineHeight)
+            for piece in Self.pieces(text, height: size.height, width: width, length: pieceLength) {
+                blocks.append(.text(piece.text, CGRect(x: 0, y: top + piece.y, width: width, height: piece.height)))
+            }
             // Moved up by all of a line's spacing, the run ends that much higher too: half more than the
             // half-leading placement it replaced, whose bottom already matched the SwiftUI card's.
             y = runTop + size.height - (lineSpacing.map { _ in (lineHeight - body.lineHeight) / 2 } ?? 0)
             run = NSMutableAttributedString()
+        }
+
+        /// `text` (`height` tall at `width`) cut at paragraph ends into pieces of about `length` characters, each
+        /// with its top in the whole text: the previous piece's top and height plus the gap the two paragraphs
+        /// either side of the cut have between them (measured on those two alone, so a cut costs two short
+        /// measures, not the text again). The last piece ends where the whole text does.
+        static func pieces(_ text: NSAttributedString, height: CGFloat, width: CGFloat,
+                           length: Int?) -> [(text: NSAttributedString, y: CGFloat, height: CGFloat)] {
+            let string = text.string as NSString
+            guard let length, length > 0, string.length > length * 3 / 2 else { return [(text, 0, height)] }
+            var ranges: [NSRange] = []
+            var start = 0
+            while string.length - start > length * 3 / 2 {
+                let cut = string.range(of: "\n", range: NSRange(location: start + length, length: string.length - start - length))
+                guard cut.location != NSNotFound, cut.location + 1 < string.length else { break }
+                ranges.append(NSRange(location: start, length: cut.location - start))
+                start = cut.location + 1
+            }
+            guard !ranges.isEmpty else { return [(text, 0, height)] }
+            ranges.append(NSRange(location: start, length: string.length - start))
+            /// The paragraph around `index` (to its "\n" either side).
+            func paragraph(_ index: Int) -> NSRange { string.paragraphRange(for: NSRange(location: index, length: 0)) }
+            func trimmed(_ range: NSRange) -> NSAttributedString {
+                var range = range
+                while range.length > 0, string.character(at: range.location + range.length - 1) == 10 { range.length -= 1 }
+                return text.attributedSubstring(from: range)
+            }
+            var out: [(text: NSAttributedString, y: CGFloat, height: CGFloat)] = []
+            var y: CGFloat = 0
+            for (index, range) in ranges.enumerated() {
+                let piece = text.attributedSubstring(from: range)
+                let pieceHeight = nativeTextSize(piece, width: width).height
+                if index > 0 {
+                    let previous = out[index - 1]
+                    // The two paragraphs either side of the cut, together and alone: the gap between them.
+                    let before = trimmed(paragraph(range.location - 1))
+                    let after = trimmed(paragraph(range.location))
+                    let both = NSMutableAttributedString(attributedString: before)
+                    both.append(text.attributedSubstring(from: NSRange(location: range.location - 1, length: 1)))
+                    both.append(after)
+                    let gap = nativeTextSize(both, width: width).height - nativeTextSize(before, width: width).height
+                        - nativeTextSize(after, width: width).height
+                    y = previous.y + previous.height + gap
+                }
+                out.append((piece, y, pieceHeight))
+            }
+            // Rounding over the cuts: the last piece ends where the whole text does.
+            if let last = out.last { out[out.count - 1].y = height - last.height }
+            return out
         }
 
         mutating func finish() -> NativeMarkdownLayout {
