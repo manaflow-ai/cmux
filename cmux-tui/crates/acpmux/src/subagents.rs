@@ -5,8 +5,8 @@
 //! `subagent_state_update`, and the child's updates under its own session
 //! id), Codex's legacy `spawnAgent` collaboration calls, Codex's legacy
 //! subagent activity items, OpenCode's `task` tool calls
-//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` tool calls
-//! (`subagents_antigravity.rs`). The hub forwards every update under its own
+//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` / `run_workflow` tool calls
+//! (`subagents_antigravity.rs`, `subagents_antigravity_workflow.rs`). The hub forwards every update under its own
 //! session id, so the child's id would be lost; this module writes one model
 //! into each update's `_meta.acpmux` instead:
 //!
@@ -789,6 +789,7 @@ impl SubagentTree {
             }
             Some("tool_call" | "tool_call_update") => match self
                 .antigravity_subagent(update, owner)
+                .or_else(|| self.antigravity_workflow(update, owner))
                 .or_else(|| self.opencode_task(update, owner))
             {
                 Some(events) => events,
@@ -1190,19 +1191,17 @@ fn truncate_last_message(text: &str) -> String {
     }
 }
 
-#[path = "subagent_expiry.rs"]
-pub mod expiry;
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "subagents_codex_tests.rs"]
-mod codex_tests;
-
+#[path = "subagents_antigravity.rs"]
+mod antigravity;
+#[path = "subagents_antigravity_workflow.rs"]
+mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagents_background_tests.rs"]
 mod background_tests;
-
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_codex_tests.rs"]
+mod codex_tests;
+#[path = "subagent_expiry.rs"]
+pub mod expiry;
 #[path = "subagents_opencode.rs"]
 mod opencode;
-
-#[path = "subagents_antigravity.rs"]
-mod antigravity;
