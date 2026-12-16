@@ -690,6 +690,41 @@ fn a_gateway_launchers_codex_gets_codexs_words_after_its_codex() {
     assert!(0 < config && config < sub, "{args:?}");
 }
 
+#[test]
+fn a_codex_subrouter_route_keeps_capacity_retries_inside_the_turn() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["codex", "app-server"],
+        "family": "codex",
+        "env": {
+            (crate::routes::CODEX_ROUTE_CONFIG): {
+                "provider": "subrouter",
+                "base_url": "http://subrouter.example/v1",
+                "headers": {
+                    "X-Subrouter-Agent": "codex",
+                    "X-Subrouter-Retry-Policy": "autonomous"
+                },
+                "stream_idle_timeout_ms": 900000,
+                "supports_websockets": true
+            }
+        }
+    }))
+    .unwrap();
+    let command = harness_command("codex", &profile, &std::env::temp_dir(), None, None).unwrap();
+    let args: Vec<String> =
+        command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    for want in [
+        "model_provider=\"subrouter\"",
+        "model_providers.subrouter.base_url=\"http://subrouter.example/v1\"",
+        "model_providers.subrouter.stream_idle_timeout_ms=900000",
+        "model_providers.subrouter.supports_websockets=true",
+        "model_providers.subrouter.http_headers={ \"X-Subrouter-Agent\" = \"codex\", \"X-Subrouter-Retry-Policy\" = \"autonomous\" }",
+    ] {
+        assert!(args.iter().any(|arg| arg == want), "missing {want}: {args:?}");
+    }
+    let env = command_env(&command);
+    assert!(!env.iter().any(|(key, _)| key == crate::routes::CODEX_ROUTE_CONFIG));
+}
+
 /// No agent ever starts with the background gateway priority, so no process it starts (a
 /// `claude -p` in its shell, a helper) inherits it: not from the hub's class, a profile, or a
 /// login's header line, on Claude Code or any other harness (Lawrence, 2026-12-04: "never send

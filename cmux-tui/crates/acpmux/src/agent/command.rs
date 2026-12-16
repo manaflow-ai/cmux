@@ -317,6 +317,14 @@ fn build_harness_command(
     let route_unset = env.remove(crate::routes::UNSET_KEY);
     // The bound route's name, for `/status` only (`session_status.rs`).
     let route_name = env.remove(crate::routes::NAME_KEY);
+    let codex_route = env
+        .remove(crate::routes::CODEX_ROUTE_CONFIG)
+        .map(|wire| serde_json::from_str::<crate::agent_credentials::CodexRouteConfig>(&wire))
+        .transpose()
+        .map_err(|error| anyhow!("invalid Codex route configuration: {error}"))?;
+    if codex_launch && let Some(route) = codex_route.as_ref() {
+        crate::agent_credentials::configure_codex_route(&mut owned.1, route);
+    }
     // Your own endpoint (byo_endpoint.rs): the marker is acpmux's own.
     let own_endpoint = crate::byo_endpoint::Kind::of_env(&env);
     env.remove(crate::byo_endpoint::OWN_ENDPOINT_KEY);
