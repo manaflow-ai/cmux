@@ -19,6 +19,7 @@ const { chipProbe } = await importWithDom(() => import("./chipProbe"));
 const { resetStartModesForTests } = await importWithDom(() => import("./startMode"));
 const { clearCloudModePick } = await importWithDom(() => import("./cloudModePick"));
 const { cloudInference } = await importWithDom(() => import("./cloudV2Inference"));
+const { sessionEntry } = await importWithDom(() => import("./sessionList"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -362,4 +363,17 @@ test("local cmux lists a live offer, including a clean Mac with no launcher, but
   const prepaid = { ...INCLUDED, offer: INCLUDED.offer.map((entry) => ({ ...entry, credits_required: true })) };
   // Credit-only offers remain visible for an explicit ZDR choice, but are never selected as the default.
   expect(await pickerHarnesses(clean, undefined, prepaid)).toContain("cmux");
+});
+
+test("a peer identified only by the selected session row cannot use this Mac's included models", async () => {
+  const sessionId = "attached";
+  const attached: AcpmuxSnapshot = {
+    ...chat(false),
+    catalog: [V2],
+    summary: { sessionId, harness: "claude", turnCount: 0 },
+    sessions: [sessionEntry({ sessionId: "other", peer: "studio" }), sessionEntry({ sessionId, harness: "claude" })],
+  };
+  expect(await pickerHarnesses(attached, undefined, INCLUDED)).toContain("cmux");
+  const peer = { ...attached, sessions: [sessionEntry({ sessionId, harness: "claude", peer: "studio" })] };
+  expect(await pickerHarnesses(peer, undefined, INCLUDED)).not.toContain("cmux");
 });

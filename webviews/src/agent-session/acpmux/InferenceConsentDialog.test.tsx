@@ -168,9 +168,13 @@ test("the ask is short: how much more in its title, who may keep the data, where
   expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");
   expect(doc.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(doc.querySelector('[data-testid="inference-consent-team"]')).toBeNull();
-  // The default is "Not now": pressing it changes nothing.
-  expect(doc.activeElement).toBe(button("inference-consent-not-now"));
-  await act(async () => button("inference-consent-not-now").click());
+  // Base UI focuses the default action on the next frame, after React settles.
+  await act(async () => {
+    await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+  });
+  const notNow = button("inference-consent-not-now");
+  expect(doc.activeElement?.getAttribute("data-testid")).toBe("inference-consent-not-now");
+  await act(async () => notNow.click());
   expect(on).toEqual({ closed: 1, agreed: [] });
   expect(sent).toEqual([]);
 });
