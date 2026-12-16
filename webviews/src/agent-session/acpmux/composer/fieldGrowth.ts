@@ -345,6 +345,18 @@ export function fieldGrowth(external: () => boolean): Plugin {
         field.style.height = `${height}px`;
         held = { field, prior, height: field.style.height, frame: requestAnimationFrame(dropHold) };
       };
+      /**
+       * Reads the field's natural box height without taking the running effect off it. The scroll
+       * height is independent of the animated client height, and the max-height clamp is the only
+       * other limit on this box. This is used to recognize an unchanged target before the precise
+       * detach-and-measure path. Detaching an unchanged effect can leave WebKit or Chromium with a
+       * still painted frame when it is reattached, which is a second motion to the one-motion judge.
+       */
+      const naturalHeight = (field: HTMLElement): number => {
+        const maxHeight = Number.parseFloat(getComputedStyle(field).maxHeight);
+        const contentHeight = field.scrollHeight;
+        return Number.isFinite(maxHeight) ? Math.min(contentHeight, maxHeight) : contentHeight;
+      };
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
@@ -362,6 +374,21 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // Its natural height, with no motion on it. Taller for that read, the field would clamp its
         // scroll to the taller box's end: the scroll it draws with is kept.
         const scrolled = field.scrollTop;
+        const outside = external();
+        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
+        const moves = full && !outside;
+        // A running animation already owns this target. Keep its effect attached when the independent
+        // scroll-height read agrees, since removing and restoring the effect can cost one painted
+        // frame even when no retarget is needed. The precise read below is reserved for a changed
+        // target, where a new animation must start from the height drawn on this frame.
+        if (running && measuredTo === undefined) {
+          const target = naturalHeight(field);
+          if ((running.ridden || moves) && Math.abs(target - running.to) < 0.5) {
+            shown = target;
+            field.scrollTop = running.reveal ? scrolled : 0;
+            return;
+          }
+        }
         // Measure with the effect detached. A second keystroke on the same line must leave the
         // original Animation intact, including its listeners and the transcript following it.
         const effect = running?.animation.effect;
@@ -379,9 +406,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
-        const outside = external();
-        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
-        const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
           reattach(running.animation, effect ?? null, startTime);
           field.scrollTop = running.reveal ? scrolled : 0;
