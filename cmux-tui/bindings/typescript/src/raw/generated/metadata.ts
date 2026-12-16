@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1" as const;
+export const SDK_IR_SHA256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -3116,9 +3116,9 @@ export const COMMAND_METADATA = {
         "since": null,
         "capability": "send-expect-foreground-v1"
       },
-      "key": {
+      "input_id": {
         "since": null,
-        "capability": "send-key-v1"
+        "capability": "send-input-id-v1"
       },
       "paste": {
         "since": 7,
@@ -30593,7 +30593,7 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
         "Exactly one of surface and terminal_id; terminal_id (terminal-input-while-creating-v1) is the host terminal id, also of a terminal still being created, and has the semantics of terminal.input.write.",
         "expect_foreground (send-expect-foreground-v1) needs surface: the write happens only while the surface's foreground executable equals it, else the request fails with nothing written.",
         "expect_agent and submit (send-expect-agent-v1) need surface: with expect_agent the write happens only while the agent of the surface's own terminal is idle in expect_agent.session (required), else the request fails with 'agent not waiting' and nothing written; submit writes Return after the payload in the same request.",
-        "key (send-key-v1) is 1 to 128 bytes: a send whose key the daemon already applied (within 10 minutes, among its last 1024 keys) returns the same success and writes nothing; a send refused with nothing written forgets its key."
+        "input_id (send-input-id-v1) is a client-chosen string of 1 to 128 UTF-8 bytes. A repeat of an accepted id within the terminal's deduplication window writes nothing and succeeds with duplicate:true."
       ],
       "fields": {
         "bytes": {
@@ -30639,8 +30639,8 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
             "name": "uint64"
           }
         },
-        "key": {
-          "capability": "send-key-v1",
+        "input_id": {
+          "capability": "send-input-id-v1",
           "default": null,
           "nullable": true,
           "presence": "optional",
@@ -30703,6 +30703,16 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "additional_properties": false,
       "fields": {
+        "duplicate": {
+          "capability": "send-input-id-v1",
+          "default": false,
+          "nullable": false,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "boolean"
+          }
+        },
         "queued": {
           "capability": "terminal-input-while-creating-v1",
           "default": false,
