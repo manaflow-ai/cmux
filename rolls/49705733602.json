@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49705733602",
+  "recorded_at": "2026-12-16T03:10:32Z",
+  "reason": "cmux-tui 9b4855cbd4c2 changes the image's cmux-tui (pinned 34e096502733)",
+  "dry_run": false,
+  "cmux_tui": "9b4855cbd4c2ad824b96e8d27f058028e488556a",
+  "fixes": [
+    {
+      "sha": "f42464be037188a21c132e3aef2a84dfe5cc6ba5",
+      "mergedAt": "2026-12-16T02:29:34Z",
+      "subject": "acpmux: an xAI Grok sign-in link closes only xAI pages, not Cursor's (#85085)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T03:10:32Z",
+    "snapshot_id": "sh-5d153e225e0e4289a748b6e14801fece",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49705733602): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "844f10947edcbe24c8c5d8f962cb1b54363f8ff7",
+    "image": "cloud-native-auto-9b4855cb-49705733602-1",
+    "revision": "ci-49705733602-1",
+    "at": "2026-12-16T03:10:32Z"
+  },
+  "rolled_back": false
+}
