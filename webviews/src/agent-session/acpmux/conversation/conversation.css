@@ -9254,7 +9254,7 @@ button.cv-user__file-open:focus-visible {
   position: absolute;
   inset-inline: 0;
   bottom: 100%;
-  height: max(2px, calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + 2px));
+  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9273,7 +9273,7 @@ article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-us
 article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-  height: max(2px, calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + 2px));
+  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9302,10 +9302,10 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
   article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
   article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
   article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-    inset-inline: auto calc(-1 * var(--grid-gap-footer) - 2px);
+    inset-inline: auto calc(-1 * var(--grid-gap-footer) - var(--grid-half-step));
     top: 0;
     bottom: 0;
-    width: calc(var(--grid-gap-footer) + 2px);
+    width: calc(var(--grid-gap-footer) + var(--grid-half-step));
     height: auto;
   }
 }
