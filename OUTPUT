@@ -1,0 +1,61 @@
+ci-step local-cmux26-29956496-1-b8139d75c2ac: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext MainPaneGutterSuites.SidebarSurfaceTests,SettingsOpensFromParkedSpareTests,ThemeFavoritesSettingTests,DevicesCategoryLayoutTests,CustomDensitySettingTests,SettingsPageSectionsTests,ThemedOverlayColorsTests,WindowGlassTests at d0be0ea0e50723114449fbadbc57652db363b7bf: exit 1
+==> same-tree cmux-tui: source=published fallback_seconds=0 total_seconds=8
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+✘ Test byDefaultTheSidebarIsThePanesColorWithAnEdgeLine() recorded an issue at SidebarSurfaceTests.swift:179:13: Expectation failed: Metrics.sidebarBorderWidth > 0
+✘ Test byDefaultTheSidebarIsThePanesColorWithAnEdgeLine() failed after 0.162 seconds with 1 issue.
+✘ Suite SidebarSurfaceTests failed after 3.297 seconds with 1 issue.
+✘ Suite MainPaneGutterSuites failed after 3.299 seconds with 1 issue.
+✘ Test run with 8 tests in 2 suites failed after 3.299 seconds with 1 issue.
+::error title=Swift suite failed::MainPaneGutterSuites.SidebarSurfaceTests in Packages/macOS/CmuxNext: failed (exit 1) after 122s
+✘ Test aClaimDuringTheSparesReloadLoadsTheClaimedPageUnparked() recorded an issue at SettingsOpensFromParkedSpareTests.swift:97:9: Expectation failed: page.loaded && !page.navigationPending
+✘ Test aClaimDuringTheSparesReloadLoadsTheClaimedPageUnparked() recorded an issue at SettingsOpensFromParkedSpareTests.swift:99:9: Expectation failed: parked == false
+✘ Test aClaimDuringTheSparesReloadLoadsTheClaimedPageUnparked() failed after 10.337 seconds with 2 issues.
+✘ Suite SettingsOpensFromParkedSpareTests failed after 11.489 seconds with 2 issues.
+✘ Test run with 4 tests in 1 suite failed after 11.489 seconds with 2 issues.
+::error title=Swift suite failed::SettingsOpensFromParkedSpareTests in Packages/macOS/CmuxNext: failed (exit 1) after 117s
+✔ Test run with 5 tests in 1 suite passed after 0.001 seconds.
+✘ Test onlyDevelopmentIsDevOnly() recorded an issue at DevicesCategoryLayoutTests.swift:34:9: Expectation failed: Self.categories.filter(\.spec.devOnly).map(\.spec.id) == ["development"]
+✘ Test theExportMarksOnlyDevelopmentDevOnly() recorded an issue at DevicesCategoryLayoutTests.swift:41:9: Expectation failed: devOnly == ["development"]
+✘ Test onlyDevelopmentIsDevOnly() failed after 0.128 seconds with 1 issue.
+✘ Test theExportMarksOnlyDevelopmentDevOnly() failed after 0.128 seconds with 1 issue.
+✘ Suite DevicesCategoryLayoutTests failed after 0.128 seconds with 2 issues.
+✘ Test run with 4 tests in 1 suite failed after 0.128 seconds with 2 issues.
+::error title=Swift suite failed::DevicesCategoryLayoutTests in Packages/macOS/CmuxNext: failed (exit 1) after 102s
+✘ Test webPresetCopiesKeepTheNativeTokens() recorded an issue at CustomDensitySettingTests.swift:98:13: Expectation failed: snapshot.selectedDensity.tokens == preset.tokens.tokens
+✘ Test webPresetCopiesKeepTheNativeTokens() recorded an issue at CustomDensitySettingTests.swift:98:13: Expectation failed: snapshot.selectedDensity.tokens == preset.tokens.tokens
+✘ Test webPresetCopiesKeepTheNativeTokens() recorded an issue at CustomDensitySettingTests.swift:98:13: Expectation failed: snapshot.selectedDensity.tokens == preset.tokens.tokens
+✘ Test webPresetCopiesKeepTheNativeTokens() failed after 0.103 seconds with 3 issues.
+✘ Suite CustomDensitySettingTests failed after 0.103 seconds with 3 issues.
+✘ Test run with 10 tests in 1 suite failed after 0.103 seconds with 3 issues.
+::error title=Swift suite failed::CustomDensitySettingTests in Packages/macOS/CmuxNext: failed (exit 1) after 106s
+✔ Test run with 5 tests in 1 suite passed after 0.130 seconds.
+✘ Test buttonsAndPickersDrawTheThemeBezel() recorded an issue at ThemedOverlayColorsTests.swift:89:9: Expectation failed: Self.pushButtons(in: settings).count == 8
+✘ Test buttonsAndPickersDrawTheThemeBezel() failed after 0.028 seconds with 1 issue.
+✘ Suite ThemedOverlayColorsTests failed after 0.273 seconds with 1 issue.
+✘ Test run with 6 tests in 1 suite failed after 0.273 seconds with 1 issue.
+::error title=Swift suite failed::ThemedOverlayColorsTests in Packages/macOS/CmuxNext: failed (exit 1) after 107s
+✘ Test theArtLeadsAndTheDesktopShowsALittle() recorded an issue at WindowGlassTests.swift:30:9: Expectation failed: !glass.hidesWhatIsBehind
+✘ Test theArtLeadsAndTheDesktopShowsALittle() failed after 0.023 seconds with 1 issue.
+✘ Suite WindowGlassTests failed after 0.023 seconds with 1 issue.
+✘ Test run with 5 tests in 1 suite failed after 0.023 seconds with 1 issue.
+::error title=Swift suite failed::WindowGlassTests in Packages/macOS/CmuxNext: failed (exit 1) after 105s
+MainPaneGutterSuites.SidebarSurfaceTests         failed (exit 1)             122s
+SettingsOpensFromParkedSpareTests                failed (exit 1)             117s
+ThemeFavoritesSettingTests                       passed                       78s
+DevicesCategoryLayoutTests                       failed (exit 1)             102s
+CustomDensitySettingTests                        failed (exit 1)             106s
+SettingsPageSectionsTests                        passed                      106s
+ThemedOverlayColorsTests                         failed (exit 1)             107s
+WindowGlassTests                                 failed (exit 1)             105s
+6 of 8 suites failed or gave no result.
+ci-step local-cmux26-29956496-1-b8139d75c2ac exited 1
