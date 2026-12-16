@@ -3060,6 +3060,22 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("force-cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
 
+    def test_rosetta_smoke_rescues_a_gui_refusal_without_retrying_a_cancel(self):
+        # The opt-in RC smoke runs on feat-cmux-next's GUI pool. A cancelled launch
+        # (49676738793) is not evidence of a runner refusal.
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                payload = side_event(path=".github/workflows/rc-rosetta-smoke.yml", event=event,
+                                     pull_requests=[], head_branch="lane/run/rc-rosetta-49401538246")
+                clock = Clock()
+                launch = refused_job("launch", labels=("mac-gui",))
+                api = SupersedingAPI(clock, lambda seconds: [launch], finished=lambda seconds: True)
+                code, summary = run_main(api, clock, payload=payload)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(api.calls.count("rerun-failed"), 1, summary)
+                self.assertNotIn("cancel", api.calls)
+                self.assertFalse(rescue.refused(dict(launch, conclusion="cancelled")))
+
     def test_a_refused_cmux_next_push_job_is_still_rerun(self):
         # The refusal re-run stays: with no newer push run, the finished run's
         # failed jobs are re-run, and nothing is cancelled.
