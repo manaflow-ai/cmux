@@ -337,7 +337,7 @@ jobs:
           }
           if [[ "$ASC_API_KEY_ID" != "RUML2V4CW7" ]]; then
             [[ "$VERSION" == "1.0.2" && "$FINAL_BUILD_NUMBER" == "20261216014911" &&
-               "$SHA" == "d0d4fbff64ec570e9059f845c8409b231358948d" ]] || {
+               "$SHA" == "20fd573c6c50db9752cb042f688174b1a39fbedc" ]] || {
               echo "::error::This build requires the shared team key"; exit 1
             }
           fi

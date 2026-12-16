@@ -80,10 +80,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CLEANUP: ${{ inputs.cleanup || 'false' }}
           MIN_AGE_MINUTES: ${{ inputs.min_age_minutes || '1440' }}
           MAX_ACTIONS: ${{ inputs.max_actions || '25' }}
-          SUPERSEDED: ${{ inputs.superseded || 'false' }}
+          # The scheduled pass only cancels queued pull_request runs whose open PR has moved to a newer head.
+          # cleanup-stale-runs.py keeps the wider closed-PR and duplicate cleanup dispatch-only.
+          SCHEDULED_SUPERSEDED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
+          CLEANUP: ${{ inputs.cleanup || (github.event_name == 'schedule' && 'true' || 'false') }}
+          SUPERSEDED: ${{ inputs.superseded || (github.event_name == 'schedule' && 'true' || 'false') }}
           DEAD_QUEUED: ${{ inputs.dead_queued || 'false' }}
           MAX_SUPERSEDED: ${{ inputs.max_superseded || '200' }}
         run: python3 scripts/ci/cleanup-stale-runs.py

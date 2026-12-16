@@ -101,6 +101,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
+    'publish-prepared-release.yml': ('holds CMUX_RELEASE_APP_KEY on the ephemeral release VM label: the fork-routing secret rule forbids a variable-movable runner',
+     {'finalize'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'dispatch'}),
     'cmux-next-ios-kit.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',

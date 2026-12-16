@@ -236,18 +236,122 @@ class Handoff(unittest.TestCase):
         self.assertEqual(fields["mode"]["default"], "check")
         job = workflow["jobs"]["finalize"]
         self.assertEqual(job["environment"], "release")
-        # Only one release VM, on every attempt. Check the resolved matrix label
-        # directly as well as the repository's routing tests.
-        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        self.assertEqual(job["strategy"]["matrix"], {"runner": ["cmux-need-secret"]})
-        runner, = job["strategy"]["matrix"]["runner"]
-        self.assertIn(runner, KEY_JIT_LABELS)
-        self.assertTrue(leads_with_jit(runner))
+        # Only one release VM, on every attempt, with no variable or matrix indirection.
+        self.assertEqual(
+            job["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}",
+        )
+        self.assertNotIn("strategy", job)
+        self.assertIn("cmux-need-secret", KEY_JIT_LABELS)
+        self.assertTrue(leads_with_jit(job["runs-on"]))
         self.assertEqual(set(job["env"]), {"CI_READ_POOL_TOKENS"})
         self.assertNotIn("CI_READ_POOL_TOKENS", workflow["env"])
+        mint_step = next(s for s in job["steps"] if s.get("id") == "publish-app-token")
+        self.assertTrue(mint_step.get("continue-on-error"))
+        self.assertEqual(mint_step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
+        self.assertEqual(mint_step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        self.assertEqual(mint_step["with"]["permission-contents"], "write")
+        self.assertEqual(mint_step["with"]["permission-actions"], "read")
+        self.assertEqual(job["steps"][-1]["env"]["GH_APP_TOKEN"], "${{ steps.publish-app-token.outputs.token }}")
         self.assertEqual(job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "write"})
         self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.workflow_sha }}")
+
+    def test_get_prefers_release_app_token_and_falls_back_to_github_token(self):
+        import os, subprocess, tempfile
+        seen = []
+
+        def ok_app(cmd, stdout=None, stderr=None, env=None, timeout=None):
+            seen.append((env or os.environ).get("GH_TOKEN"))
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'{"ok": true}')
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(p.subprocess, "run", side_effect=ok_app):
+            self.assertEqual(p.get("releases/latest"), {"ok": True})
+        self.assertEqual(seen, ["app-tok"])
+
+        seen.clear()
+
+        def fail_app_then_fallback(cmd, stdout=None, stderr=None, env=None, timeout=None):
+            tok = (env or os.environ).get("GH_TOKEN")
+            seen.append(tok)
+            if tok == "app-tok":
+                if stdout not in (None, subprocess.PIPE):
+                    stdout.write(b"partial")
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"")
+            if stdout not in (None, subprocess.PIPE):
+                stdout.write(b"clean-zip")
+                return subprocess.CompletedProcess(cmd, 0, stdout=None)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'{"fallback": true}')
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(p.subprocess, "run", side_effect=fail_app_then_fallback):
+            self.assertEqual(p.get("releases/19"), {"fallback": True})
+            self.assertEqual(seen, ["app-tok", "job-tok"])
+            seen.clear()
+            with tempfile.TemporaryFile() as buf:
+                p.get("actions/artifacts/100/zip", buf)
+                buf.seek(0)
+                self.assertEqual(buf.read(), b"clean-zip")
+            self.assertEqual(seen, ["app-tok", "job-tok"])
+
+    def test_reviewed_tag_bridge_producers_replay_check_and_publish_across_variants(self):
+        workflow = self.api[f"contents/{p.PRODUCER}?ref={self.c['source']}"]
+        selector = f"contents/.github/scripts/public_release_tag.py?ref={self.c['source']}"
+        preparer = f"contents/.github/scripts/public_release_prepare.py?ref={self.c['source']}"
+        cases = [
+            (sha, p.BLOBS[".github/scripts/public_release_prepare.py"]) for sha in p.TAG_BRIDGE_PRODUCERS
+        ] + [
+            (sha, p.PREPARE_ZERO_REST) for sha in p.ZERO_REST_PREPARE_PRODUCERS
+        ]
+        for workflow_sha, prepare_sha in cases:
+            workflow["sha"] = workflow_sha
+            self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+            self.api[preparer] = {"sha": prepare_sha}
+            for arches in (["universal"], ["arm64", "x86_64", "universal"]):
+                with self.subTest(workflow=workflow_sha[:8], arches=arches):
+                    self.release.update(draft=True, prerelease=True)
+                    self.latest.update(id=18, tag_name="v2.0.0")
+                    self.writes.clear()
+                    self.publish.reset_mock()
+                    self.lanes(arches)
+                    check_result = self.promote(False)
+                    self.assertFalse(check_result["fallback_packages"])
+                    self.assertFalse(self.writes)
+                    self.publish.assert_not_called()
+
+                    pub_result = self.promote(True)
+                    self.assertFalse(self.release["draft"])
+                    self.assertIn("total_seconds", pub_result)
+                    self.publish.assert_called_once()
+                    # Retrying publish after finalization stays idempotent without mutating GitHub assets.
+                    self.writes.clear()
+                    self.latest.update(id=self.release["id"], tag_name=self.c["tag"])
+                    self.promote(True)
+                    self.assertFalse(self.writes)
+
+        # Tampered tag-bridge selector or mismatched prepare script is rejected.
+        workflow["sha"] = p.TAG_BRIDGE_PRODUCERS[-1]
+        self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
+        self.api[selector] = {"sha": "f" * 40}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+        workflow["sha"] = p.ZERO_REST_PREPARE_PRODUCERS[-1]
+        self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+        self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+    def test_split_or_thin_only_candidates_are_rejected_without_mutations(self):
+        for thin_set in (["arm64", "x86_64"], ["arm64"], ["x86_64"]):
+            with self.subTest(variants=thin_set):
+                self.lanes(["arm64", "x86_64", "universal"])
+                self.c["receipts"] = {k: self.c["receipts"][k] for k in thin_set}
+                self.writes.clear()
+                self.publish.reset_mock()
+                with self.assertRaisesRegex(ValueError, "universal archive"):
+                    self.promote(False)
+                self.assertFalse(self.writes)
+                self.publish.assert_not_called()
 
 
 if __name__ == "__main__":

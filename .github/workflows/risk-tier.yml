@@ -463,6 +463,22 @@ jobs:
           sparse-checkout: |
             scripts/ci/merge_freeze.py
           sparse-checkout-cone-mode: false
+      # The merge freeze status's second token: the cmux-bot App's, statuses write, its own hour. GITHUB_TOKEN's
+      # installation hour runs out (cmux#84508 at a3ec416c, 2026-12-15 14:37Z: 0 calls left, the POST refused, and
+      # the head never got the status).
+      - name: Mint the merge freeze status token (cmux-bot, statuses write)
+        id: freeze-status-token
+        if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+          skip-token-revoke: true
       - name: Check the pull request against open freezes (merge freeze status)
         if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft }}
         continue-on-error: true
@@ -471,6 +487,7 @@ jobs:
           GH_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) || github.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
           STATUS_TOKEN: ${{ github.token }}
+          STATUS_FALLBACK_TOKEN: ${{ steps.freeze-status-token.outputs.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.ref }}
@@ -502,17 +519,28 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
-          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
-          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          # The status is a report, posted on GITHUB_TOKEN and, when GitHub refuses that, on the cmux-bot status token
+          # (STATUS_FALLBACK_TOKEN, its own hour). cmux#84508 at a3ec416c (2026-12-15 14:37Z): GITHUB_TOKEN had 0 calls
+          # left, the one POST was refused, and the head never got `merge freeze / merge freeze`, with only a warning to
+          # say so. Leo, 2026-12-15: "reducing bullshit!" Every head gets the status; one that no token could post gets
+          # an ::error naming it. The step still ends green: on cmux#55855 run 46224681913 (2026-11-29 04:31:53Z) a
+          # step error one above the job's real red (a takeback) was read as its cause.
           # Not paced (API_CALL_LOG_PACE=off): the api_call_log gh shim slept up to 120 s before this one report
           # POST whenever the GITHUB_TOKEN hour was ahead of pace, 122 of the job's ~150 s (job 142316003406,
-          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`), about 2 of risk evidence's 8.3k runner-min a day
-          # per graded run. One call per graded head is a rounding error on the hour; a refusal is the warning below.
-          if ! err=$(API_CALL_LOG_PACE=off GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
-            -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
-            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`). One call per graded head is a rounding error.
+          posted="" err=""
+          for token in "$STATUS_TOKEN" "${STATUS_FALLBACK_TOKEN:-}"; do
+            [ -n "$token" ] || continue
+            if err=$(API_CALL_LOG_PACE=off GH_TOKEN="$token" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+              -f state="$state" -f context="merge freeze / merge freeze" \
+              -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+              posted=1
+              break
+            fi
+            echo "::warning title=merge freeze status refused::$state was refused on one token; trying the next: $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          done
+          if [ -z "$posted" ]; then
+            echo "::error title=merge freeze status not posted::$state was not posted: every status token was refused (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
       # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base

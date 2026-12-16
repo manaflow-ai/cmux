@@ -38,6 +38,47 @@ BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
 # valid for its retention window and require both new files as a pair.
 TAG_ROUTE = {**BLOBS, PRODUCER: "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e",
              ".github/scripts/public_release_tag.py": "6209948635e13392515c3290f1cf0aa26fe602ae"}
+# Reviewed feat-cmux-next release.yml producers paired with the reviewed #85134
+# tag bridge (.github/scripts/public_release_tag.py) and reviewed prepare script.
+TAG_BRIDGE_SELECTOR = "c337460cf7ada749617a33b9848f89e56b760ccc"
+PREPARE_ZERO_REST = "85a290841d6b6a6f84a2893905b17e6bf506f9a9"
+TAG_BRIDGE_PRODUCERS = (
+    "29ae5fbb5170f605acc69a6a6d4f844c2a1651e3",  # #85122/#85134/#85150/#85152/#85164
+    "d4cea7eaee43d18fca47086ce43df62388dddcc7",  # + #85118/#85231 (live v2.0.0 RC 6a51584a3e72 / b6e2b3602ac9)
+    "8cf5a1f19a7907fcd7956e99ec70d72faa2ca632",  # + #85283 (sealed post-notarization checkpoint, 7f60c0338ab0)
+    "96cd0d473cde2e88ba41137a8e5dfa4c61a58204",  # + #85229 (pre-#85231)
+    "22dc7c5c4c996a0003d33f7f055bb3d187d51815",  # + #85229 (on #85231)
+    "96a17ee48c405f3e57fc15398ed6bf7d2b5fa7f9",  # + #85230 (pre-#85231)
+    "cb63f4ac9aad2d298bb77ad27dc5331de491644c",  # + #85230 (on #85231)
+    "465ff9e948207e6410916125556fedc5d55e660b",  # + #85229 + #85230 (pre-#85231)
+    "8fd402bd1303dad3bc71cfbede9cd930277c13a1",  # + #85229 + #85230 (on #85231)
+)
+ZERO_REST_PREPARE_PRODUCERS = (
+    "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
+    "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
+    "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
+)
+REVIEWED_PRODUCERS = {
+    BLOBS[PRODUCER]: BLOBS,
+    TAG_ROUTE[PRODUCER]: TAG_ROUTE,
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in TAG_BRIDGE_PRODUCERS
+    },
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in ZERO_REST_PREPARE_PRODUCERS
+    },
+}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -68,6 +109,19 @@ def dispatch(env, c):
 
 def get(path, out=None):
     command = ["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"]
+    app_token = os.environ.get("GH_APP_TOKEN", "")
+    fallback_token = os.environ.get("GH_TOKEN", "")
+    if app_token and app_token != fallback_token:
+        app_env = dict(os.environ, GH_TOKEN=app_token)
+        result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=app_env, timeout=150)
+        if result.returncode == 0:
+            return None if out is not None else json.loads(result.stdout)
+        if not fallback_token:
+            require(False, f"cannot read {path}")
+        if out is not None:
+            out.seek(0)
+            out.truncate(0)
     result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=150)
     require(result.returncode == 0, f"cannot read {path}")
     if out is None:
@@ -84,7 +138,7 @@ def producer(c, read):
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
-    expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
+    expected = REVIEWED_PRODUCERS.get(workflow, BLOBS)
     for file, blob in expected.items():
         actual = workflow if file == PRODUCER else read(f"contents/{file}?ref={c['source']}")["sha"]
         require(actual == blob, "unreviewed producer")

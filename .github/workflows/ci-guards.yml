@@ -1261,6 +1261,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
 
+      - name: Validate workflow wakes gate credentialed no-op jobs
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_noop_gate.py
+
       - name: Validate every bot re-run actor routes like the rescue
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_rerun_bot_actors.py
@@ -1941,6 +1945,7 @@ jobs:
           python3 tests/test_nightly_publication_marker.py
           python3 tests/test_publication_guard_release_read.py
           python3 tests/test_nightly_resume_tracks.py
+          python3 tests/test_nightly_sealed_checkpoint_rerun.py
 
       - name: Validate the nightly-next canary runs the installed app
         if: ${{ matrix.group == 'release-notary' }}
