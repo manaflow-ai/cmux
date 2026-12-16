@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49699949988",
+  "recorded_at": "2026-12-16T02:20:27Z",
+  "reason": "cmux-tui d0be0ea0e507 changes the image's cmux-tui (pinned 1f9ce5f05e78)",
+  "dry_run": false,
+  "cmux_tui": "d0be0ea0e50723114449fbadbc57652db363b7bf",
+  "fixes": [
+    {
+      "sha": "0d169ba74130073b4d299aaf7a809ae7fbc98065",
+      "mergedAt": "2026-12-16T01:52:08Z",
+      "subject": "acpmux WorkFold: an answered request leaves the live fold (#85059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-16T02:20:27Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49699949988#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
