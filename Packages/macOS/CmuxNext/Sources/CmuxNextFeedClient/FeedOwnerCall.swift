@@ -53,27 +53,28 @@ package nonisolated struct FeedOwnerCall: Sendable {
     /// Sends `body` (`{op, params, ...}`) to `route`: the reply's status and body for every HTTP status. A
     /// credential that cannot be read is ``FeedServiceError/signedOut``; a request that never got an answer
     /// throws its ``CloudAPIError``.
-    package func send(_ route: Route, _ body: sending [String: Any]) async throws -> Reply {
-        // The body goes as JSON text made on the generic executor, so every number and flag reaches the Worker as written.
-        try await Self.perform(route, body: body, on: self)
+    package func send(_ route: Route, _ body: [String: Any]) async throws -> Reply {
+        // The body goes as the JSON text the app serialized, so every number and flag reaches the Worker as written.
+        try await send(route, json: String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self))
     }
 
-    /// ``send(_:_:)`` and ``read(_:)`` off the caller's actor: request JSON and reply decoding run on the generic
-    /// executor. RFD 0226: the team publish (`CloudTeamPublisher.flush`) ran the daemon call and both JSON passes
-    /// on main, 10 of 303 main-thread samples in Leo's NIGHTLY 1e406d1.
-    package func call(_ route: Route, _ body: sending [String: Any]) async throws -> sending (status: Int, body: [String: Any]?) {
-        let reply = try await Self.perform(route, body: body, on: self)
-        return (reply.status, reply.body)
+    /// ``send(_:_:)`` and ``read(_:)`` off the caller's actor: only the request's JSON text is made on it, and the
+    /// body comes back read. RFD 0226: the team publish (`CloudTeamPublisher.flush`) ran the daemon call and both
+    /// JSON passes on main, 10 of 303 main-thread samples in Leo's NIGHTLY 1e406d1.
+    package func call(_ route: Route, _ body: [String: Any]) async throws -> sending (status: Int, body: [String: Any]?) {
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        return try await Self.read(route, json: text, on: self)
     }
 
-    package func callAndRead(_ route: Route, _ body: sending [String: Any]) async throws -> [String: Any] {
+    package func callAndRead(_ route: Route, _ body: [String: Any]) async throws -> [String: Any] {
         let reply = try await call(route, body)
         return try Self.read(reply.body)
     }
 
-    @concurrent private static func perform(_ route: Route, body: sending [String: Any], on call: FeedOwnerCall) async throws -> Reply {
-        let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
-        return try await call.send(route, json: text)
+    @concurrent private static func read(_ route: Route, json text: String, on call: FeedOwnerCall) async throws
+        -> sending (status: Int, body: [String: Any]?) {
+        let reply = try await call.send(route, json: text)
+        return (reply.status, reply.body)
     }
 
     @concurrent private func send(_ route: Route, json text: String) async throws -> Reply {
