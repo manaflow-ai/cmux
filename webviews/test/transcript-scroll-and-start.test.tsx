@@ -2,7 +2,8 @@
 // Regressions in VirtualTranscript and AcpmuxDirectClient:
 // - Slow trackpad scroll-up with horizontal drift (deltaX != 0, deltaY = 0) or >200 ms pauses
 //   between -2 px steps must still release follow instead of ratcheting and snapping back.
-// - Gentle scroll-up steps whose wheel comes after their scroll event release follow (#85425).
+// - Gentle scroll-up steps whose wheel comes after their scroll event release follow (#85425), while a
+//   shrink clamp at the end just after a wheel down does not.
 // - Alternating tiny settle nudges (-2, +2, -1, +3) at the end still stay followed.
 // - A 1-turn short chat with canLoadOlder=true from pre-turn metadata (all promptCount turns already
 //   loaded) opens from the top, not the foot; and a foot-anchored short chat never locks scrolling
@@ -219,6 +220,40 @@ test("gentle scroll-up steps whose wheel comes late release follow", async () =>
     }
     expect(changes.at(-1)).toBe(false);
     expect(scroller.scrollTop).toBe(end0 - 6);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+// The other side of #85425: content shrinking under a followed view at its end clamps the offset up to the new
+// end. Just after the reader's own input (a wheel down at the end), that clamp is no reader move: follow stays.
+test("a shrink clamp at the end just after a wheel down stays followed", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const rows = turnView(longTurns, new Set());
+  const changes: boolean[] = [];
+  try {
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="shrink-clamp"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          onFollowingChange={(following) => changes.push(following)}
+        />,
+      );
+      await nextFrame();
+    });
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const spacer = scroller.querySelector<HTMLElement>(":scope > .acpmux-spacer")!;
+    await act(async () => {
+      scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 3, deltaMode: 0, bubbles: true }));
+      // A row at the bottom shrinks by 6 px: the browser clamps the offset to the new end.
+      spacer.style.height = `${parseFloat(spacer.style.height) - 6}px`;
+      scroller.scrollTop = scrollerEnd(scroller);
+      scroller.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(changes.includes(false)).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }

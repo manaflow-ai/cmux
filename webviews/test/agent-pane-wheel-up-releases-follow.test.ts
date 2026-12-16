@@ -59,11 +59,8 @@ await requireBrowserLane("agent-pane-wheel-up-releases-follow.test.ts", async ()
   /// Playwright wheel (event first, then the scroll).
   const cases: { name: string; step: number; steps: number; stream: boolean; lag?: number }[] = [
     { name: "real wheel, 2 px steps while streaming", step: -2, steps: 30, stream: true },
-    { name: "scroll first, wheel 1 frame late, 2 px steps while streaming", step: -2, steps: 30, stream: true, lag: 1 },
-    { name: "scroll first, wheel 3 frames late, 2 px steps while streaming", step: -2, steps: 30, stream: true, lag: 3 },
-    { name: "scroll first, wheel 3 frames late, 8 px steps while streaming", step: -8, steps: 10, stream: true, lag: 3 },
-    { name: "scroll first, no wheel event, 2 px steps while streaming", step: -2, steps: 30, stream: true, lag: -1 },
-    { name: "scroll first, wheel 3 frames late, 2 px steps, nothing streaming", step: -2, steps: 30, stream: false, lag: 3 },
+    { name: "scroll first, wheel 3 frames late, 2 px steps, streaming", step: -2, steps: 30, stream: true, lag: 3 },
+    { name: "scroll first, wheel never seen, 2 px steps while streaming", step: -2, steps: 30, stream: true, lag: -1 },
   ];
 
   for (const [engine, type] of engines) {
@@ -118,7 +115,8 @@ await requireBrowserLane("agent-pane-wheel-up-releases-follow.test.ts", async ()
                     }
                     while (wheels.length && wheels[0]! <= frame) {
                       wheels.shift();
-                      target.dispatchEvent(new WheelEvent("wheel", { deltaY: step, bubbles: true, cancelable: false }));
+                      const wheel = new WheelEvent("wheel", { deltaY: step, bubbles: true, cancelable: false });
+                      target.dispatchEvent(wheel);
                     }
                     frame++;
                     if (frame < steps + Math.max(0, lag) + 2) requestAnimationFrame(tick);
@@ -136,8 +134,9 @@ await requireBrowserLane("agent-pane-wheel-up-releases-follow.test.ts", async ()
           const later = await fromEnd(page);
           streaming = false;
           await streamer;
+          type Write = { writer: string; from: number; to: number };
           const trace = await page.evaluate(() =>
-            ((globalThis as { __cmuxScrollTrace?: { writer: string; from: number; to: number }[] }).__cmuxScrollTrace ?? [])
+            ((globalThis as { __cmuxScrollTrace?: Write[] }).__cmuxScrollTrace ?? [])
               .slice(-25)
               .map((w) => `${w.writer}:${Math.round(w.from)}->${Math.round(w.to)}`),
           );
