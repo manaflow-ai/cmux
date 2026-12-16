@@ -12,6 +12,22 @@ import Testing
 /// for analysis?" The Perf Dashboard switch ended the app, so it stayed off and the dashboard on the Mac
 /// never received a sample. These run the sampler as the app does (the `perf.dashboard` switches, read
 /// from the app's defaults) against a collector on this iPhone's loopback, over real HTTP.
+/// Proof only: 2x the cores of spinning threads while a run of the test is going.
+private final class ProofHog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    init() {
+        for _ in 0..<(2 * ProcessInfo.processInfo.activeProcessorCount) {
+            Thread { [self] in
+                var x = 0.0
+                while !lock.withLock({ done }) { for i in 0..<5_000 { x += sin(Double(i)) } }
+                if x == .infinity { print(x) }
+            }.start()
+        }
+    }
+    func end() { lock.withLock { done = true } }
+}
+
 @MainActor @Suite(.serialized) struct PerfDashboardSamplerTests {
     /// A collector as `scripts/perf-dashboard.py` is one: takes `POST /ingest`, answers 200.
     final class Collector: Sendable {
@@ -229,7 +245,9 @@ import Testing
     /// A tick the timer had already handed to the queue when the sampler stopped (the switch off, or
     /// the host changed) sends nothing. (It passes on the sampler before the guard too, on the iOS 27.2
     /// simulator: a task made on an ended session fails there, it does not raise.)
-    @Test func aTickThatRunsAfterTheSamplerStoppedSendsNothing() async throws {
+    @Test(arguments: 1...20) func aTickThatRunsAfterTheSamplerStoppedSendsNothing(_ run: Int) async throws {
+        let hog = ProofHog()
+        defer { hog.end() }
         let collector = try Collector()
         defer { collector.listener.cancel() }
         try await until(5) { collector.port != 0 }

@@ -6,6 +6,22 @@ import Testing
 /// A finished ``WorkspaceListLoad`` (the shared measurement the Performance page and the fetch
 /// benches read) becomes `ttu` samples keyed by the row shape and one `workspace_list_fetch` record
 /// (contract/telemetry/workspace_list_fetch.json), rate limited per hour, with no name or id in it.
+/// Proof only: 2x the cores of spinning threads while a run of the test is going.
+private final class ProofHog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    init() {
+        for _ in 0..<(2 * ProcessInfo.processInfo.activeProcessorCount) {
+            Thread { [self] in
+                var x = 0.0
+                while !lock.withLock({ done }) { for i in 0..<5_000 { x += sin(Double(i)) } }
+                if x == .infinity { print(x) }
+            }.start()
+        }
+    }
+    func end() { lock.withLock { done = true } }
+}
+
 @Suite struct WorkspaceListLoadTelemetryTests {
     private final class Sink: @unchecked Sendable {
         private let lock = NSLock()
@@ -98,7 +114,9 @@ import Testing
         #expect(sink.fetches.isEmpty)
     }
 
-    @Test func aCompleteLoadSendsItsSamplesAtOnceAndItsRecordWithUpdatingWhenItClears() throws {
+    @Test(arguments: 1...20) func aCompleteLoadSendsItsSamplesAtOnceAndItsRecordWithUpdatingWhenItClears(_ run: Int) throws {
+        let hog = ProofHog()
+        defer { hog.end() }
         let (sink, origin, loads, latency, _) = setUp()
         coldLoad(loads, origin.start)
         // Held for "Updating…" to go away.
