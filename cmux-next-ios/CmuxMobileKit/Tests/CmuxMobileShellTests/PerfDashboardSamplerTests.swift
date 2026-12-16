@@ -263,6 +263,8 @@ private final class ProofHog: @unchecked Sendable {
         core.queue.suspend()
         core.shutdown()
         core.sample()
+        // The queue stays held (shutdown()'s invalidate has not run) until a post that started lands.
+        try await until(3) { collector.posts > 1 }
         core.queue.resume()
         core.queue.sync { core.sample() }
         try await Task.sleep(for: .seconds(1))
