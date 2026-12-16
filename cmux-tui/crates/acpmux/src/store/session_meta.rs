@@ -975,6 +975,22 @@ impl SessionMeta {
     /// store `<data>/opencode` is `XDG_DATA_HOME=<data>`.
     pub fn apply_chat_store(&self, env: &mut BTreeMap<String, String>) {
         let Some(dir) = &self.chat_store else { return };
+        if self.family.as_deref() == Some("antigravity") {
+            let real =
+                |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let default_home = dirs::home_dir().map(|home| real(&home));
+            if default_home.is_some_and(|default| default == real(dir)) {
+                env.remove("HOME");
+                env.remove("GEMINI_HOME");
+            } else {
+                env.insert("HOME".to_owned(), dir.to_string_lossy().into_owned());
+                env.insert(
+                    "GEMINI_HOME".to_owned(),
+                    dir.join(".gemini").to_string_lossy().into_owned(),
+                );
+            }
+            return;
+        }
         let (var, default, dir) = match self.family.as_deref() {
             Some("claude") => ("CLAUDE_CONFIG_DIR", ".claude", dir.as_path()),
             Some("codex") => ("CODEX_HOME", ".codex", dir.as_path()),

@@ -242,13 +242,13 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   const added: NewChatAccount[] = [];
   const runs: string[] = [];
   let closed = 0;
-  const dialog = await render("antigravity", added, [], undefined, {
-    harnessName: "Antigravity",
+  const dialog = await render("gemini", added, [], undefined, {
+    harnessName: "Gemini CLI",
     logIn: async () => (runs.push("login"), "opened"),
     onClose: () => closed++,
   });
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways).toEqual(["Sign in with Antigravity", "Use an API key"]);
+  expect(ways).toEqual(["Sign in with Gemini CLI", "Use an API key"]);
   expect(dialog.querySelector('input[name="name"]')).toBeNull();
   expect(dialog.querySelector('button[type="submit"]')?.textContent).toContain("Sign In");
   await submit(dialog);
@@ -257,9 +257,10 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   expect(closed).toBe(1);
 });
 
-test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+test("Antigravity's Add account creates an isolated second account in place with Google, no terminal tab", async () => {
   const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
+  const addedRouteIds: (string | undefined)[] = [];
   const calls: unknown[][] = [];
   const opened: string[] = [];
   const terminal: string[] = [];
@@ -269,17 +270,17 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
       accountSignInStart: async (...args) => {
         calls.push(["start", ...args]);
         return {
-          account: "antigravity",
+          account: "antigravity-2",
           loginId: "login-g",
           url: googleUrl,
           needsCode: true,
           expiresAtMs: Date.now() + 60_000,
-          added: false,
+          added: true,
         };
       },
       accountSignInFinish: async (...args) => {
         calls.push(["finish", ...args]);
-        return { signedIn: true, account: "antigravity" };
+        return { signedIn: true, account: "antigravity-2" };
       },
       accountSignInCancel: async (...args) => {
         calls.push(["cancel", ...args]);
@@ -292,15 +293,19 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
+    onAdded: (id) => addedRouteIds.push(id),
   });
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways).toEqual(["Sign in with Antigravity", "Use the Antigravity login on this Mac", "Use an API key"]);
   expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
   await submit(dialog);
   await settleReact();
-  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(calls).toEqual([["start", "antigravity", undefined, "Antigravity 2"]]);
   expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
   expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  expect(addedRouteIds).toEqual([]);
 });
 
 test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
@@ -545,7 +550,6 @@ for (const [family, text] of [
   ["hermes", "hermes model"],
   ["omp", "omp login"],
   ["muse", "muse login"],
-  ["antigravity", "agy acp --login"],
 ] as const) {
   test(`Add account runs the ${family} login in a terminal before health loads`, async () => {
     const { openAccountLogin } = await import("./localAccountSignIn");

@@ -177,7 +177,7 @@ pub fn resolve(id: &str, accounts: &[Value]) -> Result<Target, LoginError> {
     }
     let row = accounts.iter().find(|a| field(a, "id") == Some(id)).ok_or_else(|| unknown(id))?;
     let family = field(row, "family").unwrap_or_default();
-    if !matches!(family, "codex" | "claude") {
+    if !matches!(family, "codex" | "claude" | "antigravity") {
         return Err(unknown(id));
     }
     if flag(row, "key") {
@@ -212,6 +212,7 @@ pub fn new_account(
     let base = match family {
         "codex" => "ChatGPT",
         "claude" => "Claude",
+        "antigravity" => "Antigravity",
         other => other,
     };
     let mut n = accounts
@@ -245,7 +246,7 @@ pub fn add_file(family: &str, name: &str, home: &Path) -> Result<RouteFile, RpcE
         "families": [family],
         "accountHome": home.display().to_string(),
     });
-    if family == "codex"
+    if matches!(family, "codex" | "antigravity")
         && let Some(obj) = params.as_object_mut()
     {
         obj.insert("shadow".into(), json!(true));
@@ -468,7 +469,7 @@ fn agent_of(family: &str) -> Option<Agent> {
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
 /// and adds no account home (GitHub's add names its login only at finish).
 fn one_login(agent: Agent) -> bool {
-    matches!(agent, Agent::Github | Agent::Antigravity | Agent::OpenCode)
+    matches!(agent, Agent::Github | Agent::OpenCode)
 }
 
 pub(super) async fn handle(
@@ -727,6 +728,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let new_login = tokio::task::spawn_blocking(move || match add_agent {
                 Agent::Codex => super::accounts::codex_login(&add_home),
                 Agent::Claude => super::accounts::claude_login(Some(&add_home)),
+                Agent::Antigravity => super::accounts::antigravity_login(Some(&add_home)),
                 _ => super::accounts::Login::default(),
             })
             .await
@@ -1008,6 +1010,7 @@ fn fallback_default_in_config(
         if route.id == excluded_id
             || route.id == routes::CODEX_LOGIN_ROUTE_ID
             || route.id == super::accounts::CLAUDE_LOGIN_ID
+            || route.id == super::accounts::ANTIGRAVITY_LOGIN_ID
             || route.file.disabled
             || !route.serves(family)
         {
@@ -1025,6 +1028,10 @@ fn fallback_default_in_config(
                         folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
                             || super::accounts::claude_login(folder.as_deref()).signed_in
                     }
+                    "antigravity" => folder.as_deref().is_some_and(|p| {
+                        login::signed_in_at(Agent::Antigravity, p)
+                            || super::accounts::antigravity_login(Some(p)).signed_in
+                    }),
                     _ => false,
                 }
             }
@@ -1082,6 +1089,18 @@ fn fallback_default_in_config(
             order(super::accounts::CLAUDE_LOGIN_ID),
             0,
             super::accounts::CLAUDE_LOGIN_ID.to_owned(),
+            None,
+        ));
+    }
+    if family == "antigravity"
+        && excluded_id != super::accounts::ANTIGRAVITY_LOGIN_ID
+        && super::accounts::antigravity_login_enabled(&bindings)
+        && super::accounts::antigravity_login(None).signed_in
+    {
+        candidates.push((
+            order(super::accounts::ANTIGRAVITY_LOGIN_ID),
+            0,
+            super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned(),
             None,
         ));
     }
@@ -1157,7 +1176,12 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     for (family, agent) in families {
         let found = cli(hub, agent).await.ok();
         let own = match (&found, agent) {
-            (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
+            (Some(cli), Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
+            (Some(cli), Agent::Antigravity)
+                if !rows.iter().any(|r| field(r, "family") == Some("antigravity")) =>
+            {
+                Some(own_sign_in(hub, cli, agent))
+            }
             _ => None,
         };
         let answer = provider(family, found.is_some(), own, &rows);

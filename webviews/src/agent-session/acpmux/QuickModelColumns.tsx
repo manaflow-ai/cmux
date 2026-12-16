@@ -23,6 +23,13 @@ import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
+import {
+  resolveAccountsPanelActions,
+  resolveAddAccountFamily,
+  resolveBuiltinAccountDisplay,
+  resolveRouteAccountDisplay,
+  shortAccountBrandFor,
+} from "./modelPickerAccountsState";
 import { mergeScopedTargetAuth, resolveQuickTabAuth } from "./modelPickerState";
 import {
   builtinConnectionIdForFamily,
@@ -1642,7 +1649,15 @@ function Columns({
   // Switching and adding accounts both run inline inside the model picker (no modal, no jump to Settings).
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
-  const addFamily = (showAccountsForOwner ? accounts.list?.family : undefined) ?? owner?.accountFamily;
+  const addFamily = resolveAddAccountFamily({
+    showAccountsForOwner,
+    listFamily: accounts.list?.family,
+    ownerAccountFamily: owner?.accountFamily,
+    ownerId: owner?.id,
+    ownerStarred: owner?.starred,
+    ownerPlanAccount: planAccount,
+    ownerNotInstalled: owner?.notInstalled,
+  });
   const canAdd = !!addAccount && !!addFamily;
   const builtinId = builtinConnectionIdForFamily(addFamily);
   const builtinMeta = addFamily ? accounts.list?.builtins?.[addFamily] : undefined;
@@ -1694,36 +1709,36 @@ function Columns({
       undefined;
     if (group.primary.kind === "route") {
       const choice = group.primary.account;
-      const name = custom || defaultAccountLabel(choice.id, choice.name, email);
-      const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-      const kind =
-        choice.kind === "direct-api-key" || choice.kind === "claude-token"
-          ? kindLabel(choice.kind)
-          : kindLabel(choice.kind) === "Subscription"
-            ? undefined
-            : kindLabel(choice.kind);
+      const resolved = resolveRouteAccountDisplay({
+        custom,
+        routeId: choice.id,
+        routeName: choice.name,
+        email,
+        kindLabel: kindLabel(choice.kind),
+        kind: choice.kind,
+      });
       return {
-        name,
-        detail: emailDiffers ? email : kind,
-        kind,
-        face: faceOf({ ...choice, name }, name),
-        apiKey: choice.kind === "direct-api-key",
+        name: resolved.name,
+        detail: resolved.detail,
+        kind: resolved.kind,
+        face: faceOf({ ...choice, name: resolved.name }, resolved.name),
+        apiKey: resolved.apiKey,
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
-    const name = custom || defaultBuiltin;
-    const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-    // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
-    const groupFace: Face =
-      custom || email
-        ? { id: builtinId ?? name, name }
-        : signIn
-          ? faceOf(undefined, signIn)
-          : (routeFace ?? faceOf(undefined, login));
+    const resolved = resolveBuiltinAccountDisplay({
+      custom,
+      email,
+      signIn,
+      fallbackName: hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"),
+    });
+    const groupFace: Face = resolved.usedEmailOrCustom
+      ? { id: builtinId ?? resolved.name, name: resolved.name }
+      : signIn
+        ? faceOf(undefined, signIn)
+        : (routeFace ?? faceOf(undefined, login));
     return {
-      name,
-      detail,
+      name: resolved.name,
+      detail: resolved.detail,
       kind: undefined,
       face: groupFace,
       apiKey: false,
@@ -1737,7 +1752,7 @@ function Columns({
     ? accountLabels[activeAccount.id]?.trim() ||
       defaultAccountLabel(activeAccount.id, activeAccount.name, fallbackRouteEmail)
     : undefined;
-  const shortAccountBrand = addFamily === "claude" ? "Claude" : addFamily === "codex" ? "Codex" : ownerName;
+  const shortAccountBrand = shortAccountBrandFor(addFamily, ownerName);
   const emptyAccountLabel = shortAccountBrand ? `No ${shortAccountBrand} account` : t("picker.notSignedIn");
   const face: Face | undefined = planAccount
     ? faceOf(undefined, planAccount)
@@ -1770,6 +1785,12 @@ function Columns({
       : undefined;
   const fallbackEmailDiffers =
     !!fallbackRouteEmail && faceName.trim().toLowerCase() !== fallbackRouteEmail.trim().toLowerCase();
+  const fallbackBuiltinDisplay = resolveBuiltinAccountDisplay({
+    custom: customBuiltinLabel,
+    email: builtinEmail,
+    signIn,
+    fallbackName: hasOtherRoutes && owner ? owner.name : login,
+  });
   const activeSub = planAccount
     ? undefined
     : activeGroupInfo
@@ -1778,11 +1799,7 @@ function Columns({
         ? fallbackEmailDiffers
           ? fallbackRouteEmail
           : activeKind
-        : customBuiltinLabel
-          ? (builtinEmail ?? signIn)
-          : builtinEmail
-            ? signIn
-            : undefined;
+        : fallbackBuiltinDisplay.detail;
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
     : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
@@ -1963,22 +1980,32 @@ function Columns({
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
   // Add account stays in the footer at every account count, so the footer reads the same everywhere.
   const showDirectFooterAdd = avatarShown && canAdd;
-  const addMethodsHint = "Browser, CLI, or API key";
-  const addRowLabel =
-    signedOut && !accountLogIn
-      ? t("picker.useApiKey")
-      : harnessRows.length > 0
-        ? t("picker.addAccountTo", { harness: harnessName })
-        : !notConnected && shortAccountBrand
-          ? `Add another ${shortAccountBrand} account`
-          : t("picker.addAccount");
-  // Claude and Codex support in-place sign-in right inside the model picker: never steal focus
-  // to a terminal tab when in-place accountSignIn is available and no session auth banner owns recovery.
+  // Claude, Codex, and Antigravity support in-place sign-in right inside the model picker: never
+  // steal focus to a terminal tab when in-place accountSignIn is available and no session auth
+  // banner owns recovery.
   const inPlaceAdd = canAdd && !!accountSignIn && !!addFamily && signsInInPlace(addFamily) && !ownerAuthNote;
   const canSignIn = signedOut && !inPlaceAdd && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
-  const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
-  const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
+  const panelActions = resolveAccountsPanelActions({
+    hasAddAccount: Boolean(addAccount),
+    addFamily,
+    notConnected,
+    signedOut,
+    hasAccountLogIn: Boolean(accountLogIn),
+    canSignIn,
+    hasAuthLogin,
+    hasOwnerAuthNote: Boolean(ownerAuthNote),
+    accountsLoading,
+    othersCount: others.length,
+    harnessRowsCount: harnessRows.length,
+    shortAccountBrand,
+    harnessName,
+    addAccountLabel: t("picker.addAccount"),
+    useApiKeyLabel: t("picker.useApiKey"),
+    addAccountToLabel: t("picker.addAccountTo", { harness: harnessName }),
+  });
+  const { offerSettingsSignIn, emptyAccountsSwap, showAddRow, addRowLabel, addMethodsHint, emptyAccountSub } =
+    panelActions;
   const openAccountsFromFooter = () => {
     if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
       openAdd("models");
@@ -1994,21 +2021,7 @@ function Columns({
     (showAccountsForOwner && accounts.switchFailed) ||
     (signedOut && authAppliesToOwner && !ownerAuthNote && !!auth?.onRefresh);
 
-  const emptyAccountsSwap =
-    notConnected &&
-    others.length === 0 &&
-    harnessRows.length === 0 &&
-    !accountsLoading &&
-    !ownerAuthNote &&
-    (canSignIn || offerSettingsSignIn) &&
-    !hasAuthLogin;
   const emptyBrand = shortAccountBrand || ownerName || t("picker.account");
-  const emptyAccountSub =
-    addFamily === "claude"
-      ? `Connect a subscription, setup token, or API key to start using ${emptyBrand} models.`
-      : addFamily === "codex"
-        ? `Connect a ChatGPT account, CLI login, or API key to start using ${emptyBrand} models.`
-        : `Connect an account or API key to start using ${emptyBrand} models.`;
 
   // Inline accounts view rendered directly inside the model picker frame (Quiet Footer Swap).
   const accountsPanel = (

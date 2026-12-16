@@ -156,3 +156,117 @@ fn disabled_codex_login_is_not_reported_as_default() {
     assert_eq!(row["default"], false);
     assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn multiple_antigravity_accounts_stay_isolated_and_switch_without_crossing_streams() {
+    let root = std::env::temp_dir().join(format!("acpmux-agy-multi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let user_home = root.join("user-home");
+    let routes_dir = root.join("routes");
+    let state_dir = root.join("state");
+    let acct2 = root.join("accounts/antigravity-2");
+    let acct3 = root.join("accounts/antigravity-3");
+    let acct_empty = root.join("accounts/antigravity-empty");
+    std::fs::create_dir_all(user_home.join(".gemini/antigravity-cli/conversations")).unwrap();
+    std::fs::create_dir_all(&routes_dir).unwrap();
+    std::fs::write(user_home.join(".gitconfig"), "[user]\nname = Test\n").unwrap();
+    std::fs::write(
+        user_home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"tok-base"},"auth_method":"oauth","id_token_email":"base@example.com"}"#,
+    )
+    .unwrap();
+
+    // Prepare isolated Antigravity shadow account homes.
+    let make_route = |id: &str, name: &str, home: &Path| {
+        let file = routes::file_from_json(&json!({
+            "name": name,
+            "kind": "direct-subscription",
+            "families": ["antigravity"],
+            "accountHome": home.display().to_string(),
+            "shadowOf": user_home.display().to_string(),
+        }))
+        .unwrap();
+        routes::add(Some(&routes_dir), id, &file, false).unwrap()
+    };
+    let r2 = make_route("antigravity-2", "Antigravity 2", &acct2);
+    let r3 = make_route("antigravity-3", "Antigravity 3", &acct3);
+    let _r_empty = make_route("antigravity-empty", "Antigravity Empty", &acct_empty);
+
+    // Each shadow home links safe dotfiles + conversations, NEVER the base OAuth token.
+    assert!(acct2.join(".gitconfig").symlink_metadata().unwrap().file_type().is_symlink());
+    assert!(
+        !acct2.join(".gemini/antigravity-cli/antigravity-oauth-token").exists(),
+        "new shadow account must not inherit base OAuth token"
+    );
+    assert!(
+        !antigravity_login(Some(&acct_empty)).signed_in,
+        "unsigned account home must never leak base account sign-in"
+    );
+    assert_eq!(antigravity_login(Some(&acct_empty)).email, None);
+
+    // Sign in distinct accounts in acct2 and acct3 without touching user_home.
+    std::fs::write(
+        acct2.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"tok-2"},"auth_method":"oauth","id_token_email":"work@example.com"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        acct3.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"tok-3"},"auth_method":"oauth","id_token_email":"alt@example.com"}"#,
+    )
+    .unwrap();
+
+    // Verify strict isolation: every account reads ONLY its own email/token.
+    let base_login = antigravity_login(Some(&user_home));
+    let login2 = antigravity_login(Some(&acct2));
+    let login3 = antigravity_login(Some(&acct3));
+    assert!(base_login.signed_in);
+    assert_eq!(base_login.email.as_deref(), Some("base@example.com"));
+    assert!(login2.signed_in);
+    assert_eq!(login2.email.as_deref(), Some("work@example.com"));
+    assert!(login3.signed_in);
+    assert_eq!(login3.email.as_deref(), Some("alt@example.com"));
+
+    // Verify accounts::list surfaces both routes with their distinct emails and default switching.
+    routes::update_bindings(&state_dir, |b| {
+        b.families.insert("antigravity".into(), "antigravity-2".into());
+    })
+    .unwrap();
+    let rows = list(Some(&routes_dir), &state_dir, &routes::bindings(&state_dir));
+    let row2 = rows.iter().find(|r| r["id"] == "antigravity-2").expect("antigravity-2 listed");
+    let row3 = rows.iter().find(|r| r["id"] == "antigravity-3").expect("antigravity-3 listed");
+    assert_eq!(row2["email"], "work@example.com");
+    assert_eq!(row2["signedIn"], true);
+    assert_eq!(row2["default"], true);
+    assert_eq!(row3["email"], "alt@example.com");
+    assert_eq!(row3["signedIn"], true);
+    assert_eq!(row3["default"], false);
+
+    // Switching an active Antigravity chat between base, acct2, and acct3 is allowed and sets
+    // isolated HOME + GEMINI_HOME without crossing streams.
+    assert!(crate::route_account::switch_allowed(Some(&user_home), &r2).is_ok());
+    assert!(crate::route_account::switch_allowed(Some(&acct2), &r3).is_ok());
+    assert_eq!(
+        crate::route_account::moved_home(&r3, "antigravity", Some(&acct2)),
+        Some(acct3.clone())
+    );
+    let mut env2 = BTreeMap::new();
+    crate::route_account::set_env(&r2, "antigravity", &mut env2);
+    assert_eq!(env2.get("HOME").map(String::as_str), Some(acct2.to_str().unwrap()));
+    assert_eq!(
+        env2.get("GEMINI_HOME").map(String::as_str),
+        Some(acct2.join(".gemini").to_str().unwrap())
+    );
+    let mut env3 = BTreeMap::new();
+    crate::route_account::set_env(&r3, "antigravity", &mut env3);
+    assert_eq!(env3.get("HOME").map(String::as_str), Some(acct3.to_str().unwrap()));
+    assert_eq!(
+        env3.get("GEMINI_HOME").map(String::as_str),
+        Some(acct3.join(".gemini").to_str().unwrap())
+    );
+
+    // Base token remained completely untouched.
+    assert_eq!(antigravity_login(Some(&user_home)).email.as_deref(), Some("base@example.com"));
+    let _ = std::fs::remove_dir_all(&root);
+}

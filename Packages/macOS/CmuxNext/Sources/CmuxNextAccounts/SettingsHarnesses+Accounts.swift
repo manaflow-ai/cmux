@@ -53,6 +53,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
         switch family {
         case "codex": "~/.codex"
         case "claude": "~/.claude"
+        case "antigravity": "~/.gemini"
         default: nil
         }
     }
@@ -63,6 +64,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
         switch family {
         case "codex": "CODEX_HOME"
         case "claude": "CLAUDE_CONFIG_DIR"
+        case "antigravity": "HOME"
         default: nil
         }
     }
@@ -187,7 +189,7 @@ extension SettingsHarnesses {
             try await typeLine("gh auth login --hostname github.com --git-protocol https --web")
             pendingLogins.insert("github")
         case "accountAdd":
-            guard let family = params["family"]?.stringValue, ["codex", "claude"].contains(family) else {
+            guard let family = params["family"]?.stringValue, ["codex", "claude", "antigravity"].contains(family) else {
                 throw PageError.invalidParams("accountAdd needs a family with accounts")
             }
             if accounts == nil {
@@ -219,7 +221,7 @@ extension SettingsHarnesses {
                 ]
                 // A second ChatGPT login shares the CLI's conversations (route/add `shadow`), so routing can
                 // move a chat onto it; a Claude login is a config folder of its own.
-                if family == "codex" { route["shadow"] = true }
+                if family == "codex" || family == "antigravity" { route["shadow"] = true }
                 do {
                     _ = try await callAccounts(environment, .routeAdd, route)
                 } catch {
@@ -257,7 +259,7 @@ extension SettingsHarnesses {
         case "accountRename":
             let account = try await listed(params, action, environment: environment)
             let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !name.isEmpty, name.count <= 128, account.id != "claude-login" else {
+            guard !name.isEmpty, name.count <= 128, account.id != "claude-login", account.id != "antigravity-login" else {
                 throw PageError.invalidParams("accountRename needs a name and an account acpmux keeps a file for")
             }
             do {
@@ -317,6 +319,7 @@ extension SettingsHarnesses {
         switch family {
         case "codex": command = "codex logout"
         case "claude": command = "claude auth logout"
+        case "antigravity": command = "agy logout"
         default: return nil
         }
         guard let home else { return command }

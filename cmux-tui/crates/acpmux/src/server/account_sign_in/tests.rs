@@ -286,28 +286,27 @@ fn every_family_names_its_sign_in_ways_best_first() {
 
 #[test]
 fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
-    // Antigravity and OpenCode list no accounts: a signed-in row of theirs (there are none
-    // today) never makes them ready, and their store verdict does.
-    let stray = [signed("antigravity", "antigravity", Some("a@example.com"), true)];
-    for family in ["antigravity", "opencode"] {
-        let w = ways(family);
-        assert_eq!(
-            provider(family, false, Some(true), &stray),
-            json!({"family": family, "state": "notInstalled", "ways": w})
-        );
-        assert_eq!(
-            provider(family, true, Some(false), &stray),
-            json!({"family": family, "state": "signInRequired", "ways": w})
-        );
-        assert_eq!(
-            provider(family, true, Some(true), &[]),
-            json!({"family": family, "state": "ready", "ways": w})
-        );
-    }
-    assert!(
-        one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
+    // OpenCode lists no accounts: its store verdict decides readiness.
+    let stray = [signed("opencode", "opencode", Some("a@example.com"), true)];
+    let w = ways("opencode");
+    assert_eq!(
+        provider("opencode", false, Some(true), &stray),
+        json!({"family": "opencode", "state": "notInstalled", "ways": w})
     );
-    assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
+    assert_eq!(
+        provider("opencode", true, Some(false), &stray),
+        json!({"family": "opencode", "state": "signInRequired", "ways": w})
+    );
+    assert_eq!(
+        provider("opencode", true, Some(true), &[]),
+        json!({"family": "opencode", "state": "ready", "ways": w})
+    );
+    assert!(one_login(Agent::OpenCode) && one_login(Agent::Github));
+    assert!(
+        !one_login(Agent::Codex)
+            && !one_login(Agent::Claude)
+            && !one_login(Agent::Antigravity)
+    );
     assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
     assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
     assert_eq!(agent_of("gemini"), None);
@@ -609,4 +608,47 @@ fn codex_with_a_working_route_is_ready_without_an_account() {
     let rows = [signed("codex-2", "codex", Some("work@example.com"), true)];
     let signed_in = provider("codex", true, None, &rows);
     assert_eq!(routed(signed_in.clone(), Some(route)), signed_in);
+}
+
+#[test]
+fn antigravity_new_account_and_resolve_support_multiple_accounts() {
+    let existing = vec![
+        json!({"id": "antigravity-login", "family": "antigravity", "name": "Antigravity login", "builtin": true, "signedIn": true, "email": "first@example.com"}),
+    ];
+    let (id2, name2) = new_account("antigravity", &existing, None, |_| false);
+    assert_eq!(id2, "antigravity-2");
+    assert_eq!(name2, "Antigravity 2");
+    let with_two = vec![
+        existing[0].clone(),
+        json!({"id": "antigravity-2", "family": "antigravity", "name": "Antigravity 2", "home": "/tmp/agy-2", "builtin": false, "signedIn": true, "email": "second@example.com"}),
+    ];
+    let (id3, name3) = new_account("antigravity", &with_two, Some("Work Google"), |_| false);
+    assert_eq!(id3, "antigravity-3");
+    assert_eq!(name3, "Work Google");
+
+    // resolve accepts both builtin and route-backed Antigravity accounts.
+    assert!(matches!(
+        resolve("antigravity-login", &with_two),
+        Ok(Target::Listed { ref family, builtin: true, .. }) if family == "antigravity"
+    ));
+    assert!(matches!(
+        resolve("antigravity-2", &with_two),
+        Ok(Target::Listed { ref family, builtin: false, home: Some(_), .. }) if family == "antigravity"
+    ));
+
+    // Duplicate email detection prevents adding the same Google email twice while allowing a new one.
+    assert_eq!(
+        duplicate_email_account("antigravity", Some("FIRST@example.com"), None, &with_two).as_deref(),
+        Some("antigravity-login")
+    );
+    assert_eq!(
+        duplicate_email_account("antigravity", Some("third@example.com"), None, &with_two),
+        None
+    );
+
+    // add_file creates a shadow direct-subscription route for Antigravity.
+    let file = add_file("antigravity", "Work Google", Path::new("/tmp/cmux-test-agy-3")).unwrap();
+    assert_eq!(file.families, vec!["antigravity".to_string()]);
+    assert_eq!(file.account_home.as_deref(), Some("/tmp/cmux-test-agy-3"));
+    assert!(file.shadow_of.is_some());
 }

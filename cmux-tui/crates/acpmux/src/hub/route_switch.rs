@@ -91,6 +91,17 @@ impl Hub {
             !matches!(family.as_str(), "github-copilot" | "openrouter") || *scope == "chat"
         })
         .or(automatic) else {
+            // Switching a started Antigravity chat off a shadow route back to the built-in login
+            // moves its store back to the shadow's base home so the default token takes effect.
+            if has_home
+                && family == "antigravity"
+                && let Some(cur) = env.get("HOME").map(PathBuf::from)
+                && let Some(base) = route_account::base_of_shadow(&cur)
+            {
+                env.remove("HOME");
+                env.remove("GEMINI_HOME");
+                return Ok(Some(base));
+            }
             return Ok(None);
         };
         let route = if let Some(session) = session.filter(|_| scope == "chat") {
@@ -218,6 +229,9 @@ impl Hub {
             && let Some(var) = route_account::home_var(&family)
         {
             env.insert(var.to_owned(), to.display().to_string());
+            if family == "antigravity" {
+                env.insert("GEMINI_HOME".to_owned(), to.join(".gemini").display().to_string());
+            }
             return Ok(Some(to));
         }
         if has_home || pinned {

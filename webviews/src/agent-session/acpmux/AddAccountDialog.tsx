@@ -13,7 +13,8 @@ import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
 import { agentDisplayName } from "./agents";
-import { signsInInPlace } from "./localAccountSignIn";
+import { signsInInPlace, type InPlaceFamily } from "./localAccountSignIn";
+import { resolveAddAccountWays } from "./modelPickerAccountsState";
 
 type Kind = "direct-subscription" | "direct-api-key";
 /** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
@@ -144,9 +145,12 @@ const KEY_PLACEHOLDERS: Record<string, string> = {
 };
 
 /** The families whose CLI keeps its login in a folder a second account can have its own copy of. */
-const BRANDS: Record<string, { brand: StringKey; cli: StringKey }> = {
+type BrandSpec = { brand: StringKey; cli: StringKey } | { literalBrand: string; literalCli: string };
+const BRANDS: Record<string, BrandSpec> = {
   claude: { brand: "picker.addBrand.claude", cli: "picker.addCli.claude" },
   codex: { brand: "picker.addBrand.codex", cli: "picker.addCli.codex" },
+  // l10n-allow: product brand name, never translated.
+  antigravity: { literalBrand: "Antigravity", literalCli: "Antigravity" },
 };
 
 export type AddAccountProps = {
@@ -194,18 +198,8 @@ export function AddAccountPanel({
   const known = BRANDS[family];
   // A CLI that keeps one login has no second folder to add: its "login on this Mac" was the login
   // the harness already runs on, so adding it changed nothing (cmux#68911). Its own sign-in instead.
-  const ways: Way[] = [
-    ...(kinds.includes("direct-subscription")
-      ? known
-        ? (["new", "cli"] as const)
-        : logIn
-          ? (["login"] as const)
-          : (["cli"] as const)
-      : []),
-    // Claude's long-lived token from `claude setup-token`, the same one Settings > Cloud takes.
-    ...(kinds.includes("direct-subscription") && family === "claude" ? (["token"] as const) : []),
-    ...(kinds.includes("direct-api-key") ? (["key"] as const) : []),
-  ];
+  // Claude, Codex, and Antigravity support isolated multi-account folders ("new").
+  const ways: Way[] = resolveAddAccountWays({ family, kinds, hasLogIn: Boolean(logIn) });
   const [way, setWay] = useState<Way>(initialWay && ways.includes(initialWay) ? initialWay : (ways[0] ?? "key"));
   const [name, setName] = useState("");
   const [secret, setSecret] = useState("");
@@ -216,7 +210,9 @@ export function AddAccountPanel({
   const copilot = family === "copilot" || family === "github-copilot-cli";
   const muse = family === "muse" || family === "muse-code";
   const brand = known
-    ? t(known.brand)
+    ? "literalBrand" in known
+      ? known.literalBrand
+      : t(known.brand)
     : copilot
       ? agentDisplayName("copilot")
       : muse
@@ -224,12 +220,10 @@ export function AddAccountPanel({
         : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
-  const cli = known ? t(known.cli) : brand;
-  // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
+  const cli = known ? ("literalCli" in known ? known.literalCli : t(known.cli)) : brand;
+  // A new Claude, ChatGPT, or Antigravity login signs in right here, in the daemon's own sign-in,
+  // creating an isolated account home so it never overwrites the existing account.
   const inPlace = !!signIn && signsInInPlace(family);
-  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
-  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
-  const googleInPlace = !!signIn && family === "antigravity";
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
     [signIn],
@@ -250,9 +244,8 @@ export function AddAccountPanel({
     [],
   );
   const signedIn = session.running?.view.state === "signedIn";
-  // Antigravity's login is agy's own store, no route of cmux's: the daemon names it by the family.
   const signedInRouteId =
-    session.running?.view.state === "signedIn" && !googleInPlace
+    session.running?.view.state === "signedIn"
       ? (session.running.view.account ?? session.running.account ?? undefined)
       : undefined;
   const added = useRef(onAdded);
@@ -281,7 +274,12 @@ export function AddAccountPanel({
   const folder = `~/.cmux/accounts/${id}`;
   const choices: { way: Way; title: string; detail: string }[] = ways.map((value) =>
     value === "new"
-      ? { way: value, title: t("picker.addWay.new", { brand }), detail: t("picker.addWay.newDetail") }
+      ? {
+          way: value,
+          title: t("picker.addWay.new", { brand }),
+          detail:
+            family === "antigravity" && inPlace ? t("picker.addWay.loginDetailBrowser") : t("picker.addWay.newDetail"),
+        }
       : value === "cli"
         ? {
             way: value,
@@ -292,7 +290,7 @@ export function AddAccountPanel({
           ? {
               way: value,
               title: t("picker.addWay.login", { cli }),
-              detail: googleInPlace ? t("picker.addWay.loginDetailBrowser") : t("picker.addWay.loginDetail", { cli }),
+              detail: t("picker.addWay.loginDetail", { cli }),
             }
           : value === "token"
             ? { way: value, title: t("picker.addWay.token"), detail: t("picker.addWay.tokenDetail") }
@@ -302,17 +300,7 @@ export function AddAccountPanel({
   const ready = way === "key" ? !!secret.trim() : way === "token" ? tokenCheck === "valid" : true;
   const submit = () => {
     if (sending.current || !ready) return;
-    if (way === "login" && googleInPlace) {
-      setError(undefined);
-      // An older daemon with no in-place sign-in runs the terminal login it ran before.
-      session.start("antigravity", null, undefined, () => {
-        void logIn?.().then((opened) => {
-          if (opened === "opened") onClose();
-          else setError(t(opened === "none" ? "picker.loginNone" : "picker.loginRefused", { cli }));
-        });
-      });
-      return;
-    }
+
     if (way === "login" && logIn) {
       sending.current = true;
       setPendingState(true);
@@ -349,7 +337,7 @@ export function AddAccountPanel({
       // the in-place sign-in gets the route this sheet added before.
       // Codex signs in with ChatGPT in the browser (`codex login`): an org can turn off device codes.
       session.start(
-        family as "claude" | "codex",
+        family as InPlaceFamily,
         null,
         name.trim() || defaultName,
         () => addRoute(),
@@ -368,7 +356,7 @@ export function AddAccountPanel({
     };
     if (way === "new") account.accountHome = folder;
     // A second ChatGPT login shares the CLI's conversations, so routing can move a chat onto it.
-    if (way === "new" && family === "codex") account.shadow = true;
+    if (way === "new" && (family === "codex" || family === "antigravity")) account.shadow = true;
     if (way === "key") account.secret = secret.trim();
     // Every whitespace character out: a terminal that wrapped or padded the token gives back the one it printed.
     if (way === "token") account.secret = normalizeClaudeToken(token);
@@ -751,7 +739,11 @@ export function AddAccountDialog(props: AddAccountProps) {
   const t = useT();
   const [pending, setPending] = useState(false);
   const known = BRANDS[props.family];
-  const brand = known ? t(known.brand) : (props.harnessName ?? props.family);
+  const brand = known
+    ? "literalBrand" in known
+      ? known.literalBrand
+      : t(known.brand)
+    : (props.harnessName ?? props.family);
   const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
   return (
     <Dialog

@@ -292,10 +292,11 @@ impl Agent {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
             Agent::Codex => Some("CODEX_HOME"),
+            Agent::Antigravity => Some("HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
+            Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
 
@@ -793,12 +794,15 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
                 })
         }
         Agent::Antigravity => {
-            store.join("antigravity-acp/acp_token.json").is_file()
-                || store.join("antigravity-cli/antigravity-oauth-token").is_file()
-                || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
-                    let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
-                    dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
-                })
+            let has_at = |dir: &Path| {
+                dir.join("antigravity-acp/acp_token.json").is_file()
+                    || dir.join("antigravity-cli/antigravity-oauth-token").is_file()
+                    || std::fs::read(dir.join(".env")).ok().is_some_and(|b| {
+                        let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
+                        dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
+                    })
+            };
+            has_at(store) || has_at(&store.join(".gemini"))
         }
         Agent::Grok | Agent::Cursor => {
             use serde_json::value::RawValue;
@@ -1179,6 +1183,36 @@ async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::O
     })
 }
 
+/// Reads whether Antigravity is signed in and its Google email inside `folder` (an account home
+/// whose `.gemini` holds its own token, or `None` for the user's default `~/.gemini`). Strictly
+/// isolated to `folder` when `Some`: never reads the user's default `~/.gemini` token.
+pub(crate) fn antigravity_account(folder: Option<&Path>) -> (bool, Option<String>) {
+    let (home, store) = match folder {
+        Some(dir) => {
+            if dir.join("antigravity-cli").exists() || dir.join("antigravity-acp").exists() {
+                (dir.parent().unwrap_or(dir).to_path_buf(), dir.to_path_buf())
+            } else {
+                (dir.to_path_buf(), dir.join(".gemini"))
+            }
+        }
+        None => {
+            let Some(user_home) = dirs::home_dir() else { return (false, None) };
+            let store = user_home.join(".gemini");
+            (user_home, store)
+        }
+    };
+    let mut cli = Cli::default();
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("GEMINI_HOME".into(), store.display().to_string());
+    let signed_in = google_account::signed_in(&cli, Agent::Antigravity, &store);
+    let email = if signed_in {
+        google_account::read(&cli, Agent::Antigravity, &store).email
+    } else {
+        None
+    };
+    (signed_in, email)
+}
+
 /// Google OAuth sign-in status for Gemini CLI or Antigravity on this machine.
 pub(crate) fn google_oauth_status(
     machine: &Machine,
@@ -1265,6 +1299,10 @@ pub async fn start_in_flow(
             };
             let mut own = cli.clone();
             own.env.insert(var.to_owned(), home.display().to_string());
+            if agent == Agent::Antigravity {
+                own.env
+                    .insert("GEMINI_HOME".to_owned(), home.join(".gemini").display().to_string());
+            }
             homed = own;
             &homed
         }
@@ -1673,6 +1711,7 @@ pub fn logout_args(agent: Agent) -> Option<&'static [&'static str]> {
     match agent {
         Agent::Codex => Some(&["logout"]),
         Agent::Claude => Some(&["auth", "logout"]),
+        Agent::Antigravity => Some(&["logout"]),
         _ => None,
     }
 }
@@ -1698,6 +1737,9 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
             ));
         };
         cli.env.insert(var.to_owned(), home.display().to_string());
+        if agent == Agent::Antigravity {
+            cli.env.insert("GEMINI_HOME".to_owned(), home.join(".gemini").display().to_string());
+        }
     }
     let slot: Slot = (agent, cli.store(agent));
     let running = lock_table().get(&slot).map(|e| e.id.clone());

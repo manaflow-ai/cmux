@@ -16,8 +16,8 @@ export type StackLoginMethod = {
   keyProviderId?: string;
   /** Device sign-in provider when `id === "device"`. */
   deviceProvider?: ModelDeviceProvider;
-  /** Account family for in-place browser or CLI accountAdd (`"claude"` or `"codex"`). */
-  accountFamily?: "claude" | "codex";
+  /** Account family for in-place browser or CLI accountAdd (`"claude"`, `"codex"`, or `"antigravity"`). */
+  accountFamily?: "claude" | "codex" | "antigravity";
   /** Catalog provider id for fallback setup dialog. */
   catalogId?: string;
 };

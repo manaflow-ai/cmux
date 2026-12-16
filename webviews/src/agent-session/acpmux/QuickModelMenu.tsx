@@ -11,12 +11,7 @@ import React, {
   useState,
 } from "react";
 import { AgentMark } from "../shared/AgentMark";
-import {
-  builtinConnectionIdForFamily,
-  defaultAccountLabel,
-  useAccountEmails,
-  useAccountLabels,
-} from "../../pages/shared/accountLabels";
+import { builtinConnectionIdForFamily, useAccountEmails, useAccountLabels } from "../../pages/shared/accountLabels";
 import {
   mergePickerAccounts,
   signInName,
@@ -31,6 +26,7 @@ import { isModelRouterKind } from "./routerKinds";
 import { SearchIcon } from "./ComposerPickers";
 import { carriedEffortForModel, reasoningChoices } from "./composerPickerModel";
 import { isDefaultChoice } from "./defaultChoice";
+import { resolveBuiltinAccountDisplay, resolveRouteAccountDisplay } from "./modelPickerAccountsState";
 import { EffortTrack } from "./EffortTrack";
 import { useComposerSettings } from "./composerSettings";
 import { Icon } from "./icons/Icon";
@@ -581,11 +577,12 @@ export function QuickModelMenu({
   const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
   // No route bound: the sign-in acpmux reports for the chat, else the harness's own login (cmux#63167). Only on the chat's default: a bound route's sign-in is its own, and one picked here isn't reported until the agent restarts.
   const login = t("picker.harnessLogin");
-  const defaultSignIn =
-    customBuiltinLabel ||
-    builtinEmail ||
-    (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) ||
-    login;
+  const defaultSignIn = resolveBuiltinAccountDisplay({
+    custom: customBuiltinLabel,
+    email: builtinEmail,
+    signIn: !accounts.list?.active && !accounts.picked ? signInName(menu.signIn) : undefined,
+    fallbackName: login,
+  }).name;
   const mergedAccountGroups = useMemo(
     () =>
       accounts.list
@@ -610,16 +607,26 @@ export function QuickModelMenu({
             : undefined,
       )
       .find(Boolean);
-    if (custom) return custom;
     const email =
       group.primary.email?.trim() ||
       group.members.map((member) => member.email?.trim()).find(Boolean) ||
       group.email ||
       undefined;
     if (group.primary.kind === "route") {
-      return defaultAccountLabel(group.primary.account.id, group.primary.account.name, email);
+      return resolveRouteAccountDisplay({
+        custom,
+        routeId: group.primary.account.id,
+        routeName: group.primary.account.name,
+        email,
+        kind: group.primary.account.kind,
+      }).name;
     }
-    return email || defaultSignIn;
+    return resolveBuiltinAccountDisplay({
+      custom,
+      email,
+      signIn: !accounts.list?.active && !accounts.picked ? signInName(menu.signIn) : undefined,
+      fallbackName: defaultSignIn,
+    }).name;
   };
   const activeGroup = mergedAccountGroups.find((group) => group.anyActive);
   const activeAccount = activeGroup

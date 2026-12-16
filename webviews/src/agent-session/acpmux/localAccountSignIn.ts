@@ -18,18 +18,19 @@ import {
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 import { autoSignIn } from "./cloudAgentLogin";
 
-/// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
-export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
+/// The families this Mac's daemon adds an isolated account of by signing it in
+/// (account_sign_in.rs `agent_of`): Claude, Codex, and Antigravity each create a dedicated
+/// account home so adding a second account never overwrites the first.
+export const IN_PLACE_FAMILIES = ["claude", "codex", "antigravity"] as const;
 export type InPlaceFamily = (typeof IN_PLACE_FAMILIES)[number];
 
 export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
-/// The families `localAccountSignIn` starts via `_acpmux/account/sign_in` on this Mac:
-/// Claude and ChatGPT add a new account home; Antigravity signs in its own Google login.
-export const LOCAL_SIGN_IN_FAMILIES = [...IN_PLACE_FAMILIES, "antigravity"] as const;
-export type LocalSignInFamily = (typeof LOCAL_SIGN_IN_FAMILIES)[number];
+/// The families `localAccountSignIn` starts via `_acpmux/account/sign_in` on this Mac.
+export const LOCAL_SIGN_IN_FAMILIES = IN_PLACE_FAMILIES;
+export type LocalSignInFamily = InPlaceFamily;
 
 function isLocalSignInFamily(family: string): family is LocalSignInFamily {
   return (LOCAL_SIGN_IN_FAMILIES as readonly string[]).includes(family);

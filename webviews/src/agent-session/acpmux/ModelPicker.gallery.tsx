@@ -537,6 +537,74 @@ const googleSignIn: ModelPickerProps = {
   quick: { ...reportedSignIn.quick!, signIn: "alex.rivera@example.com (Google account; 1 more on this machine)" },
 };
 
+const antigravityMultiAccount: ModelPickerProps = {
+  ...quick,
+  catalog: [
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      family: "antigravity",
+      models: [
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+      ],
+    },
+    ...quick.catalog,
+  ],
+  harness: "antigravity",
+  model: "gemini-4-neon",
+  label: "Gemini 4 Neon",
+  quick: {
+    ...quick.quick!,
+    signIn: "work@example.com (Google account)",
+    account: {
+      sessionId: "gallery-antigravity",
+      family: "antigravity",
+      accounts: {
+        list: async () => ({
+          family: "antigravity",
+          builtins: { antigravity: { email: "personal@example.com", signedIn: true, enabled: true } },
+          accounts: [
+            {
+              id: "antigravity-2",
+              name: "Antigravity 2",
+              kind: "direct-subscription",
+              email: "work@example.com",
+              signedIn: true,
+              enabled: true,
+            },
+          ],
+          ids: ["antigravity-2"],
+        }),
+        listFamily: async () => ({
+          family: "antigravity",
+          builtins: { antigravity: { email: "personal@example.com", signedIn: true, enabled: true } },
+          accounts: [
+            {
+              id: "antigravity-2",
+              name: "Antigravity 2",
+              kind: "direct-subscription",
+              email: "work@example.com",
+              signedIn: true,
+              enabled: true,
+            },
+          ],
+          ids: ["antigravity-2"],
+        }),
+        set: async () => undefined,
+        setDefault: async () => undefined,
+        add: async () => undefined,
+      },
+    },
+  },
+};
+
+const openAntigravityMultiAccount: Play = async (ctx) => {
+  await openColumns(ctx);
+  await ctx.click({ selector: ".acpmux-cols-profile-bar" });
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cols-accounts .acpmux-cols-add"));
+};
+
 const openGoogleSignInCard: Play = async (ctx) => {
   await openColumns(ctx);
   const opened = declareCardOpens(ctx);
@@ -910,6 +978,8 @@ export default componentEntry<GalleryProps>({
     "quick-menu-reported-sign-in": { props: reportedSignIn, play: openSignInCard },
     // The same card on a Google sign-in (Antigravity, Gemini CLI): the email and its initial.
     "quick-menu-google-sign-in": { props: googleSignIn, play: openGoogleSignInCard },
+    // Antigravity with multiple isolated Google accounts and inline Add account CTA (zero crossed streams).
+    "antigravity-multi-account": { props: antigravityMultiAccount, play: openAntigravityMultiAccount },
     // The columns as the model button opens them, and the same on a short harness list.
     "quick-menu": { props: quick, play: openColumns },
     // Lawrence 2026-11-19 (clip 3.37.01 PM): "why does the model disappear briefly". "opus 5.5 m" is

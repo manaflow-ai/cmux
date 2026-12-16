@@ -64,7 +64,11 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
 /** The terminal sign-in an older daemon (no `_acpmux/account/sign_in`) gets, as Agents > Harnesses
  * runs it: the account's own login, a new one's (with its typed name), or gh's own `gh auth login`
  * for GitHub (before, GitHub's Add account did nothing there). */
-export function terminalSignIn(family: AccountFamily, account: string | null, name?: string): HarnessesRun {
+export function terminalSignIn(
+  family: AccountFamily | "antigravity",
+  account: string | null,
+  name?: string,
+): HarnessesRun {
   if (family === "github") return { action: "accountAdd", family, way: "new" };
   if (account) return { action: "accountSignIn", account };
   return { action: "accountAdd", family, way: "new", ...(name?.trim() ? { name: name.trim() } : {}) };

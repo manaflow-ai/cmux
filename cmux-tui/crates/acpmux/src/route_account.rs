@@ -21,6 +21,7 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     match family {
         "claude" => Some("CLAUDE_CONFIG_DIR"),
         "codex" => Some("CODEX_HOME"),
+        "antigravity" => Some("HOME"),
         _ => None,
     }
 }
@@ -55,14 +56,33 @@ pub fn from_json(params: &serde_json::Value) -> Result<Option<String>, RouteErro
 /// CLI's own home ([`crate::route_shadow::codex_base`]); `shadowOf` names the
 /// base itself (an `edit` carries it back as written).
 pub fn shadow_from_json(params: &serde_json::Value) -> Result<Option<String>, RouteError> {
+    shadow_from_json_for(params, &[])
+}
+
+pub fn shadow_from_json_for(
+    params: &serde_json::Value,
+    families: &[String],
+) -> Result<Option<String>, RouteError> {
     if let Some(base) = params.get("shadowOf").and_then(serde_json::Value::as_str) {
         return Ok(Some(base.to_owned()));
     }
     match params.get("shadow") {
         Some(serde_json::Value::Bool(true)) => {
-            crate::route_shadow::codex_base().map(|b| Some(b.display().to_string())).ok_or_else(
-                || RouteError::Failed("no home folder for the Codex CLI's own login".into()),
-            )
+            if families.len() == 1 && families[0] == "antigravity" {
+                crate::route_shadow::antigravity_base()
+                    .map(|b| Some(b.display().to_string()))
+                    .ok_or_else(|| {
+                        RouteError::Failed(
+                            "no home folder for the Antigravity CLI's own login".into(),
+                        )
+                    })
+            } else {
+                crate::route_shadow::codex_base()
+                    .map(|b| Some(b.display().to_string()))
+                    .ok_or_else(|| {
+                        RouteError::Failed("no home folder for the Codex CLI's own login".into())
+                    })
+            }
         }
         _ => Ok(None),
     }
@@ -88,7 +108,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     }
     if !matches!(file.families.as_slice(), [family] if home_var(family).is_some()) {
         return Err(RouteError::BadParams(
-            "a route with accountHome serves one family: claude or codex".into(),
+            "a route with accountHome serves one family: claude, codex or antigravity".into(),
         ));
     }
     if !Path::new(home).is_absolute()
@@ -99,44 +119,75 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
         return Err(RouteError::BadParams(format!("accountHome {home:?} is not an absolute path")));
     }
     // The CLI's own folder is its default login, never a second account.
-    let default = [".claude", ".codex"].map(|d| dirs::home_dir().map(|h| h.join(d)));
-    if default.iter().flatten().any(|d| d == Path::new(home)) {
+    let mut defaults: Vec<PathBuf> = [".claude", ".codex", ".gemini"]
+        .into_iter()
+        .filter_map(|d| dirs::home_dir().map(|h| h.join(d)))
+        .collect();
+    if let Some(user_home) = dirs::home_dir() {
+        defaults.push(user_home);
+    }
+    if defaults.iter().any(|d| d == Path::new(home)) {
         return Err(RouteError::BadParams(format!(
             "accountHome {home:?} is the CLI's own folder; pick a new folder for another account"
         )));
     }
     if let Some(base) = &file.shadow_of
-        && (file.families.as_slice() != ["codex"]
+        && (!matches!(file.families.as_slice(), [f] if f == "codex" || f == "antigravity")
             || !Path::new(base).is_absolute()
             || Path::new(base) == Path::new(home))
     {
         return Err(RouteError::BadParams(format!(
-            "shadowOf {base:?}: a shadow is a codex account home beside another absolute folder"
+            "shadowOf {base:?}: a shadow is a codex or antigravity account home beside another absolute folder"
         )));
     }
     Ok(())
 }
 
 /// Sets the account home of `route` for a spawn of `family`. A route without
-/// one leaves the spawn's own `CLAUDE_CONFIG_DIR` / `CODEX_HOME` as it was.
+/// one leaves the spawn's own `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `HOME` as it was.
 pub fn set_env(route: &Route, family: &str, set: &mut BTreeMap<String, String>) {
     if let (Some(home), Some(var)) = (&route.file.account_home, home_var(family)) {
         // A shadow takes the entries its base gained since it was made.
-        if let Some(base) = &route.file.shadow_of
-            && let Err(e) = crate::route_shadow::link(Path::new(home), Path::new(base))
-        {
-            tracing::warn!(route = %route.id, "shadow home not refreshed: {e}");
+        if family == "antigravity" {
+            let link_res = match &route.file.shadow_of {
+                Some(base) => crate::route_shadow::link_antigravity(Path::new(home), Path::new(base), true),
+                None => crate::route_shadow::antigravity_base()
+                    .map(|base| crate::route_shadow::link_antigravity(Path::new(home), &base, false))
+                    .unwrap_or(Ok(())),
+            };
+            if let Err(e) = link_res {
+                tracing::warn!(route = %route.id, "antigravity home not refreshed: {e}");
+            }
+            set.insert(var.into(), home.clone());
+            set.insert("GEMINI_HOME".into(), Path::new(home).join(".gemini").display().to_string());
+        } else {
+            if let Some(base) = &route.file.shadow_of
+                && let Err(e) = crate::route_shadow::link(Path::new(home), Path::new(base))
+            {
+                tracing::warn!(route = %route.id, "shadow home not refreshed: {e}");
+            }
+            set.insert(var.into(), home.clone());
         }
-        set.insert(var.into(), home.clone());
     }
 }
 
 /// Creates the account home (owner-only) when a route that names one is
 /// written, so the CLI's login finds it: Codex refuses a `CODEX_HOME` that
-/// does not exist.
+/// does not exist, and Antigravity needs an isolated `.gemini/antigravity-cli`.
 pub fn prepare(file: &RouteFile) -> Result<(), RouteError> {
     let Some(home) = &file.account_home else { return Ok(()) };
     let path = Path::new(home);
+    if file.families.as_slice() == ["antigravity"] {
+        let base = file
+            .shadow_of
+            .as_deref()
+            .map(PathBuf::from)
+            .or_else(crate::route_shadow::antigravity_base);
+        if let Some(base) = base {
+            return crate::route_shadow::link_antigravity(path, &base, file.shadow_of.is_some())
+                .map_err(|e| RouteError::Failed(format!("antigravity home {home:?}: {e}")));
+        }
+    }
     if let Some(base) = &file.shadow_of {
         return crate::route_shadow::link(path, Path::new(base))
             .map_err(|e| RouteError::Failed(format!("shadow home {home:?}: {e}")));
@@ -167,9 +218,22 @@ pub fn has_home(meta: &SessionMeta) -> bool {
 pub fn keep_home(family: &str, before: Option<String>, env: &mut BTreeMap<String, String>) {
     let Some(var) = home_var(family) else { return };
     match before {
-        Some(value) => env.insert(var.to_owned(), value),
-        None => env.remove(var),
-    };
+        Some(value) => {
+            if family == "antigravity" {
+                env.insert(
+                    "GEMINI_HOME".to_owned(),
+                    Path::new(&value).join(".gemini").display().to_string(),
+                );
+            }
+            env.insert(var.to_owned(), value);
+        }
+        None => {
+            env.remove(var);
+            if family == "antigravity" {
+                env.remove("GEMINI_HOME");
+            }
+        }
+    }
 }
 
 /// Records the account home a new chat started in as its store, once its
@@ -196,42 +260,63 @@ pub fn record(meta: &mut SessionMeta, home: Option<&Path>) -> bool {
 /// The base a shadow home links its conversations to, if `home` is a shadow: the folder its
 /// `sessions` link names (`route_shadow::link` links `<base>/sessions`), not where that resolves
 /// to, which is elsewhere when the base's own `sessions` is a link to other storage.
-fn base_of_shadow(home: &Path) -> Option<PathBuf> {
+pub(crate) fn base_of_shadow(home: &Path) -> Option<PathBuf> {
     let sessions = home.join("sessions");
-    if !sessions.symlink_metadata().ok()?.file_type().is_symlink() {
-        return None;
+    if sessions.symlink_metadata().ok().is_some_and(|m| m.file_type().is_symlink()) {
+        let target = std::fs::read_link(&sessions).ok()?;
+        let target = if target.is_absolute() { target } else { home.join(target) };
+        // A login folder whose own conversations live in other storage links `sessions` too: only a
+        // link to a login (its `auth.json`, or the CLI's own home) makes `home` a shadow.
+        let base = target.parent()?.to_path_buf();
+        if base.join("auth.json").exists() || crate::route_shadow::codex_base().as_ref() == Some(&base) {
+            return Some(base);
+        }
     }
-    let target = std::fs::read_link(&sessions).ok()?;
-    let target = if target.is_absolute() { target } else { home.join(target) };
-    // A login folder whose own conversations live in other storage links `sessions` too: only a
-    // link to a login (its `auth.json`, or the CLI's own home) makes `home` a shadow.
-    let base = target.parent()?.to_path_buf();
-    (base.join("auth.json").exists() || crate::route_shadow::codex_base().as_ref() == Some(&base))
-        .then_some(base)
+    let agy_convs = home.join(crate::route_shadow::ANTIGRAVITY_CONVERSATIONS);
+    if agy_convs.symlink_metadata().ok().is_some_and(|m| m.file_type().is_symlink()) {
+        let target = std::fs::read_link(&agy_convs).ok()?;
+        let target = if target.is_absolute() { target } else { agy_convs.parent()?.join(target) };
+        // `<base>/.gemini/antigravity-cli/conversations` -> `<base>`.
+        let base = target.parent()?.parent()?.parent()?.to_path_buf();
+        if base.join(".gemini/antigravity-cli/antigravity-oauth-token").exists()
+            || crate::route_shadow::antigravity_base().as_ref() == Some(&base)
+        {
+            return Some(base);
+        }
+    }
+    None
 }
 
 /// The login folder `route` runs a chat now in `current` (None: the CLI's own)
-/// on: its account home; for the built-in Codex login, the base of the shadow
-/// the chat is in, else the chat's own folder.
+/// on: its account home; for the built-in Codex or Antigravity login, the base
+/// of the shadow the chat is in, else the chat's own folder.
 pub fn effective_home(route: &Route, current: Option<&Path>) -> Option<PathBuf> {
     if let Some(home) = &route.file.account_home {
         return Some(PathBuf::from(home));
     }
-    if route.id != crate::routes::CODEX_LOGIN_ROUTE_ID {
-        return None;
+    if route.id == crate::routes::CODEX_LOGIN_ROUTE_ID {
+        let current = current.map(Path::to_path_buf).or_else(crate::route_shadow::codex_base)?;
+        return Some(base_of_shadow(&current).unwrap_or(current));
     }
-    let current = current.map(Path::to_path_buf).or_else(crate::route_shadow::codex_base)?;
-    Some(base_of_shadow(&current).unwrap_or(current))
+    if route.id == crate::routes::ANTIGRAVITY_LOGIN_ROUTE_ID {
+        let current =
+            current.map(Path::to_path_buf).or_else(crate::route_shadow::antigravity_base)?;
+        return Some(base_of_shadow(&current).unwrap_or(current));
+    }
+    None
 }
 
 /// The folder a started chat in `current` (None: the CLI's own) moves to on
 /// `route`: another login of the same family that shares its conversations
 /// (a shadow and its base, route_shadow.rs). None: it keeps its folder.
 pub fn moved_home(route: &Route, family: &str, current: Option<&Path>) -> Option<PathBuf> {
-    if family != "codex" {
-        return None;
-    }
-    let from = current.map(Path::to_path_buf).or_else(crate::route_shadow::codex_base)?;
+    let from = match family {
+        "codex" => current.map(Path::to_path_buf).or_else(crate::route_shadow::codex_base)?,
+        "antigravity" => {
+            current.map(Path::to_path_buf).or_else(crate::route_shadow::antigravity_base)?
+        }
+        _ => return None,
+    };
     let to = effective_home(route, current)?;
     (to != from && crate::route_shadow::shares_conversations(&from, &to)).then_some(to)
 }

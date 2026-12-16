@@ -1853,19 +1853,19 @@ test("a harness this Mac does not have leads its list with its note and Install 
 
 // Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
 test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
-  const antigravity: QuickFamily = {
-    id: "agy",
-    name: "Antigravity",
-    accountFamily: "antigravity",
-    models: [model("agy", "Hydrogen", { efforts: [] })],
+  const cursor: QuickFamily = {
+    id: "cursor",
+    name: "Cursor",
+    accountFamily: "cursor",
+    models: [model("cursor", "Cursor Fast", { efforts: [] })],
     more: [],
   };
-  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+  const calls = await openMenu([cursor, claude], "medium", undefined, {
     family: "claude",
-    current: "agy-Hydrogen",
+    current: "cursor-Cursor Fast",
     terminalLogIn: true,
   });
-  await click(tab("Antigravity"));
+  await click(tab("Cursor"));
   await click(profileFooter()!);
   const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
@@ -1875,8 +1875,73 @@ test("Add account on a one-login harness renders inline in the picker and runs t
   expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
-  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.terminalLogins).toEqual(["cursor"]);
   expect(calls.added).toEqual([]);
+});
+
+test("Antigravity accounts view never crosses two emails into one row and lets you add & switch multiple accounts", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "antigravity",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium", "high"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    // Stale running-session authSource reports account A while disk builtin has account B:
+    // the row must NEVER render account B as title with account A as subtitle (crossed streams).
+    signIn: "marzivere@gmail.com (Google account)",
+    accounts: {
+      family: "antigravity",
+      builtins: {
+        antigravity: { email: "leoli.4u@gmail.com", signedIn: true, enabled: true },
+      },
+      accounts: [
+        {
+          id: "antigravity-2",
+          name: "Antigravity 2",
+          kind: "direct-subscription",
+          email: "marzivere@gmail.com",
+          signedIn: true,
+          enabled: true,
+        },
+      ],
+    },
+  });
+  await click(profileFooter()!);
+  const panel = accountsPanel()!;
+  const rows = [...panel.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body .acpmux-cols-acct-row")];
+  expect(rows).toHaveLength(2);
+  const rowSummaries = rows.map((row) => ({
+    name: row.querySelector(".acpmux-cols-name")?.textContent,
+    sub: row.querySelector(".acpmux-cols-acct-sub")?.textContent ?? null,
+    current: row.hasAttribute("data-current"),
+  }));
+  expect(rowSummaries).toEqual([
+    { name: "leoli.4u@gmail.com", sub: null, current: true },
+    { name: "marzivere@gmail.com", sub: null, current: false },
+  ]);
+  // Add another Antigravity account CTA is visible and opens inline multi-account add panel.
+  const addBtn = panel.querySelector<HTMLElement>(".acpmux-cols-add");
+  expect(addBtn).not.toBeNull();
+  expect(addBtn!.textContent).toContain("Add another Antigravity account");
+  await click(addBtn!);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(inlineAdd).not.toBeNull();
+  await click(inlineAdd.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  expect(calls.added).toEqual([
+    {
+      id: "antigravity-2",
+      kind: "direct-subscription",
+      family: "antigravity",
+      name: "Antigravity 2",
+      accountHome: "~/.cmux/accounts/antigravity-2",
+      shadow: true,
+    },
+  ]);
 });
 
 test("inline accounts view hides uninstalled sibling routes like Gemini CLI", async () => {

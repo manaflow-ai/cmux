@@ -1076,10 +1076,10 @@ test("Kimi region selector, Google sign-in hidden label, Grok API-key-only, Copi
   ]);
   expect(grokDrawer.querySelector('form[data-models-way="grok"]')).not.toBeNull();
 
-  // Antigravity hides "Account label (optional)" on Google sign-in tab and shows it on API key tab.
+  // Antigravity supports multiple named accounts, so "Account label (optional)" shows on Google sign-in and API key tabs.
   await click(stack(page, "antigravity").querySelector<HTMLButtonElement>('[data-stack-add="antigravity"]')!);
   const agyDrawer = stack(page, "antigravity").querySelector<HTMLElement>('[data-models-inline-add="antigravity"]')!;
-  expect(agyDrawer.querySelector(".models-inline-label-field")).toBeNull();
+  expect(agyDrawer.querySelector(".models-inline-label-field")).not.toBeNull();
   const keyTab = [...agyDrawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
     btn.textContent?.includes("API key"),
   )!;

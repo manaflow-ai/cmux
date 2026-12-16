@@ -868,7 +868,7 @@ export function InlineAddAccountDrawer({
   const canCheck = models.connectionTools === true;
   const trimmedLabel = label.trim();
   const showLabelField = !(
-    (activeMethod?.id === "cli" && !activeMethod.accountFamily) ||
+    (activeMethod?.id === "cli" && !activeMethod.accountFamily && stack.id !== "antigravity") ||
     activeMethod?.id === "endpoint"
   );
 
@@ -915,7 +915,7 @@ export function InlineAddAccountDrawer({
         if (ok) onClose();
       });
     };
-    if (googleInPlace) accountSignIn.begin("antigravity", null, terminal);
+    if (googleInPlace) accountSignIn.begin("antigravity", null, terminal, trimmedLabel || undefined);
     else terminal();
   };
 

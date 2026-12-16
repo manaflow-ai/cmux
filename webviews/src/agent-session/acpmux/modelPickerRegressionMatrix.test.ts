@@ -15,7 +15,20 @@ import { harnessRows, INSTALL_COMMANDS, setupHarnesses } from "./harnesses/harne
 import { getHarnessSetup, resetHarnessSetupForTests, startHarnessSetup } from "./harnessSetup";
 import { harnessStatus } from "./harnessStatus";
 import { hostIsReconnecting, hostSelfRetrying } from "./hostRetry";
-import { loginFor as terminalLoginFor } from "./localAccountSignIn";
+import { accountIdFor } from "./addAccountDialogModel";
+import { mergePickerAccounts, readChatAccounts, signInName, type ChatAccount } from "./chatAccounts";
+import { loginFor as terminalLoginFor, signsInInPlace } from "./localAccountSignIn";
+import {
+  isEmailLike,
+  MULTI_ACCOUNT_FAMILIES,
+  resolveAccountsPanelActions,
+  resolveAddAccountFamily,
+  resolveAddAccountWays,
+  resolveBuiltinAccountDisplay,
+  resolveRouteAccountDisplay,
+  shortAccountBrandFor,
+  supportsMultiAccount,
+} from "./modelPickerAccountsState";
 import type { HarnessChoice } from "./modelPickerModel";
 import {
   classifyPickerUnavailable,
@@ -69,7 +82,20 @@ function discoverRegisteredProviders(): ProviderSpec[] {
       });
     }
   }
-  for (const id of ["opencode-v2", "factory-droid", "qwen-code", "goose", "cline", "auggie", "junie", "kilocode"]) {
+  for (const id of [
+    "antigravity",
+    "copilot",
+    "kimi-code",
+    "openrouter",
+    "opencode-v2",
+    "factory-droid",
+    "qwen-code",
+    "goose",
+    "cline",
+    "auggie",
+    "junie",
+    "kilocode",
+  ]) {
     if (!byId.has(id)) {
       byId.set(id, {
         id,
@@ -807,5 +833,407 @@ describe("model picker signup / connect millisecond regression matrix", () => {
     } finally {
       resetHarnessSetupForTests();
     }
+  });
+
+  test("executes exhaustive pure-function Provider x AccountCount x Lifecycle multi-account matrix in milliseconds", () => {
+    const startedAt = performance.now();
+    let cases = 0;
+    const failures: string[] = [];
+    const assert = (cond: boolean, detail: string) => {
+      cases += 1;
+      if (!cond && failures.length < 25) failures.push(detail);
+    };
+
+    // Sanity: Antigravity, Claude, and Codex are all first-class multi-account in-place families.
+    for (const family of MULTI_ACCOUNT_FAMILIES) {
+      assert(supportsMultiAccount(family), `supportsMultiAccount(${family}) must be true`);
+      assert(signsInInPlace(family), `signsInInPlace(${family}) must be true`);
+    }
+    assert(supportsMultiAccount("antigravity"), "antigravity must support multi-account");
+    assert(signsInInPlace("antigravity"), "antigravity must support in-place multi-account sign-in");
+
+    const ACCOUNT_COUNTS = [0, 1, 2, 3, 4] as const;
+
+    for (const provider of SIGN_IN_PROVIDERS) {
+      const fam = provider.family;
+      const brand = shortAccountBrandFor(fam, provider.name);
+
+      // 1. resolveAddAccountFamily must never drop an installed provider even if accountFamily is omitted.
+      assert(
+        resolveAddAccountFamily({
+          showAccountsForOwner: true,
+          listFamily: undefined,
+          ownerAccountFamily: fam,
+          ownerId: provider.id,
+        }) === fam,
+        `${provider.id}: explicit accountFamily resolves`,
+      );
+      assert(
+        resolveAddAccountFamily({
+          showAccountsForOwner: false,
+          listFamily: undefined,
+          ownerAccountFamily: undefined,
+          ownerId: provider.id,
+        }) === provider.id,
+        `${provider.id}: missing accountFamily falls back to owner.id`,
+      );
+
+      // 2. resolveAddAccountWays: multi-account families always offer "new" (isolated account home) + "key".
+      const ways = resolveAddAccountWays({ family: fam, hasLogIn: true });
+      assert(ways.includes("key"), `${provider.id}: API key way always available`);
+      if (supportsMultiAccount(fam)) {
+        assert(
+          ways[0] === "new",
+          `${provider.id}: multi-account family leads with isolated "new" way (got ${ways.join(",")})`,
+        );
+        assert(ways.includes("cli"), `${provider.id}: multi-account family offers CLI login way`);
+      } else {
+        assert(ways[0] === "login", `${provider.id}: one-login CLI leads with "login" way`);
+      }
+
+      // 3. Matrix over account counts {0, 1, 2, 3, 4}
+      for (const count of ACCOUNT_COUNTS) {
+        const builtinEmail = count >= 1 ? `acct1@${fam}.example.com` : undefined;
+        const routes: ChatAccount[] = [];
+        for (let i = 2; i <= count; i++) {
+          routes.push({
+            id: `${fam}-${i}`,
+            name: `${brand} ${i}`,
+            kind: "direct-subscription",
+            email: `acct${i}@${fam}.example.com`,
+            signedIn: true,
+            enabled: true,
+          });
+        }
+        // Family-mode reply (listFamily: no reply.family, active comes from bindings.families[fam])
+        const rawFamilyReply = {
+          builtins:
+            count >= 1
+              ? { [fam]: { email: builtinEmail, signedIn: true, enabled: true } }
+              : { [fam]: { signedIn: false, enabled: true } },
+          routes: routes.map((r) => ({ ...r, families: [fam], serves: true })),
+          bindings:
+            count >= 2
+              ? { families: { [fam]: `${fam}-2` }, chats: {}, workspaces: {} }
+              : { families: {}, chats: {}, workspaces: {} },
+        };
+        const parsed = readChatAccounts(rawFamilyReply, fam);
+        // Session-mode reply (list(sessionId): reply.family + reply.active.routeId)
+        const parsedSession = readChatAccounts(
+          {
+            family: fam,
+            builtins: rawFamilyReply.builtins,
+            routes: rawFamilyReply.routes,
+            active: count >= 2 ? { routeId: `${fam}-2`, scope: "chat" } : null,
+          },
+          fam,
+        );
+        assert(
+          parsedSession.active === parsed.active,
+          `${provider.id} count=${count}: session-mode active (${parsedSession.active}) matches family-mode (${parsed.active})`,
+        );
+
+        // 3a. Render account list + active check badge
+        const groups = mergePickerAccounts({
+          list: parsed,
+          scope: fam,
+          accountEmails: {},
+          builtinEmail,
+          builtinSignedIn: count >= 1,
+          includeBuiltin: count >= 1,
+        });
+        assert(
+          groups.length === count,
+          `${provider.id} count=${count}: expected ${count} merged rows, got ${groups.length}`,
+        );
+        const activeGroups = groups.filter((g) => g.anyActive);
+        if (count === 0) {
+          assert(activeGroups.length === 0, `${provider.id} count=0: zero active rows`);
+        } else {
+          assert(activeGroups.length === 1, `${provider.id} count=${count}: exactly 1 active row`);
+          const expectedActiveEmail = count >= 2 ? `acct2@${fam}.example.com` : `acct1@${fam}.example.com`;
+          assert(
+            activeGroups[0]!.email === expectedActiveEmail,
+            `${provider.id} count=${count}: active row email=${activeGroups[0]!.email} expected ${expectedActiveEmail}`,
+          );
+        }
+
+        // 3b. Add account CTA visible & clickable for every count {0, 1, 2, 3, 4}
+        const actions = resolveAccountsPanelActions({
+          hasAddAccount: true,
+          addFamily: fam,
+          notConnected: count === 0,
+          signedOut: count === 0,
+          hasAccountLogIn: true,
+          canSignIn: false,
+          hasAuthLogin: false,
+          hasOwnerAuthNote: false,
+          accountsLoading: false,
+          othersCount: Math.max(0, count - 1),
+          harnessRowsCount: 0,
+          shortAccountBrand: brand,
+          harnessName: provider.name,
+          addAccountLabel: "Add account",
+          useApiKeyLabel: "Use an API key",
+          addAccountToLabel: `Add account to ${provider.name}`,
+        });
+        assert(actions.canAdd, `${provider.id} count=${count}: canAdd must be true`);
+        if (count === 0) {
+          assert(
+            actions.emptyAccountsSwap || actions.showAddRow,
+            `${provider.id} count=0: empty state or footer must offer Add account CTA`,
+          );
+        } else {
+          assert(actions.showAddRow, `${provider.id} count=${count}: showAddRow must be true`);
+          assert(!actions.emptyAccountsSwap, `${provider.id} count=${count}: non-empty must not swap to empty state`);
+          assert(
+            actions.addRowLabel.includes(brand) || actions.addRowLabel === "Add account",
+            `${provider.id} count=${count}: addRowLabel mentions brand or Add account (got ${actions.addRowLabel})`,
+          );
+        }
+
+        // 3c. Adding next account allocates a non-colliding ID without clobbering existing accounts.
+        const existingIds = parsed.ids ?? [];
+        const nextId = accountIdFor("", `${brand} ${Math.max(2, count + 1)}`, existingIds);
+        assert(!existingIds.includes(nextId), `${provider.id} count=${count}: nextId ${nextId} must not collide`);
+
+        // 3d. Switching active account across every listed account moves the single active badge cleanly.
+        if (count >= 2) {
+          for (const targetRoute of [undefined, ...routes.map((r) => r.id)]) {
+            const switched = mergePickerAccounts({
+              list: { ...parsed, ...(targetRoute ? { active: targetRoute } : { active: undefined }) },
+              scope: fam,
+              accountEmails: {},
+              builtinEmail,
+              builtinSignedIn: true,
+              includeBuiltin: true,
+            });
+            const activeAfter = switched.filter((g) => g.anyActive);
+            assert(activeAfter.length === 1, `${provider.id} switch->${targetRoute ?? "builtin"}: exactly 1 active`);
+            const wantRouteId = targetRoute ?? null;
+            assert(
+              activeAfter[0]!.primary.routeId === wantRouteId,
+              `${provider.id} switch->${targetRoute ?? "builtin"}: active routeId mismatch`,
+            );
+          }
+        }
+
+        // 3e. Removing non-active account keeps active account intact; removing active falls back cleanly.
+        if (count >= 3) {
+          const withoutNonActive = routes.filter((r) => r.id !== `${fam}-3`);
+          const afterRemoveNonActive = mergePickerAccounts({
+            list: { ...parsed, accounts: withoutNonActive, active: `${fam}-2` },
+            scope: fam,
+            accountEmails: {},
+            builtinEmail,
+            builtinSignedIn: true,
+            includeBuiltin: true,
+          });
+          assert(afterRemoveNonActive.length === count - 1, `${provider.id}: removing non-active leaves ${count - 1}`);
+          assert(
+            afterRemoveNonActive.find((g) => g.anyActive)?.primary.routeId === `${fam}-2`,
+            `${provider.id}: active stays ${fam}-2 after removing non-active`,
+          );
+
+          const withoutActive = routes.filter((r) => r.id !== `${fam}-2`);
+          const afterRemoveActive = mergePickerAccounts({
+            list: { ...parsed, accounts: withoutActive, active: undefined },
+            scope: fam,
+            accountEmails: {},
+            builtinEmail,
+            builtinSignedIn: true,
+            includeBuiltin: true,
+          });
+          assert(afterRemoveActive.length === count - 1, `${provider.id}: removing active leaves ${count - 1}`);
+          assert(
+            afterRemoveActive.find((g) => g.anyActive)?.primary.routeId === null,
+            `${provider.id}: removing active falls back to builtin`,
+          );
+        }
+      }
+
+      // 4. Duplicate email handling: builtin + subscription route with same email collapse to 1 row;
+      //    API key with same email stays separate; distinct emails NEVER collapse.
+      const dupList = readChatAccounts(
+        {
+          family: fam,
+          builtins: { [fam]: { email: `same@${fam}.example.com`, signedIn: true, enabled: true } },
+          routes: [
+            {
+              id: `${fam}-sub`,
+              name: `${brand} Sub`,
+              kind: "direct-subscription",
+              families: [fam],
+              serves: true,
+              email: `SAME@${fam}.example.com`,
+              signedIn: true,
+              enabled: true,
+            },
+            {
+              id: `${fam}-key`,
+              name: `${brand} Key`,
+              kind: "direct-api-key",
+              families: [fam],
+              serves: true,
+              email: `same@${fam}.example.com`,
+              signedIn: true,
+              enabled: true,
+            },
+            {
+              id: `${fam}-other`,
+              name: `${brand} Other`,
+              kind: "direct-subscription",
+              families: [fam],
+              serves: true,
+              email: `other@${fam}.example.com`,
+              signedIn: true,
+              enabled: true,
+            },
+          ],
+          bindings: { families: {}, chats: {}, workspaces: {} },
+        },
+        fam,
+      );
+      const dupGroups = mergePickerAccounts({
+        list: dupList,
+        scope: fam,
+        accountEmails: {},
+        builtinEmail: `same@${fam}.example.com`,
+        builtinSignedIn: true,
+        includeBuiltin: true,
+      });
+      assert(
+        dupGroups.length === 3,
+        `${provider.id}: dup email collapses sub+builtin (1) + api-key (1) + distinct email (1) = 3, got ${dupGroups.length}`,
+      );
+
+      // 5. Crossed-streams regression: live email A + stale session signIn email B (or stale custom email B)
+      //    must NEVER display two different emails in one row or repeat the same email as subtitle.
+      const emailA = `alpha@${fam}.example.com`;
+      const emailB = `beta@${fam}.example.com`;
+      const googleSignIn = signInName(`${emailB} (Google account)`);
+      assert(googleSignIn === emailB && isEmailLike(googleSignIn), `${provider.id}: signInName extracts Google email`);
+
+      const crossed = resolveBuiltinAccountDisplay({
+        custom: undefined,
+        email: emailA,
+        signIn: googleSignIn,
+        fallbackName: provider.name,
+      });
+      assert(crossed.name === emailA, `${provider.id}: crossed-streams title is live email A`);
+      assert(
+        crossed.detail === undefined,
+        `${provider.id}: crossed-streams detail must be undefined, never ${crossed.detail}`,
+      );
+
+      const staleCustomEmail = resolveBuiltinAccountDisplay({
+        custom: emailB,
+        email: emailA,
+        signIn: googleSignIn,
+        fallbackName: provider.name,
+      });
+      assert(
+        staleCustomEmail.name === emailA && staleCustomEmail.detail === undefined,
+        `${provider.id}: stale email custom label never crosses streams`,
+      );
+
+      const friendlyCustom = resolveBuiltinAccountDisplay({
+        custom: "Work Account",
+        email: emailA,
+        signIn: googleSignIn,
+        fallbackName: provider.name,
+      });
+      assert(
+        friendlyCustom.name === "Work Account" && friendlyCustom.detail === emailA,
+        `${provider.id}: friendly custom label shows live email A as detail`,
+      );
+
+      const routeCrossed = resolveRouteAccountDisplay({
+        custom: emailB,
+        routeId: `${fam}-2`,
+        routeName: `${brand} 2`,
+        email: emailA,
+        kind: "direct-subscription",
+        kindLabel: "Subscription",
+      });
+      assert(
+        routeCrossed.name !== emailB &&
+          routeCrossed.detail !== emailB &&
+          !(isEmailLike(routeCrossed.name) && isEmailLike(routeCrossed.detail)),
+        `${provider.id}: route row never crosses two emails (got name=${routeCrossed.name}, detail=${routeCrossed.detail})`,
+      );
+
+      // 6. Expired / re-auth state: ownerAuthNote still exposes Add account row when canAdd is true.
+      const expiredActions = resolveAccountsPanelActions({
+        hasAddAccount: true,
+        addFamily: fam,
+        notConnected: true,
+        signedOut: true,
+        hasAccountLogIn: true,
+        canSignIn: false,
+        hasAuthLogin: true,
+        hasOwnerAuthNote: true,
+        accountsLoading: false,
+        othersCount: 0,
+        harnessRowsCount: 0,
+        shortAccountBrand: brand,
+        harnessName: provider.name,
+        addAccountLabel: "Add account",
+        useApiKeyLabel: "Use an API key",
+        addAccountToLabel: `Add account to ${provider.name}`,
+      });
+      assert(
+        expiredActions.showAddRow && !expiredActions.emptyAccountsSwap,
+        `${provider.id}: expired state keeps auth banner + Add account row`,
+      );
+
+      // 7. Offline / couldn't-connect state: unread reply marks unread: true and does not hide Add account.
+      const unreadList = readChatAccounts({ error: "ECONNREFUSED" }, fam);
+      assert(
+        unreadList.unread === true && unreadList.accounts.length === 0,
+        `${provider.id}: offline reply marked unread`,
+      );
+      const loadingActions = resolveAccountsPanelActions({
+        hasAddAccount: true,
+        addFamily: fam,
+        notConnected: false,
+        signedOut: false,
+        hasAccountLogIn: true,
+        canSignIn: false,
+        hasAuthLogin: false,
+        hasOwnerAuthNote: false,
+        accountsLoading: true,
+        othersCount: 0,
+        harnessRowsCount: 0,
+        shortAccountBrand: brand,
+        harnessName: provider.name,
+        addAccountLabel: "Add account",
+        useApiKeyLabel: "Use an API key",
+        addAccountToLabel: `Add account to ${provider.name}`,
+      });
+      assert(
+        loadingActions.showAddRow && !loadingActions.emptyAccountsSwap,
+        `${provider.id}: loading/offline keeps Add account visible`,
+      );
+
+      // 8. Signed-out state: all accounts signed out leaves 0 active rows and Add account CTA.
+      const signedOutGroups = mergePickerAccounts({
+        list: { accounts: [], family: fam, builtins: { [fam]: { signedIn: false, enabled: true } } },
+        scope: fam,
+        accountEmails: {},
+        builtinEmail: undefined,
+        builtinSignedIn: false,
+        includeBuiltin: false,
+      });
+      assert(signedOutGroups.length === 0, `${provider.id}: signed-out state renders 0 account rows`);
+    }
+
+    const elapsedMs = performance.now() - startedAt;
+    console.info(
+      `[model-picker-multi-account-matrix] ${cases} cases across ${SIGN_IN_PROVIDERS.length} providers passed in ${elapsedMs.toFixed(2)} ms`,
+    );
+    expect(failures).toEqual([]);
+    expect(cases).toBeGreaterThanOrEqual(2000);
+    expect(elapsedMs).toBeLessThan(250);
   });
 });

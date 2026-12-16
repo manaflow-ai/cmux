@@ -49,7 +49,9 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID
+        || id == routes::CLAUDE_LOGIN_ROUTE_ID
+        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
@@ -73,6 +75,8 @@ fn enrich_route_view(
                     Some(super::accounts::codex_login(path))
                 } else if route.serves("claude") && !route.serves("codex") {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity") {
+                    Some(super::accounts::antigravity_login(Some(path)))
                 } else {
                     None
                 };
@@ -155,6 +159,17 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
         entry.insert("plan".into(), json!(plan));
     }
     map.insert("claude".into(), Value::Object(entry));
+    let agy = super::accounts::antigravity_login(None);
+    let agy_enabled = super::accounts::antigravity_login_enabled(bindings);
+    if agy.signed_in || !agy_enabled {
+        let mut entry = serde_json::Map::new();
+        entry.insert("enabled".into(), json!(agy_enabled));
+        entry.insert("signedIn".into(), json!(agy.signed_in));
+        if let Some(email) = agy.email {
+            entry.insert("email".into(), json!(email));
+        }
+        map.insert("antigravity".into(), Value::Object(entry));
+    }
     Value::Object(map)
 }
 
