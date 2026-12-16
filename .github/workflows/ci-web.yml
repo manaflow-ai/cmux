@@ -27,6 +27,11 @@ on:
         required: false
         type: string
         default: "true"
+      # The PR head tier computed by ci.yml, used when deciding whether the fleet browser job is available.
+      head_tier:
+        required: false
+        type: string
+        default: ""
       # A push's event.before (cmux-next-web.yml): subareas route from the whole push, not
       # only its last commit. Empty on pull requests, which route from the merge commit.
       push_base:
@@ -124,6 +129,11 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/verify/
           persist-credentials: false
 
       # The push base is not in a depth-2 clone; fetch it alone (an unknown one runs everything). `all` runs every
@@ -299,6 +309,9 @@ jobs:
           CI_PR_BASE_REF: ${{ github.base_ref }}
           CI_FULL_CI: ${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_PR_HEAD_TIER: ${{ inputs.head_tier }}
+          CI_PR_PIPELINE_TIER: ${{ vars.CI_PR_PIPELINE_TIER || 'pr' }}
+          CI_PR_BROWSER_FULL_CI_ONLY: ${{ vars.CI_PR_BROWSER_FULL_CI_ONLY || '1' }}
           CI_REACT_APPS_FLEET: ${{ vars.CI_REACT_APPS_FLEET || '1' }}
           CI_REACT_APPS_FLEET_AUDIT: ${{ vars.CI_REACT_APPS_FLEET_AUDIT || '16' }}
           # A post-merge batch (a dispatch with no `only`) runs shard 1 and half of shards 2..N, alternating by run
@@ -317,10 +330,15 @@ jobs:
           # reverts a red. 30 days to 11-25: react-apps-check had 9 real catches in 148 runs; the batch keeps the
           # whole matrix after merge, so the land tier's 8-shard run bought no catch the pick and the batch missed.
           # CI_WEBVIEWS_FULL_TO_BATCH=0 runs every shard for a full-ci head again.
+          rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          files_out_args=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" = true ] && grep -q -- "--files-out" scripts/ci/webviews_pr_shards.py 2>/dev/null; then
+            files_out_args=(--files-out "$RUNNER_TEMP/webviews-durations/pr-shard-files")
+          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && { [ "$FULL_CI" != true ] || { [ "$CI_WEBVIEWS_PR_BASE" = feat-cmux-next ] && [ "$CI_WEBVIEWS_FULL_TO_BATCH" != 0 ]; }; }; then
             picked="$(timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" \
               --direct-out "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" --summary "$GITHUB_STEP_SUMMARY" \
-              --class-out "$class_file")" || { picked=""; rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$class_file"; }
+              --class-out "$class_file" "${files_out_args[@]}")" || { picked=""; rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$class_file"; }
           fi
           if [ -z "$picked" ]; then
             case "$GITHUB_EVENT_NAME:$FULL_CI" in
@@ -348,9 +366,16 @@ jobs:
           echo "fleet=$([ "$fleet" = fleet ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           # The files those shards run, for react-apps-base-early (RFD 0023 item 3): only when the pick ran fewer
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
-          rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$FULL_CI" != true ]; then
+            rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+            exit 0
+          fi
+          echo "early_base=true" >> "$GITHUB_OUTPUT"
+          # When webviews_pr_shards.py wrote pr-shard-files in the pick pass (--files-out), skip the second walk.
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ] && [ -z "$halved" ]; then
+          if [ -z "$shards" ] || [ -n "$halved" ]; then
+            rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
+          elif [ ! -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
@@ -360,7 +385,7 @@ jobs:
       # Do not compile the base unless the early replay actually has files. Head/base remain distinct trees.
       - name: Plan the early base bundle
         id: base-bundle-plan
-        if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci') && steps.reuse.outputs.react_apps == 'true' }}
+        if: ${{ steps.react-shards.outputs.early_base == 'true' }}
         env:
           REACT_APPS_CLASS: ${{ steps.react-shards.outputs.class }}
         run: |
@@ -369,8 +394,11 @@ jobs:
           cp scripts/ci/webviews_test_history.py "$plan/"
           only=()
           if [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; then
-            (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$plan/affected" || : > "$plan/affected"
-            [ ! -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ] || cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$plan/affected"
+            if [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
+              cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$plan/affected"
+            else
+              (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$plan/affected" || : > "$plan/affected"
+            fi
             [ ! -s "$plan/affected" ] || only=(--only "$plan/affected")
           fi
           head_key="$(python3 scripts/cmux-next/web-bundle-key.py . --source)"
@@ -1270,7 +1298,12 @@ jobs:
     timeout-minutes: &webview-shard-minutes ${{ github.repository_owner != 'manaflow-ai' && 90 || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 90 || contains(fromJSON(vars.RUNNER_POOLS).linux_4, '-2vcpu-') && 150 || github.event_name == 'workflow_dispatch' && 45 || 90 }}
     name: react-apps-check (${{ matrix.shard }})
     strategy:
-      fail-fast: false
+      # A pull request shard goes red only on a decisive gate (shard 1's lint, format and source rules, a bundle build,
+      # an engine install, a lost result); its test reds go to react-apps-base-check. react-apps-check is then red
+      # whatever the other shards find, so the first red cancels them instead of leaving them testing after the
+      # verdict is known (tests/test_react_apps_shard_fail_fast.py). Leo, 2026-12-15: "accelerate our checks to fail
+      # fast and loud". A push keeps every shard (the base history).
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       # REACT_APPS_SHARDS (web-subarea-scope's Pick the react-apps-check shards): every shard on a push, a pull
       # request's picked ones (shard 1 always).
       matrix:
@@ -1345,6 +1378,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       # Same-input receipt (scripts/ci/react_shard_receipt.py): this shard already went green on exactly these inputs
       # (the merge commit's and its parent's input files (the ones whose change runs this check), this run's shard handoff, the shard and the run's
       # configuration), so it restores that run's head results and skips every step that would compute them again.
@@ -2023,29 +2061,12 @@ jobs:
           # a release-notes highlight (cmux#53546 35726b7d, run 45771042383); the post-merge batch runs every file.
           if [ -n "$BASE_REF" ] && { [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; }; then
             affected_files="$RUNNER_TEMP/webviews-affected-files"
-            python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD > "$affected_files" || : > "$affected_files"
             # Shard 1 runs only the touched tests (webviews_pr_shards.py --direct-out), as one unsplit list, not its
             # share of the closure above: the touched tests in its own share and every touched test outside it that no
             # sampled shard runs (maybe none). No entry
             # (an every-shard pick, a failed pick, no file) keeps the closure share; "-" below marks no entry.
             own="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(d[sys.argv[2]]) if sys.argv[2] in d else "-")' \
               "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" "$CMUX_WEB_TEST_SHARD" 2>/dev/null)" || own="-"
-            if [ "$own" != - ] && [ -n "$own" ]; then
-              printf '%s\n' "$own" > "$affected_files"
-              export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
-              echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
-            fi
-            # Pass via CMUX_WEB_TEST_FILES_FROM instead of an inline env var: a wide closure (>128 KiB) hits Linux's
-            # MAX_ARG_STRLEN and makes subsequent commands (including `mkdir -p`) fail with E2BIG (exit 126).
-            unset CMUX_WEB_TEST_FILES || true
-            if [ -s "$affected_files" ]; then
-              export CMUX_WEB_TEST_FILES_FROM="$affected_files"
-            else
-              unset CMUX_WEB_TEST_FILES_FROM || true
-            fi
-            # A fast push (docs or comments only, webviews_pr_shards.py classify), or a pick that left shard 1 no
-            # touched test, runs no test file there: shard 1's checks above were its run. An empty head map is a run
-            # with no red, which react-apps-base-check passes.
             if [ "${{ matrix.shard }}" = 1 ] && { [ "$REACT_APPS_CLASS" = fast ] || [ -z "$own" ]; }; then
               printf '{}\n' > "$CMUX_WEB_TEST_RESULTS"
               if [ "$REACT_APPS_CLASS" = fast ]; then
@@ -2054,6 +2075,21 @@ jobs:
                 echo "shard 1 holds no touched test: its checks above were its run (webviews_pr_shards.py --direct-out)"
               fi
               exit 0
+            fi
+            if [ "$own" != - ] && [ -n "$own" ]; then
+              printf '%s\n' "$own" > "$affected_files"
+              export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
+              echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
+            else
+              python3 ../scripts/ci/webviews_affected.py --base "$BASE_REF" --head HEAD > "$affected_files" || : > "$affected_files"
+            fi
+            # Pass via CMUX_WEB_TEST_FILES_FROM instead of an inline env var: a wide closure (>128 KiB) hits Linux's
+            # MAX_ARG_STRLEN and makes subsequent commands (including `mkdir -p`) fail with E2BIG (exit 126).
+            unset CMUX_WEB_TEST_FILES || true
+            if [ -s "$affected_files" ]; then
+              export CMUX_WEB_TEST_FILES_FROM="$affected_files"
+            else
+              unset CMUX_WEB_TEST_FILES_FROM || true
             fi
           fi
           # A pull request's passes, as they come, for its next head (Upload the files that passed): the merge commit
@@ -2383,12 +2419,14 @@ jobs:
           only=()
           # A full-ci head whose pick ran runs the pick's files (Test webviews), so the same narrowing holds here.
           if [ "$FULL_CI" != true ] || [ "$REACT_APPS_CLASS" = sampled ] || [ "$REACT_APPS_CLASS" = fast ]; then
-            (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$RUNNER_TEMP/base-early/affected" ||
-              : > "$RUNNER_TEMP/base-early/affected"
             # A pull request whose pick ran fewer than every head shard: only those shards' files can be red there
             # (web-subarea-scope's pr-shard-files, RFD 0023 item 3).
-            [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ] &&
+            if [ -s "$RUNNER_TEMP/webviews-durations/pr-shard-files" ]; then
               cp "$RUNNER_TEMP/webviews-durations/pr-shard-files" "$RUNNER_TEMP/base-early/affected"
+            else
+              (cd webviews && python3 ../scripts/ci/webviews_affected.py --base HEAD^1 --head HEAD) > "$RUNNER_TEMP/base-early/affected" ||
+                : > "$RUNNER_TEMP/base-early/affected"
+            fi
             [ -s "$RUNNER_TEMP/base-early/affected" ] && only=(--only "$RUNNER_TEMP/base-early/affected")
           fi
           git checkout -q --detach HEAD^1
@@ -2559,6 +2597,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
+    # A red base's own files are normally not replayed here one at a time on 4 vCPU: webviews-base-verdict.yml replays
+    # them once per feat-cmux-next commit, in parallel shards, and this job takes those results (fetch-verdict, then
+    # early-known). cmux#78091 (job 148134040905) spent 26 of 28 minutes replaying 15 base files and needed 75 here.
+    # The base check still replays them here when that verdict is unread ("their files replay"), so it keeps 75.
     # 75 on 2026-12-09: on the 4 vCPU pool the base replay runs its files 1 at a time, and a red base spends each
     # file's whole limit. At 55 the first replay had 1600 s less setup: cmux#78091 (job 148134040905) replayed 9 of
     # 15 files in 26 min (7 FAIL at their limit, 2 TIMEOUT) and left 6 NOT RUN, so 39 base reds had no base result
@@ -2695,7 +2737,7 @@ jobs:
         id: history
         if: ${{ steps.head.outputs.reds != '0' }}
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 13
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
@@ -2730,8 +2772,14 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The files react-apps-base-early already ran on this merge parent take its verdicts (early-known leaves both
-          # files as they were on any failure, so they replay).
+          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
+          # 600 s; none, or one unread, only leaves its files to replay.
+          mkdir -p "$RUNNER_TEMP/base-early"
+          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
+          # (early-known leaves both files as they were on any failure, so they replay).
           python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
             --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
             echo "the early base results are unread: their files replay"
@@ -3133,8 +3181,8 @@ jobs:
         env:
           WEB_INPUTS: ${{ toJSON(inputs) }}
           WEB_NEEDS: ${{ toJSON(needs) }}
-          # 'true' unless this is a feat-cmux-next pull request head not handed to land (the shards' land tier).
-          WEB_LAND_TIER: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
+          # Keep this tier condition in sync with react-apps-check-shard, including affected landing.
+          WEB_LAND_TIER: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
         run: |
           python3 - <<'PY'
           import json
@@ -3180,11 +3228,11 @@ jobs:
           PY
 
       - name: Save the green marker for these React inputs
-        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.react-apps-check-shard.result == 'success' && needs.react-apps-base-check.result == 'success' }}
         continue-on-error: true
         run: mkdir -p "$RUNNER_TEMP/react-green-marker" && date -u > "$RUNNER_TEMP/react-green-marker/passed"
       - name: Save the green marker (cache)
-        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+        if: ${{ success() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.sha == '')) && needs.web-subarea-scope.outputs.react_key != '' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.react-apps-check-shard.result == 'success' && needs.react-apps-base-check.result == 'success' }}
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:

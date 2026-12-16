@@ -16,7 +16,7 @@ struct AgentChatDotFollowsRingTests {
     /// The turn store of this Mac's acpmux, whose host the chat tabs name: a store reads a tab's
     /// session as this Mac's only when its host is the store's `localHost` (#46657).
     static func turns() -> AgentTurnStateStore {
-        let turns = Self.turns()
+        let turns = AgentTurnStateStore()
         turns.localHost = host
         return turns
     }

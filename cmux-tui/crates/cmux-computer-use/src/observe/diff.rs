@@ -13,7 +13,7 @@
 //! container's `out of view` count says it moved); one scrolled into view is
 //! added, since the last look did not show it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::outline::{self, Line, Options, clip, line_text, quote};
 
@@ -103,34 +103,49 @@ pub fn compute(old: &outline::Outline, new: &outline::Outline, opts: &Options) -
     }
     // An added and a removed line that read the same at the same depth are
     // one element read anew: say so, with its new id.
-    let mut removed = Vec::new();
-    for j in std::mem::take(&mut c.removed) {
-        let Some(o) = old.lines.get(j) else {
-            removed.push(j);
-            continue;
-        };
-        let twin = c.added.iter().position(|&i| {
-            new.lines.get(i).is_some_and(|n| {
-                n.role == o.role
-                    && n.label == o.label
-                    && n.value == o.value
-                    && n.identifier == o.identifier
-                    && n.depth == o.depth
-                    && n.parent == o.parent
-            })
-        });
-        match twin {
-            Some(k) => c.renumbered.push((c.added.remove(k), j)),
-            None => removed.push(j),
-        }
-    }
-    c.removed = removed;
+    pair_renumbered(old, new, &mut c);
     let focus_id = |o: &outline::Outline| o.focused.and_then(|i| o.lines.get(i)).map(|l| l.id);
     let (was, now) = (focus_id(old), focus_id(new));
     if was != now {
         c.focus = Some((now, was));
     }
     c
+}
+
+// The same six fields the old first-match scan compared. Borrow the strings
+// from the outlines; the index does not copy accessibility text.
+type TwinKey<'a> = (&'a str, &'a str, &'a str, &'a str, usize, Option<u32>);
+
+fn twin_key(line: &Line) -> TwinKey<'_> {
+    (&line.role, &line.label, &line.value, &line.identifier, line.depth, line.parent)
+}
+
+fn pair_renumbered(old: &outline::Outline, new: &outline::Outline, changes: &mut Changes) {
+    if changes.added.is_empty() || changes.removed.is_empty() {
+        return;
+    }
+
+    // Keep each key's candidates in new-outline order. A removed line takes
+    // the first remaining candidate, just as in the previous linear search.
+    let mut candidates: HashMap<TwinKey<'_>, VecDeque<usize>> = HashMap::new();
+    for &i in &changes.added {
+        if let Some(line) = new.lines.get(i) {
+            candidates.entry(twin_key(line)).or_default().push_back(i);
+        }
+    }
+    let mut matched = HashSet::new();
+    let mut removed = std::mem::take(&mut changes.removed);
+    removed.retain(|&j| {
+        let Some(line) = old.lines.get(j) else { return true };
+        let Some(i) = candidates.get_mut(&twin_key(line)).and_then(VecDeque::pop_front) else {
+            return true;
+        };
+        matched.insert(i);
+        changes.renumbered.push((i, j));
+        false
+    });
+    changes.removed = removed;
+    changes.added.retain(|i| !matched.contains(i));
 }
 
 /// The new and old values around where they differ, each cut to the change

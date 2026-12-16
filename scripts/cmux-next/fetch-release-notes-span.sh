@@ -50,7 +50,8 @@ host_mirror() {
 span_complete() {
   local base="$1" shallow span
   git merge-base "$base" "$head" >/dev/null 2>&1 || return 1
-  shallow="$(git rev-parse --git-path shallow)" || return 1
+  # An empty answer names no shallow file to read, which is not evidence that the clone is whole.
+  shallow="$(git rev-parse --git-path shallow)" && [[ -n "$shallow" ]] || return 1
   [[ -s "$shallow" ]] || return 0
   span="$(git rev-list "$base..$head")" || return 1
   # Read the whole range before grep: early grep -q would SIGPIPE git under pipefail.

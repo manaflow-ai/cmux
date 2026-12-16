@@ -49,6 +49,7 @@ pub(crate) mod manual;
 mod prefill;
 #[cfg(any(unix, windows))]
 mod retry;
+pub(crate) mod shown;
 mod supervisor;
 #[cfg(any(unix, windows))]
 mod worker;
@@ -138,6 +139,8 @@ pub(crate) struct TerminalRespawns {
     /// yet (Reopen Closed of an archived terminal, ARCHIVE-1). The launch
     /// takes it; the creator removes it when the creation fails.
     seeds: Mutex<HashMap<String, Vec<u8>>>,
+    /// What the tabs of the terminals being started again list (`shown.rs`).
+    shown: shown::RespawnShown,
     /// Respawn launches still to fail on purpose ([`LAUNCH_FAILURES_ENV`]).
     injected_launch_failures: AtomicU64,
     /// Respawn launches still to fail on purpose with a launch error
@@ -208,6 +211,7 @@ impl TerminalRespawns {
             wake: (Mutex::new(()), Condvar::new()),
             argv: Mutex::default(),
             seeds: Mutex::default(),
+            shown: shown::RespawnShown::default(),
             injected_launch_failures: AtomicU64::new(
                 std::env::var(LAUNCH_FAILURES_ENV)
                     .ok()
@@ -497,6 +501,8 @@ impl Mux {
         // The tabs stay; only the dead runtime leaves them, so they read as
         // respawning, not dead, until the new runtime takes its place.
         let old_runtime = state.remove_catalog_terminal(&public_id);
+        let title = old_runtime.as_ref().map(|runtime| runtime.title()).filter(|t| !t.is_empty());
+        self.note_pending_shown_in(registry, public_id.as_str(), terminal_id, title);
         for placement in &placements {
             state.surfaces.remove(placement);
         }
@@ -531,6 +537,8 @@ impl Mux {
         let (old_incarnation, cause) = (plan.old_incarnation.clone(), plan.cause.clone());
         let recorded = plan.recorded.clone();
         let user_restart = plan.user_restart;
+        // A tab parked to start on show stays parked when this start fails.
+        let parked = plan.kept.iter().any(|kept| kept.on_show);
         let again = plan.after_failed_launch();
         let outcome = self.respawn_terminal(plan);
         // The respawning mark of a failed launch stays until the retry rule
@@ -565,6 +573,7 @@ impl Mux {
                 prefill.map_or(AfterTurn::Nothing, |prefill| AfterTurn::Prefill(surface, prefill))
             }
             Ok(None) => {
+                self.forget_pending_shown(public_id.as_str());
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing
@@ -581,10 +590,12 @@ impl Mux {
                 let lost = TerminalEnd::host_lost(crate::terminal_end::respawn_failed_detail(
                     &error, no_pty,
                 ));
+                let mut parked = parked;
                 if no_pty {
                     self.note_pty_exhausted();
                     if !user_restart {
                         self.park_tabs_without_pty(&public_id);
+                        parked = true;
                     }
                 }
                 // A failure before the row reopened leaves the respawnable
@@ -608,6 +619,13 @@ impl Mux {
                     return AfterTurn::Again(Box::new(again));
                 }
                 clear_mark();
+                // A tab that stays parked lists what it listed parked: its title and
+                // directory (`shown.rs`). Forgotten here, the folder line of a parked
+                // shell whose start found no free PTY went from "~" to nothing until
+                // the next daemon start (2 of 256 per run, pair 2026-12-16).
+                if !parked {
+                    self.forget_pending_shown(public_id.as_str());
+                }
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing

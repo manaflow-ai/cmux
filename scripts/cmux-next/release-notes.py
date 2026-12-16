@@ -1166,23 +1166,41 @@ def span_metadata(since, head):
     return commits, dates
 
 
-def span_details(since, head, limit=MAX_CHANGES):
-    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
-    since feat-cmux-next lands squash commits."""
-    span = rev_range(since, head)
-    commits, dates = span_metadata(since, head)
+def span_paths(since, head, commits, limit):
+    """Read file changes only through the last visible commit whose paths are needed."""
+    bound = []
+    if limit is not None:
+        visible = [sha for sha, subject, _ in commits if subject.strip()][:limit]
+        if not visible:
+            return {}
+        # Count raw commits, including ones dropped by the private-name checker.
+        count = next(i for i, (sha, _, _) in enumerate(commits, 1) if sha == visible[-1])
+        commits = commits[:count]
+        bound = [f"--max-count={count}"]
+    if not commits:
+        return {}
     paths, current = {sha: [] for sha, _, _ in commits}, None
     # "-z --name-only": each commit's marked hash, then "\n" and its files, every field ended by NUL.
     # The marker (\x01) keeps a file named like a hash from passing for a commit.
     # --no-renames: a moved file counts at both ends, so a move into tests/ is not tooling alone.
-    for field in git("log", "--no-merges", "--no-renames", "-z", "--name-only", "--format=%x01%H%x01", span).split("\0"):
+    for field in git("log", "--no-merges", "--no-renames", "-z", "--name-only", "--format=%x01%H%x01",
+                     *bound, rev_range(since, head)).split("\0"):
         name = field[1:] if field.startswith("\n") else field
         marked = name[1:-1] if len(name) == 42 and name[0] == name[-1] == "\x01" else None
         if marked in paths:
             current = marked
         elif name and current:
             paths[current].append(name)
-    return [(subject, author, paths[sha], dates[sha]) for sha, subject, author in commits if subject.strip()][:limit]
+    return paths
+
+
+def span_details(since, head, limit=MAX_CHANGES):
+    """span_commits with each commit's committer time (ISO 8601 UTC, "...Z"): when its PR merged,
+    since feat-cmux-next lands squash commits."""
+    commits, dates = span_metadata(since, head)
+    paths = span_paths(since, head, commits, limit)
+    visible = [(sha, subject, author) for sha, subject, author in commits if subject.strip()][:limit]
+    return [(subject, author, paths[sha], dates[sha]) for sha, subject, author in visible]
 
 
 def pr_lines(items, repo, limit=PR_LIMIT):
@@ -1382,14 +1400,17 @@ def appcast(args):
     """Writes the build's short changelog into its item in every published appcast."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci"))
     from nightly_release_notes import update_appcasts
-    # Both outputs use the same immutable span. Read its paths once for the
-    # summary; the PR list uses only metadata and must still cover every commit.
-    commits = span_commits(args.since, args.head, limit=None)
-    lines = summarize_changes([subject for subject, _, paths in commits[:MAX_CHANGES] if not tooling_only(paths)])
+    # Both outputs use the same immutable span. Only the bounded summary
+    # needs file paths; the PR list still covers every visible commit.
+    commits, _ = span_metadata(args.since, args.head)
+    paths = span_paths(args.since, args.head, commits, MAX_CHANGES)
+    commits = [(sha, subject, author) for sha, subject, author in commits if subject.strip()]
+    lines = summarize_changes([subject for sha, subject, _ in commits[:MAX_CHANGES]
+                               if not tooling_only(paths[sha])])
     text = summary_text(lines) or "Maintenance and internal improvements."
     # The PR list rides in the item, beside its sourceCommit: the span is the feed's own (the previous item's source).
     numbers = list(dict.fromkeys(item["pr"] for item in (change_item(subject, author)
-                   for subject, author, _ in commits) if "pr" in item))
+                   for _, subject, author in commits) if "pr" in item))
     since = args.since if re.fullmatch(r"[0-9a-f]{40}", args.since or "") else None
     update_appcasts(Path(args.appcasts), args.build, text, tuple(args.feeds), since=since, pull_requests=numbers)
     print(text)

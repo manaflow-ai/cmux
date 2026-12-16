@@ -57,11 +57,16 @@ def matrix(rows):
         if identity is None:
             identity = key
         require(key == identity, "mixed run identity or round count")
+        cleanup = {}
+        if "cleanup_error" in row:
+            require(isinstance(row["cleanup_error"], str) and bool(row["cleanup_error"]),
+                    "invalid cleanup failure")
+            cleanup = {"cleanup_failed": True, "cleanup_error": row["cleanup_error"]}
         if "setup_error" in row:
             require(isinstance(row["setup_error"], str) and bool(row["setup_error"]),
                     "invalid setup failure")
             require("observations" not in row, "setup failure includes observations")
-            cells[count] = {"setup_failed": True}
+            cells[count] = {"setup_failed": True, **cleanup}
             continue
         observations = row.get("observations")
         require(isinstance(observations, list) and len(observations) == rounds,
@@ -89,7 +94,7 @@ def matrix(rows):
                     require(isinstance(sample.get("error"), str) and bool(sample["error"]),
                             "missing failure classification")
         cells[count] = {"first": summarize(observations[:1]),
-                        "steady": summarize(observations[1:])}
+                        "steady": summarize(observations[1:]), **cleanup}
     require(set(cells) == set(COUNTS), "incomplete concurrency matrix")
     return identity, cells
 
@@ -104,7 +109,8 @@ def compare(base_rows, candidate_rows):
     for count in COUNTS:
         before, after = base[count], candidate[count]
         cell = {"sessions": count, "base": before, "candidate": after}
-        clean = all(not side.get("setup_failed") and not side["first"]["failed"]
+        clean = all(not side.get("setup_failed") and not side.get("cleanup_failed")
+                    and not side["first"]["failed"]
                     and not side["steady"]["failed"] for side in (before, after))
         cell["comparable"] = clean
         output["comparable"] &= clean

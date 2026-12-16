@@ -22,6 +22,9 @@ use zeroize::Zeroizing;
 use super::inference_gateway::TokenSource;
 use super::{OutputMode, UsageError};
 
+#[path = "api_registry.rs"]
+mod api_registry;
+
 /// The API token a script exports (`export CMUX_TOKEN=cmux_pat_…`).
 pub(crate) const API_TOKEN_ENV: &str = "CMUX_TOKEN";
 /// The person's own access token (`cmux auth token`), the older name every Cloud command reads.
@@ -130,6 +133,9 @@ pub(super) struct Command {
 
 /// `Some(exit code)` when `args` is `token …` (or `tokens …`).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = api_registry::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, command_args) = super::parse_globals(args).ok()?;
     let [scope, rest @ ..] = command_args.as_slice() else { return None };
     if !matches!(scope.as_str(), "token" | "tokens") {
