@@ -94,6 +94,37 @@ class LeaseIds(unittest.TestCase):
                                           "unhealthy": ["no side-instance.sh"]}, now))
 
 
+class BuildTools(unittest.TestCase):
+    def runner(self, py="3.13", xcode_rc=0):
+        def run(argv, **kw):
+            if argv[0] == "xcodebuild":
+                return types.SimpleNamespace(returncode=xcode_rc, stdout="", stderr="xcode-select: error")
+            return types.SimpleNamespace(returncode=0, stdout=py + "\n", stderr="")
+        return run
+
+    def test_python_under_3_10_is_unmet(self):
+        got = loop.build_tools_unmet(which=lambda n: "/usr/bin/python3", run=self.runner("3.9"), system="Linux")
+        self.assertEqual(len(got), 1)
+        self.assertIn("python3 is 3.9", got[0])
+
+    def test_a_good_python_and_xcode_are_met(self):
+        self.assertEqual(loop.build_tools_unmet(which=lambda n: "/p", run=self.runner("3.10"), system="Darwin"), [])
+
+    def test_no_python_or_a_broken_xcode_is_unmet(self):
+        self.assertIn("no python3", loop.build_tools_unmet(which=lambda n: None, run=self.runner(), system="Linux")[0])
+        got = loop.build_tools_unmet(which=lambda n: "/p", run=self.runner(xcode_rc=1), system="Darwin")
+        self.assertIn("xcodebuild -version exits 1", got[0])
+
+    def test_a_slot_with_old_python_reads_unmet(self):
+        with tempfile.TemporaryDirectory() as raw, mock.patch.dict(os.environ, {"HOME": raw}), \
+                mock.patch.object(loop, "build_tools_unmet", return_value=["python3 is 3.9"]), \
+                mock.patch.object(loop, "capture_refusal", return_value=None):
+            p = loop.slot_paths("a")
+            (p["checkout"] / "scripts/cmux-next").mkdir(parents=True)
+            (p["checkout"] / "scripts/cmux-next/side-instance.sh").write_text("")
+            self.assertEqual(loop.slot_unmet(p, {"ready": True}), ["python3 is 3.9"])
+
+
 class StandaloneCopy(unittest.TestCase):
     """loop.py runs as one file on a slot Mac (~/.cache/cmux-loop/loop-HASH.py) and in warm-slot's state folder: the
     lease died on FileNotFoundError ~/.cache/measure/unattended_capture.py when it read the gate beside a checkout."""
@@ -147,6 +178,8 @@ class StandaloneCopy(unittest.TestCase):
             self.assertEqual(out["unmet"], [])
             self.assertIn("unattended Mac", out["refusal"] or "")
 
+    # ioreg exists only on a Mac; status reads the console user through it, so the probe is stubbed to run anywhere.
+    @mock.patch.object(loop, "on_console_user", lambda: "")
     def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
         with tempfile.TemporaryDirectory() as raw:
             old_home = os.environ.get("HOME")
@@ -494,6 +527,8 @@ class UnreachableHost(unittest.TestCase):
         def run(argv, *a, **kw):
             host = argv[argv.index("ssh") + 1 + len(loop.SSH_OPTS)] if "ssh" in argv else ""
             if host in down:
+                if kw.get("text"):
+                    return loop.subprocess.CompletedProcess(argv, 255, "", "ssh: connect to host: Operation timed out")
                 return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
             if kw.get("text"):
                 return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],

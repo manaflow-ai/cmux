@@ -541,7 +541,11 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
                 step["env"].get("CMUX_TUI_CLIENT_MANIFEST"),
                 "${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}",
             )
+            steps = jobs[sign_job]["steps"]
+            build = next(s for s in steps if s.get("name") == "Build app (Release)")
+            self.assertLess(steps.index(step), steps.index(build))
             run_script = step["run"]
+            self.assertIn('--release-tree-key "$CMUX_TUI_CLIENT_KEY"', run_script)
             self.assertIn("manifest-universal.json", run_script)
             self.assertIn("https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}", run_script)
 
@@ -605,6 +609,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{fake_bin}:{os.environ['PATH']}",
                 "GITHUB_ENV": str(gh_env),
+                "RUNNER_TEMP": str(root),
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "PREPARE_TAG": "v2.0.0",
                 "RELEASE_VARIANT": "x86_64",
