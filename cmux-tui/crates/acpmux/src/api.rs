@@ -71,7 +71,9 @@ fn surface(methods: Vec<Value>, include_methods: bool) -> Value {
         "events": [],
     });
     if include_methods {
-        value["methods"] = Value::Array(methods);
+        if let Some(object) = value.as_object_mut() {
+            object.insert("methods".to_owned(), Value::Array(methods));
+        }
     }
     value
 }
@@ -91,7 +93,13 @@ pub fn list() -> Value {
         .get_or_init(|| {
             let methods = method_rows(crate::protocol::served());
             let mut reply = describe_value(&methods);
-            reply["surfaces"][0] = surface(methods, true);
+            if let Some(first) = reply
+                .get_mut("surfaces")
+                .and_then(Value::as_array_mut)
+                .and_then(|surfaces| surfaces.first_mut())
+            {
+                *first = surface(methods, true);
+            }
             reply
         })
         .clone()
@@ -111,10 +119,14 @@ pub fn dispatch(name: &str, params: &Value) -> Result<Value, RpcError> {
 fn method_with_aliases(method: &Value) -> Value {
     let mut method = method.clone();
     if let Some(params) = method.get("params").cloned() {
-        method["input"] = params;
+        if let Some(object) = method.as_object_mut() {
+            object.insert("input".to_owned(), params);
+        }
     }
     if let Some(result) = method.get("result").cloned() {
-        method["output"] = result;
+        if let Some(object) = method.as_object_mut() {
+            object.insert("output".to_owned(), result);
+        }
     }
     method
 }
@@ -146,7 +158,11 @@ fn llms_text(list: &Value) -> String {
         text,
         "# acpmux API ({API_ENVELOPE})\n\nThis daemon serves ACP JSON-RPC methods listed below."
     );
-    let surface = &list["surfaces"][0];
+    let Some(surface) =
+        list.get("surfaces").and_then(Value::as_array).and_then(|surfaces| surfaces.first())
+    else {
+        return text;
+    };
     let _ = writeln!(
         text,
         "\n## {} (version {}, digest {})\n",
@@ -154,9 +170,9 @@ fn llms_text(list: &Value) -> String {
         surface["version"],
         surface["digest"].as_str().unwrap_or("unknown")
     );
-    for method in surface["methods"].as_array().into_iter().flatten() {
-        let name = method["name"].as_str().unwrap_or_default();
-        let kind = method["kind"].as_str().unwrap_or_default();
+    for method in surface.get("methods").and_then(Value::as_array).into_iter().flatten() {
+        let name = method.get("name").and_then(Value::as_str).unwrap_or_default();
+        let kind = method.get("kind").and_then(Value::as_str).unwrap_or_default();
         let _ = writeln!(text, "- `{name}` ({kind})");
     }
     text
