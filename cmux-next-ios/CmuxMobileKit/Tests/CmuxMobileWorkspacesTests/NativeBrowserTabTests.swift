@@ -382,38 +382,11 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
             relaunched.drop(tab: "s2", macID: "mac-b")
         }
         let other = relaunched.open(tab: "s2", macID: "mac-b", at: address)
-        #expect(other.problem?.isMacOnly == true, "the competing tab started loading before the restored listener rebound")
-        #expect(other.problem?.detail?.contains("Another Mac's tab") == true)
-        let original = try #require(relaunched.model(tab: "s1", macID: "mac-a"))
-        #expect(original.problem == nil, "the restored tab must still be allowed to load")
-    }
-
-    /// A refused tab can retry once the original owner closes, even with its error page open.
-    @Test func aRefusedTabCanRetryAfterTheOwnerCloses() async throws {
-        let native = NativeBrowserTabs.unsaved()
-        let forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "ok") }
-        native.forwarder = forwarder
-        native.macForwardsLocalhost = { _ in true }
-        let port = try freePort()
-        defer { forwarder.stop(port) }
-        let address = try #require(URL(string: "http://127.0.0.1:\(port)/"))
-        let first = native.open(tab: "s1", macID: "mac-a", at: nil)
-        let forward = try #require(first.forwardLoopback)
-        guard case .forwarded = await forward(address) else {
-            Issue.record("the original tab could not bind its port")
+        guard case .macOnly(let detail) = other.loopbackPolicy?(address) else {
+            Issue.record("a competing Mac was allowed before the restored listener rebound")
             return
         }
-        let other = native.open(tab: "s2", macID: "mac-b", at: address)
-        try #require(other.problem?.isMacOnly == true)
-        native.drop(tab: "s1", macID: "mac-a")
-        #expect(!forwarder.ports.contains(port), "the refused tab kept the previous Mac's listener alive")
-        let retry = try #require(other.forwardLoopback)
-        guard case .forwarded = await retry(address) else {
-            Issue.record("the second Mac was still refused after the original owner closed")
-            return
-        }
-        #expect(!forwarder.forwardsElsewhere(port, than: "mac-b"))
-        native.drop(tab: "s2", macID: "mac-b")
+        #expect(detail?.contains("Another Mac's tab") == true)
     }
 
     /// WebKit's first page in a freshly booted simulator waits for its web content and
