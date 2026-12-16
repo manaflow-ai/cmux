@@ -92,11 +92,16 @@ extension WorkspaceTabsSource {
 
     /// A refusal: the phone's or the Mac's own sentence when it is written for the person,
     /// else one short line ("Couldn't fork Claude.").
-    func show(_ error: any Error, doing verb: String, _ title: String) {
+    func show(_ error: any Error, doing verb: TabNotice.Verb, _ title: String) {
+        show(error, failing: .other(verb: verb, title: title))
+    }
+
+    /// The same for any toast action, including ones with no named target ("Couldn't resize the pane.").
+    func show(_ error: any Error, failing action: TabNotice.Action) {
         if let error = error as? WorkspaceCreationError, error.isForPerson {
             show(named(error.message))
         } else {
-            show(TabNotice(action: .other(verb: verb, title: title), macName: macName, reason: Self.message(error)))
+            show(TabNotice(action: action, macName: macName, reason: Self.message(error)))
         }
         CmuxMobileTheme.standard.haptics.error()
     }

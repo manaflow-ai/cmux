@@ -5,20 +5,39 @@ import Foundation
 /// WebSocket connection may use only a known project or a configured webRoots folder")
 /// never reaches the toast; it goes to the log as `detail`.
 public struct TabNotice: Equatable, Sendable {
+    /// What a new tab is, for a refused open: typed, so no sentence is built from a menu title
+    /// (a translated "Neues Terminal" would have read "a neues terminal").
+    public enum Subject: Equatable, Sendable {
+        case agentChat, terminal, browser
+    }
+
+    /// A tab, pane or screen action that names its target: "Couldn't <verb> <title>." Each verb is
+    /// its own catalog sentence, so every language words it whole.
+    public enum Verb: String, Equatable, Sendable, CaseIterable {
+        case close, rename, move, restart, archive, duplicate, fork
+        case openTabIn, openTerminalFor, switchTo, split, openPaneBeside, zoom, unzoom, swap
+    }
+
+    /// An action whose target is not a name ("Couldn't equalize the splits.").
+    public enum Fixed: String, Equatable, Sendable, CaseIterable {
+        case openNewScreen, openTabInGroup, equalizeSplits, undoLayoutChange, resizePane
+    }
+
     public enum Action: Equatable, Sendable {
-        /// Opening a tab: `optionTitle` is the new-tab menu title ("New Claude Chat",
-        /// "New Terminal", "New Browser").
-        case open(optionTitle: String)
+        /// Opening a tab of this kind.
+        case open(Subject)
         /// Closing the tab named `title`.
         case close(title: String)
         /// Renaming the tab named `title`.
         case rename(title: String)
         /// Moving the tab named `title`.
         case move(title: String)
-        /// A tab group action, by its Mac title ("New Tab Group").
+        /// A tab group action, by its menu title ("New Tab Group").
         case group(String)
-        /// Another tab action: "Couldn't <verb> <title>."
-        case other(verb: String, title: String)
+        /// Another action on the thing named `title`: "Couldn't <verb> <title>."
+        case other(verb: Verb, title: String)
+        /// An action with no named target.
+        case fixed(Fixed)
     }
 
     /// The one line the toast shows.
@@ -46,49 +65,79 @@ public struct TabNotice: Equatable, Sendable {
         return .other
     }
 
-    /// "an agent chat" for any agent entry ("New Agent Chat", "New Claude Chat");
-    /// "a terminal" style names for the other kinds.
-    static func subject(ofOption title: String) -> (isAgent: Bool, thing: String) {
-        var name = title
-        if name.hasPrefix("New ") { name.removeFirst(4) }
-        if name.hasSuffix("…") { name.removeLast() }
-        if name.hasSuffix(" Chat") || name.hasPrefix("Agent Chat") { return (true, "an agent chat") }
-        return (false, "a \(name.lowercased())")
-    }
-
     static func text(action: Action, macName: String, reason: String) -> String {
         let cause = cause(of: reason)
-        switch action {
-        case .open(let optionTitle):
-            let thing = subject(ofOption: optionTitle).thing
-            switch cause {
-            case .folderNotAllowed:
-                // An older Mac that still refused the folder: the Mac's refusal, never a phone
-                // rule (T45, Aziz: "Everything should be allowed by default.").
-                return "\(macName) didn't open \(thing) in this folder."
-            case .offline: return PlainCopy.connectFirst(macName)
-            case .gone: return PlainCopy.workspaceGone(macName)
-            case .notAllowed: return "\(macName) didn't open \(thing)."
-            case .other: return "Couldn't open \(thing) on \(macName)."
-            }
-        case .group(let actionTitle):
-            switch cause {
-            case .offline: return PlainCopy.connectFirst(macName)
-            case .gone: return PlainCopy.workspaceGone(macName)
-            default: return "\(actionTitle.replacingOccurrences(of: "…", with: "")) didn't work on \(macName)."
-            }
-        case .close(let title), .rename(let title), .move(let title), .other(_, let title):
-            let verb = switch action {
-            case .rename: "rename"
-            case .move: "move"
-            case .other(let verb, _): verb
-            default: "close"
-            }
-            switch cause {
-            case .offline: return PlainCopy.connectFirst(macName)
-            case .gone: return PlainCopy.workspaceGone(macName)
-            default: return "Couldn't \(verb) \(title)."
-            }
+        switch (action, cause) {
+        case (_, .offline): return PlainCopy.connectFirst(macName)
+        case (_, .gone): return PlainCopy.workspaceGone(macName)
+        case (.open(let subject), .folderNotAllowed):
+            // An older Mac that still refused the folder: the Mac's refusal, never a phone
+            // rule (T45, Aziz: "Everything should be allowed by default.").
+            return didntOpenInFolder(subject, macName)
+        case (.open(let subject), .notAllowed): return didntOpen(subject, macName)
+        case (.open(let subject), _): return couldntOpen(subject, macName)
+        case (.group(let title), _):
+            return PlainCopy.text("mobile.tabs.notice.groupFailed",
+                                  "\(title.replacingOccurrences(of: "…", with: "")) didn't work on \(macName).")
+        case (.close(let title), _): return couldnt(.close, title)
+        case (.rename(let title), _): return couldnt(.rename, title)
+        case (.move(let title), _): return couldnt(.move, title)
+        case (.other(let verb, let title), _): return couldnt(verb, title)
+        case (.fixed(let fixed), _): return couldnt(fixed)
+        }
+    }
+
+    static func didntOpenInFolder(_ subject: Subject, _ mac: String) -> String {
+        switch subject {
+        case .agentChat: PlainCopy.text("mobile.tabs.notice.didntOpenInFolder.agentChat", "\(mac) didn't open an agent chat in this folder.")
+        case .terminal: PlainCopy.text("mobile.tabs.notice.didntOpenInFolder.terminal", "\(mac) didn't open a terminal in this folder.")
+        case .browser: PlainCopy.text("mobile.tabs.notice.didntOpenInFolder.browser", "\(mac) didn't open a browser in this folder.")
+        }
+    }
+
+    static func didntOpen(_ subject: Subject, _ mac: String) -> String {
+        switch subject {
+        case .agentChat: PlainCopy.text("mobile.tabs.notice.didntOpen.agentChat", "\(mac) didn't open an agent chat.")
+        case .terminal: PlainCopy.text("mobile.tabs.notice.didntOpen.terminal", "\(mac) didn't open a terminal.")
+        case .browser: PlainCopy.text("mobile.tabs.notice.didntOpen.browser", "\(mac) didn't open a browser.")
+        }
+    }
+
+    static func couldntOpen(_ subject: Subject, _ mac: String) -> String {
+        switch subject {
+        case .agentChat: PlainCopy.text("mobile.tabs.notice.couldntOpen.agentChat", "Couldn't open an agent chat on \(mac).")
+        case .terminal: PlainCopy.text("mobile.tabs.notice.couldntOpen.terminal", "Couldn't open a terminal on \(mac).")
+        case .browser: PlainCopy.text("mobile.tabs.notice.couldntOpen.browser", "Couldn't open a browser on \(mac).")
+        }
+    }
+
+    static func couldnt(_ verb: Verb, _ title: String) -> String {
+        switch verb {
+        case .close: PlainCopy.text("mobile.tabs.notice.couldnt.close", "Couldn't close \(title).")
+        case .rename: PlainCopy.text("mobile.tabs.notice.couldnt.rename", "Couldn't rename \(title).")
+        case .move: PlainCopy.text("mobile.tabs.notice.couldnt.move", "Couldn't move \(title).")
+        case .restart: PlainCopy.text("mobile.tabs.notice.couldnt.restart", "Couldn't restart \(title).")
+        case .archive: PlainCopy.text("mobile.tabs.notice.couldnt.archive", "Couldn't archive \(title).")
+        case .duplicate: PlainCopy.text("mobile.tabs.notice.couldnt.duplicate", "Couldn't duplicate \(title).")
+        case .fork: PlainCopy.text("mobile.tabs.notice.couldnt.fork", "Couldn't fork \(title).")
+        case .openTabIn: PlainCopy.text("mobile.tabs.notice.couldnt.openTabIn", "Couldn't open a tab in \(title).")
+        case .openTerminalFor: PlainCopy.text("mobile.tabs.notice.couldnt.openTerminalFor", "Couldn't open a terminal for \(title).")
+        case .switchTo: PlainCopy.text("mobile.tabs.notice.couldnt.switchTo", "Couldn't switch to \(title).")
+        case .split: PlainCopy.text("mobile.tabs.notice.couldnt.split", "Couldn't split \(title).")
+        case .openPaneBeside: PlainCopy.text("mobile.tabs.notice.couldnt.openPaneBeside", "Couldn't open a pane beside \(title).")
+        case .zoom: PlainCopy.text("mobile.tabs.notice.couldnt.zoom", "Couldn't zoom \(title).")
+        case .unzoom: PlainCopy.text("mobile.tabs.notice.couldnt.unzoom", "Couldn't unzoom \(title).")
+        case .swap: PlainCopy.text("mobile.tabs.notice.couldnt.swap", "Couldn't swap \(title).")
+        }
+    }
+
+    static func couldnt(_ fixed: Fixed) -> String {
+        switch fixed {
+        case .openNewScreen: PlainCopy.text("mobile.tabs.notice.couldnt.openNewScreen", "Couldn't open a new screen.")
+        case .openTabInGroup: PlainCopy.text("mobile.tabs.notice.couldnt.openTabInGroup", "Couldn't open a tab in the group.")
+        case .equalizeSplits: PlainCopy.text("mobile.tabs.notice.couldnt.equalizeSplits", "Couldn't equalize the splits.")
+        case .undoLayoutChange: PlainCopy.text("mobile.tabs.notice.couldnt.undoLayoutChange", "Couldn't undo the layout change.")
+        case .resizePane: PlainCopy.text("mobile.tabs.notice.couldnt.resizePane", "Couldn't resize the pane.")
         }
     }
 }

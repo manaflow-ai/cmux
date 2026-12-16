@@ -70,7 +70,7 @@ extension WorkspaceTabsSource {
             activate(terminalTab.id)
             openedTab = terminalTab.id
         } catch {
-            show(error, doing: "open a terminal for", tab.title)
+            show(error, doing: .openTerminalFor, tab.title)
         }
     }
 
@@ -101,7 +101,7 @@ extension WorkspaceTabsSource {
             activate(terminalTab.id)
             openedTab = terminalTab.id
         } catch {
-            show(error, doing: "open a terminal for", teams.title)
+            show(error, doing: .openTerminalFor, teams.title)
         }
     }
 

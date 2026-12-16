@@ -2050,7 +2050,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         do {
             try await creator.backend.restartShell(tab, in: workspace)
         } catch {
-            show(TabNotice(action: .other(verb: "restart", title: tab.title), macName: macName, reason: Self.message(error)))
+            show(TabNotice(action: .other(verb: .restart, title: tab.title), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
         }
     }
@@ -2372,7 +2372,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             activate(copy.id)
             openedTab = copy.id
         } catch {
-            show(error, doing: "fork", tab.title)
+            show(error, doing: .fork, tab.title)
         }
     }
 
@@ -2392,7 +2392,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         do {
             copy = try await creator.backend.forkAgentChat(tab, through: seq, in: workspace)
         } catch {
-            show(error, doing: "fork", tab.title)
+            show(error, doing: .fork, tab.title)
             return false
         }
         if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) != true {
@@ -2415,7 +2415,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         do {
             try await creator.backend.archiveAgentChat(tab, in: workspace)
         } catch {
-            return show(error, doing: "archive", tab.title)
+            return show(error, doing: .archive, tab.title)
         }
         let next = removeTabHere(id)
         refreshTabs()

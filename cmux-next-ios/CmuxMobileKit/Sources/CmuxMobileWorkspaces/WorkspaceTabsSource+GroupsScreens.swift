@@ -42,7 +42,7 @@ extension WorkspaceTabsSource {
             route = nil
             openedTab = tab.id
         } catch {
-            show(error, doing: "open a tab in", member.group?.displayName ?? "the group")
+            if let group = member.group?.displayName { show(error, doing: .openTabIn, group) } else { show(error, failing: .fixed(.openTabInGroup)) }
         }
     }
 
@@ -70,7 +70,7 @@ extension WorkspaceTabsSource {
             try await creator.backend.selectScreen(screen, in: workspace)
             CmuxMobileTheme.standard.haptics.selection()
         } catch {
-            show(error, doing: "switch to", screenTitle(screen))
+            show(error, doing: .switchTo, screenTitle(screen))
         }
     }
 
@@ -90,7 +90,7 @@ extension WorkspaceTabsSource {
             openedTab = tab.id
             CmuxMobileTheme.standard.haptics.success()
         } catch {
-            show(error, doing: "open", "a new screen")
+            show(error, failing: .fixed(.openNewScreen))
         }
     }
 
@@ -111,7 +111,7 @@ extension WorkspaceTabsSource {
             openedTab = tab.id
             CmuxMobileTheme.standard.haptics.success()
         } catch {
-            show(error, doing: "duplicate", screenTitle(screen))
+            show(error, doing: .duplicate, screenTitle(screen))
         }
     }
 
@@ -123,7 +123,7 @@ extension WorkspaceTabsSource {
         do {
             try await creator.backend.renameScreen(screen, in: workspace, to: name)
         } catch {
-            show(error, doing: "rename", screenTitle(screen))
+            show(error, doing: .rename, screenTitle(screen))
         }
     }
 
@@ -141,7 +141,7 @@ extension WorkspaceTabsSource {
             try await creator.backend.closeScreen(screen, in: workspace)
             dropClosedTabs(tabs.map(\.id))
         } catch {
-            show(error, doing: "close", screenTitle(screen))
+            show(error, doing: .close, screenTitle(screen))
         }
     }
 
