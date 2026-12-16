@@ -108,6 +108,16 @@ pub struct TerminalResolution {
     pub terminal_revision: u64,
 }
 
+/// Where a tab is and which terminal it shows (`Mux::terminal_of_tab`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabTerminal {
+    pub surface: SurfaceId,
+    /// The terminal's public id (`term_…`).
+    pub terminal: String,
+    /// The `tab_resource_id` of every tab that shows it, this one included.
+    pub tabs: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalPlacementResult {
     pub placement: Option<RunPlacement>,
