@@ -178,10 +178,20 @@ impl Hub {
         if should_stop() {
             return false;
         }
-        if let Ok(Some((extra, last))) =
-            self.store.tail_after_cancelled(&session.id, last_seq, &mut should_stop)
-            && extra > 0
-        {
+        let mut extra = 0;
+        let mut last = last_seq;
+        let scanned = self.store.scan(&session.id, last_seq, &mut |record| {
+            if should_stop() {
+                return false;
+            }
+            extra += 1;
+            last = last.max(record.seq);
+            true
+        });
+        if should_stop() {
+            return false;
+        }
+        if scanned.is_ok() && extra > 0 {
             if should_stop() {
                 return false;
             }
