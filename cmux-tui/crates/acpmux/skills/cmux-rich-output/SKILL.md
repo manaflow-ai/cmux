@@ -29,6 +29,10 @@ never because it exists. The person's own instructions win.
    - ```` ```html ```` or ```` ```svg ````: a static picture in the chat; scripts wait for the
      person's Run.
 3. A live page in the chat: the `render` tool (cmux MCP server, called via `cmux.render({ html, title })` inside `cmux_exec`) with one self-contained HTML page, for interactive tools, action buttons (`data-cmux-open`, `data-cmux-run`), charts or demos.
+   The page starts live as soon as the card draws, so the person sees an interactive demo with no
+   command and no click; the card's Replay starts it over from the top in the same message. For a
+   UI or behaviour demo, render the demo and pair it with a screenshot or `.mp4` path in your reply
+   (both draw inline), so the person has a live example and a still or clip of it.
 4. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
    keeps, reopens or sends on.
 

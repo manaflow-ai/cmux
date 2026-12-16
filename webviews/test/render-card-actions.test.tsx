@@ -78,11 +78,6 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find(
-    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
-  )!;
-  act(() => runBtn.click());
-
   const iframe = host.querySelector("iframe")!;
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
@@ -276,7 +271,8 @@ test("Replay replaces only the sandbox, with one fresh handshake and no duplicat
     expect(token.length).toBeGreaterThanOrEqual(16);
     return { iframe, source, token };
   };
-  click("Run");
+  // The demo is live as soon as the card draws; only Replay is offered.
+  expect(host.querySelector('button[aria-label="Run"]')).toBeNull();
   const first = start();
   send(first.source, { type: "cmux-render-size", height: 800 });
   click("Expand");
@@ -570,8 +566,6 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Run"))!;
-  act(() => runBtn.click());
   const iframe = host.querySelector("iframe")!;
   const target = iframe.contentWindow!;
   expect(iframe.style.height).toBe("120px");

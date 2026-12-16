@@ -1,6 +1,6 @@
 // A render that names an earlier render's id updates that page in place (cx-ncc.94): the card the
-// first call drew shows the new page, the update draws no card of its own, the new page waits for
-// Run as any page does, and the side panel lists the earlier page as a previous version. The id is
+// first call drew shows the new page, the update draws no card of its own, the new page starts live
+// as any page does, and the side panel lists the earlier page as a previous version. The id is
 // the one `cmux mcp`'s render returns (cmux-tui tests/mcp_render_update.rs pins the same value).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -104,20 +104,18 @@ async function draw(rows: AcpmuxRow[], open?: (artifact: unknown) => void) {
 const cards = () => [...host.querySelectorAll(".acpmux-render-card")];
 const title = () => cards()[0]?.querySelector(".acpmux-render-card-title")?.textContent;
 
-test("a render naming an earlier render's id updates that card in place, and the new page waits for Run", async () => {
+test("a render naming an earlier render's id updates that card in place, and the new page starts live", async () => {
   await draw([original]);
   expect(cards()).toHaveLength(1);
   expect(title()).toBe("Desk clamp");
-  act(() => button("Run")!.click());
   expect(host.querySelector("iframe")).not.toBeNull();
 
   // The update arrives in a later turn: still one card, now the new page.
   await draw([original, update]);
   expect(cards()).toHaveLength(1);
   expect(title()).toBe("Desk clamp, thicker jaw");
-  // Running the first page does not run the second: it waits for Run, as every page does.
-  expect(host.querySelector("iframe")).toBeNull();
-  act(() => button("Run")!.click());
+  // The new page starts live in the same card, as every page does.
+  expect(button("Run")).toBeUndefined();
   expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 });
 
@@ -131,9 +129,9 @@ test("Replay restarts a file demo from the displayed HTML, even if the file has 
   });
   try {
     await draw([call("file", { path })]);
-    expect(reads).toEqual([]);
-    // A failed read leaves Run available for retry.
-    await act(async () => button("Run")!.click());
+    await act(async () => {});
+    // The card reads the file as soon as it draws; a failed read leaves Run available for retry.
+    expect(reads).toHaveLength(1);
     expect(host.querySelector("iframe")).toBeNull();
     await act(async () => button("Run")!.click());
     const first = host.querySelector("iframe")!;
@@ -249,7 +247,7 @@ test("a streaming delta reads no render input again and keeps the cards' pages",
   expect(parsed).toBe(0);
 });
 
-test("a completed cmux_exec card survives live folds, long work and reopening, and waits for Run", async () => {
+test("a completed cmux_exec card survives live folds, long work and reopening, and starts live", async () => {
   const { RENDER, turnView, turnHeaderId } = await import("../src/agent-session/acpmux/conversation/turns");
   const html = '<title>Replay demo</title><button onclick="this.textContent=1">Replay</button>';
   const exec = {
@@ -295,8 +293,6 @@ test("a completed cmux_exec card survives live folds, long work and reopening, a
   expect(live.map((row) => row.id)).toEqual(["render-exec-9295"]);
   await draw(live);
   expect(title()).toBe("Replay demo");
-  expect(host.querySelector("iframe")).toBeNull();
-  act(() => button("Run")!.click());
   const frame = host.querySelector("iframe");
   expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
   const history = [prompt, { ...activity, readAtOpen: 1 }, ...later];

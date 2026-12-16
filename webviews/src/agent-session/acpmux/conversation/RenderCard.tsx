@@ -3,8 +3,8 @@
 // The frame is an origin of its own, sandboxed without same-origin, so the HTML cannot reach the
 // pane, its bridge or acpmux; its policy allows no network connection. The frame asks for the HTML
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
-// Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
-// loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
+// The page starts as soon as the card draws, so the reader sees the demo live without a command or a
+// click; Replay restarts it from the top in the same message. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
@@ -16,7 +16,7 @@ import { ArtifactContext } from "./artifactPreview";
 import { ChevronDown, Expand, PlayTriangle, Retry } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
-import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
+import { RenderActionContext, useRenderFrame } from "./renderFrame";
 import { RenderPages, renderCall, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
@@ -27,24 +27,23 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const t = useT();
   const endpoint = renderFrameURL();
   const open = useContext(ArtifactContext);
-  const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
-  const runKey = renderRunKey(sessionId, contentKey);
+  const { onAction } = useContext(RenderActionContext);
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
-  // Replay replaces only the sandbox. Keep the loaded page, the card's size and any pending confirmation.
-  const [runId, setRunId] = useState(() => Number(ranRenders.has(runKey)));
+  // The demo starts when the card draws (run 1). Replay replaces only the sandbox and keeps the
+  // loaded page, the card's size and any pending confirmation. 0 means a file page failed to load.
+  const [runId, setRunId] = useState(() => Number(!!endpoint));
   const running = runId > 0;
   const { frame, height } = useRenderFrame(effectiveHtml, { onAction, frameKey: runId });
   const [expanded, setExpanded] = useState(false);
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
   useEffect(() => {
-    setRunId(Number(ranRenders.has(runKey)));
+    setRunId(Number(!!endpoint));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
     loads.current = 0;
-  }, [runKey, call.html]);
+  }, [endpoint, call.path, call.html]);
   useEffect(() => {
     if (!endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
@@ -72,7 +71,6 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   };
   const run = () => {
     if (!endpoint) return;
-    rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
     setRunId((id) => id + 1);
@@ -169,7 +167,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
 
 /// A render tool call's card (renderCall.ts `renderPages`). A call that starts a card draws it with the
 /// card's latest page (cx-ncc.94); an update that joined an earlier card draws nothing of its own. Each
-/// page is its own card instance, so a new page waits for Run like any other.
+/// page is its own card instance, so a new page starts live like any other.
 export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["tool"]> }) {
   const pages = useContext(RenderPages);
   const { sessionId } = useContext(RenderActionContext);
