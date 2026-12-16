@@ -942,9 +942,30 @@ pub(super) fn shareable_content() -> Res<Id> {
     }
     let content = rx
         .recv_timeout(ANSWER_TIMEOUT)
-        .map_err(|_| "screen capture did not answer (is Screen Recording allowed?)")?
+        .map_err(|_| unanswered(crate::permissions::screen_recording_granted().ok()))?
         .map_err(|e| format!("screen capture is not allowed or failed: {e}"))?;
     Ok(content)
+}
+
+/// Why ScreenCaptureKit gave no answer. With Screen Recording granted the grant is not the
+/// reason: this user's replayd, which answers for ScreenCaptureKit, is stuck (a Mac on
+/// 2026-12-16: in CoreMediaIO for 2 h, every host leg 0 frames under a hint to check the grant).
+fn unanswered(granted: Option<bool>) -> String {
+    let secs = ANSWER_TIMEOUT.as_secs();
+    match granted {
+        Some(true) => format!(
+            "screen capture did not answer within {secs} s with Screen Recording granted: \
+             this user's replayd is stuck (`sample replayd`; a reboot clears it)"
+        ),
+        Some(false) => {
+            format!(
+                "screen capture did not answer within {secs} s: Screen Recording is not granted"
+            )
+        }
+        None => {
+            format!("screen capture did not answer within {secs} s (is Screen Recording allowed?)")
+        }
+    }
 }
 
 /// (retained SCDisplay, id) left to right; none without Screen Recording.
