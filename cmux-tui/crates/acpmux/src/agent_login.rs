@@ -400,12 +400,7 @@ impl Cli {
         .unwrap_or_else(|| self.home().join(agent.home_dir_name()))
     }
 
-    /// The email of an Antigravity sign-in stored directly under `store`, if any.
-pub fn antigravity_email_at(store: &Path) -> Option<String> {
-    google_account::antigravity_email_at(store)
-}
-
-/// Reads just the presence of the CLI's own sign-in.
+    /// Reads just the presence of the CLI's own sign-in.
     pub(crate) fn has_stored_sign_in(&self, agent: Agent) -> bool {
         stored_sign_in(agent, &self.store(agent), &self.home(), false)
     }
@@ -772,6 +767,11 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
     );
     private_dir(store).map_err(|e| format!("make {}: {e}", store.display()))?;
     write_private(&path, &bytes).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// The email of an Antigravity sign-in stored directly under `store`, if any.
+pub fn antigravity_email_at(store: &Path) -> Option<String> {
+    google_account::antigravity_email_at(store)
 }
 
 /// Whether `agent`'s own sign-in is in `store`, read as `agent-auth.sh`
