@@ -623,12 +623,15 @@ fn route_default_set_is_allowlisted() {
     ] {
         assert!(matches!(full_check(text, &state), Checked::Frame { .. }), "{text}");
     }
-    let bad = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true}}"#;
-    assert!(
-        matches!(
-            full_check(bad, &state),
-            Checked::Refuse { refused, .. } if refused.refusal == Refusal::IntentInvalid
-        ),
-        "{bad}"
+    // P0 strips unknown fields before checking the intent. An inference choice belongs to a
+    // particular chat, never the family default, even when the page sends valid mode metadata.
+    let extra = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true,"_meta":{"acpmux":{"inferenceMode":"zdr"}}}}"#;
+    let Checked::Frame { frame, facts } = full_check(extra, &state) else {
+        panic!("a newer page must still be able to set its family default");
+    };
+    assert_eq!(
+        frame["params"],
+        serde_json::json!({"scope": "family:claude", "routeId": "claude-work"})
     );
+    assert_eq!(facts.dropped, ["_meta", "extra"]);
 }
