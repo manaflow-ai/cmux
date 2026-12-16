@@ -28,6 +28,7 @@ let liveEvents: (Json | ((thread: string) => Json))[] = [];
 let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
 let harnessesAnswered = 0;
+let inferenceOffers: Json[] = [];
 /** What the plan's answer waits for, when a test sets it. */
 let admitGate: (() => Promise<void>) | undefined;
 /** How many times the bridges ran gh. */
@@ -52,6 +53,7 @@ beforeAll(() => {
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
       calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
+      if (url.pathname === "/v1/model-route/inference") return Response.json({ offer: inferenceOffers });
       if (url.pathname === "/v1/harnesses") {
         await sleep(harnessDelay);
         harnessesAnswered++;
@@ -199,6 +201,46 @@ test("the picks cmux sends after session/new do not hold the start back, and are
   expect(created()!.body).toMatchObject({ model: "m1", effort: "medium", mode: "plan", prompt: "hello" });
   x.b.close();
 });
+
+for (const [name, model, confirmAt, expected] of [
+  ["ordinary selection", "dual", undefined, "free"],
+  ["confirmed dual route", "dual", "set_model", "zdr"],
+  ["confirmed prepaid model", "prepaid", "set_model", "zdr"],
+  ["prepaid confirmed before the model arrives", "prepaid", "new", "zdr"],
+] as const) {
+  test(`Particle Cloud start: ${name}`, async () => {
+    calls = [];
+    inferenceOffers = [
+      { agent: "claude", model: "particle/dual", inference_mode: "free", prepaid_zdr: true },
+      { agent: "claude", model: "particle/prepaid", inference_mode: "zdr", credits_required: true },
+      { agent: "claude", model: "particle/shared", inference_mode: "free" },
+      { agent: "claude", model: "particle/trial", inference_mode: "free_zdr" },
+    ];
+    const x = bridge(`particle-${model}-${confirmAt}`);
+    const meta = (inferenceMode: string) => ({ _meta: { acpmux: { inferenceMode } } });
+    try {
+      const { sessionId, models } = await x.cmux.request<{ sessionId: string; models: { currentModelId: string } }>("session/new", { mcpServers: [], ...(confirmAt === "new" ? meta("zdr") : {}) });
+      expect(models.currentModelId).not.toBe("claude/particle/prepaid");
+      const select = (id: string, mode?: string) => x.cmux.request("session/set_model", { sessionId, modelId: `claude/particle/${id}`, ...(mode ? meta(mode) : {}) });
+      if (!confirmAt) {
+        for (const mode of [undefined, "free", "free_zdr"]) await expect(select("prepaid", mode)).rejects.toThrow("confirmed prepaid credit");
+        for (const id of ["shared", "trial"]) await expect(select(id, "zdr")).rejects.toThrow("unavailable");
+      }
+      const selected = await select(model, confirmAt === "set_model" ? "zdr" : undefined);
+      expect(selected.models).toMatchObject({ currentModelId: `claude/particle/${model}` });
+      // The app may replay this selection without its metadata before sending the prompt.
+      await select(model);
+      void x.prompt(sessionId);
+      await until(created);
+      expect(created()!.body).toMatchObject({ model: `particle/${model}`, inferenceMode: expected });
+      expect(created()!.body).not.toHaveProperty("credentials");
+      expect(x.logins).toHaveLength(0);
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+    }
+  });
+}
 
 test("a start the plan refuses makes no thread, and its folder and login are dropped", async () => {
   calls = [];

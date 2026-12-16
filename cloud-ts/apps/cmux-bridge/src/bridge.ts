@@ -138,7 +138,8 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
 /**
  * `models` with the plan's included models of `agents` after them, each id `<agent>/<model>` and named as the offer
  * names it; one already listed stays as it is. The app keeps one list of models for this bridge and refuses a pick
- * that is not on it, so a chat can only move to an included model that the list names.
+ * that is not on it. Credit-only choices live in the separate inference picker until confirmed. sessionState
+ * adds the selected model to this list once the person has chosen it.
  */
 export function withIncludedModels<M extends { id: string; name: string }>(
   models: readonly M[],
@@ -676,7 +677,7 @@ export class Bridge {
     return s;
   }
 
-  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string; inferenceMode?: SessionRecord["inferenceMode"]; creditsRequired?: boolean }[] };
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string; inferenceMode?: SessionRecord["inferenceMode"]; creditsRequired?: boolean; prepaidZdr?: boolean }[] };
   /**
    * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
    * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
@@ -695,7 +696,7 @@ export class Bridge {
   }
 
   private async readIncludedOffers() {
-    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown; inference_mode?: unknown; credits_required?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown; inference_mode?: unknown; credits_required?: unknown; prepaid_zdr?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
     const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
       typeof o.agent === "string" && typeof o.model === "string"
         ? [
@@ -704,6 +705,7 @@ export class Bridge {
               model: o.model,
               ...(routeMode(o.inference_mode) ? { inferenceMode: routeMode(o.inference_mode) } : {}),
               ...(o.credits_required === true ? { creditsRequired: true } : {}),
+              ...(o.prepaid_zdr === true ? { prepaidZdr: true } : {}),
               ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
               ...(Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === "string") && o.efforts.length ? { efforts: o.efforts as string[], defaultEffort: typeof o.default_effort === "string" ? o.default_effort : (o.efforts[0] as string) } : {}),
             },
@@ -941,7 +943,12 @@ export class Bridge {
       const hasContext = !!(s.threadId || s.forkOf);
       if (hasContext && changesInferenceMode(s.inferenceMode, selected)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
       const keep = hasContext || sameModel || !s.model ? s.inferenceMode : undefined;
-      if (offer?.creditsRequired && !keep && selected !== "free" && selected !== "free_zdr") throw new RpcError(-32602, "This model requires a confirmed prepaid credit selection.");
+      // A credit-only row's route is descriptive. Never infer consent to pay from its model id.
+      // session/new can carry the confirmation before the app replays the model without metadata.
+      const confirmed = selected ?? keep;
+      if (offer?.creditsRequired && confirmed !== "zdr" && !(hasContext && sameModel && keep)) throw new RpcError(-32602, "This model requires a confirmed prepaid credit selection.");
+      if (!hasContext && confirmed === "zdr" && (offer?.inferenceMode === "free" || offer?.inferenceMode === "free_zdr") && !offer.prepaidZdr)
+        throw new RpcError(-32602, "Prepaid zero data retention is unavailable for this model.");
       if (agent && agent !== s.agent) {
         if (s.threadId) throw new RpcError(-32602, `this chat runs ${s.agent}; start a new chat for ${agent}`);
         s.agent = agent;
@@ -949,7 +956,7 @@ export class Bridge {
         s.config = undefined;
       }
       s.model = model;
-      s.inferenceMode = selected ?? keep ?? offer?.inferenceMode;
+      s.inferenceMode = confirmed ?? offer?.inferenceMode;
       sent = model ?? "";
     } else if (key === "effort") s.effort = value as Effort;
     else if (key === "config") s.config = { ...s.config, [configId]: value };
@@ -1931,7 +1938,7 @@ export function promptText(blocks: unknown): string {
 
 const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined);
 
-/** Only a restrictive mode is accepted from ACP. A model id alone cannot authorize spending credits. */
+/** Only known modes are accepted from ACP. The platform still checks the account's actual access. */
 const routeMode = (value: unknown): SessionRecord["inferenceMode"] => isInferenceMode(value) ? value : undefined;
 export function inferenceModeOf(p: Json): SessionRecord["inferenceMode"] {
   const mode = obj(obj(p._meta)?.acpmux)?.inferenceMode;

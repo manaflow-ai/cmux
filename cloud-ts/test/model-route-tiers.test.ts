@@ -637,11 +637,13 @@ test("a free shared-data offer never moves a paid account off ZDR until consent 
     retention: { free: true, active: false, consented_at: null },
   };
   try {
-    expect(await status()).toMatchObject({
+    const paid = await status();
+    expect(paid).toMatchObject({
       default: { tier: "zdr", consent_needed: false },
       offer: [{ model: row.id, tier: "zdr", inference_mode: "zdr" }],
       retention: { free: true, retained_multiplier: null },
     });
+    if (paid.state === "included") expect(paid.offer[0]).not.toHaveProperty("prepaid_zdr");
     account.retention = { free: true, active: true, consented_at: 123 };
     expect(await status()).toMatchObject({ default: { tier: "retained", consent_needed: false }, offer: [{ tier: "retained", inference_mode: "free" }] });
     account.unavailable = true;
@@ -668,14 +670,24 @@ test("a free account sees only usable offers, with the platform's trial, consent
     // Having credits never bypasses the free consent offer or preselects a credits-only model.
     const before = await read();
     expect(before.default).toMatchObject({ tier: "retained", consent_needed: true });
+    expect(before.offer[0]).toMatchObject({ inference_mode: "free", prepaid_zdr: true });
+    expect(before.offer[1]).toMatchObject({ inference_mode: "zdr", credits_required: true });
+    expect(before.offer[1]).not.toHaveProperty("prepaid_zdr");
     expect(before.offer.map((m) => [m.model, m.tier, m.credits_required, m.preselect])).toEqual([
       [one.id, "retained", undefined, "no_login"],
       [two.id, "zdr", true, undefined],
     ]);
     expect(before).not.toHaveProperty("zdr_trial");
     const trial = { limit: 8, used: 7, remaining: 1 };
+    account.included = { ...free, zdr_trial: trial, hardware_verified: false, hardware_attestation_required: true };
+    const pending = await read();
+    expect(pending.offer.map((m) => m.model)).toEqual([one.id]);
+    expect(pending.offer[0]).toMatchObject({ tier: "retained", inference_mode: "free" });
+    expect(pending.offer[0]).not.toHaveProperty("prepaid_zdr");
     account.included = { ...free, zdr_trial: trial, hardware_verified: true, hardware_attestation_required: false };
-    expect(await read()).toMatchObject({
+    const trialOffer = await read();
+    expect(trialOffer.offer.some((m) => m.prepaid_zdr || m.credits_required)).toBe(false);
+    expect(trialOffer).toMatchObject({
       default: { tier: "zdr", consent_needed: false },
       offer: [{ tier: "zdr", inference_mode: "free_zdr" }, { tier: "zdr", inference_mode: "free_zdr" }],
       included: { hardware_verified: true, hardware_attestation_required: false },
@@ -687,6 +699,7 @@ test("a free account sees only usable offers, with the platform's trial, consent
     account.retention = { ...retained, models: [one, two, other], zdr_trial: { limit: 8, used: 8, remaining: 0 } };
     const exhausted = await read();
     expect(exhausted.zdr_trial?.remaining).toBe(0);
+    expect(exhausted.offer.some((m) => m.prepaid_zdr || m.credits_required)).toBe(false);
     expect(exhausted.default).toMatchObject({ tier: "retained", consent_needed: true });
     expect(exhausted.offer.map((m) => [m.model, m.tier])).toEqual([one, two, other].map((m) => [m.id, "retained"]));
     const usage = await get<AccountUsage>(token, "/v1/account/usage");
@@ -696,9 +709,9 @@ test("a free account sees only usable offers, with the platform's trial, consent
     account.included = { ...free, models: [one] };
     account.retention = { ...retained, available: false, models: [] };
     const only = await read();
-    expect(only.offer[0]).toMatchObject({ tier: "zdr", credits_required: true });
+    expect(only).not.toHaveProperty("default");
+    expect(only.offer[0]).toMatchObject({ tier: "zdr", credits_required: true, inference_mode: "zdr" });
     expect(only.offer[0]).not.toHaveProperty("preselect");
-    expect(only.offer[0]).not.toHaveProperty("inference_mode");
     account.included = { ...free, models: [{ ...one, zdr: false }] };
     expect(await get<InferenceStatus>(token, "/v1/model-route/inference")).toMatchObject({ state: "none", offer: [] });
   } finally {

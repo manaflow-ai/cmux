@@ -28,7 +28,8 @@ export function includedOffers(included: Included, retention: InferenceRetention
   const shared = new Set(retention?.available ? retention.models.map((m) => m.id) : []);
   const freePlan = included.plan === "free";
   const trial = included.zdr_trial ?? retention?.zdr_trial;
-  const trialOn = freePlan && (trial?.remaining ?? 0) > 0 && !included.hardware_attestation_required && !retention?.hardware_attestation_required;
+  const trialRemaining = (trial?.remaining ?? 0) > 0;
+  const trialOn = freePlan && trialRemaining && !included.hardware_attestation_required && !retention?.hardware_attestation_required;
   const rows: Offer[] = [];
   for (const m of included.models) {
     // A legacy router names no provider. Its default is the only model the picker can identify.
@@ -36,13 +37,16 @@ export function includedOffers(included: Included, retention: InferenceRetention
     const sharedHere = shared.has(m.id);
     // A current router explicitly says false where its default has a ZDR key but this person has no ZDR balance.
     const legacyZdr = m.id === included.default_model || (m.id === preferred && !sharedHere);
-    const zdr = m.zdr ?? (legacyZdr && (!freePlan || trialOn));
+    // On Free, the router sets zdr for either a live trial or a credit balance. A trial still
+    // waiting for device verification is not evidence that this account has prepaid credits.
+    const prepaid = freePlan && !trialRemaining && m.zdr === true;
+    const zdr = freePlan ? prepaid || (trialOn && (m.zdr ?? legacyZdr)) : (m.zdr ?? legacyZdr);
     const retained = sharedHere && (retention?.active || !zdr || (freePlan && !trialOn));
     if (!zdr && !retained) continue;
-    const credits = freePlan && !trialOn && !retained;
+    const credits = prepaid && !retained;
     const provider = m.via ?? providerOf(m.id);
     let inferenceMode: Offer["inference_mode"];
-    if (provider === "Particle" && !credits) {
+    if (provider === "Particle") {
       if (retained && (freePlan || retention?.free)) inferenceMode = "free";
       if (!retained) inferenceMode = trialOn ? "free_zdr" : "zdr";
     }
@@ -55,6 +59,7 @@ export function includedOffers(included: Included, retention: InferenceRetention
       tier: retained ? "retained" : "zdr",
       rank: 0,
       ...(credits ? { credits_required: true } : {}),
+      ...(prepaid && retained && provider === "Particle" ? { prepaid_zdr: true } : {}),
       ...(inferenceMode ? { inference_mode: inferenceMode } : {}),
       ...(m.efforts?.length ? { efforts: [...m.efforts], default_effort: m.default_effort ?? m.efforts[0]! } : {}),
     });

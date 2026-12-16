@@ -178,8 +178,9 @@ export type InferenceStatus =
       /**
        * What a chat with no model login of its own runs: the agent, the model the control plane sends its calls to,
        * that model's tier, and whether the person must agree first (a client asks once, then starts the chat).
+       * Absent when there is no safe default, including a catalog with only prepaid choices.
        */
-      default: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
+      default?: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
       /**
        * What a picker lists for a Cloud chat, in this order, above the person's own logins: each entry is ready to
        * use with nothing set up. `name` and `provider` are what people read (never the agent that runs it);
@@ -197,6 +198,8 @@ export type InferenceStatus =
         preselect?: "no_login";
         /** A free account needs prepaid credits to use this entry. It is never preselected. */
         credits_required?: true;
+        /** A separate confirmed choice may use prepaid ZDR. The ordinary selection stays on the free route. */
+        prepaid_zdr?: true;
         /** Pin this route for the entire chat. A trial must never become shared data or spend credits. */
         inference_mode?: "free" | "free_zdr" | "zdr";
         /**

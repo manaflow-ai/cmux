@@ -2,7 +2,7 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { isInferenceMode, type AgentKind, type InferenceMode, newId, type MachineSize } from "@cloud-ts/protocol";
+import { isInferenceMode, type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
@@ -150,10 +150,9 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     folderPath = realpathSync(p);
   }
   const machineSel = str(a, "machine");
-  const requestedInferenceMode = a.inference_mode;
-  if (requestedInferenceMode !== undefined && !isInferenceMode(requestedInferenceMode))
+  const inferenceMode = a.inference_mode;
+  if (inferenceMode !== undefined && !isInferenceMode(inferenceMode))
     throw new OpError("usage", "--inference-mode is one of free, free_zdr, zdr", EXIT.usage);
-  const inferenceMode = requestedInferenceMode as InferenceMode | undefined;
   // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
   const t = timing(c.env);
   t.mark("cli.start");
@@ -190,7 +189,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   }
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
-  if (a.model_login === false || inferenceMode !== undefined) c.noModelLogin = true;
+  if (a.model_login === false) c.noModelLogin = true;
   // An explicit route is served by cmux's included model router. Do not read or forward a
   // person's BYO credential, which would select their own provider and bypass the route pin.
   const login = a.model_login !== false && inferenceMode === undefined ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
@@ -397,7 +396,7 @@ async function inferenceStatus(c: CloudContext): Promise<Json> {
     ok: true,
     state: st.state,
     tier: st.tier,
-    default: st.default,
+    ...(st.default ? { default: st.default } : {}),
     offer: st.offer,
     ...(st.zdr_trial ? { zdr_trial: st.zdr_trial } : {}),
     plan: "plan" in inc ? inc.plan : null,
@@ -479,7 +478,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
       model: s("The agent's model."),
       effort: s("Reasoning effort, as the agent names it."),
       mode: s("Permission mode (default bypassPermissions: nobody answers a permission card here; `default` is the agent's own)."),
-      inference_mode: s("Particle inference route: free shared-data, free_zdr trial, or paid zero-data-retention.", { enum: ["free", "free_zdr", "zdr"] }),
+      inference_mode: s("Use free for shared data after consent, free_zdr for the private trial, or zdr for zero data retention with your plan or prepaid credits.", { enum: ["free", "free_zdr", "zdr"] }),
       machine: s("Start on this machine of yours instead of a new one: its id or name."),
       title: s("The chat's title.", { flags: ["chat-name"] }),
       github_login: b("Carry this computer's gh login to the machine (default true; --no-github-login leaves it here)."),

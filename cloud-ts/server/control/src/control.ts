@@ -1378,15 +1378,7 @@ export class Control {
    */
   createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
     if (req.inferenceMode !== undefined && !isInferenceMode(req.inferenceMode)) throw new Error("Unknown inference mode");
-    // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
-    // retried a request whose answer it lost) answers the thread the first one made, and makes no second
-    // machine. One that failed does not count: starting the chat again is how a person retries it.
-    const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
-    if (ref) {
-      for (const had of this.threads.values()) {
-        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) return had;
-      }
-    }
+    // A fork inherits its source's choice even when a retry only carries the source id.
     let inferenceMode = req.inferenceMode;
     if (req.forkSourceThreadId !== undefined) {
       const source = this.threads.get(req.forkSourceThreadId);
@@ -1394,8 +1386,22 @@ export class Control {
       if (changesInferenceMode(source.inferenceMode, inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
       inferenceMode ??= source.inferenceMode;
     }
+    // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
+    // retried a request whose answer it lost) answers the thread the first one made, and makes no second
+    // machine. One that failed does not count: starting the chat again is how a person retries it.
+    const ref = typeof req.clientRef === "string" && req.clientRef ? req.clientRef.slice(0, 200) : undefined;
+    if (ref) {
+      for (const had of this.threads.values()) {
+        if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) {
+          if (inferenceMode && had.inferenceMode !== inferenceMode) throw new Error(NEW_INFERENCE_CHAT);
+          if (had.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(had.id, req);
+          return had;
+        }
+      }
+    }
     const t0 = performance.now();
     const id = newId("th");
+    if (inferenceMode) for (const f of this.features) f.validateInferenceMode?.(id, req);
     const t: ThreadInfo = {
       id,
       title: req.title ?? (req.prompt ? req.prompt.slice(0, 60) : "New thread"),
@@ -1747,6 +1753,7 @@ export class Control {
       // Check after acquiring the link: another request may have pinned the chat while its machine woke.
       // Every model in this thread can see earlier messages, including when an old client omits the mode.
       if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id);
       next.inferenceMode = patch.inferenceMode ?? t.inferenceMode;
     }
     if (patch.effort !== undefined) next.effort = patch.effort;

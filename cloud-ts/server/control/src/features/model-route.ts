@@ -348,7 +348,10 @@ export function modelRoute(): ModelRouteFeature {
 
   // ---------- credentials ----------
 
+  const credentialConflict = "Start a new chat to use a personal login instead of a cmux inference mode.";
   const setCredentials = (threadId: string, c: ModelCredentials) => {
+    // All paths, including live credential refreshes, must stop before storing or forwarding the secret.
+    if (ctx.control.getThread(threadId)?.inferenceMode) throw new Error(credentialConflict);
     const creds = ownCredentials(c?.env);
     const families = Object.keys(creds) as ModelFamily[];
     if (!families.length) throw new Error("no usable credential in credentials.env");
@@ -467,23 +470,6 @@ export function modelRoute(): ModelRouteFeature {
    * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
    * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
    */
-  /**
-   * The model the router said a person's chat with no model login starts on (its `/included` read's `default_model`:
-   * Particle-1 where its zero data retention key is set), kept five minutes; nothing where it said none.
-   */
-  type Catalog = { model?: string; offered?: ReadonlySet<string>; freeMode?: "free" | "free_zdr" };
-  const defaults = new Map<string, Catalog & { at: number }>();
-  /** The same read's default model and the models it listed for the person (`offered`; unknown until it answered). */
-  const includedOf = async (userId: string | null | undefined): Promise<Catalog> => {
-    if (!userId) return {};
-    const known = defaults.get(userId);
-    if (known && Date.now() - known.at < 300_000) return known;
-    // One read at most per five minutes, whatever it answers: a router that is down must not slow every call.
-    defaults.set(userId, { ...known, at: Date.now() });
-    await router(null, userId, "/included");
-    return defaults.get(userId) ?? {};
-  };
-
   const router = async (
     req: Request | null,
     userId: string | null | undefined,
@@ -507,19 +493,76 @@ export function modelRoute(): ModelRouteFeature {
       const body = (await res.json().catch(() => null)) as unknown;
       if (path === "/retention" && res.status === 404) return { status: res.status, body };
       if (res.status >= 500 || body === null) return { reason: "upstream" };
-      if (path === "/included" && res.status === 200 && userId) {
-        const included = body as Exclude<IncludedModels, { state: "unavailable" }>;
-        const listed = included.models;
-        const offered = Array.isArray(listed) ? new Set(listed.map((m) => String((m as { id?: unknown } | null)?.id ?? ""))) : undefined;
-        // A keyless chat from an older bridge has no selected mode. A free account never implicitly opts into credits.
-        const particleOnly = offered?.size && listed.every((m) => m.via === "Particle" || (!m.via && m.id.startsWith("particle-ai/")));
-        const freeMode = included.plan === "free" && particleOnly ? ((included.zdr_trial?.remaining ?? 0) > 0 ? "free_zdr" : "free") : undefined;
-        defaults.set(userId, { model: offered ? routerDefault(included) : undefined, offered, freeMode, at: Date.now() });
-      }
       return { status: res.status, body };
     } catch {
       return { reason: "upstream" };
     }
+  };
+
+  // Only a complete catalog and retention read can name a legacy chat's default. A balance does not
+  // authorize a prepaid call, even when every model can run on credits and no free route is available.
+  type Catalog = { model?: string; offered?: ReadonlySet<string>; freeMode?: "free" | "free_zdr"; paidPlan?: boolean };
+  const defaults = new Map<string, Catalog & { at: number }>();
+  const reading = new Map<string, Promise<InferenceStatus>>();
+  const readInference = async (req: Request | null, userId: string | null | undefined): Promise<InferenceStatus> => {
+    const [inc, ret] = await Promise.all([router(req, userId, "/included"), router(req, userId, "/retention")]);
+    if ("reason" in inc) return { state: "unavailable", reason: inc.reason };
+    const unavailable = { state: "unavailable", reason: "upstream" } as const;
+    if (inc.status !== 200) return unavailable;
+    const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
+    const paidPlan = typeof included.plan === "string" && Object.hasOwn(PLAN_PRICING, included.plan);
+    if (included.state !== "off" && included.state !== "none" && included.state !== "included") return unavailable;
+    if (included.state === "included" && included.plan !== "free" && !paidPlan) return unavailable;
+    if (!Array.isArray(included.models) || !included.models.every((m) => typeof m?.id === "string" && m.id.trim())) return unavailable;
+    // A legacy deployment may have no retention endpoint. An outage must never be mistaken for ZDR.
+    if ("reason" in ret || (ret.status !== 200 && ret.status !== 404)) return unavailable;
+    const data = ret.status === 200 ? (ret.body as InferenceRetention) : null;
+    if (data !== null && typeof data.available !== "boolean") return unavailable;
+    if (data?.available && (!Array.isArray(data.models) || !data.models.every((m) => typeof m?.id === "string"))) return unavailable;
+    const retention = data?.free ? { ...data, retained_multiplier: null } : data;
+    const offered = new Set(included.models.map((m) => m.id));
+    const model = routerDefault(included);
+    const offer = includedOffers(included, retention, includedModel(ctx.env, "", model, offered));
+    const first = offer.find((m) => m.preselect === "no_login" && !m.credits_required);
+    if (userId && included.state === "included") {
+      if (included.plan === "free" && (first?.inference_mode === "free" || first?.inference_mode === "free_zdr")) {
+        // Agent aliases and background calls stay on the same free route as the picker's default.
+        const sameMode = new Set(offer.filter((m) => m.inference_mode === first.inference_mode && !m.credits_required).map((m) => m.model));
+        defaults.set(userId, { model: first.model, offered: sameMode, freeMode: first.inference_mode, at: Date.now() });
+      } else if (offered.size && paidPlan) {
+        defaults.set(userId, { model, offered, paidPlan: true, at: Date.now() });
+      }
+    }
+    const trial = included.zdr_trial ?? retention?.zdr_trial;
+    return {
+      state: included.state === "included" && !offer.length ? "none" : included.state,
+      tier: retention?.active ? "retained" : "zdr",
+      ...(first ? { default: { agent: first.agent, model: first.model, tier: first.tier, consent_needed: first.tier === "retained" && !retention?.active } } : {}),
+      offer,
+      included,
+      retention,
+      ...(trial ? { zdr_trial: trial } : {}),
+    };
+  };
+
+  /** The picker and a concurrent first turn share the answer. Never renew an expired plan on a failed read. */
+  const refreshInference = (req: Request | null, userId: string | null | undefined): Promise<InferenceStatus> => {
+    if (!userId) return readInference(req, userId);
+    const pending = reading.get(userId);
+    if (pending) return pending;
+    defaults.delete(userId);
+    const read = readInference(req, userId).finally(() => reading.delete(userId));
+    reading.set(userId, read);
+    return read;
+  };
+  const includedOf = async (userId: string | null | undefined): Promise<Catalog> => {
+    if (!userId) return {};
+    const known = defaults.get(userId);
+    // A cached free choice can only restrict the call. Reconfirm an unscoped paid choice each
+    // time so a downgrade cannot turn it into implicit credit spend on a Free account.
+    if (known?.freeMode && Date.now() - known.at < 300_000) return known;
+    await refreshInference(null, userId);
+    return defaults.get(userId) ?? {};
   };
 
   /** What the router says of the person now, for a refusal's `limit` and the account area: null where it says nothing. */
@@ -713,14 +756,18 @@ export function modelRoute(): ModelRouteFeature {
       const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
       if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
       // The router names models `vendor/model`: a Claude harness's model is named its way.
-      const inc = r.source === "included" ? await includedOf(thread?.createdBy) : undefined;
+      const pinnedModel = thread?.inferenceMode && thread.model?.includes("/") ? thread.model : undefined;
+      const inc = source === "included" && !pinnedModel ? await includedOf(thread?.createdBy) : undefined;
+      // Without a scoped choice the router can spend credits. Only a confirmed paid plan may use its default.
+      if (source === "included" && api.metered && !thread?.inferenceMode && !inc?.freeMode && !inc?.paidPlan)
+        return routeError(family, 503, "api_error", "The included model route could not be confirmed. Try again.");
       // Pin a legacy free chat on the first call too. Future reads can change after a trial ends or consent changes.
       if (thread && api.metered && inc?.freeMode && !thread.inferenceMode) ctx.control.updateThread(thread.id, { inferenceMode: inc.freeMode });
       const inferenceMode = thread?.inferenceMode ?? inc?.freeMode;
       // A scoped selection applies to the harness's alias and background calls too. The machine cannot
       // redirect an explicitly selected Particle chat to a paid default or a different provider.
       const selected = inferenceMode && thread?.model?.includes("/") ? thread.model : undefined;
-      const body = inc ? includedBody(ctx.env, read, inc.model, inc.offered, selected) : read;
+      const body = source === "included" ? includedBody(ctx.env, read, inc?.model, inc?.offered, selected) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);
@@ -863,6 +910,11 @@ export function modelRoute(): ModelRouteFeature {
     revoke,
     setCredentials,
     clearCredentials,
+
+    validateInferenceMode(threadId, start) {
+      if ((start as CreateThreadModelFields | undefined)?.credentials || FAMILIES.some((family) => pinned.has(`${threadId}:${family}`)))
+        throw new Error(credentialConflict);
+    },
 
     init(c) {
       ctx = c;
@@ -1155,37 +1207,7 @@ export function modelRoute(): ModelRouteFeature {
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
         },
-        "GET /v1/model-route/inference": async (req, rc) => {
-          const [inc, ret] = await Promise.all([router(req, rc.principal?.userId, "/included"), router(req, rc.principal?.userId, "/retention")]);
-          if ("reason" in inc) return json({ state: "unavailable", reason: inc.reason } satisfies InferenceStatus);
-          if (inc.status !== 200) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
-          const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
-          if (!Array.isArray(included.models)) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
-          // A legacy deployment may have no retention endpoint. An outage is different: never claim ZDR
-          // when we could not confirm whether this account has opted into shared data.
-          if ("reason" in ret || (ret.status !== 200 && ret.status !== 404)) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
-          const data = ret.status === 200 ? (ret.body as InferenceRetention) : null;
-          const retention = data?.free ? { ...data, retained_multiplier: null } : data;
-          const preferred = includedModel(ctx.env, "", routerDefault(included), new Set(included.models.map((m) => m.id)));
-          const offer = includedOffers(included, retention, preferred);
-          const first = offer[0];
-          if (rc.principal?.userId && included.plan === "free" && (first?.inference_mode === "free" || first?.inference_mode === "free_zdr")) {
-            // Agent aliases and background calls must use the free model the picker chose, even when the
-            // deployment names a different default for prepaid ZDR.
-            const offered = new Set(offer.filter((m) => m.inference_mode === first.inference_mode).map((m) => m.model));
-            defaults.set(rc.principal.userId, { model: first.model, offered, freeMode: first.inference_mode, at: Date.now() });
-          }
-          const trial = included.zdr_trial ?? retention?.zdr_trial;
-          return json({
-            state: included.state === "included" && !first ? "none" : included.state,
-            tier: retention?.active ? "retained" : "zdr",
-            default: { agent: "claude", model: first?.model ?? preferred, tier: first?.tier ?? "zdr", consent_needed: first?.tier === "retained" && !retention?.active },
-            offer,
-            included,
-            retention,
-            ...(trial ? { zdr_trial: trial } : {}),
-          } satisfies InferenceStatus);
-        },
+        "GET /v1/model-route/inference": async (req, rc) => json(await refreshInference(req, rc.principal?.userId)),
         "GET /v1/model-route/usage": (_req, rc) => json(usageQuery(rc.url, rc.principal)),
         "POST /v1/model-route/machines/:id/rotate": async (req, rc) => {
           const m = ctx.control.getMachine(req.params.id!);

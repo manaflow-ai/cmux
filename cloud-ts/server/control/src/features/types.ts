@@ -103,6 +103,8 @@ export interface Feature {
    * returns nothing runs with no yield before the record changes, so two calls cannot both pass.
    */
   admitMachine?(a: MachineAdmission, ctx: FeatureCtx): void | Promise<void>;
+  /** Synchronously reject incompatible credentials before a new or existing chat acquires an inference mode. */
+  validateInferenceMode?(threadId: string, start?: CreateThreadRequest): void;
   /** Extra env for a machine at boot (e.g. model route URL and token). */
   machineEnv?(machine: MachineInfo, ctx: FeatureCtx): Record<string, string> | Promise<Record<string, string>>;
   /**

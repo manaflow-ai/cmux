@@ -270,6 +270,29 @@ test("the owner's Cloud route survives a settings change and machine headers nev
       expect(seen.at(-1)).toMatchObject({ mode, body: { model } });
     };
     await check("free_zdr");
+    // A chat pinned to an included route cannot be switched to a BYO provider by handing it
+    // credentials after start. The refusal must leave the original route in force.
+    const credentials = await fetch(`${app.url}/v1/model-route/threads/${ready.id}/credentials`, {
+      method: "PUT",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ env: { ANTHROPIC_API_KEY: "sk-test-pinned-route" } }),
+    });
+    expect(credentials.status).toBe(400);
+    expect((await credentials.json()) as { error?: string }).toMatchObject({ error: expect.stringContaining("inference mode") });
+    const inherited = await fetch(`${app.url}/v1/threads`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({
+        agent: "echo",
+        model,
+        inferenceMode: "free_zdr",
+        forkSourceThreadId: ready.id,
+        credentials: { env: { ANTHROPIC_API_KEY: "sk-test-inherited-route" } },
+      }),
+    });
+    expect(inherited.status).toBe(400);
+    expect((await inherited.json()) as { error?: string }).toMatchObject({ error: expect.stringContaining("inference mode") });
+    await check("free_zdr");
     // The trial is over and shared data has become active. Reopening the old chat cannot select that route.
     plan.sharedOnly = true;
     await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });

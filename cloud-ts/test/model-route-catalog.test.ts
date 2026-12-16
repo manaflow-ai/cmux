@@ -1,0 +1,195 @@
+import { afterEach, expect, test } from "bun:test";
+import type { InferenceMode } from "@cloud-ts/protocol";
+import { MODEL_ROUTE_INFERENCE_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import { modelRoute } from "../server/control/src/features/model-route.ts";
+import { setIncludedFetch, setIncludedVouch } from "../server/control/src/features/model-route/upstream.ts";
+import type { FeatureCtx } from "../server/control/src/features/types.ts";
+import { BunSql } from "../server/control/src/sql.ts";
+
+const model = "particle-ai/particle-1";
+const free = { state: "included", plan: "free", models: [{ id: model, name: "Particle-1", via: "Particle" }] };
+const shared = { available: true, free: true, active: false, models: free.models };
+
+afterEach(() => {
+  setIncludedFetch(undefined);
+  setIncludedVouch(undefined);
+});
+
+// Exercise the machine route with the same in-process upstream and owner vouch used on a hosted control plane.
+async function fixture(catalog: () => Response | Promise<Response>, inferenceMode?: InferenceMode, retention = () => Response.json(shared)) {
+  const sql = new BunSql(":memory:");
+  const feature = modelRoute();
+  const thread = { id: "chat", machineId: "machine", createdBy: "owner", model, inferenceMode };
+  const ctx = {
+    sql,
+    env: { CLOUD_TS_INCLUDED_UPSTREAM: "https://router.test/v1/inference" },
+    control: {
+      getMachine: () => ({ id: thread.machineId, state: "ready" }),
+      getThread: () => thread,
+      updateThread: (_: string, patch: Partial<typeof thread>) => Object.assign(thread, patch),
+    },
+    routeTag: () => "",
+    timers: { every: () => () => {} },
+  } as unknown as FeatureCtx;
+  await feature.init!(ctx);
+  const token = feature.mint(thread.machineId);
+  const url = new URL("https://control.test/v1/model/anthropic/v1/messages");
+  const routes = feature.routes!(ctx);
+  const route = routes[`POST ${url.pathname}`]!;
+  if (typeof route === "function") throw new Error("Expected a machine route");
+  const seen: { model: string; mode: string | null }[] = [];
+  let reads = 0;
+  setIncludedVouch(async () => "owner");
+  setIncludedFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    if (new URL(req.url).pathname.endsWith("/included")) {
+      reads++;
+      return catalog();
+    }
+    if (new URL(req.url).pathname.endsWith("/retention")) return retention();
+    const body = (await req.json()) as { model: string };
+    seen.push({ model: body.model, mode: req.headers.get(MODEL_ROUTE_INFERENCE_HEADER) });
+    return new Response(null);
+  }) as typeof fetch);
+  const call = async (asked = model) => {
+    const req = new Request(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, [MODEL_ROUTE_THREAD_HEADER]: thread.id, [MODEL_ROUTE_INFERENCE_HEADER]: "zdr" },
+      body: JSON.stringify({ model: asked, max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+    });
+    return (await route.handler(Object.assign(req, { params: {} }), { url, principal: null })).status;
+  };
+  const status = async () => {
+    const get = routes["GET /v1/model-route/inference"]!;
+    if (typeof get !== "function") throw new Error("Expected an account route");
+    const principal = { kind: "user" as const, role: "member" as const, userId: thread.createdBy, teamId: "team" };
+    const req = Object.assign(new Request(new URL("/v1/model-route/inference", url)), { params: {} });
+    return (await get(req, { url: new URL(req.url), principal })).json();
+  };
+  return {
+    call, status, seen, reads: () => reads, thread,
+    close() {
+      feature.shutdown?.(ctx);
+      sql.db.close();
+    },
+  };
+}
+
+test("an unscoped chat cannot spend credits on a missing or malformed catalog and can retry immediately", async () => {
+  const failures = [
+    new Response("unavailable", { status: 503 }),
+    new Response("invalid json"),
+    Response.json({ state: "unavailable" }),
+    Response.json({ ...free, plan: null }),
+    Response.json({ ...free, plan: "unknown" }),
+    Response.json({ ...free, plan: "next_pro", models: [null] }),
+    Response.json({ ...free, models: [] }),
+  ];
+  const route = await fixture(() => failures.shift() ?? Response.json(free));
+  try {
+    const count = failures.length;
+    for (let i = 0; i < count; i++) expect(await route.call()).toBe(503);
+    expect(route.seen).toEqual([]);
+    expect(route.thread.inferenceMode).toBeUndefined();
+    expect(await route.call()).toBe(200);
+    expect(route.seen).toEqual([{ model, mode: "free" }]);
+    expect(route.thread.inferenceMode).toBe("free");
+    expect(route.reads()).toBe(count + 1);
+  } finally {
+    route.close();
+  }
+});
+
+test("concurrent calls on a legacy chat share the unresolved catalog and pin its trial mode", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  const route = await fixture(() => {
+    waiting.resolve();
+    return answer.promise;
+  });
+  try {
+    const first = route.call();
+    await waiting.promise;
+    const second = route.call();
+    // Both handlers use in-memory requests. Drain the pending request jobs before answering the catalog.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(route.seen).toEqual([]);
+    expect(route.reads()).toBe(1);
+    answer.resolve(Response.json({ ...free, zdr_trial: { remaining: 1, limit: 5, used: 4 } }));
+    expect(await Promise.all([first, second])).toEqual([200, 200]);
+    expect(route.seen).toEqual([{ model, mode: "free_zdr" }, { model, mode: "free_zdr" }]);
+    expect(route.thread.inferenceMode).toBe("free_zdr");
+  } finally {
+    answer.resolve(new Response(null, { status: 503 }));
+    route.close();
+  }
+});
+
+test("a malformed plan cannot advertise a paid default to a new chat", async () => {
+  const route = await fixture(() => Response.json({ ...free, plan: "unknown", default_model: model }));
+  try {
+    expect(await route.status()).toEqual({ state: "unavailable", reason: "upstream" });
+    expect(await route.call()).toBe(503);
+    expect(route.seen).toEqual([]);
+  } finally {
+    route.close();
+  }
+});
+
+test("an explicit choice survives a catalog outage and covers background aliases", async () => {
+  const route = await fixture(() => new Response(null, { status: 503 }), "free_zdr");
+  try {
+    expect(await route.call("claude-opus-5-5")).toBe(200);
+    expect(route.seen).toEqual([{ model, mode: "free_zdr" }]);
+    expect(route.reads()).toBe(0);
+  } finally {
+    route.close();
+  }
+});
+
+test("a confirmed paid plan can still use its legacy default", async () => {
+  const route = await fixture(() => Response.json({ ...free, plan: "next_pro", default_model: model }));
+  try {
+    expect(await route.call("claude-sonnet")).toBe(200);
+    expect(route.seen).toEqual([{ model, mode: null }]);
+  } finally {
+    route.close();
+  }
+});
+
+test("a prepaid-only catalog clears a cached paid default and cannot pin an unscoped chat", async () => {
+  let paid = true;
+  const route = await fixture(
+    () => Response.json({ ...free, plan: paid ? "next_pro" : "free", models: [{ ...free.models[0], zdr: true }] }),
+    undefined,
+    () => Response.json({ available: false, models: [] }),
+  );
+  try {
+    expect(await route.call()).toBe(200);
+    paid = false;
+    // A legacy client can send another turn without refreshing the picker after a downgrade.
+    expect(await route.call()).toBe(503);
+    const status = await route.status();
+    expect(status).toMatchObject({ state: "included", offer: [{ credits_required: true }] });
+    expect(status).not.toHaveProperty("default");
+    expect(await route.call()).toBe(503);
+    expect(route.seen).toEqual([{ model, mode: null }]);
+    expect(route.thread.inferenceMode).toBeUndefined();
+  } finally {
+    route.close();
+  }
+});
+
+test("a retention outage blocks an unscoped chat until its free route can be confirmed", async () => {
+  let down = true;
+  const route = await fixture(() => Response.json(free), undefined, () => down ? new Response(null, { status: 503 }) : Response.json(shared));
+  try {
+    expect(await route.call()).toBe(503);
+    expect(route.seen).toEqual([]);
+    down = false;
+    expect(await route.call()).toBe(200);
+    expect(route.seen).toEqual([{ model, mode: "free" }]);
+  } finally {
+    route.close();
+  }
+});

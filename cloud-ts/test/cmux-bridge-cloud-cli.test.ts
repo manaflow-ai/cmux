@@ -145,9 +145,9 @@ test("a command's words name its op, and its flags are the tool's arguments", ()
 
 test("an explicit Particle route pins the chat and never forwards a BYO model credential", async () => {
   const c = cloudContext(env({ ANTHROPIC_API_KEY: "byo-secret" }));
-  const seen: Record<string, unknown>[] = [];
+  const seen: Parameters<typeof c.ops.chatStart>[0][] = [];
   c.ops.chatStart = async (args) => {
-    seen.push(args as unknown as Record<string, unknown>);
+    seen.push(args);
     return { thread_id: "th_cli", session_id: "se_cli", machine_id: null, sent: false, exit: 0 };
   };
   const op = CLOUD_OPS.find((o) => o.tool === "cloud_start_chat")!;
@@ -156,14 +156,10 @@ test("an explicit Particle route pins the chat and never forwards a BYO model cr
   expect(seen[0]).toMatchObject({ extra: { inferenceMode: "free" } });
   expect(seen[0]?.extra).not.toHaveProperty("credentials");
 
-  const c2 = cloudContext(env({ ANTHROPIC_API_KEY: "byo-secret" }));
-  const byo: Record<string, unknown>[] = [];
-  c2.ops.chatStart = async (args) => {
-    byo.push(args as unknown as Record<string, unknown>);
-    return { thread_id: "th_cli_2", session_id: "se_cli_2", machine_id: null, sent: false, exit: 0 };
-  };
-  await op.run(c2, { agent: "claude", model: "claude-sonnet", github_login: false });
-  expect(byo[0]?.extra).toHaveProperty("credentials.env.ANTHROPIC_API_KEY", "byo-secret");
+  // The MCP process can use the same context for an unrelated chat with a personal login.
+  expect(c.noModelLogin).toBeUndefined();
+  await op.run(c, { agent: "claude", model: "claude-sonnet", github_login: false });
+  expect(seen[1]?.extra).toHaveProperty("credentials.env.ANTHROPIC_API_KEY", "byo-secret");
 
   await expect(op.run(c, { agent: "claude", model: "particle-ai/particle-1", inference_mode: "credits", github_login: false })).rejects.toMatchObject({ code: "usage" });
 });
@@ -175,7 +171,7 @@ test("a follow-up on a pinned Particle chat does not restore a BYO credential af
     if (path.includes("/credentials")) credentialPut = true;
     return {} as T;
   };
-  c.ops.thread = async () => ({ id: "th_pinned", agent: "claude", model: "particle-ai/particle-1", inferenceMode: "free", sessionId: "se", title: "", machineId: null, createdAt: 0, lastSeq: 0, status: "idle", marks: {} } as never);
+  c.ops.thread = async () => ({ id: "th_pinned", agent: "claude", model: "particle-ai/particle-1", inferenceMode: "free", sessionId: "se", title: "", machineId: null, createdAt: 0, lastSeq: 0, status: "idle", marks: {} });
   c.ops.chatSend = async () => ({ thread_id: "th_pinned", sent: true, exit: 0 });
   const sendOp = CLOUD_OPS.find((o) => o.tool === "cloud_send")!;
   await sendOp.run(c, { chat: "th_pinned", prompt: "continue" });
