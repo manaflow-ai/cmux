@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49808813803",
+  "recorded_at": "2026-12-16T13:57:48Z",
+  "reason": "cmux-tui 22d00b82cec2 changes the image's cmux-tui (pinned fdedc53eb699)",
+  "dry_run": false,
+  "cmux_tui": "22d00b82cec2c13f3f27da3c004a813859ba6664",
+  "fixes": [
+    {
+      "sha": "bed031d5265309d4300f5f157692f00980ec271c",
+      "mergedAt": "2026-12-16T12:41:04Z",
+      "subject": "list-workspaces have: ignore unknown fields so older and newer peers interoperate (#85642)"
+    },
+    {
+      "sha": "c623aedb9763fac9cba92266f31d5d023a100068",
+      "mergedAt": "2026-12-16T04:40:53-08:00",
+      "subject": "acpmux: keep agy steer handoffs beside the chat, not in session.rs (fix forward of #85502) (#85540)"
+    },
+    {
+      "sha": "786986435c17cbf44404618ec74e4b92966aa4fd",
+      "mergedAt": "2026-12-16T04:40:48-08:00",
+      "subject": "perf(cmux-conversation): zero-alloc KMP search, part prefilter, and top-K rank pruning (#85657)"
+    },
+    {
+      "sha": "54c62856c441a765875cfa4e9c6aa604b0a08048",
+      "mergedAt": "2026-12-16T04:40:34-08:00",
+      "subject": "perf(acpmux): zero-alloc prefilter, DFA stopwords, and merged-span scans in secret_scan (#85638)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T13:57:48Z",
+    "snapshot_id": "sh-7a1e4acff2d2446f8a5bf00dbbaae67e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49808813803): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "49bc7da6ea0a19459513b2247ded4f143fc95ac2",
+    "image": "cloud-native-auto-22d00b82-49808813803-1",
+    "revision": "ci-49808813803-1",
+    "at": "2026-12-16T13:57:48Z"
+  },
+  "rolled_back": false
+}
