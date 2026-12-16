@@ -161,14 +161,13 @@ async fn recover_earlier(gateway: Arc<Gateway>, mut pending: Vec<u16>) {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::time::{Duration, Instant};
 
-    use serde_json::{Value, json};
+    use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
+    use tokio::net::TcpStream;
 
+    use super::super::{Holder, Listener, bind_at, encode_hex};
     use super::*;
-    use crate::mcp_gateway::{Holder, Listener, bind_at, encode_hex};
 
     #[test]
     fn stale_gateway_upstreams_are_refreshed_to_live_port_and_token() {

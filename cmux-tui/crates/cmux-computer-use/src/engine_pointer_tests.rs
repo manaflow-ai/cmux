@@ -244,7 +244,7 @@ fn get_ui_tree_type_text_press_key_and_screenshot_pin_resolved_window_id_before_
 #[test]
 fn launch_app_accepts_app_alias_for_app_id_and_enforces_policy() {
     let mut cfg = PolicyConfig::default();
-    cfg.mode = Mode::AutoAllow;
+    cfg.mode = crate::policy::Mode::AutoAllow;
     cfg.denied_apps.push("com.example.Secret".into());
     let (_d, engine, _rec) = rig(cfg);
 
