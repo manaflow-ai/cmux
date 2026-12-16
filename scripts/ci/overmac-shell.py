@@ -185,6 +185,13 @@ def fallback_step(script: str, reason: str) -> int:
     return 2
 
 
+def step_argv(script: str) -> list[str]:
+    job_path = os.environ.get("PATH")
+    if job_path:
+        return ["/usr/bin/env", f"PATH={job_path}", "/bin/bash", script]
+    return ["/bin/bash", script]
+
+
 def main(argv: list[str]) -> int:
     try:
         cli_backend, script = parse_args(argv)
@@ -211,7 +218,9 @@ def main(argv: list[str]) -> int:
             return fallback_step(script, f"overmacd socket unavailable at {SOCKET} ({error})")
         lease_id = lease["id"]
         command = call("POST", f"/leases/{quote(lease_id, safe='')}/exec", {
-            "argv": ["/bin/bash", script],
+            # The lease daemon forces a system PATH and drops the request PATH ("rustup: command not found", exit 127):
+            # re-apply the job PATH inside the lease.
+            "argv": step_argv(script),
             "cwd": os.getcwd(),
             "env": dict(os.environ),
         })

@@ -14,6 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import head_tier  # noqa: E402
 import pr_router  # noqa: E402
 
+sys.path.append(str(Path(__file__).resolve().parents[3] / "tests"))
+from own_clock import own_sleep  # noqa: E402
+
 SHA = "a" * 40
 ROUTER_REF = "manaflow-ai/cmux/.github/workflows/pr-router.yml@refs/pull/85710/merge"
 
@@ -187,7 +190,7 @@ class SameHeadInFlightTests(unittest.TestCase):
              patch.object(head_tier, "statuses_at", side_effect=status_seq), \
              patch.object(head_tier, "runs_at", return_value=runs), \
              patch.object(head_tier, "checks_at", return_value=checks), \
-             patch.object(head_tier.time, "sleep", side_effect=fake_sleep), \
+             own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)
         self.assertTrue(head_tier.same_head_in_flight(decided), decided)
@@ -205,7 +208,7 @@ class SameHeadInFlightTests(unittest.TestCase):
              patch.object(head_tier, "runs_at", return_value=runs), \
              patch.object(head_tier, "checks_at") as checks, \
              patch.object(head_tier, "head_facts", return_value=None), \
-             patch.object(head_tier.time, "sleep", side_effect=sleeps.append):
+             own_sleep(head_tier, side_effect=sleeps.append):
             decided, _ = head_tier.decide_with_facts("pull_request", ev)
         self.assertFalse(head_tier.same_head_in_flight(decided))
         self.assertEqual(sleeps, [])
@@ -233,7 +236,7 @@ class SameHeadInFlightTests(unittest.TestCase):
              patch.object(head_tier, "statuses_at", side_effect=status_seq), \
              patch.object(head_tier, "runs_at", return_value=runs), \
              patch.object(head_tier, "checks_at", return_value=checks), \
-             patch.object(head_tier.time, "sleep", side_effect=fake_sleep), \
+             own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)
         self.assertTrue(head_tier.same_head_in_flight(decided), decided)

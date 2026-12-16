@@ -195,6 +195,24 @@ class OvermacShell(unittest.TestCase):
                 self.assertEqual(list(Path(inherited[key]).iterdir()), [], key)
             self.assertFalse(Path(world).exists())
 
+    def test_exec_reapplies_job_path_that_daemon_drops(self):
+        calls = []
+
+        def fake_call(method, path, body=None):
+            calls.append((method, path, body))
+            if method == "POST" and path == "/leases":
+                return {"id": "om1"}
+            if method == "POST":
+                return {"id": "ex1"}
+            return {"done": True, "exit_code": 0, "offset": 0, "output": ""}
+
+        with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "PATH": "/home/x/.cargo/bin:/usr/bin"}), \
+                mock.patch.object(overmac_shell, "call", side_effect=fake_call):
+            overmac_shell.main(["step.sh"])
+        argv = calls[1][2]["argv"]
+        self.assertEqual(argv[:2], ["/usr/bin/env", "PATH=/home/x/.cargo/bin:/usr/bin"])
+        self.assertEqual(argv[2], "/bin/bash")
+
     def test_workflow_routes_each_gui_job_before_side_fallback(self):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()
         for job in ("swift-test", "daemon-test", "generated-files"):
