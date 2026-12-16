@@ -18,6 +18,7 @@ import time
 import uuid
 
 from . import arms as armsmod
+from . import incremental as inc
 from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
@@ -441,7 +442,10 @@ def _tool_schema_bytes(arm: dict) -> int | None:
 # ---------------------------------------------------------------- the run loop
 
 def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, task_ids=None, split="dev",
-        seed: int = 1, prereg: str | None = None, max_turns_cap: int | None = None, fake: bool = False) -> str:
+        seed: int = 1, prereg: str | None = None, max_turns_cap: int | None = None, fake: bool = False,
+        incremental: str | None = None, rev: str | None = None) -> str:
+    """INCREMENTAL names a ledger (cueval/incremental.py): cases whose inputs and last pass are unchanged are
+    carried to carried.jsonl, not run, and the ledger takes this run's verdicts. REV labels the build."""
     plat = penv.platform_name() if not fake else None
     tasks = load_tasks(task_ids, split, plat)
     if fake:
@@ -464,12 +468,31 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
     rng = random.Random(seed)
     arms = {a: armsmod.load_arm(a) for a in arm_ids}
     schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
+    skip: set[tuple[str, str]] = set()
+    hashes: dict[str, str] = {}
+    ledger = None
+    if incremental:
+        ledger = inc.load(incremental)
+        hashes = {inc.key(a, t["id"]): inc.case_hash(t, arms[a], "scripted" if fake else agent, model, plat,
+                                                     max_turns_cap) for t in tasks for a in arm_ids}
+        _, carried = inc.plan([(a, t["id"], hashes[inc.key(a, t["id"])]) for t in tasks for a in arm_ids],
+                              ledger, trials)
+        with open(os.path.join(out_dir, "carried.jsonl"), "a") as f:
+            for c in carried:
+                f.write(json.dumps({**c, "carried_into": run_id}) + "\n")
+        skip = {(c["arm"], c["task"]) for c in carried}
+        print(f"incremental: {len(hashes) - len(skip)} cases run, {len(skip)} carried "
+              f"(saved ~{sum(c.get('wall_s') or 0 for c in carried):.0f}s)", flush=True)
     schedule = []
     for trial in range(trials):
         for task in tasks:
-            order = list(arm_ids)
+            order = [a for a in arm_ids if (a, task["id"]) not in skip]
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if incremental and not schedule:
+        retired = sum(c.get("reason") == "retired" for c in carried)
+        print(f"incremental: nothing changed: 0 run, {len(carried) - retired} unchanged, {retired} retired", flush=True)
+        return results
     if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
         # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
         with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
@@ -493,6 +516,10 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
         _write_row(out_dir, row)
         if row.get("cleanup_errors"):
             raise SystemExit(f"trial cleanup failed; evidence saved in {results}; resolve cleanup before another trial")
+    if ledger is not None:
+        with open(results) as f:
+            mine = [r for r in map(json.loads, filter(str.strip, f)) if r.get("run_id") == run_id]
+        inc.save(incremental, inc.record(ledger, mine, hashes, rev=rev))
     return results
 
 
@@ -558,6 +585,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         "turn_usage": tr.turn_usage, **metrics.trial_summary(tr.tool_calls, tr.turn_usage),
         **wf.waterfall(tr.tool_calls, tr.meta, reset_s, check_s),
     }
+    row["partial"] = inc.partial(verdict, task)
     row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
     if cleanup_errors:
         row["cleanup_errors"] = cleanup_errors

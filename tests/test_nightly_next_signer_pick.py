@@ -12,6 +12,8 @@ import base64
 import datetime as dt
 import gzip
 import importlib.util
+import io
+import contextlib
 import json
 import os
 import re
@@ -110,6 +112,18 @@ class PickTests(unittest.TestCase):
         else:
             self.assertEqual(labels, [SIGNER, f"{RUNNER_PREFIX}{runner_name}"])
 
+    def test_a_host_pin_requires_an_online_runner_carrier(self):
+        pin = pick_mod.pin_for(f"{SIGNER_A}-{POOL}")
+        self.assertTrue(pick_mod.pin_has_live_carrier(pin, fleet()))
+        offline = fleet(
+            primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"),
+            primary_pool_1=runner(f"{SIGNER_A}-{POOL}-1", status="offline"),
+        )
+        self.assertFalse(pick_mod.pin_has_live_carrier(pin, offline))
+        wrong_host = json.dumps([SIGNER, f"{RUNNER_PREFIX}other-mac-{POOL}"], separators=(",", ":"))
+        self.assertFalse(pick_mod.pin_has_live_carrier(wrong_host, fleet()))
+        self.assertFalse(pick_mod.pin_has_live_carrier(LABEL_ONLY, fleet()))
+
     def test_nothing_running_picks_primary(self):
         host, pin, why = pick_mod.pick(fleet(), [])
         self.assertEqual(host, SIGNER_A, why)
@@ -134,11 +148,11 @@ class PickTests(unittest.TestCase):
 
     def test_a_free_signer_that_must_drain_still_beats_a_building_host(self):
         runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
-                        secondary_pool_trusted_main=runner(f"{SIGNER_B}-{POOL}-trusted-main", busy=True, signer=False))
+                        secondary_pool_nightly_only_2=runner(f"{SIGNER_B}-{POOL}-nightly-only-2", busy=True, signer=False))
         host, pin, why = pick_mod.pick(runners, [one("in_progress", f"{SIGNER_A}-{POOL}")])
         self.assertEqual(host, SIGNER_B, why)
         self.assert_pin(pin, f"{SIGNER_B}-{POOL}")
-        self.assertIn(f"drains {SIGNER_B}-{POOL}-trusted-main", why)
+        self.assertIn(f"drains {SIGNER_B}-{POOL}-nightly-only-2", why)
 
     def test_a_free_signer_that_must_drain_loses_to_a_host_whose_build_is_finishing(self):
         """Run 48190382536 (2026-12-08): the pick drained one Mac for 43 min; a finishing build ends in minutes."""
@@ -156,7 +170,7 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, SIGNER_A, why)
 
     def test_a_sick_wholly_idle_host_still_goes_after_a_healthy_one_that_must_drain(self):
-        runners = fleet(primary_pool_trusted_main=runner(f"{SIGNER_A}-{POOL}-trusted-main", busy=True, signer=False))
+        runners = fleet(primary_pool_nightly_only_2=runner(f"{SIGNER_A}-{POOL}-nightly-only-2", busy=True, signer=False))
         host, _, why = pick_mod.pick(runners, [], {SIGNER_B})
         self.assertEqual(host, SIGNER_A, why)
 
@@ -314,8 +328,6 @@ class LongDrainTests(unittest.TestCase):
 
     def test_a_long_build_to_drain_ranks_after_a_building_host(self):
         holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
-        host, _, why = pick_mod.pick(self.runners(), holders)
-        self.assertEqual(host, SIGNER_B, why)  # unchanged without the long build
         host, pin, why = pick_mod.pick(self.runners(), holders,
                                        long_drains={self.TRUSTED_MAIN: "build-nightly-app since 17:22"})
         self.assertEqual(host, SIGNER_A, why)
@@ -328,6 +340,31 @@ class LongDrainTests(unittest.TestCase):
         host, _, why = pick_mod.pick(runners, [], long_drains={self.TRUSTED_MAIN: "build-nightly-app"})
         self.assertEqual(host, SIGNER_B, why)
         self.assertIn("long build", why)
+
+    def test_a_busy_trusted_main_runner_is_a_long_drain_without_a_build_read(self):
+        """TRUSTED_MAIN_DRAIN: nightly-next runs 49082448293 and 49108732801 (2026-12-13) went to a signer whose
+        trusted-main runner ran a main seed (seed p50 1279 s, build-nightly-app p50 2867 s on that Mac, 12-12..13),
+        and glaeda's hook refused nightly-next-one after its 600 s drain bound. A seed is in no nightly.yml run, so
+        LIVE_MAIN_BUILDS never names it: the busy trusted-main runner alone makes the drain long."""
+        holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
+        host, _, why = pick_mod.pick(self.runners(), holders)
+        self.assertEqual(host, SIGNER_A, why)  # queue behind the build, never a refused drain
+        self.assertIn("started first", why)
+        numbered = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
+                         secondary_pool_trusted_main_2=runner(f"{SIGNER_B}-{POOL}-trusted-main-2", busy=True,
+                                                              signer=False))
+        host, _, why = pick_mod.pick(numbered, holders)
+        self.assertEqual(host, SIGNER_A, why)
+
+    def test_a_short_holder_to_drain_still_beats_a_building_host(self):
+        """WHOLLY_IDLE_FIRST still holds for a holder that is not a long drain."""
+        holders = [one("in_progress", f"{SIGNER_A}-{POOL}", started="2026-11-21T00:00:00Z")]
+        runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
+                        secondary_pool_nightly_only_2=runner(f"{SIGNER_B}-{POOL}-nightly-only-2", busy=True,
+                                                             signer=False))
+        host, _, why = pick_mod.pick(runners, holders)
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertIn(f"drains {SIGNER_B}-{POOL}-nightly-only-2", why)
 
     def test_evaluate_reads_the_main_nightly_on_every_pick(self):
         """LIVE_MAIN_BUILDS: the census may predate the main build, so the read no longer waits for a census drain."""
@@ -461,6 +498,26 @@ class EvaluateTests(unittest.TestCase):
         (host, _, why), _ = pick_mod.evaluate_all(env(runners), Api([loop_run(1), main_run], building_b), now=NOW)
         self.assertEqual(host, SIGNER_A, why)
         self.assertIn("an idle signer with no nightly-next-one", why)
+
+    def test_an_rc_delta_job_on_the_pinned_runner_holds_it(self):
+        """SIGNER_CONTENTION: run 49472809056 (2026-12-15 05:54Z) pinned nightly-next-one to one signer runner as "an
+        idle signer with no nightly-next-one for it" while rc/v2.0.0 run 49401538246's generate-nightly-deltas
+        (universal) had held that runner since 05:45Z, and the Mac's second signer runner sat idle. Any live job
+        of an open nightly.yml run holds its runner, and the pick says so in one loud line."""
+        held = f"{SIGNER_A}-{POOL}"
+        rc_run = {"id": 88, "status": "in_progress", "event": "workflow_dispatch", "display_title": "Nightly",
+                  "head_branch": "rc/v2.0.0"}
+        delta = {"name": "generate-nightly-deltas (universal)", "status": "in_progress", "runner_name": held,
+                 "run_id": 88, "started_at": "2026-11-20T23:51:00Z"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            (host, pin, why), _ = pick_mod.evaluate_all(env(), Api([rc_run], {88: [delta]}), now=NOW)
+        self.assertNotEqual(pin, pick_mod.pin_for(held), why)
+        self.assertIn(f"nightly signer-contention: {SIGNER_A} held by run 88/generate-nightly-deltas (universal)",
+                      out.getvalue())
+        # the census alone (the read lists no such job): the runner is free again
+        (host, pin, why), _ = pick_mod.evaluate_all(env(), Api([rc_run], {88: []}), now=NOW)
+        self.assertEqual(pin, pick_mod.pin_for(held), why)
 
     def test_a_failed_main_build_read_keeps_the_pick(self):
         def get(path):
@@ -735,11 +792,13 @@ class EvaluateTests(unittest.TestCase):
     def test_a_census_as_old_as_the_run_reads_it_still_picks(self):
         """vars are read when the run starts and the pick runs after resolve (~13 min); runs 44990363506,
         44992267457 and 44993740115 (2026-11-22) read censuses 30, 36 and 23 min old, fell back every time and
-        queued in one group: the second Mac never built. Busy comes from the live jobs listing, not the census."""
+        queued in one group: the second Mac never built. Busy comes from the live jobs listing, not the census.
+        Which runners are online comes from a live runner read (LIVE_RUNNERS_FOR_A_PIN)."""
         building = {1: [one("in_progress", f"{SIGNER_A}-{POOL}")]}
         for minutes in (23, 36, 45):
-            with self.subTest(minutes=minutes):
-                environment = env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(minutes=minutes))}
+            with self.subTest(minutes=minutes), mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=fleet()):
+                environment = env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(minutes=minutes)),
+                                       "LIVE_RUNNERS_TOKEN": "live"}
                 host, pin, why = pick_mod.evaluate(environment, Api([loop_run(1)], building), now=NOW)
                 self.assertEqual(host, SIGNER_B, why)
 
@@ -752,12 +811,22 @@ class EvaluateTests(unittest.TestCase):
             "a stale census": (env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(hours=1))}, Api([], {})),
             "a malformed listing": (env(), lambda path: {"nope": 1}),
             "no token and no reader": (env(), None),
-            "too many open runs": (env(), Api([loop_run(i) for i in range(1, 9)], {})),
+            "too many open runs": (env(), Api([loop_run(i) for i in range(1, pick_mod.MAX_RUNS + 3)], {})),
         }
         for name, (environment, api) in cases.items():
             with self.subTest(name):
                 host, pin, why = pick_mod.evaluate(environment, api, now=NOW)
                 self.assertEqual((host, pin), (SIGNER_A, LABEL_ONLY), why)
+
+    def test_eight_open_loop_runs_still_pick_idle_signer(self):
+        """Run 49694894161 had 8 open nightly-next loop runs (off-signer builds + post-feed tail jobs);
+        the picker must inspect them and pin an idle signer instead of falling back to LABEL_ONLY."""
+        runs = [loop_run(i) for i in range(1, 9)]
+        jobs = {i: [] for i in range(1, 9)}
+        jobs[1] = [one("in_progress", f"{SIGNER_A}-{POOL}")]
+        (host, pin, why), _ = pick_mod.evaluate_all(env(), Api(runs, jobs), now=NOW)
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertEqual(pin, pick_mod.pin_for(f"{SIGNER_B}-{POOL}"), why)
 
     def test_the_spare_token_reads_first_and_a_403_moves_to_github_token(self):
         import io
@@ -811,32 +880,113 @@ class EvaluateTests(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
+            environment = {"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": PUBLIC_REPO, "GITHUB_TOKEN": "test-token"}
             ultra = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{SIGNER_B}-{POOL}"]'
             cmux = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{SIGNER_A}-{POOL}"]'
-            with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), (SIGNER_A, cmux, "free"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), (SIGNER_A, cmux, "free"))), \
+                 mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                pick_mod.main(environment)
             text = out.read_text()
             self.assertIn(f"host={SIGNER_B}\n", text)
             self.assertIn(f"pin={ultra}\n", text)
             self.assertIn(f"hedge_host={SIGNER_A}\nhedge_pin={cmux}\n", text)
             out.unlink()
-            with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), (SIGNER_A, cmux, "free"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+            environment["GITHUB_OUTPUT"] = str(out)
+            with mock.patch.object(pick_mod, "evaluate_all", return_value=(("evil", '["macos-26"]', "x"), (SIGNER_A, cmux, "free"))), \
+                 mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                pick_mod.main(environment)
             # The label alone names no Mac, so it names no slot: host is empty and nightly-next-one's group is its run's.
             self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text())
             self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), "a refused pick has no hedge")
             out.unlink()
+            environment["GITHUB_OUTPUT"] = str(out)
             with mock.patch.object(pick_mod, "evaluate_all", return_value=((pick_mod.FALLBACK_HOST, LABEL_ONLY, "pick failed"), ("", "", "none"))):
-                pick_mod.main({"GITHUB_OUTPUT": str(out)})
+                pick_mod.main(environment)
             self.assertIn(f"host=\npin={LABEL_ONLY}\n", out.read_text(), "a fallback pick never claims a shared host slot")
             out.unlink()
             # A hedge on the primary's host, or one that is not a signer pin, is refused.
             for bad in ((SIGNER_B, ultra, "same"), (SIGNER_A, '["macos-26"]', "wide")):
-                with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), bad)):
-                    pick_mod.main({"GITHUB_OUTPUT": str(out)})
+                environment["GITHUB_OUTPUT"] = str(out)
+                with mock.patch.object(pick_mod, "evaluate_all", return_value=((SIGNER_B, ultra, "ok"), bad)), \
+                     mock.patch.object(pick_mod, "api_get", return_value=lambda path: {"runners": fleet()}):
+                    pick_mod.main(environment)
                 self.assertIn("hedge_host=\nhedge_pin=\n", out.read_text(), bad)
                 out.unlink()
             del os
+
+
+class PrebuiltRoutingTests(unittest.TestCase):
+    def handoff(self, host, seconds, minutes=25, install="success"):
+        finished = NOW - dt.timedelta(minutes=minutes)
+        job = one("completed", f"{host}-{POOL}-1", steps=[
+            ("Take the prebuilt app", "completed", "success"),
+            ("Install the prebuilt app", "completed", install)])
+        job["steps"][0].update(started_at=(finished - dt.timedelta(seconds=seconds)).isoformat(),
+                               completed_at=finished.isoformat())
+        job.update(conclusion="success", completed_at=(finished + dt.timedelta(minutes=10)).isoformat())
+        return job
+
+    def test_long_build_uses_live_signers_and_recent_installed_handoff(self):
+        # Run 49665319698 reached its picker 3027 s after creation. Replay observed 412 s vs 17 s takes.
+        runs = [loop_run(1), loop_run(2, status="completed")]
+        api = Api(runs, {1: [self.handoff(SIGNER_B, 17)], 2: [self.handoff(SIGNER_A, 412)]})
+        old = census(fleet()[:2], generated=NOW - dt.timedelta(seconds=3027))
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=fleet()) as read:
+            chosen = pick_mod.evaluate(env(CI_RUNNER_STATE=old, LIVE_RUNNERS_TOKEN="live"), api, now=NOW)
+        self.assertEqual(chosen[:2], (SIGNER_B, pick_mod.pin_for(f"{SIGNER_B}-{POOL}")), chosen)
+        self.assertIn("prebuilt", chosen[2])
+        read.assert_called_once_with(use_state=False)
+        self.assertEqual(len(api.paths), 4)  # existing two listings and two job reads
+
+    def test_final_online_check_uses_the_last_live_listing_including_group_runners(self):
+        import tempfile
+
+        api = Api([], {})
+        online = [r for r in fleet() if r["name"].startswith(SIGNER_B)]
+        def last_read(*, use_state):
+            self.assertFalse(use_state)
+            self.assertEqual(len(api.paths), 2)
+            return online
+
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(pick_mod, "api_get", return_value=api), \
+                mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=last_read) as read, \
+                mock.patch.object(pick_mod, "pin_has_live_carrier", wraps=pick_mod.pin_has_live_carrier) as check:
+            out = Path(scratch) / "out"
+            pick_mod.main(env(CI_RUNNER_STATE="", LIVE_RUNNERS_TOKEN="live", GITHUB_TOKEN="read",
+                              GITHUB_OUTPUT=str(out)))
+            self.assertIn(f"host={SIGNER_B}\npin={pick_mod.pin_for(f'{SIGNER_B}-{POOL}')}\n", out.read_text())
+        read.assert_called_once_with(use_state=False)
+        check.assert_called_once_with(pick_mod.pin_for(f"{SIGNER_B}-{POOL}"), online)
+        self.assertEqual(len(api.paths), 2)
+
+    def test_newer_or_unverified_take_cannot_reuse_an_old_fast_result(self):
+        fast = self.handoff(SIGNER_B, 21, minutes=40)
+        invalid = self.handoff(SIGNER_B, 17)
+        invalid["steps"][0]["started_at"] = "bad"
+        for job in (self.handoff(SIGNER_B, 162), self.handoff(SIGNER_B, 0),
+                    self.handoff(SIGNER_B, 17, install="skipped"), invalid,
+                    dict(self.handoff(SIGNER_B, 17), conclusion="failure")):
+            chosen = pick_mod.evaluate(env(), Api([loop_run(1)], {1: [fast, job]}), now=NOW)
+            self.assertEqual(chosen[0], SIGNER_A, chosen)
+        for minutes in (121, -1):
+            api = Api([loop_run(1)], {1: [self.handoff(SIGNER_B, 17, minutes=minutes)]})
+            self.assertEqual(pick_mod.evaluate(env(), api, now=NOW)[0], SIGNER_A)
+
+    def test_transfer_speed_cannot_override_busy_or_unhealthy_hosts(self):
+        fast = self.handoff(SIGNER_B, 20)
+        busy = fleet(secondary_pool=runner(f"{SIGNER_B}-{POOL}", busy=True))
+        load = json.dumps({"generated_at": NOW.isoformat(), "hosts": {SIGNER_B: {"free_gb": 5}}})
+        for options in (env(busy), env(NIGHTLY_NEXT_SIGNER_LOAD=load)):
+            chosen = pick_mod.evaluate(options, Api([loop_run(1)], {1: [fast]}), now=NOW)
+            self.assertEqual(chosen[0], SIGNER_A, chosen)
+
+    def test_expired_census_and_no_live_read_preserves_label_only(self):
+        old = census(fleet(), generated=NOW - dt.timedelta(seconds=3027))
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=RuntimeError("unavailable")):
+            chosen, hedge = pick_mod.evaluate_all(env(CI_RUNNER_STATE=old, LIVE_RUNNERS_TOKEN="live"),
+                                                  Api([], {}), now=NOW)
+        self.assertEqual((chosen[1], hedge[1]), (LABEL_ONLY, ""))
 
 
 class RecentReleaseRoutingTests(unittest.TestCase):
@@ -1098,6 +1248,77 @@ class LowDiskHostTests(unittest.TestCase):
         stale = self.load(minutes_ago=31, **{first: {"free_gb": 11.8}})
         (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=stale), get=Api([], {}), now=NOW)
         self.assertEqual(host, first, why)
+
+
+class LiveRunnersForAPinTests(unittest.TestCase):
+    """LIVE_RUNNERS_FOR_A_PIN (run 49306324606, 2026-12-14): the census vars held at run start said a signer Mac's
+    runner was online and idle; it had gone offline since, the pick pinned nightly-next-one to it, and the build sat
+    queued with nothing to re-pick it. A pin is made only on runner state that is fresh."""
+
+    STALE = NOW - dt.timedelta(minutes=18)
+
+    def stale_env(self, token: str) -> dict:
+        return {**env(), "CI_RUNNER_STATE": census(fleet(), generated=self.STALE), "LIVE_RUNNERS_TOKEN": token}
+
+    def test_a_stale_census_never_pins_a_runner_that_went_offline(self):
+        online_now = [r for r in fleet() if not r["name"].startswith(SIGNER_A)]
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", return_value=online_now):
+            (host, pin, why), _ = pick_mod.evaluate_all(self.stale_env("live"), get=Api([], {}), now=NOW)
+        self.assertNotEqual(host, SIGNER_A, why)
+        self.assertNotIn(f"{RUNNER_PREFIX}{SIGNER_A}", pin, why)
+
+    def test_a_stale_census_without_a_live_read_is_the_label_alone(self):
+        for answer in ({"side_effect": RuntimeError("HTTP 403")}, {"return_value": []}):
+            for token in ("live", ""):
+                with self.subTest(answer=answer, token=token), \
+                        mock.patch.object(pick_mod.pool.GitHub, "runners", **answer):
+                    (host, pin, why), hedge = pick_mod.evaluate_all(self.stale_env(token), get=Api([], {}), now=NOW)
+                    self.assertEqual(pin, LABEL_ONLY, why)
+                    self.assertEqual(hedge[1], "", "no hedge on a census this old")
+
+    def test_a_fresh_census_needs_no_live_read(self):
+        with mock.patch.object(pick_mod.pool.GitHub, "runners", side_effect=AssertionError("no live read")):
+            (host, pin, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+        self.assertNotEqual(pin, LABEL_ONLY)
+
+    def test_the_workflow_gives_the_pick_a_live_runner_token(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("LIVE_RUNNERS_TOKEN: ${{ steps.pick-live-runners-token.outputs." + "token }}", text)
+        step = text[text.index("id: pick-live-runners-token"):text.index("LIVE_RUNNERS_TOKEN:")]
+        self.assertIn("permission-organization-self-hosted-runners: read", step)
+
+
+class SwappingHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD swap_pct: a signer at 91% swap is not pinned and not the hedge (run 49706277659: a
+    signer's gate held its listener off at swap 91% and nightly-next-one waited 9 min for it)."""
+
+    load = OverloadedHostTests.load
+
+    def test_swap_over_the_ceiling_is_swapping(self):
+        raw = self.load(a={"swap_pct": 91.6}, b={"swap_pct": 12.0}, c={"free_gb": 100.0}, d={"swap_pct": "lots"})
+        self.assertEqual(pick_mod.swapping_hosts(raw, NOW), {"a"})
+        for stale in (self.load(minutes_ago=31, a={"swap_pct": 99.0}), "", "{", None):
+            self.assertEqual(pick_mod.swapping_hosts(stale, NOW), frozenset())
+        self.assertLess(pick_mod.SWAP_CEILING_PCT, 90.0)  # under the runner gate's own 90% ceiling
+
+    def test_the_pick_and_the_hedge_leave_a_swapping_host_for_the_next_idle_signer(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        swap = self.load(**{first: {"load1": 3, "cores": 30, "swap_pct": 91.0}})
+        (host, _, why), (hedge_host, _, hedge_why) = pick_mod.evaluate_all(
+            env(NIGHTLY_NEXT_SIGNER_LOAD=swap), get=Api([], {}), now=NOW)
+        self.assertEqual(host, second, why)  # the swapping host is not pinned, though it is first in the order
+        self.assertNotEqual(hedge_host, first, hedge_why)  # and never the hedge
+        (host, _, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # no reading: unchanged
+        self.assertEqual(host, first, why)
+
+    def test_a_swapping_host_is_not_the_hedge_when_the_other_is_the_pick(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        runners = [runner(f"{first}-{POOL}", busy=True), runner(f"{second}-{POOL}")]
+        swap = self.load(**{first: {"swap_pct": 91.0}})
+        _, hedge = pick_mod.evaluate_all(env(runners, NIGHTLY_NEXT_SIGNER_LOAD=swap), get=Api([], {}), now=NOW)
+        self.assertNotEqual(hedge[0], first, hedge[2])
+
 
 if __name__ == "__main__":
     unittest.main()
