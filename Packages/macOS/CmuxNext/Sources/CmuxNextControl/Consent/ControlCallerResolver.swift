@@ -140,9 +140,11 @@ public struct ControlCallerResolver: Sendable {
             return .ownCode(name(link))
         case .terminalHost:
             // Typed in a cmux terminal with no program but shells and cmux between: the terminal's shell is the program,
-            // inside. A terminal whose own command is a cmux command has no program to name.
-            guard let below = chain[checked: index - 1] else { return .ownCode(name(link)) }
-            return below.kind == .shell ? program(below, inside: true) : .terminalCommand
+            // inside (the shell nearest the host: a terminal starts it through `login`, which names no program). A
+            // terminal whose own command is a cmux command has no program to name.
+            guard index > 0 else { return .ownCode(name(link)) }
+            let shell = chain.prefix(upTo: index).last { $0.kind == .shell && !Self.launchers.contains(Self.fileName($0.process.executable ?? "")) }
+            return shell.map { program($0, inside: true) } ?? .terminalCommand
         default:
             let above = chain.dropFirst(index + 1)
             return program(link, inside: isInside(above, reachedLaunchd: reachedLaunchd, untrusted: untrusted))
@@ -169,8 +171,9 @@ public struct ControlCallerResolver: Sendable {
         if pid == app { return .app }
         let own = ownCode()
         if case .success(let signed) = signature, own.owns(signed) {
-            if own.actsForParent.contains(signed.identifier) { return .passesToParent }
-            if own.terminalHosts.contains(signed.identifier) { return .terminalHost }
+            let path = process.executable ?? signed.path
+            if own.actsForParent(signed, path: path) { return .passesToParent }
+            if own.isTerminalHost(signed, path: path) { return .terminalHost }
             return .component(signed.identifier)
         }
         let file = Self.fileName(process.executable ?? "")
@@ -198,6 +201,10 @@ public struct ControlCallerResolver: Sendable {
         if case .success(let signed) = link.signature { return signed.identifier }
         return Self.fileName(link.process.executable ?? "cmux")
     }
+
+    /// What starts a shell without being one a person types into: `login` (a cmux terminal's shell runs under it) and
+    /// `env`.
+    static let launchers: Set<String> = ["login", "env"]
 
     static func fileName(_ path: String) -> String { String(path.split(separator: "/").last ?? Substring(path)) }
 

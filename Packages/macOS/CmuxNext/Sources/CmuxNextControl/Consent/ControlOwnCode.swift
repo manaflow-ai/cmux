@@ -34,6 +34,31 @@ public struct ControlOwnCode: Sendable {
         return cdhashes.contains(signature.cdhash)
     }
 
+    /// Whether code this app owns (``owns(_:)``), at `path`, is the multi-call binary, which acts for its parent.
+    public func actsForParent(_ signature: ControlCodeSignature, path: String) -> Bool {
+        Self.names(signature, path: path).contains { actsForParent.contains($0) }
+    }
+
+    /// Whether code this app owns (``owns(_:)``), at `path`, is a terminal host.
+    public func isTerminalHost(_ signature: ControlCodeSignature, path: String) -> Bool {
+        Self.names(signature, path: path).contains { terminalHosts.contains($0) }
+    }
+
+    /// The names one of cmux's own programs goes by: its signing identifier as a program name, and its file name. A
+    /// release build signs a bundled binary by its file name (`cmux`, `cmux-holder`); a build signed ad hoc keeps the
+    /// identifier the linker gave it, `<crate>-<16 hex>` with underscores (`cmux_tui-93adc3ed60a2b205`), and the
+    /// multi-call binary's file (`bin/cmux`) is named for none of its crates.
+    static func names(_ signature: ControlCodeSignature, path: String) -> [String] {
+        [programName(signature.identifier), String(path.split(separator: "/").last ?? "")]
+    }
+
+    /// `cmux_tui-93adc3ed60a2b205` -> `cmux-tui`; a name with no linker suffix stays as it is.
+    static func programName(_ identifier: String) -> String {
+        var parts = identifier.split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count > 1, let last = parts.last, last.count == 16, last.allSatisfy(\.isHexDigit) { parts = Array(parts.dropLast()) }
+        return parts.joined(separator: "-").replacingOccurrences(of: "_", with: "-")
+    }
+
     /// This app's own code: its team when the running app has one, else the code in its bundle.
     public static func running(bundle: Bundle, reader: ControlCodeSignatureReader = .system) -> ControlOwnCode {
         if case .success(let own) = reader.process(getpid()), let team = own.teamID { return ControlOwnCode(teamID: team) }
