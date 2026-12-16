@@ -31,7 +31,7 @@ extension WorkspaceTabsSource {
     func newTabInGroup(_ id: String) async {
         guard let workspace, let creator, let member = members(ofGroup: id).first else { return }
         if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
-        pendingTabTitle = "New Terminal"
+        pendingTabTitle = String(localized: "mobile.folders.newTerminal", defaultValue: "New Terminal", bundle: .module)
         defer { pendingTabTitle = nil }
         do {
             let tab = try await creator.backend.newTabInGroup(of: member, in: workspace)
