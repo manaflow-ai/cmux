@@ -104,7 +104,7 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
         ..Default::default()
     };
     let live_term = Terminal::new(80, 10, 1000, callbacks).unwrap();
-    *pty.term.lock().unwrap() = Box::new(live_term);
+    **pty.term.lock().unwrap() = live_term;
     let writer = Capture::default();
     surface.replace_input_writer_for_test(Box::new(writer.clone()));
 
@@ -156,10 +156,8 @@ fn holder_replay_suppresses_terminal_query_replies_and_bells() {
 fn holder_replay_stops_when_shutdown_revokes_the_read() {
     use cmux_holder::link::TerminalSink;
 
-    let root = std::env::temp_dir().join(format!(
-        "cmux-journal-{}",
-        crate::workspace_registry::new_uuid_v4()
-    ));
+    let root = std::env::temp_dir()
+        .join(format!("cmux-journal-{}", crate::workspace_registry::new_uuid_v4()));
     std::fs::create_dir(&root).unwrap();
     let mux = Mux::open_persistent("holder-revoke", SurfaceOptions::default(), &root).unwrap();
     let surface =
