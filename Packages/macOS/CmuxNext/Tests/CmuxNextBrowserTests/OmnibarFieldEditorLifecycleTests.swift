@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextTestSupport
 import Testing
 
 /// The browser chrome is assembled while the launch snapshot restores its first
