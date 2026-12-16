@@ -59,6 +59,70 @@ final class AppIconPickerUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Every icon on a tinted and a clear Home Screen (SpringBoard's Edit > Customize). Proof only: when
+    /// this iOS names the controls differently the test records what it saw and skips.
+    @MainActor func testEveryIconOnTintedAndClearHomeScreens() throws {
+        let app = launch("light", page: "appIcon")
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        for look in ["Tinted", "Clear"] {
+            guard setHomeScreenLook(look) else {
+                setHomeScreenLook("Default")
+                throw XCTSkip("SpringBoard's Customize has no \(look) control on this iOS")
+            }
+            for name in Self.choices {
+                app.activate()
+                pause(1)
+                pick(app, name)
+                XCUIDevice.shared.press(.home)
+                pause(2)
+                shot(nil, "\(look.lowercased())-home-\(name)")
+            }
+        }
+        setHomeScreenLook("Default")
+        app.activate()
+        pick(app, "AppIcon")
+        app.terminate()
+    }
+
+    /// Home Screen > long press > Edit > Customize > `look` (Default, Dark, Clear, Tinted).
+    @discardableResult @MainActor private func setHomeScreenLook(_ look: String) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home)
+        pause(1.5)
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 1.6)
+        pause(1.5)
+        shot(nil, "customize-\(look)-1-editing")
+        let edit = springboard.buttons["Edit"]
+        if edit.waitForExistence(timeout: 3) { edit.tap(); pause(1) }
+        let customize = [springboard.buttons["Customize"], springboard.menuItems["Customize"],
+                         springboard.staticTexts["Customize"]].first { $0.waitForExistence(timeout: 2) }
+        guard let customize else {
+            shot(nil, "customize-\(look)-2-no-customize")
+            XCUIDevice.shared.press(.home)
+            return false
+        }
+        customize.tap()
+        pause(2)
+        shot(nil, "customize-\(look)-2-sheet")
+        let control = [springboard.buttons[look], springboard.staticTexts[look], springboard.otherElements[look]]
+            .first { $0.waitForExistence(timeout: 2) }
+        guard let control else {
+            XCUIDevice.shared.press(.home)
+            pause(1)
+            XCUIDevice.shared.press(.home)
+            return false
+        }
+        control.tap()
+        pause(2)
+        shot(nil, "customize-\(look)-3-picked")
+        // Close the sheet and leave editing.
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        pause(1)
+        XCUIDevice.shared.press(.home)
+        pause(1.5)
+        return true
+    }
+
     @MainActor private func pickEvery(_ appearance: String) {
         let app = launch(appearance, page: "appIcon")
         XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30), "\(appearance): App Icon page")
