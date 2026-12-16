@@ -9,6 +9,8 @@ name: shotdiff
 # Then the crate's tests, release profile so they reuse the action's build.
 on:
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/shotdiff.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     paths:
       - cmux-tui/crates/cmux-shotdiff/**
       - .github/actions/shotdiff/**

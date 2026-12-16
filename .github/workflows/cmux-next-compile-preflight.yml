@@ -155,8 +155,11 @@ jobs:
         id: touched-early
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
+          # The lay step soft-fails (RFD 0284) when ci-infra/stable does not resolve; read the checkout's own copy then.
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          [ -f "$preflight" ] || preflight="$PWD/$(printf 'scripts/%s/compile_preflight.py' ci)"
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I "$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$preflight" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.

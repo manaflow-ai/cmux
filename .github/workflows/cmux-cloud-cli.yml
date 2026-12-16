@@ -1,6 +1,7 @@
 name: Cloud CLI
 on:
   pull_request:
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "cmux-tui/crates/cmux-cloud-cli/**"

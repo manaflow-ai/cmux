@@ -107,8 +107,11 @@ export function TasksSection({
           disabled={why !== undefined}
           aria-description={why && t(why)}
           onClick={() => {
-            if (local && openTasks && toolCallId) openTasks(toolCallId);
-            else void openCommand(toolCallId, { local, showCall: onShowCall });
+            if (local && openTasks && (toolCallId || command.processId || command.id)) {
+              openTasks({ toolCallId, processId: command.processId, id: command.id });
+            } else {
+              void openCommand(toolCallId, { local, showCall: onShowCall });
+            }
           }}
         >
           <Icon name={TASK_ICONS.command.web} size={ROW_ICON} row fit className="acpmux-row-glyph" />

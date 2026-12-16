@@ -895,3 +895,49 @@ class DevBuildReceipt(unittest.TestCase):
             "edit_to_running_target_met"])
         self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
             "edit_to_running_target_met"])
+
+
+class ResolveAcpmuxTimeout(unittest.TestCase):
+    def test_a_timed_out_resolve_builds_the_daemons_locally(self):
+        # A published-acpmux fetch past the 300 s bound raised TimeoutExpired out of the lease: a slot Mac refused to
+        # lease at all. A timeout is a miss, so the slot builds the daemons itself.
+        p = {"checkout": Path(tempfile.mkdtemp())}
+        state = {}
+        boom = subprocess.TimeoutExpired(["resolve-acpmux.sh"], 300)
+        with mock.patch.object(loop, "build_env", return_value={}), \
+                mock.patch.object(loop, "tree_key_substitute", return_value=("miss", None)), \
+                mock.patch.object(loop, "run", side_effect=boom), \
+                mock.patch.object(loop, "cargo_build") as built:
+            self.assertEqual(loop._resolve_daemons(p, state, "sha", False), "local")
+        built.assert_called_once()
+        self.assertEqual(state["daemons"], "local")
+
+
+class InstallHeadCli(unittest.TestCase):
+    """`side-instance.sh cli` runs the side instance's copy of the app, not the build product: both get the head's CLI."""
+
+    def test_the_side_copy_and_the_build_product_both_get_the_built_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            built_dir = td / "out"
+            built_dir.mkdir()
+            (built_dir / "cmux-tui").write_bytes(b"head cli " * 50)
+            apps = {}
+            for name in ("product", "copy"):
+                b = td / f"{name}.app/Contents/Resources/bin"
+                b.mkdir(parents=True)
+                (b / "cmux").write_bytes(b"stale")
+                apps[name] = td / f"{name}.app"
+            res = mock.Mock(stdout=str(apps["copy"]) + "\n")
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                out = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertTrue(out["installed"])
+            for app in apps.values():
+                self.assertEqual((app / "Contents/Resources/bin/cmux").read_bytes(), b"head cli " * 50)
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                again = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertFalse(again["installed"])
