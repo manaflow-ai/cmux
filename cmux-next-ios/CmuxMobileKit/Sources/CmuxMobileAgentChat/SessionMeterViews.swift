@@ -19,7 +19,7 @@ struct ContextUsageRing: View {
                     pie
                     Text("\(usage.percent)%")
                         .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(usage.isNearlyFull ? Color.primary : .secondary)
+                        .foregroundStyle(Color.primary.opacity(usage.isNearlyFull ? 1 : 0.64))
                         .lineLimit(1)
                         .fixedSize()
                         .contentTransition(.numericText(value: Double(usage.percent)))

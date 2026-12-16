@@ -94,6 +94,9 @@ import UIKit
             let field = editor(in: host.view)
             if !message.isEmpty {
                 let editor = try #require(field)
+                let traits = UITraitCollection(preferredContentSizeCategory: category)
+                let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+                #expect(editor.font?.pointSize == body.pointSize, "\(name) body text size")
                 let frame = editor.convert(editor.bounds, to: host.view)
                 #expect(abs(frame.width - (width - 24)) <= 1, "\(name) field \(frame)")
                 #expect(frame.height >= 44 - 0.01)

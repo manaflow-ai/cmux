@@ -833,7 +833,8 @@ struct ChatComposer: View {
     static func insertingCommand(_ name: String, into draft: String, completing: Bool) -> String {
         let prefix = "/\(name) "
         if completing || draft.allSatisfy(\.isWhitespace) { return prefix }
-        if draft.hasPrefix(prefix) { return draft }
+        let command = draft.prefix { !$0.isWhitespace }
+        if command.lowercased() == "/\(name.lowercased())" { return draft }
         return prefix + draft
     }
 
@@ -1291,7 +1292,7 @@ struct AttachmentThumb: View {
                             Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
-                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(Color.primary.opacity(0.64)))
                                 .lineLimit(1)
                                 .contentTransition(.numericText())
                         }

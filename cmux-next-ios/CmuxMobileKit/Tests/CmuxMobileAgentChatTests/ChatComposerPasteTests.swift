@@ -77,6 +77,36 @@ import UniformTypeIdentifiers
         #expect(view.store.clientError == nil)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func lateFailureCannotDisturbAnotherPasteOfTheSameFile() async throws {
+        let view = composer()
+        let provider = NSItemProvider()
+        provider.suggestedName = "notes.pdf"
+        let (reads, callback) = AsyncStream<@Sendable () -> Void>.makeStream()
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { done in
+            callback.yield { done(nil, false, CocoaError(.fileReadUnknown)) }
+            callback.finish()
+            return nil
+        }
+        let read = view.pasteFiles([provider])
+        let first = try #require(view.attachments.first?.id)
+        var iterator = reads.makeAsyncIterator()
+        let fail = await iterator.next()
+        view.cancelUpload(first)
+        let replacement = view.pasteFiles([self.provider("notes.pdf", bytes: "replacement")])
+        fail?()
+        await read.value
+        await replacement.value
+        let file = try #require(view.attachments.first)
+        defer { if let url = file.fileURL { try? FileManager.default.removeItem(at: url) } }
+        #expect(fail != nil)
+        #expect(view.attachments.count == 1)
+        #expect(file.id != first)
+        #expect(file.data == Data("replacement".utf8))
+        #expect(!view.store.uploads.blocksSend)
+        #expect(view.store.clientError == nil)
+    }
+
     @Test func unreadableFileReleasesTheDraftAndReportsItsName() async {
         let view = composer()
         await view.pasteFiles([provider("broken.pdf", bytes: nil)]).value

@@ -31,6 +31,8 @@ import Testing
         #expect(ChatComposer.insertingCommand("review", into: "/rev", completing: true) == "/review ")
         #expect(ChatComposer.insertingCommand("review", into: "/tmp/test", completing: false) == "/review /tmp/test")
         #expect(ChatComposer.insertingCommand("review", into: "/review text", completing: false) == "/review text")
+        #expect(ChatComposer.insertingCommand("review", into: "/review\nfile", completing: false) == "/review\nfile")
+        #expect(ChatComposer.insertingCommand("review", into: "/REVIEW text", completing: false) == "/REVIEW text")
         #expect(ChatComposer.insertingCommand("review", into: "", completing: false) == "/review ")
     }
 

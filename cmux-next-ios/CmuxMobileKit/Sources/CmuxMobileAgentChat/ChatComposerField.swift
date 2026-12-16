@@ -27,11 +27,18 @@ struct ChatComposerField: UIViewRepresentable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.chatFaceHidden) private var faceHidden
 
+    /// The SwiftUI host may use a different text size from the app, including
+    /// when the composer moves between displays. Size the draft and hint alike.
+    private var bodyFont: UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return .preferredFont(forTextStyle: .body, compatibleWith: traits)
+    }
+
     func makeUIView(context: Context) -> ChatComposerTextView {
         let view = ChatComposerTextView()
         view.delegate = context.coordinator
         view.onSend = { [weak coordinator = context.coordinator] in coordinator?.parent.onSend() }
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = bodyFont
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
         view.textColor = .label
@@ -65,8 +72,8 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
-            view.font = .preferredFont(forTextStyle: .body)
-            view.refreshPlaceholderFont()
+            view.font = bodyFont
+            view.refreshPlaceholderFont(color: .label.withAlphaComponent(0.62))
             view.invalidateIntrinsicContentSize()
         }
         if view.text != text {

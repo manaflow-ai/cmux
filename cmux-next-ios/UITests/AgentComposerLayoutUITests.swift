@@ -101,4 +101,55 @@ final class AgentComposerLayoutUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, draft)
         capture(app, "dark-ax5-file")
     }
+
+    @MainActor
+    func testAddCommandKeepsTheDraftAndReturnsToTyping() throws {
+        let app = launch("composer-draft", look: "dark")
+        defer { app.terminate() }
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let draft = try XCTUnwrap(field.value as? String)
+        app.buttons["agentChat.composer.add"].firstMatch.tap()
+        let commands = app.buttons["Commands"].firstMatch
+        XCTAssertTrue(commands.waitForExistence(timeout: 5))
+        capture(app, "dark-add-menu")
+        commands.tap()
+        let review = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "/review")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        capture(app, "dark-commands")
+        review.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "/review " + draft)
+        capture(app, "dark-command-draft")
+        app.typeText(" More.")
+        XCTAssertEqual(field.value as? String, "/review " + draft + " More.")
+    }
+
+    @MainActor
+    func testContextDetailsAndFollowUpMenuLeaveTheDraftAlone() throws {
+        let app = launch("queue-draft", look: "light")
+        defer { app.terminate() }
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let draft = try XCTUnwrap(field.value as? String)
+        let meter = app.buttons["Context used"].firstMatch
+        XCTAssertTrue(meter.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(meter.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(meter.frame.height, 43.5)
+        meter.tap()
+        let detail = app.staticTexts["Context window"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        capture(app, "light-context-details")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
+        let send = app.buttons["agentChat.composer.send"].firstMatch
+        send.press(forDuration: 0.8)
+        for prefix in ["Queue", "Steer Now"] {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), prefix)
+        }
+        capture(app, "light-follow-up-options")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertEqual(field.value as? String, draft)
+    }
 }
