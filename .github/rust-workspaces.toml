@@ -60,11 +60,6 @@ root = "Native/OptChat/optchat-chief"
 run = true
 
 [[workspace]]
-root = "cmux-next-ios/rust"
-run = true
-test_jobs = 4
-
-[[workspace]]
 root = "first-party-apps/cloud/server"
 run = true
 
