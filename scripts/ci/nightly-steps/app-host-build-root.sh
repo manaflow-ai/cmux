@@ -24,6 +24,26 @@
 host_root=""
 build_root="$PWD"
 derived_data=build-universal
+# Every slot's checkout gives a file its own modification time, and the host root takes whichever slot builds, so
+# swift-driver, whose incremental build compares times only, saw every Swift file as edited.
+# XCBUILD_FILE_SYSTEM_MODE=checksum-only covers Xcode's task graph, not the driver's choice of files: each module
+# compiled all of its files on a kept DerivedData (runs 49876653763 and 49880672575, 2026-12-16: 10,946 SwiftCompile
+# tasks, 8,524 compilation cache misses, xcodebuild 504-536 s). -enable-incremental-file-hashing makes the driver
+# compare the contents of a file whose time changed with the hash in its build record, so only edited files and the
+# files that depend on them compile. The flag joins the build's one OTHER_SWIFT_FLAGS (a second one on the command
+# line would replace the first).
+nightly_host_root_swift_file_hashing() {
+  local flag=-enable-incremental-file-hashing i
+  declare -p notary_test_flags >/dev/null 2>&1 && (( ${#notary_test_flags[@]} > 0 )) || return 0
+  for i in "${!notary_test_flags[@]}"; do
+    if [[ "${notary_test_flags[i]}" == OTHER_SWIFT_FLAGS=* ]]; then
+      [[ " ${notary_test_flags[i]} " == *" $flag "* ]] || notary_test_flags[i]+=" $flag"
+      return 0
+    fi
+  done
+  # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
+  notary_test_flags=("OTHER_SWIFT_FLAGS=\$(inherited) $flag" "${notary_test_flags[@]}")
+}
 # Fixed reasons only. The earlier slot prepare does not identify the host tree used for Release.
 host_fallback=not_enabled
 nightly_host_root_take() {
@@ -64,6 +84,7 @@ nightly_host_root_take() {
     derived_data="$root/DerivedData"
     # Each slot's checkout has its own file times: compare contents (release-compile-fleet-cas.sh).
     export XCBUILD_FILE_SYSTEM_MODE=checksum-only
+    nightly_host_root_swift_file_hashing
     if [[ "${CMUX_NEXT_ACPMUX_BIN:-}" == "$workspace/"* ]]; then
       export CMUX_NEXT_ACPMUX_BIN="$build_root/${CMUX_NEXT_ACPMUX_BIN#"$workspace/"}"
     fi

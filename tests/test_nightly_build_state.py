@@ -7,8 +7,10 @@ starts from an empty DerivedData even on a worker that kept one before. The one
 exception is the dedicated nightly-next builder, which builds each tip on its kept
 DerivedData and starts clean on the rules nightly_build_state.py lists.
 """
+import fcntl
 import json
 import os
+import shlex
 import time
 import re
 import shutil
@@ -588,9 +590,10 @@ class HostBuildRoot(unittest.TestCase):
         self.git(self.origin, 'add', '-A')
         self.git(self.origin, 'commit', '-qm', 'x')
 
-    def build(self, slot, succeed=True, hold=None, status=None):
+    def build(self, slot, succeed=True, hold=None, status=None, flags=None):
         """One Release build step on SLOT: take the root, 'compile', hand the products over. A build that does not
-        succeed records xcodebuild's STATUS as app-build-release.sh does (fail_host_build), or nothing."""
+        succeed records xcodebuild's STATUS as app-build-release.sh does (fail_host_build), or nothing. FLAGS, when
+        given, are the xcodebuild settings app-build-release.sh holds before it takes the root; they are printed after."""
         workspace = self.slots[slot]
         self.git(workspace, 'pull', '-q', '--ff-only')
         # The earlier step linked the slot's own kept state (nightly_build_state.py prepare).
@@ -605,8 +608,10 @@ class HostBuildRoot(unittest.TestCase):
         (workspace / '.spm-cache').symlink_to(slot_dd.parent / 'SourcePackages')
         script = (
             'set -euo pipefail\n'
-            'source scripts/ci/nightly-steps/app-host-build-root.sh\n'
-            'echo "root=$host_root"\n'
+            + (f'notary_test_flags=({" ".join(shlex.quote(f) for f in flags)})\n' if flags is not None else '')
+            + 'source scripts/ci/nightly-steps/app-host-build-root.sh\n'
+            + ("printf 'flag=%s\\n' \"${notary_test_flags[@]}\"\n" if flags is not None else '')
+            + 'echo "root=$host_root"\n'
             'kept=no; [[ -f "$derived_data/Build/Intermediates.noindex/a.o" ]] && kept=yes\n'
             'echo "kept=$kept"\n'
             'mkdir -p "$derived_data/Build/Intermediates.noindex" "$derived_data/Build/Products/Release/cmux.app"\n'
@@ -646,6 +651,25 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn('kept=yes', second)
         self.assertRegex(second, r'NEXT host product cleanup: mode=incremental bundle_candidates=1 elapsed_seconds=\d+\.\d{3}')
         self.assertRegex(second, r'NEXT host product handoff: method=(clone|copy)')
+
+    def test_the_host_root_has_swift_compare_file_contents_not_times(self):
+        """Each slot's checkout has its own file times and swift-driver compares times: every nightly compiled every
+        Swift file on a kept DerivedData (runs 49876653763 and 49880672575, 504-536 s). The host root's build hashes
+        contents, in the one OTHER_SWIFT_FLAGS."""
+        out = self.build('1', flags=['OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A', 'build'])
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing\nflag=build\n', out)
+        self.commit({'Sources/a.swift': 'let a = 2\n'})
+        out = self.build('2', flags=['build'])
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing\nflag=build\n', out)
+        # A slot that cannot take the root builds in its own tree with its settings as they were.
+        busy = self.root / 'busy'
+        busy.mkdir()
+        (busy / 'lock').write_text('')
+        with open(busy / 'lock') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            out = self.build('1', flags=['build'], hold=busy)
+        self.assertIn('flag=build\n', out)
+        self.assertNotIn('file-hashing', out)
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
