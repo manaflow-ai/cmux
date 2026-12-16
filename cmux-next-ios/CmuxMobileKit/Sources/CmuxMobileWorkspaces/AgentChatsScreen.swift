@@ -450,7 +450,7 @@ struct AgentChatsScreen: View {
                     } label: {
                         Label(String(localized: "Filter", bundle: .module), systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                     }
-                    .accessibilityLabel("Filter")
+                    .accessibilityLabel(Text("Filter", bundle: .module))
                     .accessibilityIdentifier("agentChats.filter")
                 }
             }

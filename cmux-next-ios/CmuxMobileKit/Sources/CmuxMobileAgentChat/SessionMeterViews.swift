@@ -28,7 +28,7 @@ struct ContextUsageRing: View {
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Context used")
+        .accessibilityLabel(Text("Context used", bundle: .module))
         .accessibilityValue(Text("\(usage.percent) percent, \(usage.tokensLabel)", bundle: .module))
         .popover(isPresented: $showsDetails) {
             VStack(alignment: .leading, spacing: 0) {

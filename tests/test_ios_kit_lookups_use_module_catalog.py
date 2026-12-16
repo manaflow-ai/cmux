@@ -26,6 +26,9 @@ BARE = (
     # The same for the design system's buttons, whose key initializers resolve in Bundle.main too;
     # their String initializers draw text already looked up. A name in backticks is a doc comment.
     re.compile(r'(?<![A-Za-z.`])(?:PrimaryCapsule|SecondaryCapsule|TextCTA)\("(?:[^"\\]|\\.)*"(?=[,)])'),
+    # VoiceOver's words: a literal label, hint or value is a LocalizedStringKey looked up in Bundle.main
+    # too, so a German phone heard "Jump to bottom" (pass `Text("…", bundle: .module)`).
+    re.compile(r'\.accessibility(?:Label|Hint|Value)\("(?:[^"\\]|\\.)*"\)'),
 )
 
 
@@ -63,6 +66,10 @@ def test_patterns() -> None:
     assert bare_lookups('TextCTA("Not now", action: next)') == ['TextCTA("Not now"']
     assert bare_lookups('PrimaryCapsule(String(localized: "Done", bundle: .module)) { }') == []
     assert bare_lookups('/// `PrimaryCapsule("Continue")` and') == []
+    assert bare_lookups('.accessibilityLabel("Jump to top")') == ['.accessibilityLabel("Jump to top")']
+    assert bare_lookups('.accessibilityHint("Opens it")') == ['.accessibilityHint("Opens it")']
+    assert bare_lookups('.accessibilityLabel(Text("Jump to top", bundle: .module))') == []
+    assert bare_lookups('.accessibilityLabel(spoken)') == []
 
 
 def main() -> int:

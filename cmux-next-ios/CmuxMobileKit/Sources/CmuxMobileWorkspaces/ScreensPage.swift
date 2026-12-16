@@ -123,7 +123,7 @@ struct ScreensPage: View {
                         .frame(minWidth: 44, minHeight: 32)
                         .contentShape(.rect)
                 }
-                .accessibilityLabel("\(screen.title(at: index)) Actions")
+                .accessibilityLabel(Text("mobile.workspaces.ax.actions \(screen.title(at: index))", bundle: .module))
                 .accessibilityIdentifier("screens.menu.\(screen.id)")
             }
         }

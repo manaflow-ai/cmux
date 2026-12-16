@@ -37,7 +37,7 @@ struct AgentChatFindBar: View {
                 Image(systemName: "chevron.up").frame(width: 32, height: 44).contentShape(.rect)
             }
             .disabled(find.matches.isEmpty)
-            .accessibilityLabel("Previous match")
+            .accessibilityLabel(Text("Previous match", bundle: .module))
             .accessibilityIdentifier("agentChat.find.previous")
             Button {
                 find.next()
@@ -45,7 +45,7 @@ struct AgentChatFindBar: View {
                 Image(systemName: "chevron.down").frame(width: 32, height: 44).contentShape(.rect)
             }
             .disabled(find.matches.isEmpty)
-            .accessibilityLabel("Next match")
+            .accessibilityLabel(Text("Next match", bundle: .module))
             .accessibilityIdentifier("agentChat.find.next")
             Button(String(localized: "Done", bundle: .module)) { surface.closeFind() }
                 .fontWeight(.semibold)

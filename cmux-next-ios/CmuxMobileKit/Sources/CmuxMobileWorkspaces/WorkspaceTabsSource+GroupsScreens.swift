@@ -164,7 +164,7 @@ struct ScreenChip: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 5)
             .background(.black.opacity(0.55), in: .capsule)
-            .accessibilityLabel("On \(title)")
+            .accessibilityLabel(Text("mobile.workspaces.ax.onGroup \(title)", bundle: .module))
     }
 }
 

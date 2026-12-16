@@ -145,14 +145,14 @@ struct BrowserBottomRow: View {
             }
             .disabled(!back)
             .tabsKitHistoryGlyph(enabled: back)
-            .accessibilityLabel("Page Back")
+            .accessibilityLabel(Text("Page Back", bundle: .module))
             Button(action: onForward) {
                 Image(systemName: "chevron.right").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
                     .frame(width: half, height: m.control).contentShape(.rect)
             }
             .disabled(!forward)
             .tabsKitHistoryGlyph(enabled: forward)
-            .accessibilityLabel("Page Forward")
+            .accessibilityLabel(Text("Page Forward", bundle: .module))
         }
         .buttonStyle(.cmuxPressGlass)
         .frame(width: m.historyWidth, height: m.control)
@@ -197,7 +197,7 @@ struct BrowserBottomRow: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .accessibilityLabel("Page Menu")
+                .accessibilityLabel(Text("Page Menu", bundle: .module))
                 .accessibilityIdentifier("browser.pageMenu")
                 .opacity(dim)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -133,7 +133,7 @@ struct ChatCopyChoicesSheet: View {
                                 if copying == row {
                                     CmuxSpinner()
                                 } else if copied == row {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Copied")
+                                    Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel(Text("Copied", bundle: .module))
                                 }
                             }
                         }
@@ -399,7 +399,7 @@ struct ChatTurnBar: View {
                 Image(systemName: navigator.bookmarkedOnly ? "bookmark.fill" : "bookmark")
                     .frame(width: 32, height: 32)
             }
-            .accessibilityLabel("Bookmarked prompts only")
+            .accessibilityLabel(Text("Bookmarked prompts only", bundle: .module))
             .accessibilityValue(navigator.bookmarkedOnly ? Text("On", bundle: .module) : Text("Off", bundle: .module))
             .accessibilityIdentifier("chat.turns.bookmarked")
             Text(label(count: turns.count))
