@@ -39,6 +39,16 @@ pub const CMUX_MODELS_PROFILE: &str = "cmux";
 /// (cmux-platform `SignedInFree.ts`; cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
 pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
 
+/// The Particle catalog exposed by the built-in cmux models harness. Keep this list in the
+/// daemon profile as well as the webview's live offer list so ACP accepts every model the picker
+/// can start locally, including after a restart before the webview has refreshed its status.
+pub const CMUX_MODELS_MODELS: [&str; 4] = [
+    "particle-ai/particle-1",
+    "deepseek-ai/deepseek-v41-flash-1017",
+    "moonshotai/kimi-k3.1-pro",
+    "particle-ai/glm-5.3-flash",
+];
+
 /// Adds `cmux`: the cmux models endpoint (`byo_endpoint`'s cmux models) built in, so a person
 /// signed in to cmux has cmux's own models on this Mac with nothing to add (Austin, 2026-12-08:
 /// "particle must also be able to run on cmux as well... also on local"). It is the profile
@@ -67,7 +77,7 @@ pub fn add_cmux_models(
     else {
         return;
     };
-    let models = vec![CMUX_MODELS_DEFAULT_MODEL.to_owned()];
+    let models = CMUX_MODELS_MODELS.iter().map(|model| (*model).to_owned()).collect::<Vec<_>>();
     let mut env: BTreeMap<String, String> =
         byo::claude_env(&byo::cmux_models_base(&origin), &models)
             .into_iter()
@@ -85,7 +95,10 @@ pub fn add_cmux_models(
             description: Some("cmux models, signed in as your cmux account".into()),
             fallback: None,
             family: None,
-            models: vec![super::DeclaredModel::Id(CMUX_MODELS_DEFAULT_MODEL.to_owned())],
+            models: CMUX_MODELS_MODELS
+                .iter()
+                .map(|model| super::DeclaredModel::Id((*model).to_owned()))
+                .collect(),
             model: Some(CMUX_MODELS_DEFAULT_MODEL.to_owned()),
             effort: None,
             policy: None,

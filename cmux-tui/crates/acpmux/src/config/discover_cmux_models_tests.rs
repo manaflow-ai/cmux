@@ -32,7 +32,13 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
     // An endpoint harness: no family or global route rewrites it, and the picker reads it as cmux.
     assert_eq!(byo_endpoint::Kind::of_env(&cmux.env), Some(byo_endpoint::Kind::Anthropic));
     assert_eq!(cmux.model.as_deref(), Some("particle-ai/particle-1"));
-    assert_eq!(cmux.models, vec![DeclaredModel::Id("particle-ai/particle-1".into())]);
+    assert_eq!(
+        cmux.models,
+        CMUX_MODELS_MODELS
+            .iter()
+            .map(|model| DeclaredModel::Id((*model).to_owned()))
+            .collect::<Vec<_>>()
+    );
     // No key and no token anywhere in the profile.
     assert!(!cmux.env.contains_key(byo_endpoint::ANTHROPIC_KEY_ENV));
     assert!(!cmux.env.contains_key("ANTHROPIC_API_KEY"));
