@@ -369,7 +369,7 @@ public final class CmuxMobileAuthModel {
         } catch {
             guard teamsUserID == user.id else { return }
             authModelLog.error("team list failed: \(String(describing: type(of: error)), privacy: .public)")
-            fetchedTeams.failed("Couldn't load your teams.")
+            fetchedTeams.failed(AuthText.teamsLoadFailed)
         }
     }
 
@@ -697,13 +697,13 @@ public final class CmuxMobileAuthModel {
             await signOut()
             return
         }
-        guard let coordinator else { throw AccountDeletionError.account("Not signed in.") }
+        guard let coordinator else { throw AccountDeletionError.account(AuthText.notSignedIn) }
         if let purgeServiceData {
             do {
                 try await purgeServiceData()
             } catch {
                 authModelLog.error("account deletion: service data purge failed: \(String(describing: error), privacy: .public)")
-                throw AccountDeletionError.serviceData("Couldn't remove your devices from the cmux service. Check your connection and try again.")
+                throw AccountDeletionError.serviceData(AuthText.deleteServiceData)
             }
         }
         do {
@@ -718,15 +718,15 @@ public final class CmuxMobileAuthModel {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
             switch error {
             case .localTransportFailure:
-                throw AccountDeletionError.account("You're offline. Connect to the internet and try again.")
+                throw AccountDeletionError.account(AuthText.deleteOffline)
             case .completionUnknown, .timedOut:
-                throw AccountDeletionError.account("Couldn't confirm the account was deleted. Try again in a moment.")
+                throw AccountDeletionError.account(AuthText.deleteUnconfirmed)
             default:
-                throw AccountDeletionError.account("Your account couldn't be deleted. Try again, or contact support from cmux.com.")
+                throw AccountDeletionError.account(AuthText.deleteFailedContact)
             }
         } catch {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
-            throw AccountDeletionError.account("Your account couldn't be deleted. Try again.")
+            throw AccountDeletionError.account(AuthText.deleteFailed)
         }
         let hook = willSignOut
         willSignOut = nil
@@ -759,10 +759,10 @@ public final class CmuxMobileAuthModel {
         if error is CancellationError { return nil }
         switch AuthError(displaySafe: error) {
         case .cancelled: return nil
-        case .offline: return "You're offline. Check your connection and try again."
-        case .networkError: return "Couldn't reach the sign-in service. Check your connection and try again."
-        case .timedOut: return "Sign-in timed out. Check your connection and try again."
-        default: return "Couldn't sign in with \(provider.displayName). Try again."
+        case .offline: return AuthText.signInOffline
+        case .networkError: return AuthText.signInUnreachable
+        case .timedOut: return AuthText.signInTimedOut
+        default: return AuthText.signInFailed(provider.displayName)
         }
     }
 
@@ -775,11 +775,11 @@ public final class CmuxMobileAuthModel {
         }
         if error is CancellationError { return nil }
         switch error as? ServiceTeamCreation.Failure {
-        case .unavailable: return "Your account can't create teams."
-        case .invalidName: return "Team names are 1 to 120 characters."
+        case .unavailable: return AuthText.teamsUnavailable
+        case .invalidName: return AuthText.teamsInvalidName
         case .failed, nil: break
         }
-        return "Something went wrong. Try again."
+        return AuthText.somethingWentWrong
     }
 }
 #endif
