@@ -33,6 +33,22 @@ import UIKit
         while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
     }
 
+    /// The time a store made with it (`clock:`) keeps its pace on: moved only by ``frames(_:_:seconds:each:until:)``.
+    final class FrameClock { var now: CFTimeInterval = 1000 }
+
+    /// `seconds` of frames, 60 a second, on `clock`'s time: the clock moves a frame, `each` runs (a
+    /// card's change), and the store takes the frame its display link would have had. Between two
+    /// frames the main actor runs what waits on it (the card's watch). It stops early once `done`.
+    private func frames(_ store: QuickSlidePreviewStore, _ clock: FrameClock, seconds: Double,
+                        each: () -> Void = {}, until done: () -> Bool = { false }) async throws {
+        for _ in 0 ..< Int(seconds * 60) where !done() {
+            clock.now += 1.0 / 60
+            each()
+            store.frame()
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
     /// It counts drawings over 4 s of wall clock and waits 1.5 s for the left tab's drawing, so it runs alone
     /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py): in the main pass of a whole kit, beside the
     /// other `@MainActor` suites of CmuxMobileWorkspacesTests, the left tab was not drawn within 1.5 s ("renders 2,
@@ -102,26 +118,25 @@ import UIKit
 
     /// The tab on screen, where its page can be copied from the screen (a chat): its card's changes
     /// draw nothing at all, the dock's picture comes from the screen, and the still is built again
-    /// after the tab is left.
+    /// after the tab is left. Its frames and time are the test's (`FrameClock`): in a whole kit's run,
+    /// beside the other `@MainActor` suites, the display link and a 10 s wall-clock wait drew no
+    /// still of the other tab (`store.stills[other.id] != nil`, cmux#85266).
     @Test func theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
+        let clock = FrameClock()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter(), clock: { clock.now })
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let other = TabsKitTab(id: "other", kind: "agent", title: "Other", address: .placeholder("Other"))
         let make: @MainActor (TabsKitTab) -> AnyView = { tab in
             tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
         }
         store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
-        try await until(10) { store.stills[other.id] != nil }
-        try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane")
+        try await frames(store, clock, seconds: 10, until: { store.stills[other.id] != nil })
+        try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane (\(store.summary))")
         // Not the tab on screen, not even its first still: drawn as the chat opened, it stalled the open.
         #expect(store.stills[tab.id] == nil)
         let first = store.renders
-        let end = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < end {
-            counter.value += 1
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await frames(store, clock, seconds: 3, each: { counter.value += 1 })
         #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its card changed")
 
         // Its title changes with each turn of the answer (as its loading state does): no drawing
@@ -130,7 +145,7 @@ import UIKit
         for turn in 1...4 {
             titled.title = "Chat, turn \(turn)"
             store.sync([titled, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
-            try await Task.sleep(for: .milliseconds(700))
+            try await frames(store, clock, seconds: 0.7)
         }
         #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its title changed")
 
@@ -155,7 +170,7 @@ import UIKit
         // The person moves to the other tab: the one left is built again, with what it shows now.
         store.sync([tab, other], active: other.id, layout: Self.layout, capturable: { _ in true }, make: make)
         store.refresh(tab.id)
-        try await until(QuickSlidePreviewStore.afterCapture + 2) { store.renders > first }
+        try await frames(store, clock, seconds: QuickSlidePreviewStore.afterCapture + 2, until: { store.renders > first })
         #expect(store.renders > first, "a tab that is left is drawn again")
     }
 
