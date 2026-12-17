@@ -805,6 +805,11 @@ impl MediaEngine {
 
     /// Moves `stream`'s resolution ladder to the controller's current target.
     fn follow_target(&mut self, stream: u16, now_us: u64) {
+        // Ultra keeps the source resolution and enforces its per-frame bound through
+        // the minimum-QP path instead of the standard resolution ladder.
+        if self.profile.is_ultra() {
+            return;
+        }
         let bps = u64::from(self.target_kbps(stream)) * 1000;
         let Some(state) = self.streams.get_mut(&stream) else { return };
         let Some(ladder) = state.ladder.as_mut() else { return };
@@ -856,6 +861,7 @@ impl MediaEngine {
         encoded: Option<Encoded>,
         now_us: u64,
     ) -> Result<Output, PacketizeError> {
+        let ultra = self.profile.is_ultra();
         let loss = self.loss;
         let idle_link = self.idle_link(now_us);
         let surface_frame = self
@@ -870,10 +876,12 @@ impl MediaEngine {
             // Encoder drop: requeue; no rate cut or keyframe. A ladder steps down (D3, D5).
             state.gate.clear_in_flight();
             state.gate.requeue(req.damage);
-            if let Some(ladder) = state.ladder.as_mut() {
-                let before = ladder.picture();
-                if let Some(after) = ladder.encoder_dropped(target_bps, now_us) {
-                    state.apply_picture(before, after);
+            if !ultra {
+                if let Some(ladder) = state.ladder.as_mut() {
+                    let before = ladder.picture();
+                    if let Some(after) = ladder.encoder_dropped(target_bps, now_us) {
+                        state.apply_picture(before, after);
+                    }
                 }
             }
             return Ok(Output::default());
