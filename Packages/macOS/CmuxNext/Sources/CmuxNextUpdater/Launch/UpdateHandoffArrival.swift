@@ -1,5 +1,6 @@
 import AppKit
 public import CoreGraphics
+public import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 public import Darwin
@@ -26,7 +27,8 @@ public final class UpdateHandoffArrival {
     private var state = UpdateHandoffRules.NewState.restoring
     private var oldExited = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var giveUp: DispatchWorkItem?
+    /// Exits past ``UpdateHandoffRules/newGiveUp`` with no word from the old copy (a late tick is a no-op: the rules read the elapsed time).
+    private let giveUp = DemandTimer(owner: "update-handoff.give-up")
     /// The visible panes of the restored windows, read while they come up see-through (set by the App: the pane kinds
     /// live there). Nil: nothing to wait for.
     public var paneFacts: (() -> [DrawnPane])?
@@ -90,9 +92,7 @@ public final class UpdateHandoffArrival {
             arrival?.handle(note == .leaving ? .leaving : .abort)
         }
         arrival.notes.watchExit(of: oldPID) { [weak arrival] in arrival?.handle(.oldExited) }
-        let item = DispatchWorkItem { [weak arrival] in MainActor.assumeIsolated { arrival?.handle(.tick) } }
-        arrival.giveUp = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(UpdateHandoffRules.milliseconds(UpdateHandoffRules.newGiveUp))), execute: item)
+        arrival.giveUp.schedule(after: UpdateHandoffRules.newGiveUp, reason: "handoff_give_up") { @MainActor [weak arrival] in arrival?.handle(.tick) }
         log("arrived from pid \(oldPID)")
         return arrival
     }
@@ -138,7 +138,7 @@ public final class UpdateHandoffArrival {
             ownTheApp()
         case let .exit(reason):
             Self.log("exiting (\(reason)); the old copy relaunches")
-            _exit(0)  // writes nothing: the old copy stays the app, or its plain relaunch opens a fresh one
+            Self.exitAfterLog()  // writes nothing else: the old copy stays the app, or its plain relaunch opens a fresh one
         }
     }
 
@@ -148,7 +148,7 @@ public final class UpdateHandoffArrival {
     /// they turn opaque and `shown` goes out: the old windows leave only after the new ones drew (RFD 0082, make
     /// before break means the frame, not only the window).
     private func show() {
-        giveUp?.cancel()
+        giveUp.cancel()
         let app = NSApp as NSApplication
         (app as? any ActivationRefusing)?.refusesActivation = false
         app.setActivationPolicy(.regular)
@@ -236,7 +236,7 @@ public final class UpdateHandoffArrival {
 
     /// The old copy exited: take the claim, then let what waited on it (Chromium, the control socket) start.
     private func ownTheApp() {
-        giveUp?.cancel()
+        giveUp.cancel()
         guard !oldExited else { return }
         oldExited = true
         notes.stop()
@@ -249,7 +249,31 @@ public final class UpdateHandoffArrival {
         waiting.forEach { $0.resume() }
     }
 
-    public static func log(_ line: String) {
-        FileHandle.standardError.write(Data("update hand-off: \(line)\n".utf8))
+    /// The app's one writer for standard error (``OutputLines``), set by `main` once its environment exists; the lines
+    /// logged before it (``begin(oldPID:activates:)``'s) wait here and go to it first, in order.
+    public static var output: OutputLines? {
+        didSet {
+            guard let output else { return }
+            early.forEach(output.write)
+            early = []
+        }
     }
+    private static var early: [String] = []
+
+    /// One hand-off line for the app's log, off the main thread (``output``).
+    public static func log(_ line: String) {
+        let line = "update hand-off: \(line)"
+        if let output { output.write(line) } else { early.append(line) }
+    }
+
+    /// Ends this copy once its last line is written, at most ``exitLineWait`` later (a reader that stopped never holds it).
+    private static func exitAfterLog() {
+        guard let output else { _exit(0) }
+        exitTimer.schedule(after: exitLineWait, reason: "handoff_exit") { _exit(0) }
+        // task-owner: the exit's one wait for its last line, bounded by exitTimer; the process ends with it.
+        Task.detached { await output.settled(); _exit(0) }
+    }
+    private static let exitTimer = DemandTimer(owner: "update-handoff.exit")
+    /// How long the exit waits for its line.
+    private static let exitLineWait: Duration = .milliseconds(250)
 }
