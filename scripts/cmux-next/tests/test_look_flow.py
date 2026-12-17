@@ -59,9 +59,22 @@ class Manifests(unittest.TestCase):
                             ({**good, "why": " "}, "why"), ({**good, "paths": []}, "paths"),
                             ({**good, "paths": ["/abs"]}, "paths"), ({**good, "steps": []}, "steps"),
                             ({**good, "steps": [{"wait": 1}]}, "shot"), ({**good, "engine": "gecko"}, "engine"),
-                            ({**good, "cleanup": "x"}, "cleanup"), ([], "object")):
+                            ({**good, "cleanup": "x"}, "cleanup"), ({**good, "fakeHarness": "x"}, "fakeHarness"),
+                            ({**good, "fakeHarness": {"name": "no id"}}, "fakeHarness"),
+                            ({**good, "steps": [{"chat": {"prompt": "hi"}}, {"shot": "x"}]}, "fake harness"),
+                            ([], "object")):
             with self.subTest(why=why):
                 self.assertTrue(any(why in p for p in lf.problems(broken)), lf.problems(broken))
+
+    def test_a_chat_flow_runs_on_the_fake_harness(self):
+        # cmux#74932: chat-snapshot's chats named harness "claude" with no fakeHarness; the look host refused it.
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        chat = {**good, "steps": [{"chat": {"prompt": "hi", "harness": "claude"}}, {"shot": "x"}]}
+        self.assertTrue(any("fake harness" in p for p in lf.problems(chat)))
+        self.assertEqual(lf.problems({**chat, "fakeHarness": {"id": "claude"}}), [])
+        self.assertEqual(lf.problems({**chat, "fakeHarness": True}), [])
+        snapshot = json.loads((lf.FLOW_DIR / "chat-snapshot.json").read_text())
+        self.assertEqual(snapshot["fakeHarness"], {"id": "claude"})
 
     def test_a_click_is_read_back_before_the_next_shot(self):
         """A click step's "ok" says the click was sent, not that it landed: cmux#77990's look clicked the

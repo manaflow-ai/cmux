@@ -39,6 +39,42 @@ def request(**over) -> dict:
     return req
 
 
+class ProfileTokenAdmissionTests(unittest.TestCase):
+    def test_display_worker_refuses_registration_without_a_host_bound_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = mock.Mock(state=tmp, public=None, send=None, publish_receipts=None, no_swift=False,
+                             swift_pull=False, swift_peer=None, swift_reach=None, bind="127.0.0.1", port=0,
+                             no_warm=True, follow=False)
+            worker = mock.Mock()
+            worker.swift_on = True
+            worker.public = ""
+            with mock.patch.object(w, "Worker", return_value=worker), \
+                 mock.patch.object(w, "profile_token_admission", return_value=(False, "host-bound profile token missing")):
+                self.assertEqual(w.command_serve(args), 3)
+            worker.start_prewarm.assert_not_called()
+
+    def test_profile_token_probe_rejects_missing_file_before_controller_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = mock.Mock()
+            admitted, reason = w.profile_token_admission(str(Path(tmp) / "profile-token"), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("missing", reason)
+            probe.assert_not_called()
+
+    def test_profile_token_probe_rejects_controller_refusal_without_leaking_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "profile-token"
+            token_path.write_text("cmuxpt_" + ("t" * 43) + "\n")
+            token_path.chmod(0o600)
+            refused = subprocess.CompletedProcess(["cmux-ci"], 3, "", "controller HTTP 403: wrong host")
+            probe = mock.Mock(return_value=refused)
+            admitted, reason = w.profile_token_admission(str(token_path), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("not admitted", reason)
+            self.assertNotIn("cmuxpt_" + ("t" * 43), reason)
+            probe.assert_called_once()
+
+
 class PlanTests(unittest.TestCase):
     def test_a_tabs_file_shoots_the_tabs_scene(self):
         p = w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift"])
@@ -394,6 +430,21 @@ class PrSectionTests(unittest.TestCase):
         worker.lane_gh = lane_gh
         return worker
 
+    def test_a_branch_with_no_open_pr_is_no_pr_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+
+            def lane_gh(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: lane-gh: --field 0.number: the data is a list of 0")
+            worker.lane_gh = lane_gh
+            self.assertIsNone(worker.open_pr("lane/x"))
+
+            def broken(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: broker unreachable")
+            worker.lane_gh = broken
+            with self.assertRaises(w.LookError):
+                worker.open_pr("lane/x")
+
     def test_a_look_writes_its_pictures_into_the_prs_section(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = self.worker(tmp)
@@ -409,6 +460,38 @@ class PrSectionTests(unittest.TestCase):
             self.assertNotIn("100.1.2.3", text)
             self.assertNotIn("preview-test", text)
             self.assertIn("cmux app try .", text)
+
+    def test_a_look_with_no_change_still_shows_one_after_picture(self):
+        # Leo, on a PR without a picture: "i have no idea what that does and there's no screenshot and no way to try
+        # out the thing".
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            pics = Path(tmp) / "pics"
+            pics.mkdir()
+            rows = []
+            for scene in ("agent-pane.transcript", "agent-pane.empty"):
+                for side in ("before", "after"):
+                    (pics / f"{side}-{scene}.png").write_bytes(b"same-pixels")
+                rows.append({"kind": "web", "scene": scene, "appearance": "light", "changed": False,
+                             "before": "http://x/b.png", "after": "http://x/a.png",
+                             "before_path": str(pics / f"before-{scene}.png"),
+                             "after_path": str(pics / f"after-{scene}.png")})
+            receipt = {"scenes": rows}
+            worker.publish_media(request(), rows, receipt)
+            media = [args["name"] for tool, args in worker.calls if tool == "media"]
+            self.assertEqual(len(media), 1, media)  # one picture: the first unchanged scene's after
+            self.assertIn("-after-", media[0])
+            self.assertIn("agent-pane.transcript", media[0])
+            self.assertNotIn("after_public", rows[1])
+            text = w.section_text(request(), rows, receipt)
+            self.assertIn("**web agent-pane.transcript, light: after (same as before)**\n\n![", text)
+            self.assertIn("](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/", text)
+            self.assertIn("No visible change: web agent-pane.transcript, light, web agent-pane.empty, light.", text)
+            self.assertNotIn("|", text)  # full width, never a table
+            self.assertEqual(text.count("!["), 1)
+            # A look where a scene changed pictures that one and sends no extra unchanged after.
+            rows[1]["changed"] = True
+            self.assertIsNone(w.nochange_shot(rows))
 
     def test_a_refused_look_writes_why_with_no_host(self):
         with tempfile.TemporaryDirectory() as tmp:

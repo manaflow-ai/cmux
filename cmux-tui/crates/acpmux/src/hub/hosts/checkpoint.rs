@@ -440,7 +440,9 @@ impl Hub {
                 {
                     hub.catch_up(&session);
                     let settled = hub.settled_seq(&session);
-                    if let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled) {
+                    if !hub.shutting_down()
+                        && let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled)
+                    {
                         let _ = hub.save_adoption_checkpoint(&session, point);
                     }
                 }
@@ -460,8 +462,12 @@ impl Hub {
         session: &Session,
         mut point: Checkpoint,
     ) -> Option<SavedProcesses> {
+        if self.shutting_down() {
+            return point.processes;
+        }
         let save = |point: &mut Checkpoint| {
-            if session.read_meta(|m| m.fork_seq).is_some()
+            if self.shutting_down()
+                || session.read_meta(|m| m.fork_seq).is_some()
                 || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             {
                 return;

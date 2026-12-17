@@ -57,8 +57,16 @@ final class OnboardingService {
     var classicFolderDefaults: UserDefaults? { get { classicProjectFolders.defaults } set { classicProjectFolders.defaults = newValue } }
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
-    private var importSettingFollow: Task<Void, Never>?
-    private var cookieBannerFollow: Task<Void, Never>?
+    private var importSettingFollow: Task<Void, Never>?; private var cookieBannerFollow: Task<Void, Never>?
+    // Made on first use, not a `lazy var`: the Linux Swift 6.3.3 compile (warm DEV slots, the Linux build pool) rejects the
+    // lazy initializer ("default argument cannot be both main actor-isolated and actor-isolated").
+    private var madeCookieSyncGate: OnboardingCookieSyncGate?
+    var cookieSyncGate: OnboardingCookieSyncGate {
+        if let gate = madeCookieSyncGate { return gate }
+        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+        madeCookieSyncGate = gate
+        return gate
+    }
 
     /// How `workspace.importClassic` reaches a classic SSH workspace's host:
     /// the daemon for that destination. Nil connects through `SSHService`
@@ -222,7 +230,7 @@ final class OnboardingService {
     }
 
     func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
-        services.featureFlags.refreshInBackground()
+        cookieSyncGate.setHeldForImmersive(true); services.featureFlags.refreshInBackground()
         if let existing = immersiveController, existing.isPresented {
             existing.state.isSignedInToCmux = services.cloud.isSignedIn
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
@@ -237,11 +245,11 @@ final class OnboardingService {
         controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
-            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: true, mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // iOS App Store is live; keep mobileQRURL server-configurable and Pricing gated on release
+            read: { [weak self] in OnboardingFeatureFlags(mobileQRURL: self?.services.featureFlags.peekString(.onboardingMobileQRURL)) },
             isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
-            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
+            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } },
             openBilling: { [weak self] plan, open in _ = await self?.services.paidPlanUpgrade(open: open).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) },
             signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
             trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
@@ -276,7 +284,7 @@ final class OnboardingService {
 
     func immersiveOnboardingDidFinish(completed: Bool) {
         FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
-        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        cookieSyncGate.setHeldForImmersive(false); immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
         let cleanupSpace = immersiveDedicatedSpaceID
         immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
         immersiveController = nil; immersiveHost = nil

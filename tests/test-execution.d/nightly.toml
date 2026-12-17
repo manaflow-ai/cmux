@@ -79,6 +79,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_deltas_variant_from_feed.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_deltas_yield.py"
 lane = "manual"
 reason = "Red at feat-cmux-next b8a52340 (its deltas take the signer after 2 min); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_deltas_yield.py"
@@ -510,6 +514,10 @@ path = "tests/test_nightly_runner_preflight.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_sealed_checkpoint_rerun.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_sign_admit.py"
 lane = "linux-guard"
 
@@ -520,10 +528,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_sign_runner.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_sealed_checkpoint_rerun.py"
 lane = "linux-guard"
 
 [[test]]

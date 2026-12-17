@@ -438,6 +438,10 @@ impl HolderService {
         // output replays and the holder's EXIT records its real status.
         let Some(custody) = entry.master else { return Ok(None) };
         let sink = HolderSink::new(entry.oldest);
+        // Every ring byte already present at reattach (`..entry.end`) was
+        // produced before this daemon attached; suppress terminal query
+        // replies, bells, and notifications while replaying it.
+        sink.set_replay_until(entry.end);
         if entry.oldest > 0 {
             // The ring's first byte may be inside an escape sequence or a
             // UTF-8 character the ring dropped the start of.

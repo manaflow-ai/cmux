@@ -61,7 +61,7 @@ TAIL_CONTROL_JOBS = (
 )
 # Our runners' fallback labels (nightly.yml): the nightly-only Mac pool (vars.CI_NIGHTLY_ONLY_RUNNER), the
 # owned nightly slot (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER) and, for a fork only, GitHub-hosted Ubuntu.
-NIGHTLY_ONLY = 'glaeda-nightly-only-m4pro'
+NIGHTLY_ONLY = 'mac-nightly-only'
 # RFD 0185 phase 2 (#61222, Leo 2026-11-27: "unify labels to simplify things"): the slot's unified label.
 NIGHTLY_SLOT = 'mac-nightly'
 # The signer's label: only a trusted-only mini that runs no pull request job carries it, and the secret-bearing
@@ -474,7 +474,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                              'ubuntu-24.04')
 
     def test_tail_controls_prefer_only_the_activated_nightly_mini(self):
-        dedicated = 'glaeda-nightly-only-m4pro'
+        dedicated = NIGHTLY_ONLY
         for name in TAIL_CONTROL_JOBS:
             job = DOC['jobs'][name]
             self.assertIn('decide', job['needs'])
@@ -511,7 +511,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'glaeda-nightly-only-m4pro-builder'}),
+                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
                          NIGHTLY_ONLY)
 
     def test_main_keeps_its_worker_and_writer_environment(self):
@@ -1079,10 +1079,10 @@ class NightlyTrustedRouting(unittest.TestCase):
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered')):
                 with self.subTest(mutation=new):
                     self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
+            self.assertNotEqual(check('mac-nightly-only'), 0)
 
             # The reusable handoff also checks repository identity. Neither
             # runner operand may hide a bare label behind that predicate.
@@ -1630,7 +1630,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
                 'needs.decide.outputs.track': 'nightly-next',
                 'vars.LINUX_RUNNER': 'blacksmith-32vcpu-ubuntu-2404',
-                'vars.CI_NIGHTLY_ONLY_RUNNER': 'glaeda-nightly-only-m4pro',
+                'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY,
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
@@ -1641,7 +1641,7 @@ class DaemonBesideTheApp(unittest.TestCase):
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
                         {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'glaeda-nightly-only-m4pro')
+                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), NIGHTLY_ONLY)
         self.assertNotIn('RUNNER_POOLS', source)
         self.assertNotIn('blacksmith', source)
         self.assertEqual(evaluate(parse_expression(source), {**base, 'github.repository_owner': 'fork'}), 'ubuntu-24.04')
