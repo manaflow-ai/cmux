@@ -1087,7 +1087,7 @@ def app_built(jobs: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def reserved_runner(job: Mapping[str, Any]) -> str | None:
-    """The one runner a job asked for by its own label (`glaeda-runner-<name>`), if any.
+    """The one runner a job asked for by its own label (`glaeda-runner-<name>` or its plain twin `cmux-runner-<name>`), if any.
 
     Only honoured for a nightly build (assess(reserved=True)): nightly.yml names the runner kept for it
     (vars.CI_NIGHTLY_TRUSTED_RUNNER, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER) beside the trusted pool, so the
@@ -1095,7 +1095,7 @@ def reserved_runner(job: Mapping[str, Any]) -> str | None:
     runner, but only as a preference the rescue may override (pr_runner_pool.py's warm affinity).
     """
     for label in job.get("labels") or []:
-        if str(label).startswith(RUNNER_LABEL_PREFIX):
+        if str(label).startswith((RUNNER_LABEL_PREFIX, "cmux-runner-")):
             return str(label)
     return None
 
