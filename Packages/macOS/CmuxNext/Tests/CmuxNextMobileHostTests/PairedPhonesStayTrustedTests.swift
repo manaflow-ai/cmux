@@ -22,9 +22,10 @@ import Testing
     }
 
     /// A launch of the app for user "u" on `directory`, its list read.
-    static func launch(_ directory: URL, seal: MobileHostMemoryPairingSeal, clock: ManualClock = ManualClock()) async -> MobileHostPairedStore {
+    static func launch(_ directory: URL, seal: MobileHostMemoryPairingSeal, clock: ManualClock = ManualClock(),
+                       user: String = "u") async -> MobileHostPairedStore {
         let store = MobileHostPairedStore(seal: seal, clock: clock)
-        store.select(userID: "u")
+        store.select(userID: user)
         await store.attach(directory: directory)
         return store
     }
@@ -153,8 +154,11 @@ import Testing
         #expect(relaunched.trusts(Self.phone))
     }
 
-    /// The person's own sign-out still forgets the phones, in this run and after a relaunch.
-    @Test func thePersonsSignOutForgetsThePairedPhones() async throws {
+    /// The person's own sign-out keeps the account's approvals (Aziz, 2026-12-17): while signed out no
+    /// phone is trusted or asked about; the same account signing in again is trusted by its phones with
+    /// no Allow, in this run and after a relaunch; another account never sees them; a phone the person
+    /// removed stays removed across a sign-out.
+    @Test func thePersonsSignOutKeepsTheAccountsApprovedPhones() async throws {
         let directory = Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let seal = MobileHostMemoryPairingSeal()
@@ -164,11 +168,37 @@ import Testing
         store.forgetForSignOut()
         #expect(store.current == nil && !store.trusts(Self.phone), "nothing is trusted or asked about while the sign-out runs")
         store.select(userID: nil)
+        #expect(store.current == nil && !store.trusts(Self.phone), "signed out, no phone is trusted")
         store.select(userID: "u")
         await store.reload()
-        #expect(!store.trusts(Self.phone))
+        #expect(store.current?.decision(for: Self.phone) == .trusted, "signing back in asked about the phone again")
         let relaunched = await Self.launch(directory, seal: seal)
-        #expect(!relaunched.trusts(Self.phone))
+        #expect(relaunched.current?.decision(for: Self.phone) == .trusted, "a relaunch after the sign-out asked about the phone again")
+
+        // Another account never sees the first account's phones, in this run or after a relaunch.
+        store.forgetForSignOut()
+        store.select(userID: nil)
+        store.select(userID: "other")
+        await store.reload()
+        #expect(!store.trusts(Self.phone), "another account trusted the first account's phone")
+        #expect(store.current?.devices.isEmpty == true)
+        let other = await Self.launch(directory, seal: seal, user: "other")
+        #expect(!other.trusts(Self.phone))
+
+        // A removal is explicit and stays: removed, then a sign-out and sign-in, and the phone is not trusted.
+        store.select(userID: nil)
+        store.select(userID: "u")
+        await store.reload()
+        #expect(store.trusts(Self.phone))
+        store.forget(id: Self.phone.phoneDeviceID, transport: Self.phone.transport)
+        #expect(!store.trusts(Self.phone))
+        store.forgetForSignOut()
+        store.select(userID: nil)
+        store.select(userID: "u")
+        await store.reload()
+        #expect(store.current != nil && !store.trusts(Self.phone), "a removed phone came back after a sign-out")
+        let afterRemoval = await Self.launch(directory, seal: seal)
+        #expect(afterRemoval.current != nil && !afterRemoval.trusts(Self.phone), "a removed phone came back after a relaunch")
     }
 
     /// Past the waits, with the Keychain still refusing (the memory-only run).
