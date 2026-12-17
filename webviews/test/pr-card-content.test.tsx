@@ -321,6 +321,16 @@ test("a read that answered nothing and is not running says nothing, instead of r
   expect(body.textContent).toContain("manaflow-ai/cmux#22777");
 });
 
+test("known title and state render without detail skeletons while a hover read is running", async () => {
+  const known = { ...KNOWN, title: "Cached hover title", state: "open" };
+  const { body } = await card({ pullRequest: null, reading: true }, PR_URL, known);
+  expect(body.dataset.cardState).toBe("header-known");
+  expect(body.querySelector(".acpmux-pr-card__title")?.textContent).toBe("Cached hover title");
+  expect(body.querySelector(".acpmux-pr-card__glyph")?.getAttribute("data-state")).toBe("open");
+  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect(body.getAttribute("aria-busy")).toBe("true");
+});
+
 test("no answer yet: the card says it is reading and keeps asking the app, not GitHub", async () => {
   const { body, calls } = await card({ pullRequest: null, reading: true });
   // The placeholders hold the rows, so "reading…" is for screen readers: no line shows and then
