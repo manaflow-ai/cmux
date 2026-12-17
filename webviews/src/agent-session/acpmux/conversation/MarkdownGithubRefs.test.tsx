@@ -14,7 +14,9 @@ test("a known repository's short name is its pull request chip", () => {
   const html = renderToStaticMarkup(<Markdown>{"- Relay deploy (cmux#54):"}</Markdown>);
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux/pull/54"');
   expect(html).toContain('<span class="cv-chip__label">cmux#54</span>');
-  expect(html).toContain("cv-chip__icon--gh");
+  // A filled reference chip whose leading icon is the pull request's state (Leo 2026-12-16).
+  expect(html).toContain("is-refchip");
+  expect(html).toContain("cv-chip__state");
 });
 
 test("every form links: owner/repo#N and cmux's short name", () => {

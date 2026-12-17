@@ -53,7 +53,20 @@ await requireBrowserLane("inline-reference-chips.test.tsx", async () => {
             return {
               height: document.querySelector("#chips")!.getBoundingClientRect().height,
               plainHeight: plain.getBoundingClientRect().height,
-              chips: [...document.querySelectorAll(".cv-chip")].map((chip) => {
+              // A GitHub reference is a filled chip (Leo 2026-12-16: "underlines on ours", "i feel like
+              // we should be like antigravity here"); every other chip keeps prose metrics.
+              refs: [...document.querySelectorAll(".cv-chip.is-refchip")].map((chip) => {
+                const label = chip.querySelector(".cv-chip__label")!;
+                const style = getComputedStyle(chip);
+                return {
+                  size: getComputedStyle(label).fontSize,
+                  weight: getComputedStyle(label).fontWeight,
+                  filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
+                  underline: getComputedStyle(label).textDecorationLine,
+                  icons: chip.querySelectorAll(".cv-chip__state svg").length,
+                };
+              }),
+              chips: [...document.querySelectorAll(".cv-chip:not(.is-refchip)")].map((chip) => {
                 const label = chip.querySelector("code, .cv-chip__label")!;
                 const style = getComputedStyle(chip);
                 return {
@@ -79,6 +92,7 @@ await requireBrowserLane("inline-reference-chips.test.tsx", async () => {
               padding: "0px",
               border: "0px",
             });
+          expect(looks.refs).toEqual([{ size: `${size}px`, weight: "400", filled: true, underline: "none", icons: 1 }]);
           expect(looks.locks).toBe(0);
           expect(looks.outside).toContain("Outside this project");
           expect(looks.outside).toContain(outside);

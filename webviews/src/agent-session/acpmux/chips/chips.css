@@ -765,3 +765,33 @@ button.cv-thumb:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
   outline-offset: 1px;
 }
+
+/* A GitHub reference as a chip (refChipLook.experiment.ts): soft fill, no underline, a hover state,
+   and a leading mark that follows the item's state. Metadata stays in the hover card. */
+.cv-chip.is-refchip {
+  --ref-ink: var(--agent-muted);
+  padding: 0 0.4em 0 0.3em;
+  border-radius: 0.5em;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--cv-text) 7%, transparent);
+  color: var(--agent-link, var(--cv-link));
+  text-decoration: none;
+  transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+.cv-chip.is-refchip:hover { background: color-mix(in srgb, var(--cv-text) 13%, transparent); }
+.cv-chip.is-refchip .cv-chip__label { text-decoration: none; }
+.cv-chip.is-refchip:hover .cv-chip__label { text-decoration: none; }
+.cv-chip__state {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin-right: 0.3em;
+  color: var(--ref-ink);
+}
+.cv-chip.is-refchip[data-ref-state=open] { --ref-ink: var(--agent-status-success); }
+.cv-chip.is-refchip[data-ref-state=merged] { --ref-ink: var(--agent-status-merged); }
+.cv-chip.is-refchip[data-ref-state=closed] { --ref-ink: var(--agent-status-failure); }
+.cv-chip.is-refchip[data-ref-state=draft] { --ref-ink: var(--agent-muted); }
+.cv-chip.is-refchip[data-ref-kind=issue][data-ref-state=closed] { --ref-ink: var(--agent-status-merged); }
+.cv-chip.is-refchip[data-ref-kind=issue][data-ref-state=not_planned] { --ref-ink: var(--agent-muted); }
+.cv-chip.is-refchip-border[data-ref-state] { border-color: color-mix(in srgb, var(--ref-ink) 45%, transparent); }

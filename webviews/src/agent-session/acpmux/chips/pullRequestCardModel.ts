@@ -26,3 +26,16 @@ export function pullRequestRef(href: string): { repo: string; number: number; ur
   const ref = githubItemRef(href);
   return ref?.kind === "pull" ? { repo: ref.repo, number: ref.number, url: ref.url } : undefined;
 }
+
+/// The pack's pull request glyph for `state`: open, merged, closed or draft.
+export function prGlyph(state: string | undefined) {
+  if (state === "merged") return "git.pullrequest.merged" as const;
+  if (state === "closed") return "git.pullrequest.closed" as const;
+  if (state === "draft") return "git.pullrequest.draft" as const;
+  return "git.pullrequest" as const;
+}
+
+/// The pack's issue glyph for `state`: open, closed (completed) or not planned.
+export function issueGlyph(state: string | undefined) {
+  return state === "closed" ? "git.issue.closed" : state === "not_planned" ? "git.issue.notplanned" : "git.issue";
+}
