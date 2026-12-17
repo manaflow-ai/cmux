@@ -1,5 +1,5 @@
-import Foundation
-import CmuxNextDaemon
+public import Foundation
+public import CmuxNextDaemon
 
 /// Launch-boundary checks for the daemon's sibling app host.
 public enum DaemonAppHostLaunchSupport {
@@ -16,5 +16,11 @@ public enum DaemonAppHostLaunchSupport {
         let from = identity.buildID ?? identity.buildCommit ?? "unknown"
         let to = bundled.id ?? bundled.commit ?? "unknown"
         return .restart(running: "\(from) (app host missing)", bundled: to)
+    }
+
+    public nonisolated static func decision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?, binary: URL,
+                                           bundledBinary: Bool) async -> DaemonVersionDecision {
+        decision(running: identity, bundled: bundled,
+                 appHostExpected: bundledBinary && await available(beside: binary))
     }
 }

@@ -281,8 +281,7 @@ public final class DaemonService {
                 let outcome = await withTaskCancellationHandler { await prestart.outcome() } onCancel: { prestart.cancel() }
                 // The handoff check below keeps this daemon: its socket is the attachments' now, off the main actor.
                 if case .success(let (connection, identity)) = outcome,
-                   case .keep = DaemonService.launchVersionCheck(identity: identity, bundled: await bundledBuild.value,
-                                                                  appHostExpected: launcher.configuration.binaryIsBundled && await DaemonAppHostLaunchSupport.available(beside: launcher.configuration.binary)),
+                   case .keep = await DaemonAppHostLaunchSupport.decision(running: identity, bundled: await bundledBuild.value, binary: launcher.configuration.binary, bundledBinary: launcher.configuration.binaryIsBundled),
                    let endpoint = await connection.endpoint {
                     early.set(endpoint)
                 }
@@ -292,8 +291,7 @@ public final class DaemonService {
         weak let weakSelf = self
         let handOff: @Sendable (DaemonConnection, DaemonIdentity) async -> Bool = { connection, identity in
             let bundled = await bundledBuild.value
-            var decision = DaemonService.launchVersionCheck(identity: identity, bundled: bundled,
-                                                             appHostExpected: launcher.configuration.binaryIsBundled && await DaemonAppHostLaunchSupport.available(beside: launcher.configuration.binary))
+            var decision = await DaemonAppHostLaunchSupport.decision(running: identity, bundled: bundled, binary: launcher.configuration.binary, bundledBinary: launcher.configuration.binaryIsBundled)
             if case .restart = decision {
                 decision = await launcher.handOffIfStale(identity: identity, using: connection, bundled: bundled,
                                                          onHandoffEnd: { handedOff in
