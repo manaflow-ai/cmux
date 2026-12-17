@@ -472,6 +472,124 @@ Example:
 {"id":2,"ok":true,"data":{"accepted":true,"pid":12345,"generation":"boot-uuid"}}
 ```
 
+### describe-api
+
+| Field | Value |
+| --- | --- |
+| name | `describe-api` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+What this daemon serves, one section per `spec/api-registry.json` surface it answers on this socket
+(`mux` and `resource-api-v2`), so a client of another build can tell before calling what it may use
+(hq RFD versioned-method-registry). A daemon without `api-describe-v1` in `identify` answers
+`unknown command`; fall back to `identify {"revisions": true}`.
+
+Params: none.
+
+Result:
+
+```text
+object{registry:"cmux.api-registry/1",surfaces:array<object{id:string,protocol:uint32|string,version:uint32,min_version:uint32,api_version?:string|null,min_api_version?:string|null,capabilities:array<string>,digest:string,counts:object}>}
+```
+
+`version` and `min_version` are the newest and oldest revision served (`mux`: `api_revision` and
+`min_api_revision`; `resource-api-v2`: the catalog's `schema_version`). `capabilities` is
+`identify`'s list for `mux` and the operation names for `resource-api-v2`. `digest` and `counts` are
+the registry row's: equal digests mean equal method lists. Built once per process.
+
+Errors: none.
+
+### api-describe
+
+| Field | Value |
+| --- | --- |
+| name | `api-describe` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+Returns the versioned `cmux.api/1` contract for one mux command or one
+`resource-api-v2` operation. Input schemas are strict JSON Schema 2020-12. Output
+and stream schemas are open, and the response includes only reachable `$defs`.
+Resource operations also include selector, resource, and error schemas.
+
+Params:
+
+```text
+object{method:string}
+```
+
+`method` is a command name from `spec/sdk-schema.json` or an operation name from
+`spec/resource-operations-v2.json`.
+
+Result:
+
+```text
+object{contract:"cmux.api/1",envelope:"cmux.api/1",version:uint32,surface:string,namespace:string,method:string,since:uint32,deprecated:boolean|null,capability:string|null,authority?:string,class?:string,idempotency?:string,target?:string,ancestors?:array<string>,input:json_schema,output:json_schema,stream:json|null,stream_item:json,errors:array<object>,constraints:array<string>,examples:array<object>,types:object}
+```
+
+Unknown methods return an error. A daemon without `api-describe-v1` in
+`identify` answers `unknown command`; fall back to `describe-api` or `api-list`.
+
+Errors: unknown method.
+
+### api-list
+
+| Field | Value |
+| --- | --- |
+| name | `api-list` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+The `cmux.api/1` list (hq RFD versioned-method-registry): `describe-api`'s answer with each
+section's methods and events, read from the specs this build was cut from (`spec/sdk-schema.json`,
+compiled in compressed, and `spec/resource-operations-v2.json`). A daemon without `api-list-v1` in
+`identify` answers `unknown command`; fall back to `describe-api`.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",registry:"cmux.api-registry/1",surfaces:array<object{...describe-api section,methods:array<object>,events?:array<object>}>}
+```
+
+`mux` methods are `object{name:string,since:uint32,capability:string|null,authority:string,stream:string|null}`
+(`stream` is the stream kind of a streaming command) and its events
+`object{name:string,since:uint32,capability:string|null,streams:array<string>}`. `resource-api-v2`
+methods are `object{name:string,class:string}`; that section has no events. Lists are sorted by name and
+their lengths equal the section's `counts`. Built once per process on the first call.
+
+Errors: none.
+
+### api-llms
+
+| Field | Value |
+| --- | --- |
+| name | `api-llms` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+`api-list` as Markdown for an agent to call from: per section its version range and digest, then one
+line per method (request fields, `?` when optional, its gate and the first line of its contract),
+event and operation.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",format:"text/markdown",text:string}
+```
+
+Built once per process on the first call.
+
+Errors: none.
+
 ### ping
 
 | Field | Value |
@@ -1928,6 +2046,7 @@ CLI mapping: verb `apply-layout`; flags `[--workspace <id>] [--name <name>] [--c
 | since | protocol 5 |
 | `paste` field | protocol 7 additive extension |
 | `terminal_id` field | `terminal-input-while-creating-v1` additive extension |
+| `input_id` field | `send-input-id-v1` additive extension |
 | `expect_foreground` field | `send-expect-foreground-v1` additive extension |
 | `expect_agent`, `submit` fields | `send-expect-agent-v1` additive extension |
 | `key` field | `send-key-v1` additive extension |
@@ -1942,6 +2061,7 @@ Params:
 | --- | --- | --- | --- |
 | `surface` | `Id` | required unless `terminal_id` | Must identify a live PTY surface |
 | `terminal_id` | `string` | default null | `terminal-input-while-creating-v1`; the host terminal id (32 hex digits) instead of `surface`, also of a terminal still being created |
+| `input_id` | `string` | default null | Client-chosen batch id, 1 to 128 UTF-8 bytes |
 | `text` | `string` | default null | Written before `bytes` when both are present |
 | `bytes` | `Base64` | default null | Decoded with standard base64 |
 | `paste` | `boolean` | default false | Protocol 7; conditionally wraps the combined non-empty payload when DEC mode 2004 is enabled |
@@ -1949,6 +2069,17 @@ Params:
 | `expect_agent` | `{session: string}` | default null | `send-expect-agent-v1`; needs `surface`; write only while the terminal's agent is `idle` in `session` |
 | `submit` | `boolean` | default false | `send-expect-agent-v1`; needs `surface`; Return after the payload, in the same request |
 | `key` | `string` | default null | `send-key-v1`; 1 to 128 bytes; a repeat of an applied key writes nothing and returns success |
+
+With `send-input-id-v1`, choose one opaque `input_id` for each logical batch (for example
+`<client-instance>:<counter>`). After a lost reply, resend the original fields and id on the same
+terminal. While the receipt is retained, an accepted repeat returns `{"duplicate":true}` and
+writes nothing, including any trailing Return. An ambiguous write error is retained too:
+a retry returns an error and cannot repeat a partially written batch. Refusal before a write
+lets the caller retry. Each terminal retains the latest 1000 identified outcomes in FIFO order.
+Legacy sends consume no entries. The window belongs to the daemon's current terminal instance
+and is lost on restart or terminal replacement. Only retry while the peer advertises the
+capability, the daemon and terminal identities still match, and the batch is inside the window.
+Without the capability, older hosts may ignore the id and apply each request.
 
 With `send-expect-foreground-v1`, `expect_foreground` names the executable the caller saw in the
 foreground (`process-info`'s `foreground_executable`, compared byte for byte). Right before the write the
@@ -2011,7 +2142,7 @@ After the creator's [`cancel-creating-input`](#cancel-creating-input) (`creating
 Result:
 
 ```text
-object{queued?:boolean}
+object{queued?:boolean,duplicate?:boolean}
 ```
 
 Errors:

@@ -225,7 +225,7 @@ class TagRoute(unittest.TestCase):
 
     def test_every_mac_root_requires_an_explicit_build_result(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        for name in ("generate-ios-screenshots", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
+        for name in ("generate-ios-screenshots", "resolve-release-ghostty-cli-helper", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
             self.assertIn("pick-sign-runner", jobs[name]["needs"])
             self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs[name]["if"])
         self.assertEqual(jobs["pick-sign-runner"]["permissions"], {"actions": "read", "contents": "read"})
@@ -877,7 +877,7 @@ class ReleaseWebBundleCacheTests(unittest.TestCase):
         self.assertLess(key_idx, r2_idx)
         self.assertLess(r2_idx, provide_idx)
         r2_step = steps[r2_idx]
-        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore")
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore-r2")
         self.assertEqual(r2_step["with"]["backend"], "r2")
         self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
         provide_run = steps[provide_idx]["run"]

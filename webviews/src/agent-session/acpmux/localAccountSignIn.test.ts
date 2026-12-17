@@ -29,8 +29,7 @@ test("Claude, ChatGPT, and Antigravity add an account by signing in here", () =>
   expect(signsInInPlace("claude")).toBe(true);
   expect(signsInInPlace("codex")).toBe(true);
   expect(signsInInPlace("antigravity")).toBe(true);
-  for (const family of ["gemini", "copilot", "opencode", "github"])
-    expect(signsInInPlace(family)).toBe(false);
+  for (const family of ["gemini", "copilot", "opencode", "github"]) expect(signsInInPlace(family)).toBe(false);
 });
 
 test("a start names no chat, carries the typed name and opens the provider's page once", async () => {

@@ -39,6 +39,29 @@ enum ChatLongFold {
         return false
     }
 
+    /// A notice folds to its one line (`NoticeFoldLine`) once it takes more than one line, however short:
+    /// acpmux's bookkeeping is not worth half a screen (Aziz, 2026-12-16, a 600-byte "Background command
+    /// finished …" drawn as a full card). One line on an iPhone SE, the narrowest phone the app runs on: 375 pt
+    /// less the transcript's and the card's sides leave about 315 pt, and body text at the default size
+    /// averages about 7 pt a character, so about 44 characters.
+    static let noticeLineCharacters = 44
+
+    /// Whether a notice's `text` folds to its line: more than one line, or longer than one line on an
+    /// iPhone SE. Only for a notice; any other long body folds by `folds`, and an agent's own message never.
+    static func foldsNotice(_ text: String) -> Bool {
+        if text.utf8.count > foldBytes { return true }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.contains(where: \.isNewline) || trimmed.count > noticeLineCharacters
+    }
+
+    /// Whether `incoming`'s row folds to a notice's line in the transcript: the one predicate the card
+    /// (`AgentIncomingCard`) and the bench (`ChatScrollBench.isLongBody`) both read, so a row is never
+    /// measured at one height and drawn at another. One notice only: a stack of messages, or an agent's
+    /// own message however long, never folds.
+    static func foldsLine(_ incoming: AgentIncoming) -> Bool {
+        incoming.isNotice && incoming.messages.count == 1 && foldsNotice(incoming.messages[0].text)
+    }
+
     /// How much of the body is open: 0 folded, 1 the first chunk, n the first n chunks.
     @MainActor static func level(rowID: String, in disclosures: ChatDisclosures?) -> Int {
         guard let disclosures, disclosures.isOpen(key(rowID: rowID)) == true else { return 0 }

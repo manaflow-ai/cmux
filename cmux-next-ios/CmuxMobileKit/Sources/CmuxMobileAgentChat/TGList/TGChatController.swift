@@ -29,6 +29,8 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
     private let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
+    /// A pull down on the composer stack takes the keyboard with the finger (`MobileComposerPull`).
+    private var composerPull: MobileComposerPull?
     private var jumpHost: UIHostingController<AnyView>?
     private let dockGuide = UILayoutGuide()
     private let openArea = UILayoutGuide()
@@ -225,10 +227,11 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
                 height,
                 dockGuide.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
             ])
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(dockPanned(_:)))
-            pan.cancelsTouchesInView = false
-            pan.delegate = self
-            dock.addGestureRecognizer(pan)
+            // A pull down on the composer takes the keyboard with the finger: UIKit's own interactive
+            // dismissal (`MobileComposerPull`), not an end-editing once the pan passed 14 pt.
+            let pull = MobileComposerPull(bar: dock, paddingView: view)
+            pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
+            composerPull = pull
         case .external:
             let height = dockGuide.heightAnchor.constraint(equalToConstant: 96)
             dockHeightConstraint = height
@@ -295,8 +298,9 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
             let chrome = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
             if topFade.frame != chrome { topFade.frame = chrome }
         }
+        // A pull on the stack holds its own padding until the finger lets go (`MobileComposerPull`).
         let padding = max(0, dockGuide.layoutFrame.height + Self.dockGap)
-        if abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
+        if composerPull?.isPulling != true, abs(view.keyboardLayoutGuide.keyboardDismissPadding - padding) > 0.5 {
             view.keyboardLayoutGuide.keyboardDismissPadding = padding
         }
         updateInsets()
@@ -420,11 +424,8 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
                 self?.externalMetricsChanged()
             }
         }
-        guard remaining > 0 else {
-            view.layoutIfNeeded()
-            return
-        }
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) { self.view.layoutIfNeeded() }
+        // A let-go UIKit finishes in a few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride { self.view.layoutIfNeeded() }
     }
 
     private func notifiedTop(_ note: Notification) -> CGFloat {
@@ -438,17 +439,6 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
     @objc private func transcriptTapped(_ tap: UITapGestureRecognizer) {
         guard tap.state == .ended, surface.composerFocused else { return }
         surface.composerFocused = false
-    }
-
-    @objc private func dockPanned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .changed else { return }
-        let travel = pan.translation(in: view)
-        if travel.y > 14, travel.y > abs(travel.x) * 1.5 {
-            surface.composerFocused = false
-            view.endEditing(true)
-            pan.isEnabled = false
-            pan.isEnabled = true
-        }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -479,7 +469,15 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         updateJump()
     }
 
+    /// Each step of a pull on the composer: the jump button reads `keyboardDragging` again.
+    @objc private func composerPulled(_ pan: UIPanGestureRecognizer) {
+        updateJump()
+    }
+
     private var keyboardDragging: Bool {
+        if let pull = composerPull, pull.isPulling {
+            return view.keyboardLayoutGuide.layoutFrame.minY < view.bounds.maxY - 1
+        }
         guard list.isTracking else { return false }
         guard view.keyboardLayoutGuide.layoutFrame.minY < view.bounds.maxY - 1 else { return false }
         return list.panGestureRecognizer.location(in: view).y >= dockGuide.layoutFrame.minY

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 
 /// Post-paint bound once painted (`launchImageMayClear` holds unpainted frames; `AgentPaneLoadingView`/`LaunchImageHold` bound waiters).
 let paneLaunchImageLimit: Duration = .seconds(3)
