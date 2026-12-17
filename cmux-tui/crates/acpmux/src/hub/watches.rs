@@ -70,17 +70,35 @@ struct Saved {
     /// watcher per peer per offline episode, not one per watch per flap.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     peer_notes: BTreeMap<String, BTreeMap<String, Option<u64>>>,
+    /// How many offline readings of each peer were committed since the daemon started. A page
+    /// reads it before it asks the peer; its online stamp lands only if no drop came in between
+    /// (`note_online`). Not saved: a restart has no page in flight.
+    #[serde(skip)]
+    drops: BTreeMap<String, u64>,
 }
 /// A peer must stay online this long before an offline notice counts as over: a flap shorter
 /// than this is the same episode, so it makes no second notice.
 const PEER_STABLE_MS: u64 = 60_000;
 impl Saved {
-    /// A watcher with no active watch left owes no episode state: a later watch for it starts
-    /// a fresh episode and is told.
+    /// A watcher with no active watch left on a peer owes no episode state for that peer: a
+    /// later watch on it starts a fresh episode and is told. Kept per watcher and peer: a live
+    /// watch of the same watcher on another peer (or a time watch) does not keep this peer's note.
     fn prune_peer_notes(&mut self) {
-        let live: BTreeSet<&String> =
-            self.watches.values().filter(|w| w.active).map(|w| &w.to).collect();
-        self.peer_notes.retain(|to, _| live.contains(to));
+        let live: BTreeSet<(&str, &str)> = self
+            .watches
+            .values()
+            .filter(|w| w.active)
+            .flat_map(|w| {
+                w.sessions
+                    .iter()
+                    .filter_map(|k| k.split_once('/'))
+                    .map(|(peer, _)| (w.to.as_str(), peer))
+            })
+            .collect();
+        self.peer_notes.retain(|to, notes| {
+            notes.retain(|peer, _| live.contains(&(to.as_str(), peer.as_str())));
+            !notes.is_empty()
+        });
     }
 }
 #[derive(Default)]
@@ -447,6 +465,7 @@ fn commit(
         let mut lines = lines;
         if let (Some(notice), Some((peer, _))) = (&offline_notice, key.split_once('/')) {
             let now = crate::store::now_ms();
+            *saved.drops.entry(peer.into()).or_default() += 1;
             let notes = saved.peer_notes.entry(w.to.clone()).or_default();
             let new_episode = match notes.get(peer) {
                 None => true,
@@ -468,16 +487,28 @@ fn commit(
 }
 /// The peer answered for one of watch `id`'s sources: stamp when it was first seen back, so the
 /// next drop at least `PEER_STABLE_MS` later is a new episode (`commit`) and a flap inside the
-/// window is the same one. No message: a quiet peer never pages again, so any "back online" line
-/// would depend on a read that may not come. One change under one lock, so no race with a drop.
-fn note_online(hub: &Hub, id: &str, peer: &str) -> Result<(), RpcError> {
+/// window is the same one. No message, by design: a quiet peer never pages again, so any "back
+/// online" line would depend on a read that may not come.
+///
+/// `seen` is `drops_of(peer)` read before the peer was asked. The answer was read outside the
+/// save, so another watch's page may have committed a drop since; then this answer is older than
+/// that drop and stamps nothing (it would mark an offline episode as back).
+fn note_online(hub: &Hub, id: &str, peer: &str, seen: u64) -> Result<(), RpcError> {
     let now = crate::store::now_ms();
     hub.watches.change(|saved| {
+        if saved.drops.get(peer).copied().unwrap_or(0) != seen {
+            return;
+        }
         let Some(w) = saved.watches.get(id).filter(|w| w.active) else { return };
         if let Some(back) = saved.peer_notes.get_mut(&w.to).and_then(|n| n.get_mut(peer)) {
             back.get_or_insert(now);
         }
     })
+}
+/// Offline readings of `peer` committed so far (`Saved::drops`).
+fn drops_of(hub: &Hub, peer: &str) -> u64 {
+    let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
+    inner.saved.drops.get(peer).copied().unwrap_or(0)
 }
 fn snapshot(hub: &Hub) -> Vec<Watch> {
     let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -493,6 +524,7 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     }
     let Some(old) = snapshot(hub).into_iter().find(|w| w.id == id) else { return Ok(false) };
     let mut next = old.clone();
+    let seen = key.split_once('/').map_or(0, |(peer, _)| drops_of(hub, peer));
     let s = summary(hub, key);
     if s["stale"] == true || s["status"] == "unreachable" {
         let peer = key.split('/').next().unwrap_or(key);
@@ -517,7 +549,7 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     }
     if let Some((peer, _)) = key.split_once('/') {
         next.offline.remove(peer);
-        note_online(hub, id, peer)?;
+        note_online(hub, id, peer, seen)?;
     }
     let (rows, more) = watch_events::collect(hub, &mut next, key).await?;
     let resolved = !rows.is_empty();
@@ -636,6 +668,7 @@ fn drain(hub: &Arc<Hub>, retry: bool) {
                         && let Some(id) = watch_of(&d)
                     {
                         s.watches.remove(id);
+                        s.prune_peer_notes();
                     }
                 }) {
                     tracing::error!("watch: {e}");

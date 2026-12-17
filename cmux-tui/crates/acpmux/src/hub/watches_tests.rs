@@ -10,8 +10,9 @@ use tokio::time::{Duration, sleep};
 
 /// Leo, 2026-12-17: the alerts need to get fixed so they stop repeating. One peer
 /// went offline and the watcher got an offline notice per watch, again at each flap (6 watches,
-/// over 15 messages an hour). Now: one notice per watcher per peer per offline episode, and one
-/// "back online" line once the peer has stayed up.
+/// over 15 messages an hour). Now: one notice per watcher per peer per offline episode. There is
+/// no "back online" line (`note_online`): a peer that stayed up 60 s only makes its next drop a
+/// new episode.
 #[tokio::test]
 async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
     let mut config = Config::default();
@@ -59,7 +60,7 @@ async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
             let old = snapshot(&hub).into_iter().find(|w| &w.id == id).unwrap();
             let mut next = old.clone();
             next.offline.remove("peer");
-            note_online(&hub, id, "peer").unwrap();
+            note_online(&hub, id, "peer", drops_of(&hub, "peer")).unwrap();
             let key = format!("peer/{id}");
             commit(&hub, &old, &next, &key, Vec::new(), None, false).unwrap();
         }
@@ -85,6 +86,107 @@ async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
     go_online();
     go_offline();
     assert_eq!(count("is offline"), 2, "a new episode was not told");
+    assert_eq!(count("back online"), 0, "no back-online line is sent, by design");
+}
+
+/// Review of #86154, F1: a note was kept while the watcher had any active watch, on any peer.
+/// After the last watch on peer A resolved, a watch of the same watcher on peer B kept A's note,
+/// and a new watch on A was never told A went offline. Notes are kept per watcher and peer.
+#[tokio::test]
+async fn a_watch_on_another_peer_does_not_keep_a_resolved_peers_note() {
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
+    let add = |id: &str, peer: &str| {
+        hub.watches
+            .add(Watch {
+                id: id.into(),
+                to: "sink".into(),
+                sessions: vec![format!("{peer}/{id}")],
+                until: vec!["ready".into()],
+                once: true,
+                active: true,
+                ..Default::default()
+            })
+            .unwrap();
+    };
+    let offline = |id: &str, peer: &str| {
+        let old = snapshot(&hub).into_iter().find(|w| w.id == id).unwrap();
+        let mut next = old.clone();
+        next.offline.insert(peer.into());
+        let key = format!("{peer}/{id}");
+        let note = Some(format!("Peer {peer} is offline; x"));
+        commit(&hub, &old, &next, &key, Vec::new(), note, false).unwrap();
+    };
+    let notices = || {
+        let inner = hub.watches.inner.lock().unwrap();
+        inner
+            .saved
+            .pending
+            .values()
+            .filter(|d| d.request.to_string().contains("Peer a is offline"))
+            .count()
+    };
+    let has_note = || {
+        let inner = hub.watches.inner.lock().unwrap();
+        inner.saved.peer_notes.get("sink").is_some_and(|n| n.contains_key("a"))
+    };
+    add("wa", "a");
+    add("wb", "b");
+    offline("wa", "a");
+    assert_eq!(notices(), 1);
+    // The watch on A resolves by itself (its wake), not by `remove`.
+    let old = snapshot(&hub).into_iter().find(|w| w.id == "wa").unwrap();
+    commit(&hub, &old, &old, "a/wa", vec!["ready".into()], None, true).unwrap();
+    assert!(!has_note(), "a live watch on peer b kept peer a's note");
+    add("wa2", "a");
+    offline("wa2", "a");
+    assert_eq!(notices(), 2, "a new watch on peer a was never told it is offline");
+}
+
+/// Review of #86154, F2: a page read the peer as online, then stamped it back in a later save. A
+/// drop committed by another watch's page in between was overwritten: the offline episode was
+/// marked back, so a reading of it a minute on was told again as a new episode. An online
+/// reading older than the last committed drop stamps nothing.
+#[tokio::test]
+async fn an_online_reading_older_than_a_drop_does_not_mark_the_peer_back() {
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
+    for id in ["w1", "w2"] {
+        hub.watches
+            .add(Watch {
+                id: id.into(),
+                to: "sink".into(),
+                sessions: vec![format!("peer/{id}")],
+                until: vec!["ready".into()],
+                once: true,
+                active: true,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let offline = |id: &str| {
+        let old = snapshot(&hub).into_iter().find(|w| w.id == id).unwrap();
+        let mut next = old.clone();
+        next.offline.insert("peer".into());
+        let key = format!("peer/{id}");
+        let note = Some("Peer peer is offline; x".to_string());
+        commit(&hub, &old, &next, &key, Vec::new(), note, false).unwrap();
+    };
+    let note = || hub.watches.inner.lock().unwrap().saved.peer_notes["sink"]["peer"];
+    offline("w1");
+    // w1's page asks the peer and hears it online...
+    let seen = drops_of(&hub, "peer");
+    // ...while w2's page sees it drop again and commits that first.
+    offline("w2");
+    note_online(&hub, "w1", "peer", seen).unwrap();
+    assert_eq!(note(), None, "an online reading older than a drop marked the peer back");
+    // A reading taken after the drop still stamps.
+    note_online(&hub, "w1", "peer", drops_of(&hub, "peer")).unwrap();
+    assert!(note().is_some(), "a fresh online reading did not stamp");
 }
 
 /// Review of #86154: an episode's note outlived its watches, so a watch added after the others
