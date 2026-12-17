@@ -9,12 +9,15 @@ records GITHUB_SHA, the run's own commit, moves only forward and only to a daemo
 
 import os
 import subprocess
+import sys
 import unittest
 
 import yaml
 
-from test_cmux_tui_tree_critical_path import evaluate
-from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this test's siblings, under `python3 -I` too
+
+from test_cmux_tui_tree_critical_path import evaluate  # noqa: E402
+from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "cmux-tui-artifacts.yml")
