@@ -9,8 +9,9 @@ host or the Mac goes down, what was running in each pane and how does it come
 back?
 
 1. **Program resume.** cmux implements the Program Resume Protocol, OSC 7577
-   (https://www.superlogical.com/rex/docs/build/program-resume, revision 0.5,
-   2026-11-25). Any program can tell its pane how to bring it back; cmux keeps
+   (https://www.superlogical.com/rex/docs/build/program-resume, revision 0.6,
+   2026-12-01; 0.6 only adds Windows path rules, which a POSIX daemon does
+   not use). Any program can tell its pane how to bring it back; cmux keeps
    that record durably and runs it in the pane's new shell after a restart.
 2. **Session ledger.** One append-only record of every coding-agent session
    that starts and ends on this machine, in cmux or not: Claude Code, Codex,
@@ -112,10 +113,14 @@ For one body after `7577;`:
 7. Owner check: the pid is not 0 or 1, runs as the daemon's user, and is the
    terminal's first process or a descendant of it (walk `parent_process`,
    bounded at 64 steps). Its start time is stored with the record, so a reused
-   pid is a different owner. An owner already gone when its report is read (a
-   program that printed and exited, before the reader got to it) cannot be
-   checked further: the record is kept as already exited, so the exit rule
-   below drops it.
+   pid is a different owner. An owner already gone when its report is read
+   cannot be checked further: when it already owns a record of this pane
+   (checked while it lived; its last report read after it ended) the record is
+   kept as already exited, so the exit rule below drops it; a gone pid the
+   pane never had (a stale or made-up pid) is rejected ("owner is gone"). So
+   a program in one tab cannot make a record for a process of another tab:
+   a live one fails the descendant check, a gone one this check, and another
+   tab's token gives a mac this pane ignores.
 8. Unknown keys are ignored.
 
 An accepted `clear` removes the owner's record. An accepted `argv` report
@@ -212,6 +217,13 @@ tab: the L2 respawn keeps the terminal id, tab id, name, pane and position
 (behavior test `a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab`),
 and it is the one in-place mechanism the lost-session recovery uses too.
 
+One resume per agent: when the agent's own resume (2. above) is typed, the
+pane's OSC 7577 record of the same session (the agent reporting through its
+hooks: its argv names the session id) becomes `resuming` too; another
+program's record (a Neovim started later) is left as it is. The resumed agent's start hook reports again and
+replaces it; if the agent's resume failed, the record is dropped at the next
+restore instead of running the same session a second time.
+
 Failure and retry: before typing, the record's state becomes `resuming`. Any
 report accepted later on that pane removes its `resuming` records (the program
 took over and reported again). A record still `resuming` at the next restore
@@ -229,6 +241,39 @@ shown as `\u{XXXX}`.
 
 Deviation (SHOULD, not MUST): an owner that was the pane's first process is
 still resumed as the foreground job of a new shell, not as the first process.
+
+### Neovim
+
+Neovim has no OSC 7577 support of its own, so cmux ships a plugin
+(`cmux-tui-core/src/program_resume/nvim-program-resume.lua`, plain Lua,
+Neovim 0.9 or later). The daemon writes it with its shell integration
+scripts (`<scripts root>/share/nvim/site/plugin/`) and every integrated
+shell (zsh, bash, fish) appends `<scripts root>/share` to `XDG_DATA_DIRS`,
+so any `nvim` started in a cmux pane loads it; the person's own directories
+come first. It also works in any other terminal that sets the token.
+
+- At start it reads `OSC7577_TOKEN` and removes it from its own environment,
+  so a `:terminal` or a job never reports in its place.
+- It saves a session (`:mksession`, without `:terminal` buffers, with no
+  autocommands and without changing `v:this_session`) to
+  `stdpath('state')/cmux-resume/<16 hex>.vim` (directory 0700, file 0600)
+  and reports `nvim -S <file>` for its own pid, with its global directory as
+  `cwd`. `nvim` is the bare name when PATH finds the same Neovim, else
+  `v:progpath`. A resumed Neovim keeps its file.
+- It sends the report through `nvim_ui_send` where Neovim has it (0.12), else on
+  `v:stderr` when that is a terminal (the one the TUI shares with its server),
+  else `/dev/tty`. Not `/dev/tty` first: the TUI's server can have no
+  controlling terminal (0.10 on macOS: `ENXIO`).
+- It reports only while a terminal UI is attached (`nvim_list_uis()` with
+  `stdout_tty`): never from `--headless` or a GUI's `--embed`. It reports at
+  `VimEnter` and `UIEnter`, and 300 ms after window, buffer, tab or directory
+  changes, `VimResume` and `FocusGained`.
+- `VimLeavePre` with `v:dying` 0 and a terminal UI still attached (a quit the
+  person asked for) sends `clear` and removes the file; SIGHUP, SIGTERM or a
+  lost terminal (the UI is gone first) do not, so the session is there for
+  the resume.
+- Session files older than 30 days are removed at start.
+- `vim.g.cmux_program_resume = false` turns it off.
 
 ### Behavior tests
 
@@ -249,6 +294,16 @@ spec's own vectors. Cases:
   time;
 - rejected (record removed): relative `argv[0]` (`./run.sh`), `argv` with
   `clear`, relative `cwd` (`project`), `need=later`;
+- another tab: a report naming another tab's process is rejected, and one
+  signed with another tab's token is ignored; neither tab holds a record;
+- stale pid: a report for a gone process the pane never had is rejected, the
+  pane's other records stay;
+- one resume per agent: after the agent's own resume, its OSC 7577 record is
+  `resuming` and is dropped at the next restore, never typed;
+- Neovim (when `nvim` is on PATH; the Linux cmux-tui job installs it): the
+  plugin reports `nvim -S <session>` for Neovim's own pid with its directory,
+  the session follows a new split, a crash brings both buffers back and the
+  resumed Neovim reports again, `:qa!` clears the record and the file;
 - restore: a stand-in program with arguments `$(reboot)`, `a; b`, `x y` and an
   empty element resumes after its shell and host are killed, each argument
   intact, in its `cwd`; a missing `cwd` is not resumed; a failed resume is not
@@ -310,7 +365,10 @@ has its program name as `harness` and no `session`.
 - **OSC 7577 from the hooks.** When `OSC7577_TOKEN` is set, the start hook
   reports the session's resume command for the CLI's pid (the hook's parent
   chain, the first ancestor that is not a shell) with `cwd`, writing the
-  report to `/dev/tty`. The end hook sends `clear` only when the CLI says the
+  report to `/dev/tty`, or, when the hook has no controlling terminal
+  (Claude Code runs hooks in a new session), to the terminal cmux's `claude`
+  or `codex` wrapper started the CLI on (`CMUX_TUI_AGENT_TTY`, set only in a
+  pane with a token; opened `O_NOCTTY` and used only if it is a terminal). The end hook sends `clear` only when the CLI says the
   person ended it (`prompt_input_exit`, `logout`; Codex/Gemini/Cursor
   equivalents); never on `clear`, `other`, a signal or a lost terminal. A
   `/clear` in Claude starts a new session id, and the new start report
