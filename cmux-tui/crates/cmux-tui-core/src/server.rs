@@ -766,17 +766,8 @@ pub use crate::protocol_key::ProtocolKeyInput;
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
-
-#[derive(Deserialize)]
-struct Request {
-    id: Option<Value>,
-    #[serde(flatten)]
-    cmd: Command,
-    /// A remote device's line, judged again at dispatch
-    /// (`incognito_remote::recheck`, #31210).
-    #[serde(skip)]
-    remote_line: Option<String>,
-}
+mod request;
+use request::Request;
 
 #[derive(Deserialize)]
 struct CreateSurfaceWithReceiptRequest {
@@ -1074,6 +1065,12 @@ enum Command {
         hand_listener_to: Option<PathBuf>,
     },
     Ping,
+    DescribeApi,
+    ApiDescribe {
+        method: String,
+    },
+    ApiList,
+    ApiLlms,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,

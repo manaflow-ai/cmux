@@ -1,5 +1,8 @@
 {
   "name": "annotation-scroll",
+  "fakeHarness": {
+    "id": "claude"
+  },
   "why": "A change to response annotations in a chat: a reply's words are selected and annotated, the numbered marker takes the person's theme, and the comment box rides the chat's scroll with its number.",
   "paths": [
     "webviews/src/annotations/**",

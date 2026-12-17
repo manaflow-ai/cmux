@@ -366,11 +366,23 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         let mut going = true;
+        let mut cancelled = false;
         self.store.scan_kinds_after(&session.id, after, kinds, &mut |e| {
+            if self.shutting_down() {
+                cancelled = true;
+                going = false;
+                return false;
+            }
             going = f(e);
             going
         })?;
+        if cancelled {
+            anyhow::bail!("log scan cancelled during shutdown");
+        }
         for e in self.kept_unstored(session, kinds) {
+            if self.shutting_down() {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
             if !going {
                 break;
             }
@@ -392,7 +404,18 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         if self.at_918d() {
-            return self.store.scan_kinds(&session.id, kinds, f);
+            let mut cancelled = false;
+            self.store.scan_kinds(&session.id, kinds, &mut |e| {
+                if self.shutting_down() {
+                    cancelled = true;
+                    return false;
+                }
+                f(e)
+            })?;
+            if cancelled {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
+            return Ok(());
         }
         self.scan_kinds_and_kept(session, kinds, f)
     }
@@ -407,7 +430,18 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         if self.at_918d() {
-            return self.store.scan_kinds_after(&session.id, after, kinds, f);
+            let mut cancelled = false;
+            self.store.scan_kinds_after(&session.id, after, kinds, &mut |e| {
+                if self.shutting_down() {
+                    cancelled = true;
+                    return false;
+                }
+                f(e)
+            })?;
+            if cancelled {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
+            return Ok(());
         }
         self.scan_kinds_after_and_kept(session, after, kinds, f)
     }
@@ -422,14 +456,26 @@ impl Hub {
         f: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
         let mut going = true;
+        let mut cancelled = false;
         self.store.scan_kinds_keyed(&session.id, kinds, keep, &mut |e| {
+            if self.shutting_down() {
+                cancelled = true;
+                going = false;
+                return false;
+            }
             going = f(e);
             going
         })?;
+        if cancelled {
+            anyhow::bail!("log scan cancelled during shutdown");
+        }
         if self.at_918d() {
             return Ok(());
         }
         for e in self.kept_unstored(session, kinds) {
+            if self.shutting_down() {
+                anyhow::bail!("log scan cancelled during shutdown");
+            }
             if !going {
                 break;
             }

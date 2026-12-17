@@ -381,10 +381,15 @@ class FromSourceArtifactReachesTheBuildRootCache(unittest.TestCase):
         self.assertGreater(seed_call, text.find('source scripts/ci/nightly-steps/app-host-build-root.sh'))
         self.assertLess(seed_call, text.find('spm_artifact_preflight 2>&1'))
         body = text[text.find('seed_build_root_package_cache() {'):seed_call]
-        # The cache it seeds is the one -packageCachePath names, under the build root.
-        self.assertIn('--cache "$build_root/.spm-cache/.package-cache/artifacts"', body)
+        # The cache it seeds is the one -packageCachePath names, under the build root. #80049 moved the seed into
+        # scripts/ci/lib/swiftpm-seed.sh, which seeds PACKAGE_CACHE/artifacts and never fails the step.
+        self.assertIn('swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"', body)
+        lib = (ROOT / 'scripts/ci/lib/swiftpm-seed.sh').read_text()
+        self.assertIn('--cache "$package_cache/artifacts"', lib)
         self.assertIn('-packageCachePath "$PWD/.spm-cache/.package-cache"', text)
-        self.assertIn('|| true', body)
+        seed_fn = lib[lib.index('swiftpm_seed_package_cache() {'):]
+        self.assertIn('|| echo "::warning', seed_fn)
+        self.assertEqual(seed_fn.rstrip().splitlines()[-2:], ['  return 0', '}'])
 
 
 if __name__ == '__main__':

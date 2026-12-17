@@ -630,10 +630,13 @@ class SeedDerivedData(unittest.TestCase):
         os.environ.pop("GITHUB_REPOSITORY", None)
         self.assertEqual(seed.lineage("abc"), ["abc"])
         os.environ["GITHUB_REPOSITORY"] = "o/r"
-        with mock.patch.object(seed.subprocess, "run", side_effect=OSError("no gh")):
+        # ci-infra/stable's seed_derived_data.py runs gh through ci_process_tree.run_bounded (killed with its
+        # process tree at the timeout); the in-tree copy calls subprocess.run. Patch the one it calls.
+        runner = (seed, "run_bounded") if hasattr(seed, "run_bounded") else (seed.subprocess, "run")
+        with mock.patch.object(*runner, side_effect=OSError("no gh")):
             self.assertEqual(seed.lineage("abc"), ["abc"])
         listed = mock.Mock(stdout="abc\nparent\ngrandparent\n")
-        with mock.patch.object(seed.subprocess, "run", return_value=listed):
+        with mock.patch.object(*runner, return_value=listed):
             self.assertEqual(seed.lineage("abc"), ["abc", "parent", "grandparent"])
 
     def test_adopt_reuses_the_seed_start_picked_without_probing_again(self):

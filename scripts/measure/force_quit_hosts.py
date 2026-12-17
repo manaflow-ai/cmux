@@ -58,7 +58,11 @@ def command_of(pid: int) -> str:
 def launch(app: Path, env: dict, out_log: Path):
     """l5.launch, the app its own responsible process (the launch marks pipe kept: the exec is in place)."""
     marks_read, marks_write = os.pipe()
-    env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write)}
+    # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build starts `cmux-tui __dev-reaper` (DevBuildReaper.swift), which SIGTERMs
+    # every host the build started once the app exits. A shipped app has no reaper, and the proof measures a shipped
+    # app's force quit: with it on, every forcequit round of fleet step 377aa3af (2026-12-16) lost its agent to the
+    # reaper 40 ms after the app, on base and head alike.
+    env = {**env, "CMUX_NEXT_LAUNCH_MARKS_FD": str(marks_write), "CMUX_DEV_KEEP_HELPERS": "1"}
     _, executable = smoke.bundle_info(app)
     argv = smoke.self_responsible([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"])
     with open(out_log, "ab") as handle:

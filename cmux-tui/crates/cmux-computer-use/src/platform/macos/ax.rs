@@ -703,7 +703,7 @@ impl Walk {
                 .unwrap_or_default()
         };
         let value = if secure {
-            String::new()
+            super::secure_field::shown(super::readback::secure_count(ax))
         } else {
             let mut s = v[4].as_ref().and_then(value_text).unwrap_or_default();
             if s.chars().count() > MAX_VALUE_CHARS {
@@ -780,7 +780,7 @@ impl Walk {
                         }
                     })
                     .unwrap_or_default();
-                Ok((element, children, raw))
+                Ok::<_, AXError>((element, children, raw))
             },
             |ax| ax.string("AXTitle").unwrap_or_default(),
             blocked,
