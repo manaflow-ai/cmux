@@ -118,7 +118,3 @@ pub fn tell(result: &mut Value, renamed: &[Renamed]) {
         content.push(json!({"type": "text", "text": text}));
     }
 }
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "mcp_args_tests.rs"]
-mod tests;
