@@ -8,6 +8,87 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::time::{Duration, sleep};
 
+/// Leo, 2026-12-17: the alerts need to get fixed so they stop repeating. One peer
+/// went offline and the watcher got an offline notice per watch, again at each flap (6 watches,
+/// over 15 messages an hour). Now: one notice per watcher per peer per offline episode, and one
+/// "back online" line once the peer has stayed up.
+#[tokio::test]
+async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
+    let ids: Vec<String> = (0..6).map(|i| format!("w{i}")).collect();
+    for id in &ids {
+        hub.watches
+            .add(Watch {
+                id: id.clone(),
+                to: "sink".into(),
+                sessions: vec![format!("peer/{id}")],
+                until: vec!["ready".into()],
+                once: true,
+                active: true,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let count = |needle: &str| {
+        let inner = hub.watches.inner.lock().unwrap();
+        inner.saved.pending.values().filter(|d| d.request.to_string().contains(needle)).count()
+    };
+    let go_offline = || {
+        for id in &ids {
+            let old = snapshot(&hub).into_iter().find(|w| &w.id == id).unwrap();
+            let mut next = old.clone();
+            assert!(next.offline.insert("peer".into()));
+            let key = format!("peer/{id}");
+            commit(
+                &hub,
+                &old,
+                &next,
+                &key,
+                Vec::new(),
+                Some("Peer peer is offline; x".into()),
+                false,
+            )
+            .unwrap();
+        }
+    };
+    let go_online = || {
+        for id in &ids {
+            let old = snapshot(&hub).into_iter().find(|w| &w.id == id).unwrap();
+            let mut next = old.clone();
+            next.offline.remove("peer");
+            note_online(&hub, id, "peer").unwrap();
+            let key = format!("peer/{id}");
+            commit(&hub, &old, &next, &key, Vec::new(), None, false).unwrap();
+        }
+    };
+    go_offline();
+    assert_eq!(count("is offline"), 1, "six watches on one peer made one notice each");
+    // It flaps twice inside the stable window: still the same episode.
+    go_online();
+    go_offline();
+    go_online();
+    go_offline();
+    assert_eq!(count("is offline"), 1, "a flap made a second notice");
+    assert_eq!(count("back online"), 0, "told back online before the peer held");
+    // It stays up long enough: one back-online line, and a later drop is a new episode.
+    hub.watches
+        .inner
+        .lock()
+        .unwrap()
+        .saved
+        .peer_notes
+        .get_mut("sink")
+        .unwrap()
+        .insert("peer".into(), Some(crate::store::now_ms() - PEER_STABLE_MS - 1));
+    go_online();
+    assert_eq!(count("back online"), 1, "expected exactly one back-online line");
+    go_offline();
+    assert_eq!(count("is offline"), 2, "a new episode was not told");
+}
+
 /// A panic in the watch loop ended it for the daemon's whole life: no watch resolved and no
 /// owed wake was sent again, with one line in `panics.jsonl` as the only sign. The loop
 /// starts again (`crate::supervise`).
