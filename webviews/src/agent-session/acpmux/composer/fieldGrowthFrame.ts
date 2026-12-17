@@ -1,4 +1,5 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
+import { afterFrame } from "../perf";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
 
@@ -14,9 +15,10 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let scheduleToken = 0;
   let releaseToken = 0;
   // ResizeObserver callbacks run before paint. Cross the next frame and then a task so transcript
-  // work cannot execute before that frame paints. The task hop is the boundary WebKit needs here.
+  // work cannot execute before that frame paints. `afterFrame` uses the browser's prioritized task
+  // queue where available and a MessageChannel fallback on WebKit, avoiding timer throttling here.
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => setTimeout(done, 0));
+    requestAnimationFrame(() => afterFrame(done));
   };
   const flush = () => {
     scheduled = false;

@@ -5,7 +5,7 @@ let frames: FrameRequestCallback[] = [];
 let tasks: (() => void)[] = [];
 const savedRequestAnimationFrame = globalThis.requestAnimationFrame;
 const savedCancelAnimationFrame = globalThis.cancelAnimationFrame;
-const savedSetTimeout = globalThis.setTimeout;
+const savedScheduler = (globalThis as typeof globalThis & { scheduler?: unknown }).scheduler;
 
 beforeEach(() => {
   frames = [];
@@ -15,10 +15,11 @@ beforeEach(() => {
     return frames.length;
   };
   globalThis.cancelAnimationFrame = () => {};
-  globalThis.setTimeout = ((callback: TimerHandler) => {
-    tasks.push(callback as () => void);
-    return tasks.length as unknown as ReturnType<typeof setTimeout>;
-  }) as unknown as typeof setTimeout;
+  (globalThis as typeof globalThis & { scheduler?: unknown }).scheduler = {
+    postTask(callback: () => void) {
+      tasks.push(callback);
+    },
+  };
 });
 
 afterEach(() => {
@@ -26,7 +27,8 @@ afterEach(() => {
   else delete (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame;
   if (savedCancelAnimationFrame) globalThis.cancelAnimationFrame = savedCancelAnimationFrame;
   else delete (globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame;
-  globalThis.setTimeout = savedSetTimeout;
+  if (savedScheduler === undefined) delete (globalThis as typeof globalThis & { scheduler?: unknown }).scheduler;
+  else (globalThis as typeof globalThis & { scheduler?: unknown }).scheduler = savedScheduler;
 });
 
 const growth = (from: number) => ({
