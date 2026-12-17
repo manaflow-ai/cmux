@@ -24,6 +24,35 @@ test("a run takes the repository of the reference before it, else the chat's", (
   ]);
 });
 
+test("a run or SHA in a sentence about the nightly is cmux's, not the repository the chat mentioned last", () => {
+  // Leo 2026-12-05's screenshot: this linked https://github.com/manaflow-ai/cmuxterm-hq/actions/runs/47442234064.
+  expect(
+    ids(" the last nightly build, run 47442234064, built commit 28876c6.", "manaflow-ai/cmuxterm-hq", true).map(
+      (id) => id.href,
+    ),
+  ).toEqual([
+    "https://github.com/manaflow-ai/cmux/actions/runs/47442234064",
+    "https://github.com/manaflow-ai/cmux/commit/28876c6",
+  ]);
+  // Another sentence keeps the chat's.
+  expect(ids("The nightly is out. Run 47442234064 failed.", "o/r").map((id) => id.href)).toEqual([
+    "https://github.com/o/r/actions/runs/47442234064",
+  ]);
+  // A named repository before it still wins.
+  expect(
+    ids("hq#5 nightly docs, run 47442234064", "o/r")
+      .map((id) => id.href)
+      .at(-1),
+  ).toBe("https://github.com/manaflow-ai/cmuxterm-hq/actions/runs/47442234064");
+});
+
+test("a run takes the repository of a reference after it in the same text before the chat's", () => {
+  expect(ids("run 47442234064 is the one cmux#74425 broke", "o/r").map((id) => id.href)).toEqual([
+    "https://github.com/manaflow-ai/cmux/actions/runs/47442234064",
+    "https://github.com/manaflow-ai/cmux/pull/74425",
+  ]);
+});
+
 test("commit SHAs still link as before: a digit and a letter, never a word", () => {
   expect(ids("at abc1234, head 1a2b3c4d", "o/r").map((id) => id.href)).toEqual([
     "https://github.com/o/r/commit/abc1234",
