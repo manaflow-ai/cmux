@@ -45,7 +45,7 @@ extension AppOnboardingServices {
         guard consent != nil || classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }; let notice: String
         do {
             let outcome = try await owner.setup.classicMigration(seam: consent.map { answer in { @MainActor (_: ClassicImportPreview) async in answer } } ?? owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
-                                                                 imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
+                                                                 imported: { !$0.opened.isEmpty }) { try await migrateClassic(consent == .accepted ? .manual : .automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
             guard owner.setup.classicAnswer != .declined, consent != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
             notice = said
         } catch {
