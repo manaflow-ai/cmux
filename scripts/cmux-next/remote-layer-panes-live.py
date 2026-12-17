@@ -22,6 +22,17 @@ lists every event it got in its log, and the screenshots show it.
   drag            a drag across the canvas
   drop            text and a file dropped on the drop zone
   hover           the pointer over the hover zone: the helper's pointing-hand cursor in cmux
+  tooltip         the pointer resting on a button with a toolTip, and on a SwiftUI .help: the tip shows over the pane,
+                  and goes when the pointer leaves
+  swiftui-hover   the pointer over a SwiftUI .onHover zone: it reveals a button, and a click presses it
+  popover         an NSPopover and a SwiftUI .popover: shown at their buttons, text typed into one, a button pressed
+                  in it, closed by a click in the pane outside it
+  alert           an NSAlert run as a sheet and a SwiftUI .alert: over the pane, the view under it takes no click,
+                  Return and a click answer them
+  sheet           a sheet (beginSheet) with a text field and a SwiftUI .sheet: over the pane, typed into, ended
+  confirm         a SwiftUI .confirmationDialog, answered
+  modal           an NSAlert run with runModal(): the helper answers cmux from inside its modal loop
+  overlay-hidden  a popover while another tab is selected, and while cmux's own card is over the pane: not shown
   resize          the pane split in two: the helper gets the new size
   dark / light    the theme switched: the helper follows cmux's appearance and colors
   not-responding  the helper stopped (SIGSTOP), then input: the dimmed state; SIGCONT recovers it
@@ -32,7 +43,8 @@ lists every event it got in its log, and the screenshots show it.
   paused          a helper tab after cmux relaunches: restored paused, nothing started until Start
 
 Each case records PASS or FAIL with `remoteLayer.state`, the helper's mirrored controls and a window snapshot
-(`<case>.png`). `report.json` and `cases.md` hold the table. Exit 1 on any FAIL.
+(`<case>.png`). The cases that show a window of the helper's over the pane also save the screen as the person sees it
+(`<case>-screen.png`, by `screencapture`; none when the host has no Screen Recording grant). `report.json` and `cases.md` hold the table. Exit 1 on any FAIL.
 Run on a capture host:
   python3 scripts/cmux-next/remote-layer-panes-live.py --job <id> --tag <tag>
 """
@@ -131,6 +143,16 @@ def snapshot(name):
     if not os.path.exists(path):
         say("  snapshot", name, json.dumps(result)[:300])
     return path if os.path.exists(path) else None
+
+
+def screen(name):
+    """The screen as a person sees it: the helper's own windows over the pane are no part of cmux's window."""
+    path = os.path.join(OUT, f"{name}-screen.png")
+    done = subprocess.run(["/usr/sbin/screencapture", "-x", "-t", "png", path], capture_output=True)
+    if done.returncode != 0 or not os.path.exists(path):
+        say("  screencapture", name, done.stderr.decode(errors="replace")[:200])
+        return None
+    return path
 
 
 class Run:
@@ -232,6 +254,24 @@ class Run:
                 return node
         return None
 
+    def button(self, label, seconds=5):
+        """A button of the helper's by its label, in the pane or in a popover, sheet or alert over it."""
+        return wait(lambda: self.node(label, role="AXButton"), seconds)
+
+    def click(self, label, seconds=5):
+        node = self.button(label, seconds)
+        if not node:
+            say("  no button", label)
+            return False
+        self.input("click", **self.center(node))
+        return True
+
+    def record_shown(self, case, ok, note=""):
+        """A case's record while a window of the helper's is over the pane, with the screen as the person sees it."""
+        time.sleep(0.6)  # harness wait: the window's fade-in ends before the shots
+        screen(case)
+        self.record(case, ok, note)
+
     def press_button(self):
         """The sample's "Press Me" button (its title counts the presses: "Pressed 1", ...)."""
         return self.node(role="AXButton", prefix="Press")
@@ -262,7 +302,8 @@ class Run:
 KEYS = {"left": (123, "\uf702"), "right": (124, "\uf703"), "return": (36, "\r")}
 
 CASES = ["starting", "running", "accessibility", "click", "checkbox", "text", "ime", "keys", "edit", "shortcut", "scroll",
-         "gestures", "right-click", "drag", "drop", "hover", "resize", "dark", "light", "not-responding", "crashed",
+         "gestures", "right-click", "drag", "drop", "hover", "tooltip", "swiftui-hover", "popover", "alert", "sheet",
+         "confirm", "modal", "overlay-hidden", "resize", "dark", "light", "not-responding", "crashed",
          "quit", "empty", "paused"]
 chosen = [c for c in opts.cases.split(",") if c] or CASES
 
@@ -359,6 +400,124 @@ def case(run, name):
         run.input("key", code=53, chars="\x1b")
         closed = run.logged("menu: closed", 5)
         run.record(name, bool(ok) and bool(closed), "the canvas's context menu opened, then Escape from cmux closed it")
+    elif name == "tooltip":
+        for label, words, case_name in (("Tooltip", "A tooltip of the helper's", name), ("SwiftUI Help", "A SwiftUI help tag", "swiftui-help")):
+            target = run.button(label)
+            at = run.center(target) if target else {"x": 60, "y": 146}
+            run.input("exit")
+            run.input("move", **at)
+            early = f'tooltip: shown "{words}' in run.log_text()
+            shown = run.logged(f'tooltip: shown "{words}', 6)
+            run.record_shown(case_name, bool(shown) and not early, "the tip showed once the pointer had rested, not before")
+            before = run.log_text().count("tooltip: hidden")
+            canvas = run.node("Gesture canvas")
+            run.input("move", **run.center(canvas))
+            hidden = wait(lambda: run.log_text().count("tooltip: hidden") > before, 5)
+            run.record(case_name + "-hidden", bool(hidden), "the tip went when the pointer left the control")
+    elif name == "swiftui-hover":
+        zone = run.node("SwiftUI hover zone")
+        at = run.center(zone) if zone else {"x": 400, "y": 180}
+        run.input("move", **at)
+        entered = run.logged("swiftui hover: entered", 5)
+        revealed = run.click("Revealed") and run.logged("swiftui hover: revealed control pressed", 5)
+        run.record(name, bool(entered) and bool(revealed), "onHover fired, and the button it reveals takes a click")
+        run.input("move", **run.center(run.node("Gesture canvas")))
+        run.record(name + "-exited", bool(run.logged("swiftui hover: exited", 5)), "onHover fired false when the pointer left")
+    elif name == "popover":
+        run.click("Popover")
+        shown = run.logged("popover: shown", 5)
+        field = wait(lambda: run.node("Popover text field"), 5)
+        typed = False
+        if field:
+            run.input("click", **run.center(field))
+            wait(lambda: run.state().get("text_accepts"), 3)
+            run.input("text", text="in a popover")
+            typed = run.logged("overlay text: in a popover", 5)
+        inside = bool(field) and 0 <= field["x"] and field["x"] + field["width"] <= run.state().get("size", {}).get("width", 1e9)
+        run.record_shown(name, bool(shown) and bool(typed) and inside, "the popover is over the pane and takes clicks and text")
+        run.input("click", **run.center(run.node("Gesture canvas")))
+        closed = run.logged("popover: closed", 5)
+        run.record(name + "-outside-click", bool(closed) and bool(run.logged("mouse: down", 3)), "a click in the pane outside it closed it and reached the view")
+        run.click("Popover")
+        run.logged("popover: shown", 5)
+        pressed = run.click("Close Popover") and wait(lambda: run.log_text().count("popover: closed") >= 2, 5)
+        run.record(name + "-button", bool(pressed), "its own button closed it")
+        run.click("SwiftUI Popover")
+        shown = run.logged("swiftui popover: shown", 5) and run.button("Close SwiftUI Popover")
+        run.record_shown("swiftui-popover", bool(shown), "a SwiftUI .popover over the pane, its button in the tree")
+        closed = run.click("Close SwiftUI Popover") and run.logged("swiftui popover: closed", 5)
+        run.record("swiftui-popover-closed", bool(closed), "its button closed it")
+    elif name == "alert":
+        run.click("Alert")
+        shown = run.logged("alert: shown", 5) and run.button("OK")
+        # Under the alert the view takes no click.
+        presses = run.log_text().count("button: pressed")
+        press = run.press_button()
+        if press:
+            run.input("click", **run.center(press))
+        time.sleep(0.5)  # harness wait: a press the view took would be in its log by now
+        blocked = run.log_text().count("button: pressed") == presses
+        run.record_shown(name, bool(shown) and blocked, "the alert is over the pane, and the view under it takes no click")
+        run.input("key", code=36, chars="\r")
+        run.record(name + "-return", bool(run.logged("alert: OK", 5)), "Return from cmux pressed its default button")
+        run.click("Alert")
+        run.button("Cancel")
+        answered = run.click("Cancel") and run.logged("alert: Cancel", 5)
+        run.record(name + "-click", bool(answered), "a click pressed Cancel")
+        run.click("SwiftUI Alert")
+        shown = run.button("Agree")
+        run.record_shown("swiftui-alert", bool(shown), "a SwiftUI .alert over the pane")
+        answered = run.click("Agree") and run.logged("swiftui alert: Agree", 5)
+        run.record("swiftui-alert-answered", bool(answered), "its button answered it")
+    elif name == "sheet":
+        run.click("Sheet")
+        shown = run.logged("sheet: shown", 5)
+        field = wait(lambda: run.node("Sheet text field"), 5)
+        typed = False
+        if field:
+            run.input("click", **run.center(field))
+            wait(lambda: run.state().get("text_accepts"), 3)
+            run.input("text", text="in a sheet")
+            typed = run.logged("overlay text: in a sheet", 5)
+        run.record_shown(name, bool(shown) and bool(typed), "the sheet is over the pane and its field takes text")
+        ended = run.click("Done") and run.logged("sheet: closed", 5)
+        run.record(name + "-ended", bool(ended), "Done ended it")
+        press = run.press_button()
+        presses = run.log_text().count("button: pressed")
+        run.input("click", **run.center(press))
+        run.record(name + "-after", bool(wait(lambda: run.log_text().count("button: pressed") > presses, 5)), "the view takes clicks again")
+        run.click("SwiftUI Sheet")
+        shown = run.logged("swiftui sheet: shown", 5) and run.button("Close SwiftUI Sheet")
+        run.record_shown("swiftui-sheet", bool(shown), "a SwiftUI .sheet over the pane")
+        closed = run.click("Close SwiftUI Sheet") and run.logged("swiftui sheet: closed", 5)
+        run.record("swiftui-sheet-closed", bool(closed), "its button closed it")
+    elif name == "confirm":
+        run.click("SwiftUI Confirm")
+        shown = run.button("Delete It")
+        run.record_shown(name, bool(shown), "a SwiftUI .confirmationDialog over the pane")
+        answered = run.click("Delete It") and run.logged("swiftui confirm: Delete It", 5)
+        run.record(name + "-answered", bool(answered), "its button answered it")
+    elif name == "modal":
+        run.click("Modal")
+        shown = run.logged("modal: shown", 5) and run.button("Yes")
+        responsive = wait(run.settled, 5)
+        run.record_shown(name, bool(shown) and bool(responsive), "runModal(): the alert is over the pane and the helper still answers cmux")
+        answered = run.click("No") and run.logged("modal: No", 5)
+        run.record(name + "-answered", bool(answered) and run.state().get("phase") == "running", "a click ended the modal loop")
+    elif name == "overlay-hidden":
+        # A sheet stays up while its tab is not the selected one, off the screen; it is back with the tab.
+        run.click("Sheet")
+        run.logged("sheet: shown", 5)
+        run.button("Done")
+        rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
+        time.sleep(1.0)  # harness wait: the tab switch draws, and the helper hears of it
+        screen(name)
+        rpc("action.run", {"action": "closeTab", "origin": "script"})
+        rpc("action.run", {"action": "selectTab", "target": f"tab:{run.tab}", "origin": "script", "focus": True})
+        back = run.button("Done")
+        run.record_shown(name + "-back", bool(back), "the sheet is back with its tab (see overlay-hidden-screen.png: none while another tab showed)")
+        run.click("Done")
+        run.record(name, bool(run.logged("sheet: closed", 5)), "ended after the tab came back")
     elif name == "drag":
         canvas = run.node("Gesture canvas")
         c = run.center(canvas)

@@ -11,6 +11,7 @@ extension RemoteLayerMessage: Codable {
         case "appearance": self = .appearance(try Appearance(from: decoder))
         case "focus": self = .focus(try Focus(from: decoder))
         case "activation": self = .activation(try Activation(from: decoder))
+        case "visibility": self = .visibility(try Visibility(from: decoder))
         case "mouse": self = .mouse(try Mouse(from: decoder))
         case "scroll": self = .scroll(try Scroll(from: decoder))
         case "gesture": self = .gesture(try Gesture(from: decoder))
@@ -35,6 +36,7 @@ extension RemoteLayerMessage: Codable {
         case "error": self = .error(try ErrorReport(from: decoder))
         case "picture": self = .picture(try Picture(from: decoder))
         case "frame": self = .frame
+        case "presenting": self = .presenting(try Presenting(from: decoder))
         default: self = .unknown(type)
         }
     }
@@ -49,6 +51,7 @@ extension RemoteLayerMessage: Codable {
         case .appearance(let p): try p.encode(to: encoder)
         case .focus(let p): try p.encode(to: encoder)
         case .activation(let p): try p.encode(to: encoder)
+        case .visibility(let p): try p.encode(to: encoder)
         case .mouse(let p): try p.encode(to: encoder)
         case .scroll(let p): try p.encode(to: encoder)
         case .gesture(let p): try p.encode(to: encoder)
@@ -71,6 +74,7 @@ extension RemoteLayerMessage: Codable {
         case .title(let p): try p.encode(to: encoder)
         case .error(let p): try p.encode(to: encoder)
         case .picture(let p): try p.encode(to: encoder)
+        case .presenting(let p): try p.encode(to: encoder)
         case .quit, .frame, .unknown: break
         }
     }

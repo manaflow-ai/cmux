@@ -297,7 +297,7 @@ public final class RemoteLayerPaneSession {
         guard let channel, !helloSent, let hello = view.hello() else { return }
         helloSent = channel.send(.hello(hello))
         // A ping right away: a helper that never answers is not responding, even before any input.
-        if helloSent { send { .ping(.init(seq: $0)) } }
+        if helloSent { send { .ping(.init(seq: $0)) }; view.visibility.report() }
     }
 
     /// The helper's view as an image, for a screenshot of the window (the window server leaves the hosted context out
@@ -351,6 +351,7 @@ public final class RemoteLayerPaneSession {
             onTitle?(tabTitle)
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: view.helperCommitted()
+        case .presenting(let presenting): view.visibility.setPresenting(presenting.shown)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
@@ -358,8 +359,7 @@ public final class RemoteLayerPaneSession {
                 endedByCmux = report.message
                 forceQuit()
             }
-        default:
-            break
+        default: break
         }
     }
 

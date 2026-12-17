@@ -77,6 +77,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
 | `activation` | `active` | cmux's window holding the pane is key in the active cmux. Draw controls active or inactive to match. |
+| `visibility` | `shown`, `covered` | Whether the person can see the pane (`shown` false: its tab is not the selected one, or it is in no window) and whether cmux shows something of its own over it (`covered`: cmux's approval card, a sheet of cmux's). Take what you show outside your view (a tooltip, a popover, an alert, a sheet) off the screen while the pane is not shown or is covered. Sent when either changes; a pane you were told nothing about is shown and not covered. An older cmux never sends it. |
 | `mouse` | `seq`, `kind`, `x`, `y`, `button`, `buttonNumber`, `clicks`, `modifiers`, `pressure` | `kind` is `down`, `up`, `dragged`, `moved`, `entered` or `exited`. `button` is 0 left, 1 right, 2 other (see `buttonNumber`). `clicks` is set for `down` and `up`. |
 | `scroll` | `seq`, `x`, `y`, `dx`, `dy`, `precise`, `phase`, `momentum`, `modifiers` | `dx`, `dy` as `scrollingDeltaX/Y`; `precise` for a trackpad or Magic Mouse; `phase` the touch phase and `momentum` the inertia phase. |
 | `gesture` | `seq`, `kind`, `x`, `y`, `phase`, `magnification`, `rotation`, `dx`, `dy`, `pressure`, `stage`, `modifiers` | `kind` is `magnify` (`magnification`), `rotate` (`rotation`, degrees), `swipe` (`dx`, `dy`: -1, 0 or 1), `smartMagnify`, or `pressure` (`pressure` 0 to 1 within `stage`: 0 none, 1 click, 2 force click). Unused fields are 0. |
@@ -105,6 +106,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
+| `presenting` | `shown` | You have a window of your own over the pane (a popover, a sheet, an alert), or took your last one away. While you have one, cmux reads the pane's place at each display refresh and sends `geometry` and `visibility` as they change, so the window follows the pane when cmux's window moves; with none up it reads them on input only. An older cmux skips it. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
@@ -118,7 +120,8 @@ What this means for a helper:
 - You need a `CAContext` whose root layer is your view's layer tree. The SDK gets one for free: the view lives in a
   borderless `NSWindow`, and the id is read from the window's root layer (`-[CALayer context]`, then `contextId`).
 - The window is never seen. Its alpha is 0, it ignores mouse events, it never becomes key or main. Its top-left corner
-  sits at the pane's on screen, so it draws at that screen's scale and menus open where the person sees the view.
+  sits at the pane's on screen, so it draws at that screen's scale, and menus, tooltips, popovers, alerts and sheets
+  open where the person sees the view (see [Tooltips, popovers, alerts and sheets](#tooltips-popovers-alerts-and-sheets)).
 - cmux puts the hosted layer's top-left corner at the pane's top-left corner and clips it to the pane. The root layer
   can be the pane's `width` x `height` in points, or, when `hello.canvas` is true, a canvas larger than the pane
   (`resized.canvasWidth`, `canvasHeight`) with your view at its top left. An older cmux puts the root layer's
@@ -291,7 +294,9 @@ If the timer ends before an ack for that `seq`, the pane shows "not responding".
 is still unacknowledged, a new 3-second timer starts for it. Any ack clears the not-responding state.
 
 Before each input message cmux re-reads the pane's place on screen and sends `geometry` first if it changed (a window
-can move without telling the pane), so anything the helper opens on input lands in the right place.
+can move without telling the pane), so anything the helper opens on input lands in the right place. While the helper
+says it has a window of its own over the pane (`presenting`), cmux reads the pane's place at each display refresh
+too, so that window follows the pane as cmux's window moves.
 
 ## Keyboard and text input
 
@@ -310,6 +315,54 @@ can move without telling the pane), so anything the helper opens on input lands 
 - When `accepts` is false, keys go raw as `key` messages, including key-ups and `flagsChanged`.
 - Keep `textState` current: send it when the focused view changes, when it starts or stops taking text, and when the
   caret moves.
+
+## Tooltips, popovers, alerts and sheets
+
+cmux shows one context, the helper's window's. A tooltip, a popover, an alert and a sheet are windows of their own,
+so the pane's picture never holds them: the helper shows them itself, as windows of its own process over the pane, the
+way its menus open. cmux draws none of them and runs none of the helper's code; the SDK does all of this, and a helper
+written with it calls AppKit and SwiftUI as in any app.
+
+| What | How it shows |
+| --- | --- |
+| Tooltips: `toolTip`, `addToolTip(_:owner:userData:)`, SwiftUI `.help` | The SDK shows the words in a small window with the system's tooltip look, under the pointer cmux sends, once the pointer has rested for the system's delay (`NSInitialToolTipDelay`, 1.5 s when unset; 0.25 s for the next tip while tips are showing). It goes when the pointer leaves the control, on a click, a key or a scroll, when the pane moves, resizes, loses the keyboard or is hidden, and after 10 s. |
+| Hover: tracking areas, `mouseEntered`, SwiftUI `.onHover`, hover-revealed controls | cmux's pointer drives the view's tracking areas (see [Using the Swift SDK](#using-the-swift-sdk)), in the helper's popovers, sheets and alerts too. |
+| Popovers: `NSPopover`, SwiftUI `.popover` | The popover opens at its anchor view, above cmux's window, and is moved only as far as it takes to lie inside the pane. It takes the pane's clicks, scrolls and keys while it is open. One that closes on outside clicks (`.transient`, `.semitransient`, SwiftUI's) closes on a click in the pane outside it, and when the pane loses the keyboard, moves, resizes or is hidden. |
+| Sheets and alerts run as sheets: `beginSheet`, `beginSheetModal(for:)`, SwiftUI `.sheet`, `.alert`, `.confirmationDialog` | The sheet shows centered in the pane, not at the top of the helper's hidden window, which is as wide as the screen. It is a panel over the pane, not a sheet sliding out of a title bar: the pane has none. The view under it takes no input until it ends. |
+| Modal panels: `NSAlert.runModal()`, `NSApp.runModal(for:)` | The panel shows centered in the pane and takes the pane's input; cmux's messages are handled inside the modal loop. |
+
+What holds for all of them:
+
+- **They are the helper's.** Each is a window of the helper's process. The helper never becomes the active app and
+  never takes the keyboard from cmux: its windows ignore the real pointer, the person's click lands in cmux, and cmux
+  sends it to the helper as it does for the view, where the SDK hands it to the window under that point. So a build in
+  Preview gets no input in them either, and a helper that hangs with one open shows as not responding.
+- **They stay inside the pane.** cmux forwards only what happens over the pane, so a window that reached past it could
+  not be clicked there. One wider or taller than the pane keeps its top left in it. A tooltip may reach past the
+  pane, as a menu does: it takes no input.
+- **They block only their pane.** A sheet or an alert stops input to that helper's view. cmux, its other panes and
+  the helper's other tabs (each its own process) go on.
+- **They follow the pane and leave with it.** They move with cmux's window. While the pane's tab is not the selected
+  one, cmux is not the active app, or cmux shows a card or sheet of its own over the pane (`visibility`), they are not
+  on screen, and come back when the pane does. Popovers that close on outside clicks close instead.
+- **Never over cmux's own questions.** cmux's approval card lies over the pane it asks about; while it does, cmux
+  sends `covered` and the helper's windows are off the screen. The card is in cmux's window; the helper's windows
+  take no click, so none of them can stand in for it.
+- **Screens and scales.** Each window is placed in screen coordinates from the pane's `geometry`, on the pane's
+  screen, and draws at that screen's scale, as the pane's window does.
+- **Screenshots and accessibility.** The helper's `picture` (cmux's screenshot of its window, `remoteLayer.shot`)
+  holds what shows over the pane, and `axTree` holds their controls, placed where they are over the pane, so
+  VoiceOver and `cmux helper tree` reach them.
+- **No frames lost.** A pointer move costs a clock read; the tooltip's words are looked up once the pointer has rested.
+  The windows are looked for when the run loop is about to wait, and an idle helper does nothing. cmux reads a pane's
+  place on a display refresh only while its helper has a window up.
+
+They need a helper built with this SDK. Tooltips, hover, popovers, alerts and sheets work in any cmux that shows
+panes; a cmux that sends `visibility` and takes `presenting` adds leaving with a hidden tab, staying clear of
+cmux's cards, and following a moved window at once (with an older cmux they follow at the next input over the pane).
+
+A helper in another language shows such windows itself, by the same rules: place them from `geometry`, above cmux's
+window, ignoring the real pointer, say `presenting` while one is up, and take them away on `visibility`.
 
 ## States a pane shows
 
@@ -490,6 +543,8 @@ is false), because a responsive scroll view takes a trackpad gesture over and wa
 server, which never sends the helper's window any. Momentum and the rubber band at the edges work as in any app. A
 scroll view subclass that overrides `isCompatibleWithResponsiveScrolling` to return true would wait that way; don't. While
 a menu the view opened is open, hover waits, as it does under a menu in an app, and catches up when the menu closes.
+Tooltips, popovers, alerts and sheets show over the pane
+(see [Tooltips, popovers, alerts and sheets](#tooltips-popovers-alerts-and-sheets)).
 
 Hooks and calls:
 
@@ -499,6 +554,7 @@ Hooks and calls:
 | `onFocus: (Bool) -> Void` | The pane got or lost the keyboard. |
 | `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
 | `onConnection: (Bool) -> Void` | A pane connected or closed. |
+| `onTooltip: (String?) -> Void` | A tooltip of the view's showed over the pane (its words), or went (nil). |
 | `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
@@ -552,7 +608,10 @@ copy.
 
 `cmux-remote-layer-sample` puts every kind of forwarded input on a control and lists each event in a log, so a
 screenshot shows what arrived. It has a text field (input methods work), a button, a checkbox, a slider, a pop-up
-menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
+menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. Two rows show what a view
+opens outside itself: in AppKit a button with a tooltip, a popover with a text field, an alert run as a sheet, a sheet
+with a text field and an alert run as a modal panel; in SwiftUI
+`.help`, `.popover`, `.alert`, `.sheet`, `.confirmationDialog` and an `.onHover` zone that reveals a button. It sets the tab title
 from the text field when you press Return in it, and at no other time: cmux rolls a tab's title each time it changes.
 
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
@@ -593,16 +652,15 @@ Development builds of cmux carry it inside the app and open it with `remoteLayer
 
 ### What a helper's view can't use yet
 
-cmux shows one context: the helper's window's. Anything AppKit puts in a window of its own is outside the pane. Menus
-work: they open as windows of the helper's at the pane's place on screen, and cmux sends them the person's keys (see
-[Keyboard and text input](#keyboard-and-text-input)). So do the input method's candidate windows. These are not
-supported yet; don't use them in a helper's view:
+cmux shows one context: the helper's window's. Menus, the input method's candidate windows, tooltips, popovers,
+alerts and sheets are windows of the helper's own, shown over the pane (see
+[Tooltips, popovers, alerts and sheets](#tooltips-popovers-alerts-and-sheets)). What remains:
 
 | What | Why |
 | --- | --- |
-| Alerts and modal panels (`NSAlert`, `runModal`) | They open as windows of their own, centered on the helper's hidden window rather than the pane, and the pane does not show them. |
-| Sheets (`beginSheet`) | They attach to the helper's hidden window, which is the size of the screen, and the pane does not show them. |
-| Popovers (`NSPopover`) | They open as windows of their own; whether they land at the view and take input is untested. |
-| Tooltips (`toolTip`) | AppKit shows them from the real pointer, which never enters the helper's window. |
-
-Show such content inside the view instead (an inline panel, a banner, `report(_:fatal:)` for errors).
+| Windows of the helper's own (`NSWindow`, SwiftUI `Window` and `openWindow`, a settings window, the color and font panels) | Only what the pane's window opens over the pane is placed there and given cmux's input. Any other window opens where AppKit puts it, behind cmux, in an app that is never the active one. |
+| Open and save panels (`NSOpenPanel`, `NSSavePanel`, SwiftUI `.fileImporter`) | Untested. Run as a sheet or a modal panel they are placed over the pane, but macOS may draw their content in another process, which cmux's input does not reach. Take a file as a drop on the view, or a path as text. |
+| A popover, sheet or alert larger than the pane | It is kept in the pane by its top left; what reaches past the pane's edge shows but takes no clicks. Lay it out to fit a small pane, or show it in the view. |
+| Detachable popovers dragged off their anchor | A detached popover is a window of its own (above). |
+| Drags that start in the view (`beginDraggingSession`, SwiftUI `.onDrag`) | Untested: the drag starts from the helper's hidden window, which the real pointer is never over. Drops onto the view work. |
+| A sheet's slide out of a title bar | The pane has no title bar: a sheet shows as a panel centered in the pane. |

@@ -353,10 +353,19 @@ Views:
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
-- **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
-  `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
-  such content inside the view (an inline panel, a banner). Menus and pop-up
-  buttons work.
+- **Tooltips, popovers, alerts and sheets work** as in any app: `.help`,
+  `.popover`, `.alert`, `.confirmationDialog`, `.sheet`, `.onHover`, and
+  AppKit's `toolTip`, `NSPopover`, `NSAlert` and `beginSheet`, like menus and
+  pop-up buttons. The SDK shows each over the pane and gives it the pane's
+  clicks and keys. They stay inside the pane, so make them fit a small one
+  (a 300-point column): a sheet or popover larger than the pane is cut off
+  at the pane's edge for clicks. A sheet shows as a panel centered in the
+  pane. `helper shot` and `helper tree` include what is open over the pane.
+  An app built before this SDK had none of them: run `build.sh` again.
+- **Not shown:** windows of the app's own: `Window`, `openWindow`, a
+  settings window, `NSOpenPanel` and `NSSavePanel`, the color and font
+  panels. Show such content inside the view; take a file as a drop or a
+  path.
 - **Resizing.** While the person resizes the pane, keep the view cheap:
   `helper.onLiveResize = { resizing in ... }` says when a resize starts and
   ends (and views read `inLiveResize`); show a placeholder for expensive
