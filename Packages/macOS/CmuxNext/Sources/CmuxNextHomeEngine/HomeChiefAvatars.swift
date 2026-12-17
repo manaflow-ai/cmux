@@ -52,6 +52,15 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         HomeChiefFiles(muxHome: ChiefHome.brainHome(muxHome: muxHome, chief: chief == Self.defaultChief ? nil : chief))
     }
 
+    /// A restored picture can return at the same path. Drop missing files before the registry
+    /// restores them so observers see the new picture, without probing files on the main actor.
+    @concurrent public static func available(_ faces: [String: HomeChiefAvatar]) async -> [String: HomeChiefAvatar] {
+        faces.filter { _, avatar in
+            guard case .picture(let url) = avatar else { return true }
+            return url.isFileURL && FileManager.checked.fileExists(atPath: url.path)
+        }
+    }
+
     /// The avatar of each Chief in `chiefs` (participant ids) that has one.
     public func read(chiefs: Set<String>) async -> [String: HomeChiefAvatar] {
         let refs: [String: String]?

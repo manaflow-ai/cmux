@@ -168,9 +168,14 @@ extension HomeService {
         guard !chiefs.isEmpty else { return }
         let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
                                       registry: DaemonChiefAvatarRegistry(connection: connection))
-        // task-owner: one read of a few small files off the main actor; ends when it is set
+        let previous = directory.chiefAvatars
+        // task-owner: one cache check and registry read, cancelled when the owner or roster changes
         avatarRead = Task { [weak self] in
-            guard !Task.isCancelled else { return }
+            let cached = await HomeChiefAvatars.available(previous)
+            guard !Task.isCancelled, connection === self?.connection else { return }
+            if cached != previous, self?.directory.chiefAvatars == previous {
+                self?.directory.chiefAvatars = cached
+            }
             let avatars = await reader.read(chiefs: chiefs)
             guard let self, !Task.isCancelled, connection === self.connection, directory.chiefAvatars != avatars else { return }
             directory.chiefAvatars = avatars
