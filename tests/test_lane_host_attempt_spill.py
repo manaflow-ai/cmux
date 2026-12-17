@@ -15,8 +15,8 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-LABEL = "'cmux-lane-host-linux'"
-SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}"
+LABEL = "'cmux-agent-host-linux'"
+SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}"
 SWITCH = "|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 OWNED_ROUTE = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' "
@@ -25,6 +25,7 @@ OWNED_ROUTE = (
     f"|| {LABEL} }}}}"
 )
 MOVED_RERUN_JOBS = {
+    ("ci-guards.yml", "guard-status"),
     ("ci-guards.yml", "workflow-guard-submodule-forward-only"),
     ("ci-guards.yml", "workflow-guard-history"),
     ("ci-guards.yml", "workflow-guard-source-lints"),
@@ -41,9 +42,7 @@ OWNED_CREDENTIALED_JOBS = {
     ("cmux-next-hot-verify.yml", "target"),
     ("cmux-next-hot-verify.yml", "web"),
 }
-LEGACY_RERUN_JOBS = {
-    ("ci-guards.yml", "guard-status"),
-}
+LEGACY_RERUN_JOBS: set[tuple[str, str]] = set()
 # Pending retirement in cmux#81355 (acpmux spec jobs).
 IN_FLIGHT_RETIREMENT = {"cmux-tui-spec.yml"}
 

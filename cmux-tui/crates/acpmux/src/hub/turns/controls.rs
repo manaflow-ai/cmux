@@ -321,6 +321,10 @@ impl Hub {
             && let Some(answer) = self.set_muse_effort(session, &value).await?
         {
             answer
+        } else if config_id == "effort"
+            && let Some(answer) = self.set_meta_effort(session, &value).await?
+        {
+            answer
         } else {
             self.forward_as(
                 session,
@@ -437,21 +441,13 @@ impl Hub {
             return Ok(json!({"applied": applied}));
         }
         // Prefer the config option named "model" when the agent exposes one.
-        let has_model_option = session
-            .meta()
-            .config_options
-            .as_deref()
-            .and_then(Value::as_array)
-            .map(|opts| opts.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-            .unwrap_or(false);
-        if has_model_option {
+        // Read `session.meta()` once so a concurrent config_options update cannot clear the
+        // "model" entry between checking for it and resolving it.
+        let model_option = {
             let meta = session.meta();
-            let option = meta
-                .config_options
-                .as_deref()
-                .and_then(Value::as_array)
-                .and_then(|opts| opts.iter().find(|o| o["id"] == "model"))
-                .unwrap();
+            model_config_option(meta.config_options.as_deref()).cloned()
+        };
+        if let Some(option) = model_option.as_ref() {
             let value = Value::String(
                 crate::model_catalog::resolve(option, model_id)
                     .map_err(RpcError::invalid_params)?,
@@ -538,5 +534,28 @@ impl Hub {
         // Its running Claude Code takes the name too (`live_name.rs`).
         self.rename_live_claude(session);
         Ok(())
+    }
+}
+
+use super::super::model_options::model_config_option;
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod controls_tests {
+    use super::*;
+
+    #[test]
+    fn model_config_option_handles_missing_cleared_and_malformed_entries() {
+        assert!(model_config_option(None).is_none());
+        assert!(model_config_option(Some(&json!(null))).is_none());
+        assert!(model_config_option(Some(&json!([]))).is_none());
+        assert!(model_config_option(Some(&json!([null, 42, {"id": 7}, {"id": "mode"}]))).is_none());
+
+        let opts = json!([
+            null,
+            {"id": "mode", "currentValue": "auto"},
+            {"id": "model", "currentValue": "sonnet"}
+        ]);
+        let found = model_config_option(Some(&opts)).expect("model option");
+        assert_eq!(found["currentValue"], "sonnet");
     }
 }

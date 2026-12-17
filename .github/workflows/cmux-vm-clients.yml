@@ -13,6 +13,7 @@ on:
   # These jobs only check generated clients; they never deploy the Worker.
   workflow_dispatch:
   pull_request:
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - workers/cmux-vm/openapi.json
@@ -82,6 +83,7 @@ jobs:
         working-directory: workers/cmux-vm/cli
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 

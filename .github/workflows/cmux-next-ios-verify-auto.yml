@@ -408,6 +408,7 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: ${{ steps.resolve.outputs.go == 'true' }}
         with:
           ref: ${{ github.sha }}
@@ -699,7 +700,7 @@ jobs:
           done <<< "$runs"
           echo "reran $n refused request(s)" >> "$GITHUB_STEP_SUMMARY"
           # A dispatched verify that went red before it verified anything (a runner refusing at "Set up runner": run
-          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
+          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, an owned runner short of disk) was rerun by nothing, so
           # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
           # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
           # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.

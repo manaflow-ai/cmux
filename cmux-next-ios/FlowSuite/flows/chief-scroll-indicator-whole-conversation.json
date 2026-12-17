@@ -1,12 +1,11 @@
 {
   "id": "chief-scroll-indicator-whole-conversation",
-  "title": "The scroll indicator of a Chief conversation shows the reader's place in the whole conversation the phone knows: it moves with the scroll and when the conversation grows, and stands still when the window of messages held lets its far side go or reads a page back, on the way up, on the way down, and after a relaunch",
+  "title": "The scroll indicator of a Chief conversation moves with the scroll and when the conversation reached grows, and stands still when the window of messages held lets its far side go or reads a page back, on the way up and on the way down (what it counts: chief-scroll-indicator-reached-so-far)",
   "source": ["aziz:conversation-scroll-knob"],
   "kit": [],
   "ui": ["ChiefScrollKnobUITests"],
   "swift": [
-    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobTests"},
-    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobStoreTests"}
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationScrollKnobTests"}
   ],
   "paths": [
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationScrollKnob.swift",

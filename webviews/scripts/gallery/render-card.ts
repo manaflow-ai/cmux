@@ -4,6 +4,7 @@
 // offline HTML document suitable for cmux's RenderCard (`cmux-agent://render/frame`,
 // `connect-src 'none'`, <= 1 MiB).
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,12 +65,31 @@ export type RenderCardOptions = {
   maxBytes: number;
 };
 
+export type CardSourceState = {
+  /** The checkout's HEAD observed at the beginning of the build, or null if unavailable. */
+  head: string | null;
+  /** Git-visible tracked and untracked changes; ignored/generated inputs are not covered. */
+  worktreeAtStart: "clean" | "dirty" | "unknown";
+};
+
 export type RenderCardResult = {
   entry: string;
   variant: string;
   title: string;
   host: GalleryHostKind;
   html: string;
+  /** Digest of the exact UTF-8 HTML artifact, after optional compression. */
+  sha256: string;
+  source: CardSourceState & { entryPath: string; entrySha256: string };
+  /** The requested presentation and the actual theme names selected by the bundler. */
+  presentation: {
+    requestedLocale: string;
+    requestedScheme: RenderCardOptions["scheme"];
+    darkTheme: string;
+    lightTheme: string;
+    width: string | null;
+    bare: boolean;
+  };
   bytes: number;
   rawBytes: number;
   compressed: boolean;
@@ -287,34 +307,36 @@ export function assembleCardHtml(input: {
   return { html, bytes, rawBytes, compressed };
 }
 
-function hostImportSpec(host: Exclude<GalleryHostKind, "native">): { modulePath: string; exportName: string } | null {
+export function hostImportSpec(
+  host: Exclude<GalleryHostKind, "native">,
+): { modulePath: string; exportName: string } | null {
   switch (host) {
     case "component":
       return null; // Handled directly by runtime.tsx with reusable React root for instant variant switches.
     case "agent-pane":
-      return { modulePath: "../../src/gallery/frame/agentPane", exportName: "mountAgentPane" };
+      return { modulePath: "src/gallery/frame/agentPane", exportName: "mountAgentPane" };
     case "settings-page":
-      return { modulePath: "../../src/gallery/frame/settingsPasswords", exportName: "mountSettingsPage" };
+      return { modulePath: "src/gallery/frame/settingsPasswords", exportName: "mountSettingsPage" };
     case "passwords-page":
-      return { modulePath: "../../src/gallery/frame/settingsPasswords", exportName: "mountPasswordsPage" };
+      return { modulePath: "src/gallery/frame/settingsPasswords", exportName: "mountPasswordsPage" };
     case "history-page":
-      return { modulePath: "../../src/gallery/frame/historyKeybindings", exportName: "mountHistoryPage" };
+      return { modulePath: "src/gallery/frame/historyKeybindings", exportName: "mountHistoryPage" };
     case "keybindings-page":
-      return { modulePath: "../../src/gallery/frame/historyKeybindings", exportName: "mountKeybindingsPage" };
+      return { modulePath: "src/gallery/frame/historyKeybindings", exportName: "mountKeybindingsPage" };
     case "icon-picker-page":
-      return { modulePath: "../../src/gallery/frame/iconPicker", exportName: "mountIconPickerPage" };
+      return { modulePath: "src/gallery/frame/iconPicker", exportName: "mountIconPickerPage" };
     case "markdown-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountMarkdownPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountMarkdownPage" };
     case "diff-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountDiffPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountDiffPage" };
     case "apps-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountAppsPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountAppsPage" };
     case "cloud-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountCloudPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountCloudPage" };
     case "editor-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountEditorPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountEditorPage" };
     case "changelog-page":
-      return { modulePath: "../../src/gallery/frame/pages", exportName: "mountChangelogPage" };
+      return { modulePath: "src/gallery/frame/pages", exportName: "mountChangelogPage" };
   }
 }
 
@@ -343,6 +365,11 @@ async function resolveEntryFile(entryId: string): Promise<{ relPath: string; abs
   return { relPath: match.path, absPath: path.join(webviewsRoot, match.path), host: match.entry.host };
 }
 
+export function resolveHostModulePath(host: Exclude<GalleryHostKind, "native">): string | null {
+  const spec = hostImportSpec(host);
+  return spec ? path.resolve(webviewsRoot, spec.modulePath.replace(/^(?:\.\.\/)+/, "")) : null;
+}
+
 function generateVirtualEntry(input: {
   entryAbsPath: string;
   host: Exclude<GalleryHostKind, "native">;
@@ -352,9 +379,9 @@ function generateVirtualEntry(input: {
   const runtimePath = path.join(webviewsRoot, "src/gallery/card/runtime.tsx");
   const paneStringsPath = path.join(webviewsRoot, "src/gallery/frame/paneStrings.ts");
   const spec = hostImportSpec(input.host);
-  const hostImport = spec
-    ? `import { ${spec.exportName} } from ${JSON.stringify(path.resolve(webviewsRoot, spec.modulePath.replace(/^\.\.\//, "")))};`
-    : "";
+  const hostModulePath = resolveHostModulePath(input.host);
+  const hostImport =
+    spec && hostModulePath ? `import { ${spec.exportName} } from ${JSON.stringify(hostModulePath)};` : "";
   const paneStringsImport = input.needsPaneCss
     ? `import { installPaneStrings } from ${JSON.stringify(paneStringsPath)};`
     : "";
@@ -399,6 +426,8 @@ function galleryCardPlugin(input: {
     "virtual:cmux-gallery/entry-index": () => ({ [input.entryId]: input.entryRelPath }),
     "virtual:cmux-gallery/fixtures": () => readSharedFixtures(),
     "virtual:cmux-gallery/looks": () => readGoldenLooks(),
+    // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
+    "virtual:cmux-artifact-runtime": () => "",
   };
   return {
     name: "cmux-gallery-card",
@@ -450,9 +479,29 @@ function ensureGeneratedStrings(): void {
   });
 }
 
+/** Read Git's observable checkout state without including file names or branch names in the receipt. */
+export function readCardSourceState(root: string): CardSourceState {
+  const head = readRevision(root).sha;
+  if (!/^[a-f0-9]{40,64}$/.test(head)) return { head: null, worktreeAtStart: "unknown" };
+  try {
+    const changes = execFileSync("git", ["-C", root, "status", "--porcelain=v1", "--untracked-files=normal"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return { head, worktreeAtStart: changes.trim() ? "dirty" : "clean" };
+  } catch {
+    return { head, worktreeAtStart: "unknown" };
+  }
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
 /** Builds one real gallery entry into a self-contained offline interactive HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
   const started = performance.now();
+  const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
   if (resolved.host === "native") {
@@ -546,6 +595,16 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     title: cardTitle,
     host: resolved.host,
     html: assembled.html,
+    sha256: sha256(assembled.html),
+    source: { ...checkout, entryPath: resolved.relPath, entrySha256: sha256(sourceText) },
+    presentation: {
+      requestedLocale: options.locale,
+      requestedScheme: options.scheme,
+      darkTheme: dark.name,
+      lightTheme: light.name,
+      width: options.width ?? null,
+      bare: options.bare,
+    },
     bytes: assembled.bytes,
     rawBytes: assembled.rawBytes,
     compressed: assembled.compressed,

@@ -953,18 +953,29 @@ fn wrapper<'a>(
 /// Whether `who`, a child of a native wrapper (`wrapper`), is the agent it relays to: a program
 /// by absolute path, not an interpreter, named the wrapper's `NAME` or `<prefix>-NAME`
 /// (`cmux-codex` for `sr codex`), whose args hold the wrapper's args unchanged in one run (the
-/// wrapper adds its own before them or after them), and the file the kernel says it runs.
+/// wrapper adds its own before them or after them), and the file the kernel says it runs. Or a
+/// bare name that is the program the harness's `path` runs and the kernel says it runs: `wrapper
+/// codex ARGS` execs `codex ARGS` by name. Before, every such idle chat stayed up for good.
 #[cfg(unix)]
-fn relays_for(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> bool {
+fn relays_for(
+    who: &crate::agent_host::tree::Identity,
+    wrapper: &Wrapper,
+    path: Option<&str>,
+) -> bool {
     let [_, args @ ..] = who.argv.as_slice() else { return false };
-    names_agent(who, wrapper) && carries_wrapper_args(args, wrapper.args)
+    names_agent(who, wrapper, path) && carries_wrapper_args(args, wrapper.args)
 }
 
-/// Whether `who` runs the agent a native wrapper (`wrapper`) names: a program by absolute path,
-/// not an interpreter, named the wrapper's `NAME` or `<prefix>-NAME`, and the file the kernel
-/// says it runs.
+/// Whether `who` runs the agent a native wrapper (`wrapper`) names: a program not an interpreter,
+/// named the wrapper's `NAME` or `<prefix>-NAME`, and the file the kernel says it runs, given by
+/// absolute path or by a bare name that the harness's `path` resolves to that file (`wrapper codex
+/// ARGS` execs `codex ARGS` by name).
 #[cfg(unix)]
-fn names_agent(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> bool {
+fn names_agent(
+    who: &crate::agent_host::tree::Identity,
+    wrapper: &Wrapper,
+    path: Option<&str>,
+) -> bool {
     let Some(program) = who.argv.first() else { return false };
     let Some(file) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
         return false;
@@ -976,7 +987,15 @@ fn names_agent(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> bo
                 .and_then(|prefix| prefix.strip_suffix('-'))
                 .is_some_and(|prefix| !prefix.is_empty())
     });
-    program.starts_with('/') && !is_interpreter(program) && named && runs_file(who, program)
+    let runs_agent = if program.starts_with('/') {
+        runs_file(who, program)
+    } else {
+        !program.contains('/')
+            && path
+                .and_then(|path| first_on_path(program, path))
+                .is_some_and(|w| runs_file(who, &w))
+    };
+    !is_interpreter(program) && named && runs_agent
 }
 
 /// Whether `who` names a `--session-id` other than its wrapper's: another session's agent, which
@@ -1000,7 +1019,9 @@ fn session_id(args: &[String]) -> Option<&str> {
 /// Whether an agent's `args` hold its wrapper's `passed` in one run, unchanged. A wrapper's own
 /// flags (`--autocompact N`, `--app`: the wrapper draws or consumes them, `terminal_autocompact.rs`) may
 /// be gone or moved in the agent's argv, so the run without them counts too, when something is
-/// left to tell the agent apart (`--session-id S`, `--mcp-config F`). Before, a wrapper started
+/// left to tell the agent apart (`--session-id S`, `--mcp-config F`). A wrapper may also take the
+/// `--settings F` it is given into the settings file it writes (`--settings /tmp/.../settings.json`
+/// first in its agent's argv), so that pair is its own too. Before, a wrapper started
 /// with `--autocompact N --app ...` never matched its own `claude`, and idle chats whose
 /// tree was only that `claude` and one MCP server stayed up (190-204 MB each).
 #[cfg(unix)]
@@ -1013,11 +1034,11 @@ fn carries_wrapper_args(args: &[String], passed: &[String]) -> bool {
     let mut words = passed.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
-            "--autocompact" => {
+            "--autocompact" | "--settings" => {
                 words.next();
             }
             "--app" => {}
-            w if w.starts_with("--autocompact=") => {}
+            w if w.starts_with("--autocompact=") || w.starts_with("--settings=") => {}
             _ => own.push(w.clone()),
         }
     }
@@ -1120,21 +1141,69 @@ fn runs_command(who: &crate::agent_host::tree::Identity, sandbox: &Sandbox) -> b
 /// folder as a relayed harness program (`relays`), named after it (`.../bin/codex-code-mode-host`
 /// beside `.../bin/codex`), and the file the kernel says it runs. Only the helper itself: what
 /// runs under it is judged on its own.
+///
+/// A helper of the same release elsewhere is its own too (`own_helper`): the yield floor's
+/// folder, whose `codex-package.json` links to the cask's, runs the cask's host.
 #[cfg(unix)]
 fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String]) -> bool {
     let Some(program) = who.argv.first().filter(|w| w.starts_with('/')) else {
         return false;
     };
-    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_owned);
-    let beside = harness_programs.iter().map(Path::new).any(|h| {
-        let program = Path::new(program);
-        program.parent() == h.parent()
-            && named(h).zip(named(program)).is_some_and(|(h, p)| {
-                let stem = program_stem(&h);
-                p.starts_with(&format!("{stem}-"))
-            })
-    });
-    beside && runs_file(who, program)
+    own_helper(program, harness_programs) && runs_file(who, program)
+}
+
+/// Whether `helper`, by absolute path, is a helper of one of the harness's programs: named after
+/// it (`codex-code-mode-host` for `codex` or `codex.heal-<stamp>`), and beside it or in an install
+/// of the same release (`same_release`).
+fn own_helper(helper: &str, harness_programs: &[String]) -> bool {
+    let helper = Path::new(helper);
+    let Some(name) = helper.file_name().and_then(|n| n.to_str()) else { return false };
+    helper.is_absolute()
+        && harness_programs.iter().map(Path::new).any(|h| {
+            let Some(stem) = h.file_name().and_then(|n| n.to_str()).map(program_stem) else {
+                return false;
+            };
+            name.starts_with(&format!("{stem}-"))
+                && (helper.parent() == h.parent() || same_release(h, helper, stem))
+        })
+}
+
+/// Whether two programs are of one release, told by the installs themselves: each in a `bin`
+/// whose install's `<stem>-package.json` (`package_install`) is one file. The Codex yield floor
+/// (a code-mode relay set up beside a Codex release) runs Codex from `~/.cache/codex-yield-floor/<version>/`
+/// with that manifest a link to the cask's, and relays code mode to the cask's own
+/// `codex-code-mode-host`.
+fn same_release(a: &Path, b: &Path, stem: &str) -> bool {
+    let manifest = |p: &Path| {
+        let bin = p.parent().filter(|bin| bin.file_name().is_some_and(|n| n == "bin"))?;
+        Some(bin.parent()?.join(format!("{stem}-package.json")))
+    };
+    manifest(a).zip(manifest(b)).is_some_and(|(a, b)| b.is_file() && same_file(&a, &b))
+}
+
+/// A relay to one of the harness's helpers (`own_helper`): an interpreter by absolute path,
+/// the file the kernel says it runs, running a script by path whose args name that helper and
+/// then the args it passes on (`node .../codex_yield_floor_grpc.cjs 30000
+/// <cask>/bin/codex-code-mode-host --listen grpc+stdio://`). The helper and those args, so its
+/// child running exactly them is the helper too. Before, the relay was other work, so since the
+/// yield floor no idle Codex chat paused: 34 done chats on one Mac were each
+/// refused `not_idle (process)`.
+#[cfg(unix)]
+fn helper_relay(
+    who: &crate::agent_host::tree::Identity,
+    harness_programs: &[String],
+) -> Option<(String, Vec<String>)> {
+    let [interpreter, script, rest @ ..] = who.argv.as_slice() else { return None };
+    if !interpreter.starts_with('/')
+        || !is_interpreter(interpreter)
+        || !runs_file(who, interpreter)
+        || !script.starts_with('/')
+    {
+        return None;
+    }
+    let mut words = rest.iter().skip_while(|w| !own_helper(w, harness_programs));
+    let helper = words.next()?.clone();
+    Some((helper, words.cloned().collect()))
 }
 
 /// The leader's own program when it is a native harness program by absolute path, not an
@@ -1242,6 +1311,8 @@ pub(crate) fn unknowns<'a>(
         Some(_) => None,
     };
     let passed_on = leader_identity.as_ref().map(leader_args).unwrap_or_default();
+    // The servers grow by those the wrapper gave its agent (below).
+    let mut sidecars: Vec<Sidecar> = sidecars.to_vec();
     // The leader's sandboxes (`sandbox`) and, inside them, the launchers they run with the
     // leader's args (each with the `PATH` of its box): both are the harness.
     let mut boxes: Vec<(u32, Sandbox)> = Vec::new();
@@ -1258,6 +1329,8 @@ pub(crate) fn unknowns<'a>(
         harness_programs.push(program);
     }
     let mut parts: Vec<u32> = Vec::new();
+    // Relays to a helper (`helper_relay`): the relay, the helper it runs and the args it passes.
+    let mut helper_relays: Vec<(u32, String, Vec<String>)> = Vec::new();
     let mut allowed: Vec<u32> = Vec::new();
     // Each child's identity is read once, however many passes look at it.
     let mut identities: std::collections::HashMap<u32, Option<Identity>> =
@@ -1273,7 +1346,7 @@ pub(crate) fn unknowns<'a>(
             .entry(only.pid)
             .or_insert_with(|| identity_of(only.pid))
             .as_ref()
-            .is_some_and(|who| names_agent(who, w) && !names_other_session(who, w));
+            .is_some_and(|who| names_agent(who, w, path) && !names_other_session(who, w));
         let server = |pid: u32| {
             let who = identities.entry(pid).or_insert_with(|| identity_of(pid));
             who.as_ref().is_some_and(|who| sidecars.iter().any(|s| runs(who, s)))
@@ -1293,6 +1366,20 @@ pub(crate) fn unknowns<'a>(
             if allowed.contains(&p.ppid) {
                 allowed.push(p.pid);
                 grew = true;
+                continue;
+            }
+            // A relay's child running exactly the helper and args it relays to is that helper.
+            if let Some((_, helper, args)) = helper_relays.iter().find(|(pid, ..)| *pid == p.ppid) {
+                let who = identities.entry(p.pid).or_insert_with(|| identity_of(p.pid));
+                if who.as_ref().is_some_and(|who| {
+                    who.argv
+                        .split_first()
+                        .is_some_and(|(w, rest)| w == helper && rest == args.as_slice())
+                        && runs_file(who, helper)
+                }) {
+                    parts.push(p.pid);
+                    grew = true;
+                }
                 continue;
             }
             // The harness starts its servers, its relayed program and its helpers itself: only
@@ -1339,7 +1426,7 @@ pub(crate) fn unknowns<'a>(
                 // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
                 harness.push(p.pid);
             } else if let Some(w) =
-                wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w))
+                wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w, path))
             {
                 // Only the wrapper's own child is its agent. A renamed agent (`cmux-codex` for
                 // `sr codex`) has helpers beside it named after the agent the wrapper named
@@ -1347,6 +1434,16 @@ pub(crate) fn unknowns<'a>(
                 // `/opt/homebrew/bin/claude`) gets none: its folder is often a shared `bin`,
                 // where `claude-*` is any program.
                 harness.push(p.pid);
+                // The servers of each `--mcp-config` the wrapper put in its agent's argv, as the
+                // kernel has it, count as the leader's do (`with_leader_configs`): a wrapper gives its
+                // `claude` a per-chat tool server so, which read as work left running.
+                let folder = who.cwd.clone().unwrap_or_default();
+                let given = mcp_configs(who.argv.get(1..).unwrap_or_default(), who.cwd.as_deref());
+                for s in resolved(given, path.unwrap_or_default(), &folder) {
+                    if !sidecars.contains(&s) {
+                        sidecars.push(s);
+                    }
+                }
                 let program = who.argv.first().map(Path::new);
                 if program.and_then(Path::file_name).is_some_and(|f| f != w.name && f != w.agent)
                     && let Some(program) = program
@@ -1359,6 +1456,9 @@ pub(crate) fn unknowns<'a>(
                 allowed.push(p.pid);
             } else if part_of(who, &harness_programs) {
                 parts.push(p.pid);
+            } else if let Some((helper, args)) = helper_relay(who, &harness_programs) {
+                parts.push(p.pid);
+                helper_relays.push((p.pid, helper, args));
             } else {
                 continue;
             }

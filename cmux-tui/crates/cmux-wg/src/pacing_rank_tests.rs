@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{LINGER, Pacer, STARVE_AFTER, segment};
+use super::{LINGER, Pacer, Priority, STARVE_AFTER, segment};
 
 const SEGMENT: u32 = 1200;
 /// The ports of a better and a worse stream, and one no rank names.
@@ -37,12 +37,112 @@ fn tcp(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8
     packet
 }
 
+/// The link's ranks with the transfers' share off: the order between ranks alone, which is
+/// what most tests here are about. [`shared`] has the share the link runs with.
 fn ranked() -> Pacer {
+    let mut pacer = shared();
+    pacer.set_transfer_share(0);
+    pacer
+}
+
+/// The link's ranks as it runs them: the weighted ranks keep their share under the strict ones.
+fn shared() -> Pacer {
     let mut pacer = Pacer::default();
     pacer.set_port_rank(CHAT, 40);
     pacer.set_port_rank(BODY, 200);
     pacer.set_port_rank(LIST, 50);
     pacer
+}
+
+/// One packet leaves each millisecond for `ms` milliseconds while the stream to `busy` always
+/// has twenty packets waiting: how many data packets each port sent.
+fn pour(pacer: &mut Pacer, busy: u16, ms: u64) -> std::collections::HashMap<u16, u64> {
+    let start = Instant::now();
+    let mut sent = std::collections::HashMap::new();
+    let mut next = 0;
+    for at in 0..ms {
+        let now = start + Duration::from_millis(at);
+        let more = if at == 0 { 21 } else { 1 };
+        push(pacer, busy, next, next + more, now);
+        next += more;
+        let (port, _) = pop_data(pacer, now).expect("something leaves each millisecond");
+        *sent.entry(port).or_default() += 1;
+    }
+    sent
+}
+
+fn of(sent: &std::collections::HashMap<u16, u64>, port: u16) -> u64 {
+    sent.get(&port).copied().unwrap_or(0)
+}
+
+/// Media and files are weighted, not strictly last (Aziz, 2026-12-14): under an open chat that
+/// never stops sending, a transfer keeps about a twentieth of the bytes for ten seconds. With
+/// the starve rule alone it had 40 packets of 10,000 (one each [`STARVE_AFTER`]).
+#[test]
+fn a_transfer_under_a_saturated_open_chat_keeps_a_twentieth() {
+    let mut pacer = shared();
+    push(&mut pacer, BODY, 0, 2000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let body = of(&sent, BODY);
+    assert!((450..=550).contains(&body), "the transfer sent {body} of 10000 packets: {sent:?}");
+    assert_eq!(of(&sent, CHAT) + body, 10_000);
+}
+
+/// Two weighted streams under the open chat split the share by weight: the unranked one two
+/// packets for each of the transfer's, a twentieth between them.
+#[test]
+fn weighted_ranks_split_the_share_under_a_strict_rank_by_weight() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, BODY, 0, 1000, start);
+    push(&mut pacer, PLAIN, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let (body, plain) = (of(&sent, BODY), of(&sent, PLAIN));
+    assert!((450..=550).contains(&(body + plain)), "{sent:?}");
+    assert!((body * 17..=body * 23).contains(&(plain * 10)), "{sent:?}");
+}
+
+/// The list's floor is of the whole link (Aziz, 2026-12-14: at least 20 % under a busy tab on
+/// screen): with a transfer waiting too, its share comes out of the open chat's part, not the
+/// list's. Chat, list and transfer all busy split 75 / 20 / 5. Shares are banked in whole
+/// packets, so a count may be one packet short of its share at any moment.
+#[test]
+fn with_a_transfer_active_the_list_still_keeps_a_fifth_of_the_link() {
+    let mut pacer = shared();
+    let start = Instant::now();
+    push(&mut pacer, LIST, 0, 2500, start);
+    push(&mut pacer, BODY, 0, 1000, start);
+    let sent = pour(&mut pacer, CHAT, 10_000);
+    let (list, body, chat) = (of(&sent, LIST), of(&sent, BODY), of(&sent, CHAT));
+    assert_eq!(list + body + chat, 10_000);
+    assert!(list + 1 >= 2000, "the list sent {list} of 10000, under a fifth: {sent:?}");
+    assert!(list <= 2040, "the list sent {list} of 10000: {sent:?}");
+    assert!((495..=520).contains(&body), "the transfer sent {body} of 10000: {sent:?}");
+    assert!((7440..=7510).contains(&chat), "the open chat sent {chat} of 10000: {sent:?}");
+}
+
+/// Keys are first outright: while the input rank has a backlog the weighted ranks get the
+/// starve rule's packet and no share.
+#[test]
+fn under_the_input_rank_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = shared();
+    pacer.set_port_rank(INPUT, 25);
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, INPUT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
+}
+
+/// With the share off a transfer under the open chat has the starve rule alone, as before.
+#[test]
+fn with_the_share_off_a_transfer_has_the_starve_rule_alone() {
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 1000, Instant::now());
+    let sent = pour(&mut pacer, CHAT, 4000);
+    let window = u64::try_from(STARVE_AFTER.as_millis()).unwrap();
+    let body = of(&sent, BODY);
+    assert!((4000 / window - 1..=4000 / window + 1).contains(&body), "{sent:?}");
 }
 
 /// Queue data segments number `from` up to `to` (not included) of the stream to `port`.
@@ -418,6 +518,56 @@ fn a_few_packets_on_a_worse_rank_do_not_wait() {
     let first: Vec<u16> =
         (0..2).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
     assert_eq!(first, [BODY, BODY]);
+}
+
+/// The class the next packet that may leave at `now` leaves in, with its remote port.
+fn pop_class(pacer: &mut Pacer, now: Instant) -> Option<(u16, Priority)> {
+    let (packet, priority) = pacer.pop_classified(now).ok().flatten()?;
+    Some((segment(&packet).unwrap().destination.1, priority))
+}
+
+/// Measured (pair run V9, 1.5 Mbit/s and 150 ms, 2026-12-14): an upload on the body stream ran
+/// at 30 to 36 KB/s, half the main stream's rate, with twice the bytes on the path. That slow,
+/// it has under [`super::MIN_FLIGHT`] unacknowledged and a short queue here, so the pacer let
+/// it leave with the interactive connections, and each packet left in the input class: four
+/// parities per four packets, a group closed at every pass. The parity filled the path the
+/// upload needed to grow past the line, so it stayed under it. A stream ranked after the
+/// unranked ones is a transfer by declaration: its few packets still do not wait (the test
+/// above), and they leave in the bulk class, with bulk's repair.
+#[test]
+fn a_body_rank_sender_under_the_flight_floor_leaves_in_the_bulk_class() {
+    let mut now = Instant::now();
+    let mut pacer = ranked();
+    // A steady trickle: three segments a round, each round acknowledged before the next.
+    for round in 0..20 {
+        push(&mut pacer, BODY, round * 3, round * 3 + 3, now);
+        for _ in 0..3 {
+            assert_eq!(pop_class(&mut pacer, now), Some((BODY, Priority::Bulk)), "round {round}");
+            now += Duration::from_millis(40);
+        }
+        acknowledge(&mut pacer, BODY, round * 3 + 3, now);
+    }
+    assert_eq!(pop_class(&mut pacer, now), None);
+}
+
+/// The control: the same trickle on the open chat's stream, on the list's and on a stream no
+/// rank names leaves in the interactive class, as before. Only a rank after the unranked ones
+/// says "a transfer".
+#[test]
+fn a_trickle_on_any_other_rank_still_leaves_in_the_interactive_class() {
+    for port in [CHAT, LIST, PLAIN, INPUT] {
+        let mut now = Instant::now();
+        let mut pacer = ranked();
+        pacer.set_port_rank(INPUT, 25);
+        for round in 0..5 {
+            push(&mut pacer, port, round * 3, round * 3 + 3, now);
+            for _ in 0..3 {
+                assert_eq!(pop_class(&mut pacer, now), Some((port, Priority::Interactive)));
+                now += Duration::from_millis(40);
+            }
+            acknowledge(&mut pacer, port, round * 3 + 3, now);
+        }
+    }
 }
 
 /// The peer's acknowledgement of the stream to `port`, up to data segment `upto` (not included).

@@ -242,8 +242,8 @@ class PrePushGateTests(unittest.TestCase):
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(TOOLS),
-                        # An idle host for the hook: on a loaded one it leaves the CI layers to CI (--defer-ci-layers).
-                        CMUX_PREPUSH_LOAD_FOR_TEST="0")
+                        # An idle host for the hook: on a busy one it leaves the CI layers to CI (--defer-ci-layers).
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
         # The base (repository and origin, before the hook installs) is the same for every test of a class's
@@ -296,8 +296,6 @@ class PrePushGateTests(unittest.TestCase):
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
             "scripts/merge-cargo-lock.py",
-            # The ci-infra-overlay `if` merge driver the installer copies (install-git-hooks.sh).
-            "scripts/merge-workflow-overlay-if.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
             "scripts/ci/test_execution_registry.py",

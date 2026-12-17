@@ -47,7 +47,7 @@
    "why": "signer pick (baseline outputs)",
    "outputs": {
     "host": "signer-a",
-    "pin": "[\"glaeda-trusted-next-signing\",\"signer-a\"]",
+    "pin": "[\"mac-trusted-signing\",\"signer-a\"]",
     "attempt": "{run_attempt}",
     "hedge_pin": "",
     "hedge_host": "",

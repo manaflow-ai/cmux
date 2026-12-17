@@ -311,6 +311,46 @@ class ArtifactHandoffTest(unittest.TestCase):
                 self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
                 self.assertEqual(api.call_count, 1)
 
+    def test_cli_tries_pool_spares_before_job_token_and_falls_through_on_403(self) -> None:
+        seen = []
+        refusal = self.enterContext(urllib.error.HTTPError("", 403, "Forbidden", None, io.BytesIO()))
+
+        def fake_api(path: str, token: str, *, timeout: float = 30):
+            seen.append((path, token, timeout))
+            if token == "pool1":
+                raise refusal
+            return {"total_count": 1, "jobs": [self.skipped]}
+
+        with patch.dict("os.environ", {"GH_TOKEN": "job", "GH_TOKEN_SPARES": "pool1 pool2",
+                                       "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", side_effect=fake_api):
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        self.assertEqual(
+            seen,
+            [
+                ("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100", "pool1", 5),
+                ("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100", "pool2", 5),
+            ],
+        )
+
+    def test_cli_falls_back_to_job_token_when_all_spares_are_rate_limited(self) -> None:
+        seen = []
+        limit = self.enterContext(urllib.error.HTTPError("", 429, "Too Many Requests", None, io.BytesIO()))
+
+        def fake_api(_path: str, token: str, *, timeout: float = 30):
+            seen.append(token)
+            if token != "job":
+                raise limit
+            return {"total_count": 1, "jobs": [self.skipped]}
+
+        with patch.dict("os.environ", {"GH_TOKEN": "job", "GH_TOKEN_SPARES": "pool1 pool2",
+                                       "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", side_effect=fake_api):
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        self.assertEqual(seen, ["pool1", "pool2", "job"])
+
 
 class PoolDecisionsTest(unittest.TestCase):
     """The pool's retry route and aggregator (2026-12-04): a host problem moves a major to another host; a fail never
@@ -637,6 +677,7 @@ exit 0
         live.wait()
         # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
         # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        # short knob: 0 skips the slot wait: the dead holder slot is taken in the pass that frees it, no bound on a real call.
         run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)
@@ -712,7 +753,7 @@ exit 0
                 self.wfile.write(body)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.shutdown)
         runner_temp = self.dir / "runner-temp"
         runner_temp.mkdir(exist_ok=True)
@@ -1038,6 +1079,53 @@ class DailyMatrix(unittest.TestCase):
                     {"name": "macos-matrix-nightly leg 26 (primary)", "status": "completed", "conclusion": "skipped"},
                     {"name": "macos-matrix-nightly retry route", "status": "completed", "conclusion": "success"}):
             self.assertTrue(gate.due([{"id": 7}], lambda r: [job], "macos-matrix-nightly", "8")[0], job)
+
+    def test_due_skips_other_branches_probes_oldest_first_and_stops_on_first_batch_hit(self):
+        gate = self._gate()
+        # Newest-first list from GitHub: 10 other-branch runs + 6 nightly-next runs (oldest run 1 ran the matrix).
+        runs = [
+            *[{"id": 200 + i, "head_branch": "main", "event": "schedule"} for i in range(5)],
+            *[{"id": 300 + i, "head_branch": "rc/v2.0.0", "event": "push"} for i in range(5)],
+            {"id": 6, "head_branch": "nightly-next"},
+            {"id": 5, "head_branch": "nightly-next"},
+            {"id": 4, "head_branch": "nightly-next"},
+            {"id": 3, "head_branch": "nightly-next"},
+            {"id": 2, "head_branch": "nightly-next"},
+            {"id": 1, "head_branch": "nightly-next"},
+        ]
+        seen = []
+
+        def jobs_of(rid):
+            seen.append(rid)
+            if rid >= 200:
+                raise AssertionError(f"non-nightly-next run {rid} must be skipped")
+            if rid in (5, 6):
+                raise AssertionError(f"second batch run {rid} must not be queried after batch 1 hits")
+            if rid == 1:
+                return [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success"}]
+            if rid == 2:
+                raise RuntimeError("later run error in same batch must not shadow earlier hit")
+            return []
+
+        is_due, why = gate.due(runs, jobs_of, "macos-matrix-nightly", "99")
+        self.assertFalse(is_due)
+        self.assertIn("run 1", why)
+        self.assertTrue(set(seen).issubset({1, 2, 3, 4}))
+
+    def test_todays_runs_passes_branch_filter_when_requested(self):
+        gate = self._gate()
+        paths = []
+
+        def fake_api(path, token):
+            paths.append(path)
+            return {"workflow_runs": []}
+
+        from unittest import mock
+        with mock.patch.object(gate, "api", side_effect=fake_api):
+            gate.todays_runs("o/r", "tok", now=1700000000.0)
+            gate.todays_runs("o/r", "tok", now=1700000000.0, branch="nightly-next")
+        self.assertNotIn("branch=", paths[0])
+        self.assertIn("branch=nightly-next&", paths[1])
 
     def test_wiring(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()

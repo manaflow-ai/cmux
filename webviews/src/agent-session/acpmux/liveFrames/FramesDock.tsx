@@ -105,7 +105,9 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   // A turn starting brings a hidden window back as its pill.
   const wasWorking = useRef(false);
   useEffect(() => {
-    if (working && !wasWorking.current && dock.mode === "hidden") dispatch({ type: "mode", mode: "pill" });
+    if (working && !wasWorking.current && dock.mode === "hidden") {
+      dispatch({ type: "mode", mode: "pill", pane: bounds() });
+    }
     wasWorking.current = working;
   }, [working, dock.mode]);
   const visible = frame !== undefined && dock.mode !== "hidden";
@@ -142,7 +144,7 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  const mode = (next: DockMode) => () => dispatch({ type: "mode", mode: next });
+  const mode = (next: DockMode) => () => dispatch({ type: "mode", mode: next, pane: bounds() });
 
   if (!latest || !frame || dock.mode === "hidden") return null;
   const title = t("header.preview");

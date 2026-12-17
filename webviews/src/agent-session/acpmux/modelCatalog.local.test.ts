@@ -3,7 +3,8 @@ import { mergeModelCatalog } from "./modelCatalog";
 
 for (const olderHost of [false, true]) {
   test(`daemon fallback identities stay unverified through the wire join (older host: ${olderHost})`, async () => {
-    const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+    const { buildPickerCatalog } = await import("./modelCatalogData");
+    const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
     const fallback = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "codex")!.models;
     const hostCatalog = structuredClone(BUNDLED_MODEL_CATALOG);
     if (olderHost)
@@ -41,7 +42,8 @@ for (const olderHost of [false, true]) {
 }
 
 test("model routers are not harness choices, while cmux-prefixed launchers remain available", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const catalog = mergeModelCatalog(
     {
       harnesses: [
@@ -101,7 +103,8 @@ test("the local harness's reported picker order survives catalog and peer orderi
 });
 
 test("a folded release retains its harness menu position without promoting the running model", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const result = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [
@@ -125,7 +128,8 @@ test("a folded release retains its harness menu position without promoting the r
 });
 
 test("a reported Prime family keeps its discovered model or one default entry", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const discovered = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [{ id: "prime-agent", name: "Prime Agent", family: "prime", models: [{ id: "prime/x", name: "Prime X" }] }],
@@ -178,7 +182,8 @@ test("a reported Prime family keeps its discovered model or one default entry", 
 });
 
 test("an omitted model effort capability stays distinct from explicit no-effort", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const result = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [
@@ -213,7 +218,8 @@ test("an omitted model effort capability stays distinct from explicit no-effort"
 });
 
 test("a harness acpmux marks pickerHidden (the cmux router fallback) is not a choice", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const catalog = mergeModelCatalog(
     {
       harnesses: {
@@ -231,7 +237,8 @@ test("a harness acpmux marks pickerHidden (the cmux router fallback) is not a ch
 });
 
 test("the feed's cmux catalog entry (the router's model list) draws no tab of its own", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const acpmux = mergeModelCatalog(
     {
       harnesses: {
@@ -257,7 +264,8 @@ test("the feed's cmux catalog entry (the router's model list) draws no tab of it
 });
 
 test("the feed's cmux catalog entry never shows as 'Cmux not installed' when acpmux has no cmux profile", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const acpmux = mergeModelCatalog(
     { harnesses: { claude: { family: "claude", kind: "claude-stdio" } } },
     { harnesses: [] },
@@ -277,7 +285,8 @@ test("the feed's cmux catalog entry never shows as 'Cmux not installed' when acp
 });
 
 test("an ACP harness that reported its menu lists only those catalog models; Claude Code keeps its catalog", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const codexCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "codex")!.models;
   // Codex on a ChatGPT account reports every catalog model but one, which it refuses at start
   // ("not supported when using Codex with a ChatGPT account").
@@ -306,7 +315,8 @@ test("an ACP harness that reported its menu lists only those catalog models; Cla
 });
 
 test("live releases absent from the bundled catalog reach the Claude Code picker", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const live = [
     { id: "claude-fable-5-3", name: "Fable 5.3" },
     { id: "claude-opus-5-6", name: "Opus 5.6" },
@@ -323,7 +333,8 @@ test("live releases absent from the bundled catalog reach the Claude Code picker
 });
 
 test("saved endpoints retain their own models beside the base harness", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const result = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [
@@ -342,7 +353,8 @@ test("saved endpoints retain their own models beside the base harness", async ()
 });
 
 test("an older feed keeps every bundled CLI installable without inventing models", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
+  const { buildPickerCatalog, readModelCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const { harnessRows } = await import("./harnesses/harnessRows");
   const older = structuredClone(BUNDLED_MODEL_CATALOG);
   older.harnesses = older.harnesses.filter(({ id }) => !["kiro", "pi", "openclaw", "deepseek"].includes(id));
@@ -364,7 +376,8 @@ test("an older feed keeps every bundled CLI installable without inventing models
 });
 
 test("Grok, Copilot and OpenRouter have picker models without a local installation", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
+  const { buildPickerCatalog, readModelCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const older = structuredClone(BUNDLED_MODEL_CATALOG);
   older.harnesses = older.harnesses.filter(({ id }) => !["github-copilot", "openrouter"].includes(id));
   older.harnesses.find(({ id }) => id === "grok")!.models = [];
@@ -386,7 +399,8 @@ test("Grok, Copilot and OpenRouter have picker models without a local installati
 });
 
 test("Codex release additions stay disabled until the running provider reports them", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const model = "gpt-6.2-astra";
   const available = { id: "gpt-6-astra", name: "Installed" };
   const preview = { id: model, unavailable: "Included in Codex 0.171.0", codexUpdateVersion: "0.171.0" };
@@ -423,9 +437,12 @@ test("Codex release additions stay disabled until the running provider reports t
 // Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,
 // while Gemini CLI and Gemini models keep the Gemini mark.
 test("the Antigravity picker shows agy's reported models with the Antigravity mark", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const { agentBrand } = await import("../shared/agentBrand");
-  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
+  const bundledAgy = BUNDLED_MODEL_CATALOG.harnesses.find(({ id }) => id === "antigravity");
+  expect(bundledAgy?.modelSource).toBe("probe");
+  expect(bundledAgy?.models).toEqual([]);
   // agy 1.5.16's `session/new` model option, in its order.
   const reported = [
     { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
@@ -449,7 +466,8 @@ test("the Antigravity picker shows agy's reported models with the Antigravity ma
 
 // Issue 77108: Kiro Code (kiro-cli) is a first-class harness in the model picker both before and after install.
 test("Kiro appears in the model picker with its mark, install guidance, and probed models", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const { agentBrand } = await import("../shared/agentBrand");
   const { agentDisplayName } = await import("./agents");
   const { harnessRows, INSTALL_COMMANDS } = await import("./harnesses/harnessRows");
@@ -496,7 +514,8 @@ test("Kiro appears in the model picker with its mark, install guidance, and prob
 });
 
 test("OpenCode aliases keep provider-qualified models and their own reasoning choices", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   for (const id of ["github-copilot", "openrouter"]) {
     const model = id + "/vendor/a";
     const models = [
@@ -519,7 +538,8 @@ test("OpenCode aliases keep provider-qualified models and their own reasoning ch
 });
 
 test("a fresh provider menu replaces stale ids and preserves per-model reasoning", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   for (const id of ["openrouter", "github-copilot"]) {
     const old = id + "/removed",
       current = id + "/active",
@@ -548,13 +568,21 @@ test("a fresh provider menu replaces stale ids and preserves per-model reasoning
 });
 
 test("Grok keeps each live model's own reasoning levels on its bundled identity", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
-  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [{
-    id: "grok", name: "Grok", models: [
-      { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
-      { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
+  const picker = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      {
+        id: "grok",
+        name: "Grok",
+        models: [
+          { id: "grok-build-0.1", name: "Grok Build", efforts: ["low", "high"] },
+          { id: "grok-4.7", name: "Grok 4.7", efforts: ["medium"] },
+        ],
+      },
     ],
-  }] });
+  });
   const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
   expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual(["low", "high"]);
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["medium"]);
@@ -570,15 +598,25 @@ test("a completed Grok model reply supersedes a checking placeholder from the pa
 });
 
 test("the live Grok reasoning option applies to the selected model only", async () => {
-  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const picker = buildPickerCatalog({
     catalog: BUNDLED_MODEL_CATALOG,
     acpmux: [{ id: "grok", name: "Grok", models: [{ id: "grok-4.7" }, { id: "grok-build-0.1" }] }],
-    session: { harness: "grok", model: "grok-4.7", configOptions: [
-      { id: "reasoning", currentValue: "high", options: [
-        { value: "low", name: "Low" }, { value: "high", name: "High" },
-      ] },
-    ] },
+    session: {
+      harness: "grok",
+      model: "grok-4.7",
+      configOptions: [
+        {
+          id: "reasoning",
+          currentValue: "high",
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ],
+    },
   });
   const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["low", "high"]);

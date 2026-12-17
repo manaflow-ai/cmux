@@ -321,6 +321,7 @@ jobs:
     steps:
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -436,7 +437,7 @@ jobs:
       name: ${{ inputs.flow == 'github-pr-app' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
     needs: [resolve, github-config]
-    # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
+    # Attempt 1 takes the owned M4 Pro GUI pool (mac-gui, a console session, as stable-next.yml's smoke)
     # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
     # pool. The Stack pair is no reason to keep it off our Macs: this
     # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
@@ -483,6 +484,7 @@ jobs:
 
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           submodules: recursive
@@ -1029,7 +1031,7 @@ jobs:
       name: cmux-next-cloud-journey
       deployment: false
     needs: [resolve, proof-staging]
-    # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
+    # Attempt 1 takes the owned M4 Pro GUI pool (mac-gui, a console session, as stable-next.yml's smoke)
     # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
     # pool. The Stack pair is no reason to keep it off our Macs: this
     # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
@@ -1057,6 +1059,7 @@ jobs:
 
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
