@@ -109,6 +109,7 @@ export function ChiefPage({
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const pictureSeq = useRef(0);
   const first = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!embedded) first.current?.focus({ preventScroll: true });
@@ -185,13 +186,16 @@ export function ChiefPage({
     );
   const choose = async (file: File | undefined) => {
     if (!file) return;
+    const seq = ++pictureSeq.current;
     setImageError(undefined);
     if (!(AVATAR_TYPES as readonly string[]).includes(file.type)) return refuse("type");
     if (file.type !== "image/gif") {
       if (file.size > STILL_MAX_BYTES) return refuse("tooBig");
       const url = await previewURL(file);
+      if (seq !== pictureSeq.current) return;
       if (!url) return refuse("unreadable");
       const size = await naturalSize(url);
+      if (seq !== pictureSeq.current) return;
       if (!size || !withinPixels(size)) return refuse(size ? "pixels" : "unreadable");
       setImage(undefined);
       setCrop(CENTERED);
@@ -199,6 +203,7 @@ export function ChiefPage({
       return;
     }
     const read = await preparePicture(file, CENTERED, { width: 1, height: 1 });
+    if (seq !== pictureSeq.current) return;
     if ("error" in read) return refuse(read.error);
     setPlacing(undefined);
     setImage({ ...read, url: `data:${read.mediaType};base64,${read.data}` });
@@ -378,6 +383,7 @@ export function ChiefPage({
                         className="ce-picture-btn ce-picture-reset"
                         disabled={!chief && readOnly}
                         onClick={() => {
+                          pictureSeq.current += 1;
                           setPlacing(undefined);
                           setImageError(undefined);
                           setImage(chief?.avatar ? null : undefined);
@@ -485,6 +491,7 @@ export function ChiefPage({
                 onClick={() => {
                   setProfile(profileOf(chief));
                   setImage(undefined);
+                  pictureSeq.current += 1;
                   setPlacing(undefined);
                   setImageError(undefined);
                   setError(undefined);

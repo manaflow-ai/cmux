@@ -58,6 +58,22 @@ import UniformTypeIdentifiers
         HomeChiefFiles(muxHome: ChiefHome.brainHome(muxHome: home, chief: chief == "agent_mux" ? nil : chief))
     }
 
+    @Test func aRegistryErrorKeepsTheCachedPhotoButAnExplicitResetClearsIt() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        let picture = ChiefAvatarPicture(mediaType: "image/png", data: try Self.png())
+        try await registry.setPicture(picture, of: "agent_mux")
+        let cached = await avatars.read(chiefs: ["agent_mux"])
+        try #require(cached["agent_mux"] != nil)
+        try await registry.clearPicture(of: "agent_mux")
+        let cleared = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(cleared.isEmpty)
+        await registry.unreachable()
+        let offline = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(offline == cached)
+    }
+
     @Test func theHeaderFollowsReplacementAndResetInTheSameRegistry() async throws {
         let home = try Self.folder(), cache = try Self.folder()
         let registry = FakeRegistry()

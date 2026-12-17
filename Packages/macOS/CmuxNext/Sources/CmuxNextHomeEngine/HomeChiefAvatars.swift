@@ -62,12 +62,17 @@ public nonisolated struct HomeChiefAvatars: Sendable {
     }
 
     /// The avatar of each Chief in `chiefs` (participant ids) that has one.
-    public func read(chiefs: Set<String>) async -> [String: HomeChiefAvatar] {
+    /// A failed registry request keeps the last known face. A successful empty reply clears it.
+    public func read(chiefs: Set<String>, retaining cached: [String: HomeChiefAvatar] = [:]) async -> [String: HomeChiefAvatar] {
         let refs: [String: String]?
         do { refs = try await registry?.pictureRefs() } catch { refs = nil }
         var avatars: [String: HomeChiefAvatar] = [:]
         for chief in chiefs {
-            if let avatar = await read(chief: chief, refs: refs) { avatars[chief] = avatar }
+            if refs == nil, let face = cached[chief] {
+                avatars[chief] = face
+            } else if let avatar = await read(chief: chief, refs: refs) {
+                avatars[chief] = avatar
+            }
         }
         return avatars
     }

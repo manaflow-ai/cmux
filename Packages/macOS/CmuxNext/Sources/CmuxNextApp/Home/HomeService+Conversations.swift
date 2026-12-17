@@ -176,7 +176,7 @@ extension HomeService {
             if cached != previous, self?.directory.chiefAvatars == previous {
                 self?.directory.chiefAvatars = cached
             }
-            let avatars = await reader.read(chiefs: chiefs)
+            let avatars = await reader.read(chiefs: chiefs, retaining: cached)
             guard let self, !Task.isCancelled, connection === self.connection, directory.chiefAvatars != avatars else { return }
             directory.chiefAvatars = avatars
         }
