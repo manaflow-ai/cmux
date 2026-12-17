@@ -138,7 +138,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
-            classicImport: nil,
+            classicImport: ImmersiveClassicImportPayload(state.classicImport),
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             chromeStyle: state.model.makeItYours.choices.chromeStyle.rawValue,
             chromeStyles: cachedChromeStyles,
@@ -183,7 +183,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let answer = state.splashIntro.pageMounted(cues: params["cues"]?.arrayValue, sound: state.sound) { return answer }
         case "splashIntroShown": state.splashIntro.onShown?()
         case "splashTypingFinished": state.notifySplashTypingFinished()
-        case "splashCtaReady": state.notifySplashGetStartedVisible()
+        case "splashCtaReady":
+            state.notifySplashGetStartedVisible()
+            state.probeClassicImportIfNeeded() // the daemon may not have been up when the walk opened
         case "splashSettled": state.splashIntro.pageSettled(params); state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
@@ -376,6 +378,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
         case "finish":
             state.finish(completed: params["completed"]?.boolValue ?? false)
+        case "leave":
+            if let raw = params["intent"]?.stringValue, let intent = ImmersiveExitIntent(rawValue: raw) {
+                state.leave(for: intent)
+            }
         default:
             throw PageError.invalidParams("unknown immersive action: \(action)")
         }

@@ -8,12 +8,23 @@ public protocol ImmersiveClassicImportCapable: AnyObject {
     func probeClassicImport() async -> ImmersiveClassicImportAvailability
     /// Runs the consented cmux Classic import (workspaces, groups, settings, chats) with 0...1 progress updates.
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult
+    /// Keeps what the welcome screen asked for, to run once onboarding closed and the person's settings are back.
+    func requestAfterOnboarding(_ intent: ImmersiveExitIntent)
 }
 
 @MainActor
 public extension ImmersiveClassicImportCapable {
     func probeClassicImport() async -> ImmersiveClassicImportAvailability { .unavailable }
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult { .nothingSaved }
+    func requestAfterOnboarding(_ intent: ImmersiveExitIntent) {}
+}
+
+/// What the welcome screen's shortcuts out of onboarding ask the app to do once it closed.
+public enum ImmersiveExitIntent: String, Sendable, Equatable {
+    /// Import from Classic: the app's own cmux Classic import (its preview, the import, its toast).
+    case importClassic
+    /// Use as Terminal: Terminal First (`newTab.template` terminal) and a terminal tab in the window.
+    case terminal
 }
 
 /// Wire payload for `ImmersivePagePayload.classicImport`.

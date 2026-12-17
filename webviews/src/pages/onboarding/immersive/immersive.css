@@ -3007,6 +3007,30 @@ html.cmux-immersive cmux-live-note {
 .imm-bb-hero-cta[data-scrub-pressed="true"] {
 }
 
+/* The welcome's quieter ways out under Get Started: Import from cmux Classic, Skip to Terminal. */
+.imm-bb-alt-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--imm-gap-6);
+}
+
+.imm-bb-alt-btn {
+  height: var(--imm-h-30);
+  padding: 0 var(--imm-pad-11);
+  border-radius: var(--imm-rad-9);
+  color: var(--imm-ink-66);
+  font-size: 12.5px;
+  font-weight: var(--weight-medium, 500);
+  transition:
+    color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-bb-alt-btn:hover {
+  color: var(--imm-ink-94);
+  background: var(--imm-fill-08);
+}
+
 .imm-bb-keycap {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 10.5px;

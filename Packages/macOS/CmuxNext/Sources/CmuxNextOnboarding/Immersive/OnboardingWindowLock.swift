@@ -104,6 +104,10 @@ final class ImmersiveStageWindow: NSWindow {
         func windowDidResize(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
         func windowDidChangeScreen(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
         func windowDidMiniaturize(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            owner?.onCloseRequest?()
+            return false
+        }
     }
 
     var acceptsKey: Bool
@@ -112,6 +116,10 @@ final class ImmersiveStageWindow: NSWindow {
     var onBecomeKey: (@MainActor () -> Void)?
     /// Invoked when AppKit reports an external move, resize, screen change, or miniaturize on this window.
     var onGeometryViolation: (@MainActor () -> Void)?
+    /// The windowed stage's own window (`locksGeometry` false): the person moved or resized it.
+    var onStageGeometryChange: (@MainActor () -> Void)?
+    /// The windowed stage's close button: onboarding decides (it skips), the window never closes itself.
+    var onCloseRequest: (@MainActor () -> Void)?
     private let lockDelegate = LockDelegate()
     private(set) var lockedFrame: NSRect
     private var programmaticFrameDepth = 0
@@ -122,13 +130,20 @@ final class ImmersiveStageWindow: NSWindow {
         styleMask: NSWindow.StyleMask,
         backing: NSWindow.BackingStoreType,
         defer flag: Bool,
-        acceptsKey: Bool
+        acceptsKey: Bool,
+        locksGeometry: Bool = true
     ) {
         self.acceptsKey = acceptsKey
         self.lockedFrame = contentRect
         super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
         lockDelegate.owner = self
         delegate = lockDelegate
+        guard locksGeometry else {
+            // The windowed stage's own window: the person moves and resizes it like any window.
+            isMovable = true
+            collectionBehavior = [.fullScreenNone]
+            return
+        }
         isMovable = false
         isMovableByWindowBackground = false
         collectionBehavior = OnboardingWindowLock.collectionBehavior
@@ -138,8 +153,15 @@ final class ImmersiveStageWindow: NSWindow {
         }
     }
 
+    /// False for the windowed stage's own window, which the person moves and resizes.
+    var locksGeometry: Bool { isLockArmed }
+
     fileprivate func handleDelegateGeometryEvent() {
-        guard isLockArmed, programmaticFrameDepth == 0 else { return }
+        guard programmaticFrameDepth == 0 else { return }
+        guard isLockArmed else {
+            onStageGeometryChange?()
+            return
+        }
         if let onGeometryViolation {
             onGeometryViolation()
         } else {
@@ -161,6 +183,7 @@ final class ImmersiveStageWindow: NSWindow {
     /// Returns `true` when the window had drifted and required correction.
     @discardableResult
     func enforceLock() -> Bool {
+        guard isLockArmed else { return false }
         var corrected = false
         if isMiniaturized {
             deminiaturize(nil)
@@ -180,10 +203,10 @@ final class ImmersiveStageWindow: NSWindow {
 
     override var canBecomeKey: Bool { acceptsKey }
     override var canBecomeMain: Bool { false }
-    override func performDrag(with event: NSEvent) {}
-    override func center() {}
-    override func zoom(_ sender: Any?) {}
-    override func performZoom(_ sender: Any?) {}
+    override func performDrag(with event: NSEvent) { if !isLockArmed { super.performDrag(with: event) } }
+    override func center() { if !isLockArmed { super.center() } }
+    override func zoom(_ sender: Any?) { if !isLockArmed { super.zoom(sender) } }
+    override func performZoom(_ sender: Any?) { if !isLockArmed { super.performZoom(sender) } }
     override func miniaturize(_ sender: Any?) {}
     override func performMiniaturize(_ sender: Any?) {}
     override func toggleFullScreen(_ sender: Any?) {}

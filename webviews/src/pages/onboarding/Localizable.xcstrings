@@ -36633,6 +36633,58 @@
         }
       }
     },
+    "onboarding.imm.splash.importClassic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Import from cmux Classic"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استيراد من cmux Classic"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Uvezi iz cmux Classic"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Importér fra cmux Classic"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aus cmux Classic importieren"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Importar desde cmux Classic"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Importer depuis cmux Classic"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Importa da cmux Classic"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Classicからインポート"}},
+        "km": {"stringUnit": {"state": "translated", "value": "នាំចូលពី cmux Classic"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Classic에서 가져오기"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Importer fra cmux Classic"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Importuj z cmux Classic"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar do cmux Classic"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Импортировать из cmux Classic"}},
+        "th": {"stringUnit": {"state": "translated", "value": "นำเข้าจาก cmux Classic"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "cmux Classic’ten içe aktar"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Імпортувати з cmux Classic"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Nhập từ cmux Classic"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "从 cmux Classic 导入"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "從 cmux Classic 匯入"}}
+      }
+    },
+    "onboarding.imm.splash.skipToTerminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Skip to Terminal"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تخطٍّ إلى الطرفية"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Preskoči na terminal"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Spring til terminal"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Direkt zum Terminal"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ir a la terminal"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Passer au terminal"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Vai al terminale"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "スキップしてターミナルへ"}},
+        "km": {"stringUnit": {"state": "translated", "value": "រំលងទៅទែមីណាល់"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "터미널로 건너뛰기"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Hopp til terminal"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przejdź do terminala"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Pular para o terminal"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Сразу в терминал"}},
+        "th": {"stringUnit": {"state": "translated", "value": "ข้ามไปที่เทอร์มินัล"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Terminale geç"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Одразу до термінала"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Bỏ qua, vào terminal"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "跳到终端"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "跳到終端機"}}
+      }
+    },
     "onboarding.imm.splash.tagline": {
       "extractionState": "manual",
       "localizations": {

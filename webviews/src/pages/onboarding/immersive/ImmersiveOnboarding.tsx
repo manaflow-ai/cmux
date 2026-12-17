@@ -204,6 +204,8 @@ export interface ImmersivePayload {
   importerCanStart?: boolean;
   importerFlowProgress?: number | null;
   workStyle: "gui" | "terminal";
+  /** cmux Classic import state; `phase: "available"` shows the welcome's Import from cmux Classic. */
+  classicImport?: { phase: string; progress: number; workspaces: number; settingsOnly: boolean; message?: string | null } | null;
   chromeStyle?: string;
   chromeStyles?: Array<{ id: string; name: string }>;
   density: string;

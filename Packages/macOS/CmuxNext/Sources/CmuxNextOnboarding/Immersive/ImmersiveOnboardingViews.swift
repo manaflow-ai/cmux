@@ -359,9 +359,14 @@ public final class ImmersiveLaunchCurtain {
     public func show() {
         guard window == nil else { return }
         let screen = OnboardingScreen.preferred()
-        let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let notchTop = SplashStageGeometry.notchTop(for: screen)
-        let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)
+        let displayFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // Windowed: the curtain covers exactly the stage window the controller opens next (title bar strip included).
+        let windowed = ImmersiveStageMode.current.isWindowed
+        let frame = windowed
+            ? ImmersiveStageWindowGeometry.initialWindowFrame(visible: screen?.visibleFrame ?? displayFrame) : displayFrame
+        let stageFrame = windowed ? ImmersiveStageWindowGeometry.stageFrame(windowFrame: frame) : frame
+        let notchTop = windowed ? 0 : SplashStageGeometry.notchTop(for: screen)
+        let metrics = SplashStageGeometry.stageMetrics(screenFrame: stageFrame, notchTop: notchTop)
         let curtain = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         curtain.isOpaque = false
@@ -373,20 +378,30 @@ public final class ImmersiveLaunchCurtain {
         curtain.collectionBehavior = OnboardingWindowLock.collectionBehavior
         // Sit strictly above `StageLayer.overlay` (+5) during handoff so `backdropWindow` (+1)
         // can order in underneath at alpha 1 while the GPU fade completes.
-        curtain.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
+        curtain.level = NSWindow.Level(rawValue: (windowed ? NSWindow.Level.normal : NSWindow.Level.statusBar).rawValue + 6)
         curtain.appearance = NSAppearance(named: .darkAqua)
 
         let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         container.wantsLayer = true
         container.layer?.backgroundColor = studioDark.cgColor
+        if windowed {
+            // A titled window's rounded corners, so the curtain hands over to the stage window without a corner flash.
+            container.layer?.cornerRadius = 12
+            container.layer?.cornerCurve = .continuous
+            container.layer?.masksToBounds = true
+        }
 
         // Render the exact same `SplashStudioBackdropNSView` as `ImmersiveBackdropContainerView`
         // so curtain dismissal has 0.00 luminance delta across the full display.
-        let studioHost = SplashStudioBackdropNSView(frame: container.bounds, winRectCSS: metrics.splashWindowCSSRect)
+        let studioHost = SplashStudioBackdropNSView(
+            frame: windowed ? ImmersiveStageWindowGeometry.stageRectInWindow(size: frame.size) : container.bounds,
+            winRectCSS: metrics.splashWindowCSSRect)
         studioHost.autoresizingMask = [.width, .height]
         container.addSubview(studioHost)
 
-        let termView = SplashOpeningTerminalView(frame: metrics.terminalRectAppKit, opticalScale: metrics.opticalScale)
+        let stageOrigin = windowed ? ImmersiveStageWindowGeometry.stageRectInWindow(size: frame.size).origin : .zero
+        let termView = SplashOpeningTerminalView(
+            frame: metrics.terminalRectAppKit.offsetBy(dx: stageOrigin.x, dy: stageOrigin.y), opticalScale: metrics.opticalScale)
         container.addSubview(termView)
 
         curtain.contentView = container
@@ -404,7 +419,7 @@ public final class ImmersiveLaunchCurtain {
             savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
         let targetOptions = StagePresentation.target(stageInFront: true, saved: savedPresentationOptions, current: NSApp.presentationOptions)
-        if NSApp.presentationOptions != targetOptions { NSApp.presentationOptions = targetOptions }
+        if !windowed, NSApp.presentationOptions != targetOptions { NSApp.presentationOptions = targetOptions }
         curtain.displayIfNeeded()
         curtain.orderFrontRegardless()
         FocusRoute(.person, "immersive launch curtain").activateApp()

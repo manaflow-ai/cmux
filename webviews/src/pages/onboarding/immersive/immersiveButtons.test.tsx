@@ -355,4 +355,44 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(sent.filter((params) => params.action === "beginTourFromSplash")).toEqual([]);
     await done();
   });
+
+  test("splash: Skip to Terminal always, Import from cmux Classic only with classic data", async () => {
+    const without = await mount(payload({ stageIndex: 0, stage: "splash" }));
+    const terminal = button(without.root, "imm-bb-alt-btn", "Skip to Terminal");
+    expectRawLook(terminal);
+    expectKeyboardActivation(terminal);
+    await expectSends(without.sent, terminal, "leave", { intent: "terminal" });
+    expect(without.root.querySelector('[data-testid="imm-splash-import-classic"]')).toBeNull();
+    await without.done();
+
+    for (const phase of ["checking", "unavailable", "alreadyImported"]) {
+      const other = await mount(payload({ stageIndex: 0, stage: "splash", classicImport: classic(phase) }));
+      expect(other.root.querySelector('[data-testid="imm-splash-import-classic"]')).toBeNull();
+      await other.done();
+    }
+
+    const withData = await mount(payload({ stageIndex: 0, stage: "splash", classicImport: classic("available") }));
+    const importClassic = button(withData.root, "imm-bb-alt-btn", "Import from cmux Classic");
+    expectRawLook(importClassic);
+    expectKeyboardActivation(importClassic);
+    await expectSends(withData.sent, importClassic, "leave", { intent: "importClassic" });
+    await withData.done();
+  });
+
+  test("splash: the ways out are disabled while the stage expands", async () => {
+    const { root, sent, done } = await mount(
+      payload({ stageIndex: 0, stage: "splash", isExpandingFromSplash: true, classicImport: classic("available") }),
+    );
+    for (const label of ["Skip to Terminal", "Import from cmux Classic"]) {
+      const el = button(root, "imm-bb-alt-btn", label);
+      expect(el.disabled).toBe(true);
+      await click(el);
+    }
+    expect(sent.filter((params) => params.action === "leave")).toEqual([]);
+    await done();
+  });
 });
+
+function classic(phase: string): NonNullable<ImmersivePayload["classicImport"]> {
+  return { phase, progress: 0, workspaces: 0, settingsOnly: false, message: null };
+}

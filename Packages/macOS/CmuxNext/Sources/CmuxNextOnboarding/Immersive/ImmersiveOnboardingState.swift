@@ -1069,6 +1069,14 @@ public final class ImmersiveOnboardingState {
         recordFinish(completed: completed); onRequestClose?(completed)
     }
 
+    /// The welcome screen's Import from Classic or Use as Terminal: onboarding closes as Skip does, and the app runs
+    /// the choice once the window is the person's again.
+    public func leave(for intent: ImmersiveExitIntent) {
+        guard classicImport.phase != .importing else { return }
+        host?.requestAfterOnboarding(intent)
+        finish(completed: false)
+    }
+
     private func runCurrentTourBeat(playEntrySound: Bool = true) {
         let beat = tourBeat
         tourTask?.cancel()
