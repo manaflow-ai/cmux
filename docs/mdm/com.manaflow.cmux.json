@@ -1147,19 +1147,19 @@
       "type" : "array"
     },
     "agents.guidance.claude" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Claude Code",
       "type" : "boolean"
     },
     "agents.guidance.codex" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Codex",
       "type" : "boolean"
     },
     "agents.guidance.otherAgents" : {
-      "default" : true,
+      "default" : false,
       "description" : "Gemini, OpenCode and agents you added get the same guidance.",
       "title" : "cmux Guidance for Other Agents",
       "type" : "boolean"
@@ -3992,22 +3992,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
@@ -5052,6 +5046,12 @@
       "default" : false,
       "description" : "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
       "title" : "Intro Walk",
+      "type" : "boolean"
+    },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
       "type" : "boolean"
     },
     "experiments.lookDescriptions" : {
@@ -8151,13 +8151,12 @@
     },
     "tabs.newTabTemplate" : {
       "default" : "minimal",
-      "description" : "The layout of the New Tab page. Terminal opens a terminal instead.",
+      "description" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
       "enum" : [
         "minimal",
-        "classic",
         "terminal"
       ],
-      "title" : "New Tab Template",
+      "title" : "Work Style",
       "type" : "string"
     },
     "tabs.overflow" : {

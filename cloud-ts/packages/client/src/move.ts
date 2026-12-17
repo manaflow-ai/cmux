@@ -12,6 +12,8 @@ import type {
   MovePolicy,
   PresenceRequest,
   PresenceResponse,
+  ReadyRequest,
+  ReadyResponse,
   RegisterChatRequest,
   ToCloudRequest,
   ToCloudResponse,
@@ -152,6 +154,13 @@ export function setPolicy(client: CloudClient, id: string, policy: MovePolicy) {
   return client.call<{ chat: MoveChat; action: MoveAction }>("PUT", `/v1/move/chats/${id}/policy`, { policy });
 }
 
+/** Probe the target Cloud machine and harness before the local harness is stopped. */
+export async function readyForMove(client: CloudClient, target: LocalSession | string, o: { size?: MachineSize; machineId?: string } = {}): Promise<ReadyResponse> {
+  const { chat, s } = await resolveLocal(client, target, o);
+  const body: ReadyRequest = { agent: s.agent, size: o.size, machineId: o.machineId };
+  return client.call<ReadyResponse>("POST", `/v1/move/chats/${chat.id}/ready`, body);
+}
+
 async function resolveLocal(client: CloudClient, target: LocalSession | string, o: { home?: string; hostId?: string }): Promise<{ chat: MoveChat; s: LocalSession }> {
   if (typeof target !== "string") return { chat: (await registerChat(client, { ...target, hostId: target.hostId ?? o.hostId })).chat, s: target };
   const { chat } = await getChat(client, target);
@@ -262,6 +271,14 @@ export async function bringBack(client: CloudClient, id: string, o: BringBackOpt
       // The chat went on in Cloud while the copy travelled: fetch the newer state once more.
       // What was just applied is the synced state, so the second apply is clean.
       if (e instanceof CloudError && e.status === 409 && attempt === 0 && /went on in Cloud/.test(e.message)) continue;
+      // Another mover of this chat (AutoCloud's handoff on a waking computer, or a second move) brought
+      // it here first: its begin replaced this copy ("no such copy to finish") or its commit already
+      // landed it ("does not run in Cloud"); chat move readback runs 49103734711 and 49142754637. The
+      // chat runs here, which is what this move asked for.
+      if (e instanceof CloudError && e.status === 409) {
+        const now = await getChat(client, chat.id).catch(() => null);
+        if (now?.chat.place === "local") return { chat: now.chat, backupRef, transcript, agentSessionId: m.agentSessionId, cwd };
+      }
       throw e;
     }
   }
@@ -292,8 +309,10 @@ export async function handoff(
       const s = a.sessions.find((x) => x.chatId === action.chatId);
       if (action.action === "stop_local") await a.stopLocal(action.chatId);
       else if (action.action === "move_to_cloud" && s) {
+        // Probe first, then freeze the local harness and transfer the final snapshot to that machine.
+        const ready = await readyForMove(client, { ...s, hostId: a.hostId }, {});
         await a.stopLocal(action.chatId);
-        await moveToCloud(client, { ...s, hostId: a.hostId }, { home: a.home, prompt: s.working ? "Continue." : undefined });
+        await moveToCloud(client, { ...s, hostId: a.hostId }, { machineId: ready.machineId, home: a.home, prompt: s.working ? "Continue." : undefined });
       } else if (action.action === "bring_back") await bringBack(client, action.chatId, { home: a.home });
       out.push({ action });
     } catch (e) {

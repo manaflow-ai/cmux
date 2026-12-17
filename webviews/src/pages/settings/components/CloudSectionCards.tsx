@@ -24,13 +24,13 @@ import { newIdempotencyKey, type BillingSummary } from "../ops";
 import { rowsByKey } from "../schema";
 import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
 import { locale } from "../strings";
+import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import {
   CLOUD_GITHUB_AUTH_MODE_KEY,
   CLOUD_USE_MY_GITHUB_LOGIN_KEY,
-  CloudGitHubLoginRowBody,
   syncCloudUseMyGitHubLogin,
   useLocalGitHubAccountName,
-} from "./CloudGitHubRows";
+} from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
@@ -625,13 +625,9 @@ function CloudBillingUsageCard({
   else quotaParts.push(`${machineCount} machine${machineCount === 1 ? "" : "s"}`);
   quotaParts.push(`${snapshotCount} snapshot${snapshotCount === 1 ? "" : "s"}`);
 
-  const runAction = async (action: "palette.pro.upgrade" | "billing.openPortal") => {
+  const runAction = (action: "palette.pro.upgrade" | "billing.openPortal") => {
     setBusy(true);
-    try {
-      await store.runAction(action, {});
-    } finally {
-      setBusy(false);
-    }
+    return store.runAction(action, {}).finally(() => setBusy(false));
   };
 
   return (
@@ -774,16 +770,16 @@ function CloudMachinesCard({
   const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
   const hasAnyItems = machines.length > 0 || archives.length > 0;
 
-  const runMachineOp = async (id: string, work: () => Promise<unknown>) => {
+  const runMachineOp = (id: string, work: () => Promise<unknown>) => {
     setBusyId(id);
-    try {
-      await work();
-      onMutated();
-    } catch {
-      // Host confirmation declines or transient refusals leave the current state intact.
-    } finally {
-      setBusyId((current) => (current === id ? null : current));
-    }
+    return work()
+      .then(
+        () => onMutated(),
+        () => {
+          // Host confirmation declines or transient refusals leave the current state intact.
+        },
+      )
+      .finally(() => setBusyId((current) => (current === id ? null : current)));
   };
 
   const togglePower = (machine: CloudMachine) => {
@@ -1035,6 +1031,7 @@ function CloudMachinesCard({
                             onClick={() => togglePower(machine)}
                           >
                             {/* retry-prompt-ok: resuming a failed cloud machine starts a paid VM: the person chooses */}
+                            {/* retry-prompt-ok: starting a failed Cloud machine again bills compute; the person chooses. */}
                             {machine.status === "failed" ? "Retry" : meta.active ? "Pause" : "Resume"}
                           </Button>
                         </span>

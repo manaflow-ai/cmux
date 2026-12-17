@@ -882,6 +882,8 @@ impl Hub {
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
         self.restore_launch(session, &child, &incarnation, kind).await;
+        // An agent kept through a restart keeps its transcript at each turn too (claude_keep.rs).
+        self.note_claude_store(session).await;
         *session.child.lock().await = Some(child.clone());
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
@@ -1063,7 +1065,7 @@ impl Hub {
                 // it): nothing can answer it any more.
                 (None, _) => {
                     let error = "the agent host never received this turn's prompt";
-                    self.append_unknown_outcome(session, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger}));
+                    self.fail_unheard_turn(session, child, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger})).await;
                     self.save_meta(session);
                 }
                 (Some(request_id), answer) => {

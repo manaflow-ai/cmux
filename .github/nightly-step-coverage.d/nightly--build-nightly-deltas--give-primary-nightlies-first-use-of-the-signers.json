@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Give primary Nightlies first use of the signers",
+  "plumbing": true,
+  "note": "tests/test_nightly_live_code_signer.py replays primary demand and the feed recheck after a failed delta prebuild."
+}

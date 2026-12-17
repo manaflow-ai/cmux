@@ -10,37 +10,107 @@
 /// hover bench (bench/thread-rail-hover.bench.ts) counted 340 forced layouts idle and 2,217 at 120
 /// events/s over the same sweep.
 ///
-/// The origin moves only when the list scrolls, something scrolls around it, the window or the list
-/// resizes, or the rail is placed anew; each of those drops the cached value (`dropListOrigin` for the
-/// last, from the rail's commit), and the next read measures once.
+/// The origin moves only when the list scrolls, something outside the sticky rail's own transcript
+/// scroller scrolls, the window or the list resizes, or the rail is placed anew; each of those drops
+/// the cached value (`dropListOrigin` for the last, from the rail's commit), and the next read
+/// measures once. One shared watcher per document tracks every live rail list and detaches as soon as
+/// none remain connected, so chat switches never leak global scroll/resize listeners.
 const origins = new WeakMap<Element, number>();
-const watched = new WeakSet<Element>();
-let resizes: ResizeObserver | undefined;
+const stickyHosts = new WeakMap<Element, Element | null>();
+
+type DocWatcher = {
+  doc: Document;
+  view: Window | null;
+  nodes: Set<HTMLElement>;
+  attached: boolean;
+  onScroll: (event: Event) => void;
+  onResize: () => void;
+  resizes: ResizeObserver | undefined;
+};
+
+const watchers = new WeakMap<Document, DocWatcher>();
 
 const drop = (node: Element) => origins.delete(node);
 
+function resolveStickyHost(node: HTMLElement): Element | null {
+  return node.closest(".acpmux-minimap")?.parentElement ?? null;
+}
+
+function detach(watcher: DocWatcher): void {
+  if (!watcher.attached) return;
+  watcher.attached = false;
+  watcher.doc.removeEventListener("scroll", watcher.onScroll, true);
+  watcher.view?.removeEventListener("resize", watcher.onResize);
+}
+
+function pruneNode(watcher: DocWatcher, node: HTMLElement): void {
+  watcher.nodes.delete(node);
+  watcher.resizes?.unobserve(node);
+  drop(node);
+  stickyHosts.delete(node);
+  if (watcher.nodes.size === 0) detach(watcher);
+}
+
+function getWatcher(doc: Document): DocWatcher {
+  let watcher = watchers.get(doc);
+  if (watcher) return watcher;
+  const view = doc.defaultView;
+  const nodes = new Set<HTMLElement>();
+  const onScroll = (event: Event) => {
+    const target = event.target;
+    for (const node of nodes) {
+      if (!node.isConnected) {
+        pruneNode(watcher!, node);
+        continue;
+      }
+      if (target === doc || target === node) {
+        drop(node);
+        continue;
+      }
+      if (target instanceof Node) {
+        // `.acpmux-minimap` is `position: sticky; top: 0` inside `.acpmux-scroll`: scrolling the
+        // transcript does not move the sticky rail's client Y (matching PreviewCard.tsx). Dropping
+        // the cache on transcript scrolls invalidated `listOrigin` on every 120Hz scroll frame.
+        const host = stickyHosts.get(node);
+        if (host && target === host) continue;
+        if (target.contains(node)) drop(node);
+      }
+    }
+  };
+  const onResize = () => {
+    for (const node of nodes) {
+      if (!node.isConnected) {
+        pruneNode(watcher!, node);
+        continue;
+      }
+      drop(node);
+    }
+  };
+  const Observer = view?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : undefined);
+  const resizes = Observer
+    ? new Observer((entries) => {
+        for (const entry of entries) {
+          const target = entry.target as HTMLElement;
+          if (!target.isConnected) pruneNode(watcher!, target);
+          else drop(target);
+        }
+      })
+    : undefined;
+  watcher = { doc, view, nodes, attached: false, onScroll, onResize, resizes };
+  watchers.set(doc, watcher);
+  return watcher;
+}
+
 function watch(node: HTMLElement): void {
-  if (watched.has(node)) return;
-  watched.add(node);
-  const view = node.ownerDocument.defaultView;
-  // The list's own scroll, or one of a box holding it (the page's), moves its origin; scroll events
-  // don't bubble, so one capturing listener on the document hears them all. A scroller beside it (the
-  // transcript, which scrolls every frame while the chat streams) doesn't move it and keeps the cache.
-  const doc = node.ownerDocument;
-  doc.addEventListener(
-    "scroll",
-    (event) => {
-      const target = event.target;
-      if (target === doc || (target instanceof Node && target.contains(node))) drop(node);
-    },
-    { capture: true, passive: true },
-  );
-  view?.addEventListener("resize", () => drop(node), { passive: true });
-  if (typeof ResizeObserver === "function") {
-    resizes ??= new ResizeObserver((entries) => {
-      for (const entry of entries) drop(entry.target);
-    });
-    resizes.observe(node);
+  const watcher = getWatcher(node.ownerDocument);
+  stickyHosts.set(node, resolveStickyHost(node));
+  if (watcher.nodes.has(node)) return;
+  watcher.nodes.add(node);
+  watcher.resizes?.observe(node);
+  if (!watcher.attached) {
+    watcher.attached = true;
+    watcher.doc.addEventListener("scroll", watcher.onScroll, { capture: true, passive: true });
+    watcher.view?.addEventListener("resize", watcher.onResize, { passive: true });
   }
 }
 
@@ -56,5 +126,10 @@ export function listOrigin(node: HTMLElement): number {
 
 /// The rail was placed anew (its top, height or list offset changed): the next read measures.
 export function dropListOrigin(node: Element | null | undefined): void {
-  if (node) drop(node);
+  if (!node) return;
+  drop(node);
+  if (!node.isConnected && node instanceof HTMLElement) {
+    const watcher = watchers.get(node.ownerDocument);
+    if (watcher && watcher.nodes.has(node)) pruneNode(watcher, node);
+  }
 }

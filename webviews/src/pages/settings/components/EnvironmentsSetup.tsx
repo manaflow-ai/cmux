@@ -52,6 +52,8 @@ import { Icon } from "../icons";
 import { sectionHref } from "../router";
 import type { ConnectedGitHubRepo, SettingsState, SettingsStore, WorktreeProject } from "../store";
 import { t } from "../strings";
+import { CmuxAccountButtons } from "./CmuxAccountButtons";
+import { cmuxAccountView } from "./cmuxAccountView";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
@@ -292,6 +294,47 @@ function syntheticProjectEnvironment(project: PendingProject): CloudEnvironment 
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
 /** `focus`: the environment (and optional section) the page opens on (`projects/<envId>-<part>`). */
+type PendingBridge = {
+  setPending: (value: PendingProject | null) => void;
+  setOnCreated: (fn: ((created: CloudEnvironment) => void) | null) => void;
+};
+
+function createPendingEnvironmentStore(client: EnvironmentClient): { editor: EnvironmentStore; bridge: PendingBridge } {
+  let pending: PendingProject | null = null;
+  let onCreated: ((created: CloudEnvironment) => void) | null = null;
+  const bridge: PendingBridge = {
+    setPending: (value) => {
+      pending = value;
+    },
+    setOnCreated: (fn) => {
+      onCreated = fn;
+    },
+  };
+  const adapter: EnvironmentClient = {
+    list: () => client.list(),
+    get: async (id) => {
+      if (id.startsWith("__pending__") && pending) {
+        return syntheticProjectEnvironment(pending);
+      }
+      return client.get(id);
+    },
+    update: async (id, patch) => {
+      if (id.startsWith("__pending__") && pending) {
+        const active = pending;
+        const created = await client.create!({ name: active.name, setup_script: null });
+        const fullPatch = active.repo && patch.repo === undefined ? { ...patch, repo: active.repo } : patch;
+        const updated = Object.keys(fullPatch).length > 0 ? await client.update(created.id, fullPatch) : created;
+        onCreated?.(updated);
+        return updated;
+      }
+      return client.update(id, patch);
+    },
+    derive: (options) => client.derive(options),
+    create: client.create,
+  };
+  return { editor: new EnvironmentStore(adapter), bridge };
+}
+
 export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
   const store = useStore();
   const accounts = useSettingsSelector(accountsOf);
@@ -325,34 +368,27 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
   );
 }
 
-/** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs). */
+/** Signed out: the account row's own actions (Sign In, or Open in Browser and Cancel while one runs), in its words. */
 function SignInPrompt() {
   const store = useStore();
   const cmux = useSettingsSelector(accountsOf)?.cmux;
+  const line = cmux ? (cmux.busy ? cmuxAccountView(cmux).title : cmux.note) : null;
   return (
     <div className="row" data-environments-unavailable="">
       <div className="row-main">
         <div className="row-label">
           <div className="row-title">{t("settingsPage.cloudEnvironments.unavailable")}</div>
-          {cmux?.note && <div className="row-help">{cmux.note}</div>}
+          {line && <div className="row-help">{line}</div>}
         </div>
-        <div className="row-control">
-          {cmux?.buttons
-            .filter((button) => !button.destructive)
-            .map((button) => (
-              <Button
-                key={button.id}
-                type="button"
-                className="button"
-                variant={button.id === "cmux.signIn" ? "solid" : "subtle"}
-                disabled={button.disabled || (cmux.busy && button.id === "cmux.signIn")}
-                data-account-button={button.id}
-                onClick={() => void store.runAccounts({ action: button.id })}
-              >
-                {button.title}
-              </Button>
-            ))}
-        </div>
+        {cmux && (
+          <div className="row-control">
+            <CmuxAccountButtons
+              buttons={cmux.buttons.filter((button) => !button.destructive)}
+              disabled={(button) => cmux.busy && button.id === "cmux.signIn"}
+              onRun={(id) => void store.runAccounts({ action: id })}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -399,39 +435,14 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [gitHubRepos, setGitHubRepos] = useState<ConnectedGitHubRepo[]>([]);
   const [gitHubReposConnected, setGitHubReposConnected] = useState(false);
   const [gitHubReposTruncated, setGitHubReposTruncated] = useState(false);
-  const addPickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const [addPickerTrigger, setAddPickerTrigger] = useState<HTMLButtonElement | null>(null);
   const pickerSearchRef = useRef<HTMLInputElement>(null);
 
-  const pendingRef = useRef<PendingProject | null>(pendingProject);
-  pendingRef.current = pendingProject;
-  const createdFromPendingRef = useRef<((created: CloudEnvironment) => void) | null>(null);
-
   // Client adapter that transparently creates an unconfigured project's Cloud environment on first save gesture.
-  const [editor] = useState(() => {
-    const adapter: EnvironmentClient = {
-      list: () => client.list(),
-      get: async (id) => {
-        if (id.startsWith("__pending__") && pendingRef.current) {
-          return syntheticProjectEnvironment(pendingRef.current);
-        }
-        return client.get(id);
-      },
-      update: async (id, patch) => {
-        if (id.startsWith("__pending__") && pendingRef.current) {
-          const pending = pendingRef.current;
-          const created = await client.create!({ name: pending.name, setup_script: null });
-          const fullPatch = pending.repo && patch.repo === undefined ? { ...patch, repo: pending.repo } : patch;
-          const updated = Object.keys(fullPatch).length > 0 ? await client.update(created.id, fullPatch) : created;
-          createdFromPendingRef.current?.(updated);
-          return updated;
-        }
-        return client.update(id, patch);
-      },
-      derive: (options) => client.derive(options),
-      create: client.create,
-    };
-    return new EnvironmentStore(adapter);
-  });
+  const [{ editor, bridge: pendingBridge }] = useState(() => createPendingEnvironmentStore(client));
+  useEffect(() => {
+    pendingBridge.setPending(pendingProject);
+  }, [pendingBridge, pendingProject]);
 
   // Only the newest read lands: Refresh during an in-flight read must not let an older reply overwrite it.
   const generation = useRef(0);
@@ -521,12 +532,14 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const openId = useRef<string | undefined>(undefined);
   const editorState = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
 
-  createdFromPendingRef.current = (created) => {
-    openId.current = created.id;
-    setPendingProject(null);
-    setPicked(created.id);
-    void refresh();
-  };
+  useEffect(() => {
+    pendingBridge.setOnCreated((created) => {
+      openId.current = created.id;
+      setPendingProject(null);
+      setPicked(created.id);
+      void refresh();
+    });
+  });
 
   useEffect(() => {
     if (!subpageOpen) {
@@ -569,13 +582,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     },
     [editor],
   );
-  const run = async (gesture: () => Promise<void>) => {
+  const run = (gesture: () => Promise<void>) => {
     setBusy(true);
-    try {
-      await gesture();
-    } finally {
-      setBusy(false);
-    }
+    return gesture().finally(() => setBusy(false));
   };
   const create = (rawInput: string, linkedRepo?: string) =>
     run(async () => {
@@ -935,7 +944,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         {listing.kind === "listed" && addMode === null && !normalizedQuery && (
           <>
             <button
-              ref={addPickerTriggerRef}
+              ref={setAddPickerTrigger}
               type="button"
               className="row project-setup-list-row project-setup-list-action"
               data-menu="environments-add-row"
@@ -956,7 +965,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 setAddPickerOpen(open);
                 if (!open) setPickerQuery("");
               }}
-              anchor={addPickerTriggerRef.current}
+              anchor={addPickerTrigger}
               align="start"
               label="Add project"
               className="project-setup-picker-popover"
@@ -2263,15 +2272,11 @@ function DirectoryEnvironmentValues({
                   <input
                     type="text"
                     className="project-setup-kv-input project-setup-kv-input-key"
-                    ref={
-                      focusRowIdRef.current === row.id
-                        ? (node) => {
-                            if (!node) return;
-                            focusRowIdRef.current = undefined;
-                            focusRoute(node, "person", "new env variable row added");
-                          }
-                        : undefined
-                    }
+                    ref={(node) => {
+                      if (!node || focusRowIdRef.current !== row.id) return;
+                      focusRowIdRef.current = undefined;
+                      focusRoute(node, "person", "new env variable row added");
+                    }}
                     autoComplete="off"
                     autoCapitalize="off"
                     autoCorrect="off"

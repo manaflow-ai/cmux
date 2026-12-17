@@ -113,6 +113,15 @@ fn event() -> impl Strategy<Value = InputEvent> {
         (any::<u8>(), any::<bool>()).prop_map(|(button, down)| InputEvent::Button { button, down }),
         (any::<i32>(), any::<i32>(), any::<bool>())
             .prop_map(|(dx, dy, precise)| InputEvent::Scroll { dx, dy, precise }),
+        (any::<i32>(), any::<i32>(), any::<bool>(), 0u8..=0x3f, 0u8..=0x3f).prop_map(
+            |(dx, dy, precise, phase, momentum)| InputEvent::ScrollPhased {
+                dx,
+                dy,
+                precise,
+                phase,
+                momentum
+            }
+        ),
         "[a-zA-Z0-9 é]{0,300}".prop_map(InputEvent::Text),
         (any::<bool>(), proptest::collection::vec(any::<u8>(), 0..64))
             .prop_map(|(must_deliver, bytes)| InputEvent::Service { must_deliver, bytes }),
@@ -316,6 +325,37 @@ fn service_events_have_tag_0x80_and_refuse_unknown_flag_bits() {
     too_long.extend_from_slice(&(cmux_rd_proto::MAX_SERVICE_BYTES as u16 + 1).to_le_bytes());
     too_long.extend(std::iter::repeat_n(0u8, cmux_rd_proto::MAX_SERVICE_BYTES + 1));
     assert!(InputPacket::decode(&too_long).is_err());
+}
+
+#[test]
+fn phased_scroll_events_have_tag_6_and_refuse_unknown_phase_bits() {
+    use cmux_rd_proto::scroll_phase;
+    let packet = InputPacket {
+        first_seq: 5,
+        events: vec![InputEvent::ScrollPhased {
+            dx: -150,
+            dy: 300,
+            precise: true,
+            phase: scroll_phase::BEGAN,
+            momentum: 0,
+        }],
+    };
+    let bytes = packet.encode();
+    // u32 first_seq, u8 n, then tag, i32 dx, i32 dy, u8 precise, u8 phase, u8 momentum.
+    assert_eq!(bytes, vec![5, 0, 0, 0, 1, 6, 0x6a, 0xff, 0xff, 0xff, 0x2c, 0x01, 0, 0, 1, 1, 0]);
+    assert_eq!(packet.events[0].encoded_len(), 12);
+    assert_eq!(InputPacket::decode(&bytes).expect("decode"), packet);
+    // Every AppKit bit decodes, in both bytes; a bit AppKit does not define is refused.
+    let mut all = bytes.clone();
+    all[15] = scroll_phase::ALL;
+    all[16] = scroll_phase::ALL;
+    assert!(InputPacket::decode(&all).is_ok());
+    for (at, value) in [(15, 0x40), (16, 0x80), (14, 2)] {
+        let mut bad = bytes.clone();
+        bad[at] = value;
+        assert!(InputPacket::decode(&bad).is_err(), "byte {at} = {value:#x}");
+    }
+    assert!(InputPacket::decode(&bytes[..bytes.len() - 1]).is_err(), "short event");
 }
 
 /// Bulk chunks (rd change C5): stream frame type 3, `u64 transfer`, `u64

@@ -1,3 +1,4 @@
+import { loginTerminal } from "./loginTerminal";
 // The model picker's Add account on this Mac (cmux#68911: "doing this sign in process doesn't
 // work"): a new Claude or ChatGPT account signs in in place through the daemon's own sign-in
 // (`_acpmux/account/sign_in {family, name}`, server/account_sign_in.rs), the one Settings > Accounts
@@ -18,17 +19,25 @@ import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccoun
 import { autoSignIn } from "./cloudAgentLogin";
 
 /// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
-export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
+export const IN_PLACE_FAMILIES = ["claude", "codex", "antigravity"] as const;
 export type InPlaceFamily = (typeof IN_PLACE_FAMILIES)[number];
 
 export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+/// The families `localAccountSignIn` starts via `_acpmux/account/sign_in` on this Mac.
+export const LOCAL_SIGN_IN_FAMILIES = IN_PLACE_FAMILIES;
+export type LocalSignInFamily = InPlaceFamily;
+
+function isLocalSignInFamily(family: string): family is LocalSignInFamily {
+  return (LOCAL_SIGN_IN_FAMILIES as readonly string[]).includes(family);
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(family: LocalSignInFamily, sessionId?: string, name?: string): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -71,7 +80,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
+          if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
           const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
           if (step.ok === false) return step;
@@ -105,12 +114,25 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
 
 /// The login command acpmux names for `key` (a harness id, or a family whose harness the catalog
 /// has: "antigravity" is `agy`'s), from its harness health rows (`login`: the account home's own
-/// when it has one). Undefined when acpmux names none.
+/// when it has one). Known CLI families can start while discovery is loading. An installed ACP
+/// harness none of those name (an ACP Registry agent) signs in through its own ACP sign-in,
+/// `cmux harness login <id>`, as acpmux's own sign-in recovery says, never "no login".
 export function loginFor(
   rows: readonly unknown[],
-  catalog: readonly { id: string; family?: string; auth?: { login?: string } }[],
+  catalog: readonly {
+    id: string;
+    family?: string;
+    kind?: string;
+    notInstalled?: boolean;
+    endpoint?: boolean;
+    auth?: { login?: string };
+  }[],
   key: string,
 ): string | undefined {
+  return knownLoginFor(rows, catalog, key) ?? acpLoginFor(catalog, key);
+}
+
+function knownLoginFor(rows: readonly unknown[], catalog: Parameters<typeof loginFor>[1], key: string) {
   const ids = [key, ...catalog.filter((entry) => entry.id === key || entry.family === key).map((entry) => entry.id)];
   for (const id of ids) {
     const row = rows.find((candidate) => (candidate as { id?: unknown } | null)?.id === id) as
@@ -124,5 +146,69 @@ export function loginFor(
   }
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
-  return undefined;
+  const entry = catalog.find((candidate) => candidate.id === key);
+  if (entry?.family && entry.family !== key) return undefined;
+  return terminalLogins.get(key);
+}
+
+/// `cmux harness login <id>` for the installed ACP harness `key`, which acpmux signs in with that
+/// harness's own ACP sign-in method. Not for a profile of another agent's family (`claude-sr2`, an
+/// OpenCode provider alias): as above, it needs its own login route.
+function acpLoginFor(catalog: Parameters<typeof loginFor>[1], key: string): string | undefined {
+  const entry = catalog.find((candidate) => candidate.id === key);
+  // acpmux names a kind only off ACP, its default (`claude-stdio`, `terminal`, a router).
+  const acp = entry?.kind === undefined || entry.kind === "acp";
+  if (!entry || !acp || entry.notInstalled || entry.endpoint) return undefined;
+  if (entry.family && entry.family !== key) return undefined;
+  // A plain id only: it goes into a shell command line.
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(key) ? `cmux harness login ${key}` : undefined;
+}
+
+// Only known catalog ids may start a command before the daemon answers.
+// Custom profiles and OpenCode provider aliases need their own login route.
+const terminalLogins = new Map([
+  ["antigravity", "agy acp --login"],
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  // This profile is distinct from the native Copilot CLI.
+  ["github-copilot", "opencode auth login --provider github-copilot"],
+  // The OpenRouter runner requires the local connection key even when using OpenCode.
+  ["openrouter", "cmux openrouter login"],
+  ["cursor", "cursor-agent login"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  // Droid has no login subcommand: its own TUI signs in on first run (the ACP Registry's
+  // `factory-droid` runs `droid`).
+  ["factory-droid", "droid"],
+  ["kimi-code", "cmux harness login kimi-code"],
+  ["qwen-code", "cmux harness login qwen-code"],
+  ["droid", "droid"],
+  ["muse", "muse login"],
+  ["muse-code", "muse login"],
+  ["deepseek", "dsh web --port 0"],
+  ["prime", "prime-agent"],
+]);
+
+/// Spend the click on tab.open immediately. Only the host accepting the tab
+/// closes the form. Returning to the chat triggers the normal auth refresh.
+export async function openAccountLogin(
+  rows: Parameters<typeof loginFor>[0],
+  catalog: Parameters<typeof loginFor>[1],
+  family: string,
+  cwd: string | undefined,
+  native: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+): Promise<"opened" | "none" | "refused"> {
+  const text = loginFor(rows, catalog, family);
+  if (!text) return "none";
+  try {
+    await native("tab.open", loginTerminal(text, cwd));
+    return "opened";
+  } catch {
+    return "refused";
+  }
 }

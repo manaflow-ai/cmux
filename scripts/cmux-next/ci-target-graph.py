@@ -28,8 +28,8 @@ manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run b
 Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --partition PLAN] [--dump FILE]
   --dump FILE  read dump-package JSON from FILE instead of running swift
   --reach     report potential reverse dependency reach as JSON, without writing the graph
-  --matrix    simulate every local target edit, including affected test targets, without compiling
-  --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
+  --matrix    simulate every local target edit and report forward test-build closures
+  --partition PLAN  compare hypothetical target changes, source moves and test-build closures
   --history BASE..TIP  derive the partition's edit sets from first-parent Git history
 
 The read-only reports include local build-tool plugin edges. Graph generation and
@@ -120,17 +120,40 @@ def dump_package(dump: Path | None) -> dict:
     return json.loads(output)
 
 
+def dumped_elsewhere(path: Path) -> str | None:
+    """Map a dump-package path from another checkout to this checkout's package directory.
+
+    SwiftPM reports absolute package paths. The graph dump and graph generation jobs can use
+    different checkout roots, so the absolute path may be outside ROOT even though its package
+    directory is present here. The longest matching package-directory tail identifies that package.
+    """
+    parts = Path(os.path.normpath(path)).parts[1:]
+    for start in range(len(parts)):
+        candidate = ROOT.joinpath(*parts[start:])
+        if (candidate / "Package.swift").is_file() and in_disk_case(candidate):
+            return Path(*parts[start:]).as_posix()
+    return None
+
+
 def local_packages(manifest: dict) -> dict[str, str]:
-    """Local package name and identity (lowercased) -> repository directory."""
+    """Local package name and identity (lowercased) -> repository directory.
+
+    A dump package path outside this checkout is accepted when its package-directory tail is
+    present here. A path that cannot be placed refuses the dump instead of silently dropping the
+    package and routing its changes to no target.
+    """
     found: dict[str, str] = {}
     for dependency in manifest.get("dependencies", []):
         for spec in dependency.get("fileSystem", []):
             path = Path(spec["path"])
             if not path.is_absolute():
                 path = PACKAGE / path
-            relative = repo_relative(path)
+            relative = repo_relative(path) or dumped_elsewhere(path)
             if relative is None:
-                continue
+                raise SystemExit(
+                    f"refused: local package {spec['path']} is no package directory of this checkout: "
+                    "the dump read another tree. Nothing written; dump this checkout's own Package.swift."
+                )
             found[path.name] = relative
     return found
 
@@ -302,6 +325,18 @@ def missing_declared(graph: dict, manifest: str) -> list[str]:
     return sorted(declared - set(graph["targets"]) - LINUX_ONLY_TARGETS)
 
 
+# A local package the manifest declares by a literal path, matched after SWIFT_COMMENT_OR_STRING blanks the comments.
+DECLARED_PACKAGE = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
+
+
+def missing_packages(graph: dict, manifest: str) -> list[str]:
+    """Local packages the manifest declares by path but the graph lost: a dump whose fileSystem paths are
+    outside this checkout (local_packages drops them) would route no package change to its users."""
+    code = SWIFT_COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", manifest)
+    declared = {Path(path).name for path in DECLARED_PACKAGE.findall(code)}
+    return sorted(declared - set(graph["packages"]))
+
+
 def render(graph: dict) -> str:
     return json.dumps(graph, indent=2, sort_keys=False) + "\n"
 
@@ -332,12 +367,13 @@ def reverse_reach(reverse: dict[str, set[str]], changed: str) -> set[str]:
     return reached
 
 
-def source_inventory(graph: dict, tracked_paths: list[str]) -> dict[str, set[str]]:
-    """Count tracked Swift sources in buildable target directories, once per path."""
+def source_inventory(graph: dict, tracked_paths: list[str], *,
+                     kinds: tuple[str, ...] = ("regular", "executable")) -> dict[str, set[str]]:
+    """Count tracked Swift sources in selected target directories, once per path."""
     swift = {path for path in tracked_paths if path.endswith(".swift")}
     inventory = {}
     for name, entry in graph["targets"].items():
-        if entry["kind"] not in ("regular", "executable"):
+        if entry["kind"] not in kinds:
             continue
         directory = entry["path"]
         if not directory:
@@ -378,6 +414,40 @@ def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
     }
 
 
+def test_build_closures(graph: dict, tracked_paths: list[str]) -> dict:
+    """Potential clean-build inputs for each individual local Swift test target."""
+    targets = graph["targets"]
+    forward = {name: set(entry["targets"]) for name, entry in targets.items()}
+    inventory = source_inventory(graph, tracked_paths, kinds=("regular", "executable", "test", "plugin"))
+    rows = {}
+    for name in sorted(targets):
+        if targets[name]["kind"] != "test":
+            continue
+        reached = reverse_reach(forward, name)
+        production = set().union(*(inventory[target] for target in reached
+                                   if targets[target]["kind"] in ("regular", "executable")))
+        tests = set().union(*(inventory[target] for target in reached if targets[target]["kind"] == "test"))
+        plugins = set().union(*(inventory[target] for target in reached if targets[target]["kind"] == "plugin"))
+        rows[name] = {
+            "local_targets": sorted(reached),
+            "production_and_tool_swift_files": len(production),
+            "test_swift_files": len(tests),
+            "plugin_swift_files": len(plugins),
+            "total_tracked_swift_files": len(production | tests | plugins),
+            "local_packages": sorted({package for target in reached for package in targets[target].get("packages", [])}),
+        }
+    return rows
+
+
+def test_build_closure_changes(before_graph: dict, after_graph: dict,
+                               before_paths: list[str], after_paths: list[str]) -> dict:
+    """Changed closure rows, including newly introduced test targets."""
+    before = test_build_closures(before_graph, before_paths)
+    after = test_build_closures(after_graph, after_paths)
+    return {name: {"before": before.get(name), "after": after.get(name)}
+            for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)}
+
+
 def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
     """Model every single local-target edit using the same edges as CI routing."""
     targets = graph["targets"]
@@ -398,8 +468,9 @@ def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
             "affected_swift_files": len(files),
         })
     return {
-        "scope": "potential local target reach; tracked regular/executable Swift source inventory only; not actual compiler work or full CI job routing",
+        "scope": "potential local target reach and forward test-build inputs; tracked Swift files only; not actual compiler work or full CI job routing",
         "cases": rows,
+        "test_build_closures": test_build_closures(graph, tracked_paths),
     }
 
 
@@ -507,7 +578,9 @@ def partition_report(graph: dict, tracked_paths: list[str], plan: dict) -> dict:
     return {"scope": "hypothetical target reach and tracked Swift source counts; not compiler work or measured time",
             "total_weight": total_weight, "weighted_swift_files_before": before_total,
             "weighted_swift_files_after": after_total, "weighted_swift_files_saved": before_total - after_total,
-            "cases": rows}
+            "cases": rows,
+            "test_build_closure_changes": test_build_closure_changes(
+                graph, candidate, tracked_paths, list(relocated.values()))}
 
 
 def history_edit_sets(graph: dict, tracked_paths: list[str], revision_range: str,
@@ -600,6 +673,15 @@ def main(argv: list[str]) -> int:
             f"refused: the package dump has no {', '.join(missing)}, which "
             f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares: the dump is incomplete or read another manifest. "
             "Nothing written; dump this checkout's own Package.swift.",
+            file=sys.stderr,
+        )
+        return REFUSED
+    lost = missing_packages(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
+    if lost:
+        print(
+            f"refused: the package dump resolves no local package {', '.join(lost)} inside {ROOT}, though "
+            f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares it by path: the dump read another checkout's "
+            "packages. Nothing written; dump this checkout's own Package.swift.",
             file=sys.stderr,
         )
         return REFUSED

@@ -815,6 +815,9 @@ rm -f "$cdn/TRUNC"
 # requires it, so a commit whose tree is ready but which has no marker is not
 # requested, and one cmux-tui-artifacts dispatch backfills it, at most once per
 # job and never while an artifacts run is queued or running.
+# The marker-only path: since #77408 a commit whose Rust inputs match a published tree is ready by its digest and
+# promotes with no marker, as $other's does here, so these cases read the marker alone (CMUX_TREE_READY_BY_DIGEST=0).
+export CMUX_TREE_READY_BY_DIGEST=0
 echo "$other" > "$cdn/unmarked"; rm -f "$cdn/tree-commits/$other.json"
 echo 0 > "$TMP/gh-runs"
 RUN_ID=11 request --sha "$other" --release-compile-green
@@ -868,6 +871,7 @@ rm -f "$cdn/unmarked"; echo "tree-commits/$other.json" > "$cdn/FAIL"; echo 0 > "
 RUN_ID=14 request --sha "$other" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$other" && ! backfilled && grep -q "read failure on its tree-commit marker" < <(printf '%s\n' "$out") \
   || fail "a marker read failure must neither promote nor backfill (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+unset CMUX_TREE_READY_BY_DIGEST
 rm -f "$cdn/FAIL" "$TMP/gh-runs"
 RUN_ID=15 request --sha "$other" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$other" || fail "a marked commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"

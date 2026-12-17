@@ -436,8 +436,9 @@ async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_it
     );
     assert_eq!(identity_with(&fake, &t).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
-    // The default port's target sees that peer as another url.
-    assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fail);
+    // Its daemon now listens on the default port: --fix points the peer there.
+    assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fixed);
+    assert_eq!(fake.peers.borrow()[0]["url"], format!("ssh://{}", target(None).host));
 
     // Missing: --fix adds it at its port, and it then passes.
     let fake = Fake::default();
@@ -498,4 +499,35 @@ fn a_peer_url_matches_its_user_exactly_and_its_host_in_any_case() {
     assert!(!same_ssh_url("ssh://Alice@host.example", "ssh://alice@host.example"));
     assert!(!same_ssh_url("ssh://alice@host.example", "ssh://host.example"));
     assert!(!same_ssh_url("ssh://alice@host.example:2222", "ssh://alice@host.example"));
+}
+
+/// Two peers named port 47811 while their daemons
+/// listened on 49254 and 56580, and `machine doctor --fix` named the mismatch and changed
+/// nothing. The check without --fix still changes nothing; with it the peer is repointed.
+#[tokio::test]
+async fn doctor_fix_repoints_a_peer_at_the_port_its_daemon_listens_on() {
+    let listening = PeerTarget { port: 49254, host: "box", ..target(None) };
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://box:47900", "connected": false}));
+    let r = peer_with(&fake, &listening, false).await;
+    assert_eq!(r.state, StepState::Fail, "{r:?}");
+    assert!(r.fix.as_deref().unwrap_or("").contains("--fix"), "{r:?}");
+    assert!(!fake.mutated_here());
+    let r = peer_with(&fake, &listening, true).await;
+    assert_eq!(r.state, StepState::Fixed, "{r:?}");
+    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://box:49254");
+    // A peer whose URL names no port follows the machine's listener record: nothing to move.
+    let fake = Fake::default();
+    fake.peers.borrow_mut().push(json!({"name": "hb", "url": "ssh://box", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, false).await.state, StepState::Ok);
+    assert!(!fake.mutated_here());
+    // Another machine under that name is still never overwritten.
+    let fake = Fake::default();
+    fake.peers
+        .borrow_mut()
+        .push(json!({"name": "hb", "url": "ssh://other-box:47900", "connected": true}));
+    assert_eq!(peer_with(&fake, &listening, true).await.state, StepState::Fail);
+    assert!(!fake.mutated_here());
 }

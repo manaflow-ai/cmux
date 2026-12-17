@@ -81,6 +81,7 @@ fn ticket(authority: &TicketAuthority, permission: RelayPermission, seconds: u64
             expires_at_unix: now + seconds,
             grant: None,
             region: None,
+            home: None,
         })
         .unwrap()
 }

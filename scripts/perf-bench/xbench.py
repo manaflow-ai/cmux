@@ -240,19 +240,57 @@ class Helper:
     """benchhelper.swift, compiled once per worker into a cache keyed by its source hash."""
 
     def __init__(self, cache: str):
+        self.cache = os.path.abspath(cache)
         source = os.path.join(HERE, "benchhelper.swift")
         digest = hashlib.sha256(open(source, "rb").read()).hexdigest()[:16]
-        self.path = os.path.join(cache, f"benchhelper-{digest}")
-        if not os.path.exists(self.path):
-            os.makedirs(cache, exist_ok=True)
-            subprocess.run(["xcrun", "swiftc", "-O", "-o", self.path + ".tmp", source], check=True, timeout=600)
-            os.replace(self.path + ".tmp", self.path)
+        self.path = os.path.join(self.cache, f"benchhelper-{digest}")
+        self._ensure()
+
+    def _ensure(self, force: bool = False):
+        """Rebuild the helper if a worker pruned its cache during a long run.
+
+        The helper lives in the worker's shared cache, which can be reclaimed
+        while a measurement is still running. Compile to a process-unique
+        temporary name, then atomically replace the cached executable so
+        concurrent steps never share a temporary output.
+        """
+        if not force and os.path.isfile(self.path) and os.access(self.path, os.X_OK):
+            return
+        os.makedirs(self.cache, exist_ok=True)
+        source = os.path.join(HERE, "benchhelper.swift")
+        tmp = os.path.join(self.cache, f".{os.path.basename(self.path)}-{os.getpid()}-{time.time_ns()}.tmp")
+        try:
+            subprocess.run(["xcrun", "swiftc", "-O", "-o", tmp, source], check=True, timeout=600)
+            os.replace(tmp, self.path)
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+
+    def _run(self, *args: str, timeout: float = 30) -> subprocess.CompletedProcess:
+        for attempt in range(2):
+            self._ensure(force=attempt > 0)
+            try:
+                return subprocess.run([self.path, *args], capture_output=True, text=True, timeout=timeout)
+            except FileNotFoundError:
+                if attempt:
+                    raise
+        raise AssertionError("unreachable")
 
     def run(self, *args: str, timeout: float = 30) -> subprocess.CompletedProcess:
-        return subprocess.run([self.path, *args], capture_output=True, text=True, timeout=timeout)
+        return self._run(*args, timeout=timeout)
 
     def wait_window(self, prefix: str, timeout: float) -> subprocess.Popen:
-        return subprocess.Popen([self.path, "wait-window", prefix, str(timeout)], stdout=subprocess.PIPE, text=True)
+        for attempt in range(2):
+            self._ensure(force=attempt > 0)
+            try:
+                return subprocess.Popen([self.path, "wait-window", prefix, str(timeout)],
+                                        stdout=subprocess.PIPE, text=True)
+            except FileNotFoundError:
+                if attempt:
+                    raise
+        raise AssertionError("unreachable")
 
     def displays(self) -> dict:
         try:

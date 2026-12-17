@@ -9,6 +9,7 @@ import { lacksSharedPart, wholeNewTab } from "./sharedPart";
 import { AGENT_TONES } from "../subagents/agentTones";
 import { revealedSubagent } from "../subagents/subagentPanes";
 import { keepHandedTail } from "../tailCache";
+import { anchorSeq, type ScrollAnchor } from "../transcript/scrollAnchors";
 
 export const NEW_TAB_ADOPT_EVENT = "acpmux-newtab-adopt";
 /// Host's open tabs/workspaces changed while the page shows (AgentPaneView.refreshNewTabPlaces).
@@ -26,16 +27,16 @@ export type SessionAdoption = {
   revealTurn?: string;
   subagentTone?: number;
   tail?: unknown;
-  scrollAnchor?: { rowId: string; offset: number } | null;
+  scrollAnchor?: ScrollAnchor | null;
 };
 
 /// The place an adopt event carries: a place, null for none kept, undefined when unusable.
-function adoptedPlace(value: unknown): { rowId: string; offset: number } | null | undefined {
+function adoptedPlace(value: unknown): ScrollAnchor | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object" || value === undefined) return undefined;
-  const { rowId, offset } = value as { rowId?: unknown; offset?: unknown };
+  const { rowId, offset, seq } = value as { rowId?: unknown; offset?: unknown; seq?: unknown };
   return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
-    ? { rowId, offset }
+    ? { rowId, offset, ...anchorSeq(seq) }
     : undefined;
 }
 
@@ -85,9 +86,7 @@ export function adoptionPlan(adoption: SessionAdoption): { readsAnchor: boolean;
 
 /// The place an adoption opens at without asking the host: the event's own (none kept: undefined, latest
 /// message). Only when `adoptionPlan` reads no anchor.
-export function carriedAnchor(
-  adoption: SessionAdoption,
-): ({ rowId: string; offset: number } & { sessionId: string }) | undefined {
+export function carriedAnchor(adoption: SessionAdoption): (ScrollAnchor & { sessionId: string }) | undefined {
   return adoption.scrollAnchor ? { sessionId: adoption.sessionId, ...adoption.scrollAnchor } : undefined;
 }
 

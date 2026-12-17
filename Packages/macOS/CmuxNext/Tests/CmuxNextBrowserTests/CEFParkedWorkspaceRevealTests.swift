@@ -24,12 +24,20 @@ import Testing
         }
     }
 
+    /// `CEFTab` and `CEFPaneHost` hold their runtime `unowned`. A local runtime is freed when the test returns while
+    /// the closed window, its views and work they queued still reach the tab, whose next read of `runtime` aborts
+    /// ("read an unowned reference but object ... was already destroyed", signal 6 that cut a whole shard short).
+    /// Each test's runtime, host and tabs stay alive to the end of the run, as `CEFParkedShowTests.Rig` does.
+    static var kept: [AnyObject] = []
+
     @Test func unparkingPrewarmedWorkspacePresentsCEFHostViewWithoutUnhide() {
         let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        Self.kept.append(runtime)
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "parked-ws-pane"), profile: .default),
                                runtime: runtime)
         let tab = CEFTab(id: BrowserTabID(rawValue: "parked-ws-tab"), profile: .default, host: host, runtime: runtime)
         host.add(tab)
+        Self.kept.append(contentsOf: [host, tab] as [AnyObject])
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1289, height: 850),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -75,12 +83,14 @@ import Testing
 
     @Test func hiddenSiblingTabStaysConcealedWhenParkedWorkspaceUnparks() {
         let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        Self.kept.append(runtime)
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "parked-sibling-pane"), profile: .default),
                                runtime: runtime)
         let active = CEFTab(id: BrowserTabID(rawValue: "parked-active"), profile: .default, host: host, runtime: runtime)
         let background = CEFTab(id: BrowserTabID(rawValue: "parked-bg"), profile: .default, host: host, runtime: runtime)
         host.add(active)
         host.add(background)
+        Self.kept.append(contentsOf: [host, active, background] as [AnyObject])
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -104,10 +114,12 @@ import Testing
 
     @Test func setContentVisibleTrueBackstopPresentsMissingHostViewWhenContainerIsVisible() {
         let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        Self.kept.append(runtime)
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "backstop-pane"), profile: .default),
                                runtime: runtime)
         let tab = CEFTab(id: BrowserTabID(rawValue: "backstop-tab"), profile: .default, host: host, runtime: runtime)
         host.add(tab)
+        Self.kept.append(contentsOf: [host, tab] as [AnyObject])
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -132,10 +144,12 @@ import Testing
 
     @Test func setContentVisibleTrueDoesNotShowBrowserWhileAwaitsWindowMove() {
         let runtime = CEFRuntime(libraryLoader: { _ in .failure(.notEmbedded) })
+        Self.kept.append(runtime)
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: "move-guard-pane"), profile: .default),
                                runtime: runtime)
         let tab = CEFTab(id: BrowserTabID(rawValue: "move-guard-tab"), profile: .default, host: host, runtime: runtime)
         host.add(tab)
+        Self.kept.append(contentsOf: [host, tab] as [AnyObject])
         tab.attach(browser: 42)
         tab.awaitsWindowMove = true
 

@@ -43,7 +43,8 @@ class ProductionOnlyWorkflow(unittest.TestCase):
         self.assertIn("inputs.flow != 'production-chat'", jobs["resolve"]["if"])
         self.assertNotIn("production-chat", jobs["proof-staging"]["if"])
         self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
-        self.assertIn("ci-infra-overlay", jobs["proof-prod"]["needs"])
+        # RFD 0284: the job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay.
+        self.assertTrue(any("ci-infra-lay" in str(s.get("uses", "")) for s in jobs["proof-prod"]["steps"]))
         self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
         self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
 

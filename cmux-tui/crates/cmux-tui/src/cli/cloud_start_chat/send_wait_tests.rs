@@ -185,7 +185,7 @@ fn run_refused_send_exec(script: &str, failed_from: u32) -> (String, Duration) {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let ran = cmux_process::Command::new("sh")
         .arg("-c")
         .arg(script)
@@ -381,7 +381,7 @@ fn run_wait_read(
     let tool = guest_bin.join("cmux-tui");
     std::fs::write(&tool, cmux_tui).unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let ran = cmux_process::Command::new("sh")
         .arg("-c")
         .arg(format!("{GUEST_PRELUDE}{script}"))

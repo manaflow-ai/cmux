@@ -12,6 +12,12 @@ fi
 # shellcheck source=/dev/null
 source "$VERSION_HELPER"
 
+# This guard also runs through the controller's land-gates step, where the
+# shell guard may outlive the job wrapper that prepended CI_TOOLS/bin to PATH.
+# Resolve the repository's pinned workflow-guard interpreter here so the
+# workflow parser always has its declared PyYAML and bashlex dependencies.
+guard_python="$(bash "$ROOT_DIR/scripts/ci/car-guard-python.sh")"
+
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -98,9 +104,9 @@ done
 # Every workflow command that reads Ghostty's Zig manifest must initialize the
 # submodule earlier in the same job. Scan all workflows so a new consumer is
 # covered automatically instead of maintaining a list of job names.
-python3 "$ROOT_DIR/tests/test_check_ghostty_zig_workflows.py"
+"$guard_python" "$ROOT_DIR/tests/test_check_ghostty_zig_workflows.py"
 
-python3 \
+"$guard_python" \
   "$ROOT_DIR/tests/check_ghostty_zig_workflows.py" \
   --require-setup-zig \
   "$ROOT_DIR/.github/workflows"

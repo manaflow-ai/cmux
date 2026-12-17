@@ -31,6 +31,8 @@ export function isEffortOption(option: { id: string; category?: string | null })
     option.category === "thought_level" ||
     option.id === "effort" ||
     option.id === "reasoning_effort" ||
+    option.id === "reasoning" ||
+    option.id === "thinking" ||
     option.id === "thinking_level" ||
     option.id === "thought_level"
   );

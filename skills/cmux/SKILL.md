@@ -42,7 +42,26 @@ Inside a cmux terminal, `$CMUX_BUNDLED_CLI_PATH` is the CLI that ships with the 
 
 ## Selectors
 
-Every instance selector is a public id (`ws_…`, `pane_…`, `tab_…`, `term_…`), `caller`, `current`, or an exact name. `name:<value>` forces a name; it is required for names equal to `current` or `caller`, shaped like an id, or containing `_`. An ambiguous name fails with every candidate id. `caller` is the workspace, screen, pane, tab or terminal the command runs in (its terminal or agent chat, as `cmux identify` reports). Inside cmux, `current` means the caller's object too; it is the focused object only without a caller (a shell outside cmux) or under `--socket`/`--session`. Prefer `caller` in scripts: it fails instead of guessing. Ids are stable across app and daemon restarts. The old `window:N`, `workspace:N`, `pane:N` and `surface:N` refs are gone.
+Use public ids (`ws_…`, `pane_…`, `tab_…`, `term_…`) for a named target, or
+an exact name. `name:<value>` forces a name; an ambiguous name fails with every
+candidate id. Ids survive app and daemon restarts. The old `window:N`,
+`workspace:N`, `pane:N` and `surface:N` refs are gone.
+
+- `caller` names the CLI caller's own workspace, screen, pane, tab or terminal.
+  It refuses an unresolved caller or a route to another session. Prefer it
+  for mutations confined to your own place.
+- `current` follows the caller's place on its own session when that place is
+  known; otherwise it can resolve to the daemon's active object. Explicit
+  parent selectors constrain it. A known agent chat that the app cannot place
+  is refused.
+- `focused` selects the person's focused place when the app can resolve it,
+  otherwise the selected daemon's active place. Use it for an intentional
+  user-focused operation only.
+
+In MCP, `current` is the calling chat's place and an unresolved chat is
+refused; use `focused` for the person's place, or a public id for an explicit
+target. `cmux agents` has its own selector rules. For the full CLI routing and
+browser exceptions, see the [selector contract](../../cmux-tui/spec/cli.md#selectors).
 
 ## Running a command in a new terminal
 
@@ -77,7 +96,7 @@ To start another agent on a task and show it, use one command, `cmux agent new -
 
 To give a new chat on this Mac files (a screenshot, a log), add `--attach FILE` once per file to `cmux chat TEXT` or `cmux agents chat new -- TEXT` (MCP `agents_chat_new` with `attachments`, absolute paths): the first prompt carries them as `cmux agent send --attach` does, any type and size. A missing or unreadable file starts nothing (`attach.not_found`, `attach.not_a_file`, `attach.unreadable`). A message to a running chat (`cmux agents chat send`) carries text only and refuses `--attach` (`chat.attach_send_unsupported`); a Cloud chat refuses it too.
 
-To open a link, the MCP tool `workspace_open_url` loads it on the workspace's right side, but it navigates a browser tab already there; `cmux browser profile open URL --profile default --background true` (MCP `browser_profile_open` with `activate: false`) adds a tab and keeps the pane's selected tab. `tab focus`, `workspace focus`, `agents tab select` and `focus: true` do move the person's focus: use them only when asked. `current` is the workspace the person looks at, not yours: from a cmux terminal `status set` without a selector targets that terminal's workspace, but an agent chat has no terminal, so name the workspace (`$CMUX_WORKSPACE_ID` when set).
+To open a link, the MCP tool `workspace_open_url` loads it on the workspace's right side, but it navigates a browser tab already there; `cmux browser profile open URL --profile default --background true` (MCP `browser_profile_open` with `activate: false`) adds a tab and keeps the pane's selected tab. `tab focus`, `workspace focus`, `agents tab select` and `focus: true` do move the person's focus: use them only when asked. For status updates from a chat, name the intended workspace explicitly (`$CMUX_WORKSPACE_ID` when it names that workspace); use the [selector rules](#selectors) for other operations.
 
 ## Messaging a Chief or a person
 

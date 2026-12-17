@@ -370,6 +370,43 @@ import Testing
         await sync.unbind()
     }
 
+    /// A bind that is replaced while it is still claiming its line (it waits a hop to its client
+    /// there) leaves the line to the bind that replaced it.
+    ///
+    /// Before, that bind had made its client the sync's and only then, after the hop, moved the
+    /// connection's serial. A bind that started in between read the serial, waited for the old
+    /// client to close, found the serial moved, took itself for the superseded one and closed its
+    /// own channel; the first bind then found its client gone. No line was bound, and nothing asked
+    /// for another: the Workspaces list stayed unbound. `replacingPendingSetupClosesOnlyTheOldReader`
+    /// hit it once on a loaded host (2026-12-12: `current` closed, `macID` "old", no tree).
+    @Test(.timeLimit(.minutes(1)))
+    func aBindReplacedWhileItClaimsItsLineLeavesTheLineToTheNewBind() async throws {
+        let old = ReplayDaemonChannel(holdSnapshotRequests: [1])
+        defer { old.finish() }
+        let current = ReplayDaemonChannel()
+        defer { current.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let prepared = await WorkspaceSync.prepare(old, deviceID: "test", deviceName: "iPhone")
+        var replacing: Task<Void, Never>?
+        sync.onResumed = { point in
+            guard point == .livenessSet, replacing == nil else { return }
+            // The redial's bind, queued on the main actor: it runs up to its first wait (the old
+            // client's close) before the bind it replaces goes on.
+            replacing = Task { await sync.bind(current, macID: "current", owner: MockMacLink()) }
+            await Task.yield()
+        }
+        await sync.bind(prepared, macID: "old", owner: MockMacLink())
+        await replacing?.value
+        #expect(replacing != nil)
+        #expect(old.isClosed)
+        #expect(!current.isClosed, "the new bind took itself for the superseded one")
+        #expect(sync.macID == "current")
+        #expect(sync.isBound)
+        #expect(sync.tree?.workspaces.first?.id == "one")
+        #expect(sync.lastError == nil)
+        await sync.unbind()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func replacingPendingSetupClosesOnlyTheOldReader() async throws {
         let (held, continuation) = AsyncStream<Void>.makeStream()
@@ -515,7 +552,11 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     /// The `list-agents` reply (nil: no agents).
     private let agentsBody: String?
     /// The `list-personal` reply (nil: no personal order).
-    private let personalBody: String?
+    private var personalBody: String?
+    private var personalUnchangedCount = 0
+    /// `list-personal` requests answered `unchanged`: their `known` named the reply this Mac
+    /// answers (`list-personal-known-v1`). Counted in `listPersonalRequests` too.
+    var unchangedPersonalReplies: Int { lock.withLock { personalUnchangedCount } }
     /// The `sidebar.get` reply (nil: no sidebar document).
     private var documentBody: String?
     private var documentCount = 0
@@ -538,6 +579,9 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     var isClosed: Bool { lock.withLock { closed } }
 
     func replaceSnapshot(_ body: String) { lock.withLock { snapshotBody = body } }
+
+    /// The Mac's personal state changes (a workspace added, a row moved).
+    func replacePersonal(_ body: String) { lock.withLock { personalBody = body } }
 
     /// The Mac's sidebar document changes (a reorder or a group change on the Mac).
     func replaceDocument(_ body: String) { lock.withLock { documentBody = body } }
@@ -613,8 +657,17 @@ final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
                 push(Self.withID(id, body: agentsBody ?? #"{"ok":true,"data":{"agents":[]}}"#))
-            } else if command == "list-personal", let personalBody {
-                push(Self.withID(id, body: personalBody))
+            } else if command == "list-personal", let personalBody = lock.withLock({ personalBody }) {
+                // A reply that names its registry and revision is answered `unchanged` to a `known` that names both.
+                let held = (try? JSONSerialization.jsonObject(with: Data(personalBody.utf8)) as? [String: Any])?["data"] as? [String: Any]
+                if let known = request["known"] as? [String: Any], let registry = held?["registry_id"] as? String,
+                   let revision = held?["personal_revision"] as? Int,
+                   known["registry_id"] as? String == registry, known["personal_revision"] as? Int == revision {
+                    lock.withLock { personalUnchangedCount += 1 }
+                    push(Self.withID(id, body: #"{"ok":true,"data":{"unchanged":true,"registry_id":"\#(registry)","personal_revision":\#(revision)}}"#))
+                } else {
+                    push(Self.withID(id, body: personalBody))
+                }
             } else if command == "list-notifications" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"notifications":["# + notifications.joined(separator: ",") + "]}}"))
             } else {

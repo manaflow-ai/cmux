@@ -295,7 +295,7 @@ impl Walk<'_> {
                 items.push(Item::Skip(relative.to_string_lossy().into_owned(), Why::NameNotUtf8));
                 continue;
             };
-            if crate::link::sync_cli::names::local_only(&relative) {
+            if crate::link::sync_cli::names::local_only(relative) {
                 continue;
             }
             let name = relative.rsplit('/').next().unwrap_or(relative);

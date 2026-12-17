@@ -29,20 +29,36 @@ struct PagedLabDriver {
     /// The lab's measurement line, as JSON in its accessibility value.
     var reading: PagedLabReading { PagedLabReading(app.staticTexts["lab.hud"].value as? String ?? "") }
 
-    /// One scroll gesture. `towardOlder` scrolls into the older pages (down a `.down` list, up an
+    /// A run of scroll gestures. `towardOlder` scrolls into the older pages (down a `.down` list, up an
     /// `.up` one); otherwise back toward the newest rows.
-    func scroll(towardOlder: Bool, direction: String, speed: Speed) {
+    func scroll(towardOlder: Bool, direction: String, speed: Speed, repetitions: Int = 1) {
         // Content moves up (negative) to read further down the list.
         let contentUp = (direction == "down") == towardOlder
         switch speed {
         case .fast:
-            if contentUp { list.swipeUp(velocity: .fast) } else { list.swipeDown(velocity: .fast) }
+            for _ in 0..<repetitions {
+                if contentUp { list.swipeUp(velocity: .fast) } else { list.swipeDown(velocity: .fast) }
+            }
         case .medium:
-            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: contentUp ? 0.75 : 0.25))
-            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: contentUp ? -360 : 360)),
-                        withVelocity: XCUIGestureVelocity(rawValue: 1500), thenHoldForDuration: 0)
+            // The lab viewport stays put while section headers and cells change. Resolve the
+            // list once per direction so XCTest needn't match it again at both ends of every fling.
+            let viewport = list.frame
+            guard !viewport.isEmpty else {
+                XCTFail("Cannot fling an empty lab viewport")
+                return
+            }
+            let origin = app.frame.origin
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                dx: viewport.minX - origin.x + viewport.width * 0.85,
+                dy: viewport.minY - origin.y + viewport.height * (contentUp ? 0.75 : 0.25)
+            ))
+            let end = start.withOffset(CGVector(dx: 0, dy: contentUp ? -360 : 360))
+            for _ in 0..<repetitions {
+                start.press(forDuration: 0.02, thenDragTo: end,
+                            withVelocity: XCUIGestureVelocity(rawValue: 1500), thenHoldForDuration: 0)
+            }
         case .slow:
-            drag(by: contentUp ? -300 : 300)
+            for _ in 0..<repetitions { drag(by: contentUp ? -300 : 300) }
         }
     }
 

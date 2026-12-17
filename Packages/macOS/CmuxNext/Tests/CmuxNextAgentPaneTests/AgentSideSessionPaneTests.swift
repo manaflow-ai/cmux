@@ -96,7 +96,8 @@ struct AgentSideSessionPaneTests {
         var moves: [@MainActor () -> Void] = []
 
         func hooks() -> AgentSidePanes.Hooks {
-            AgentSidePanes.Hooks(pane: { [weak self] in self?.window.paneOf[$0] }, column: { [unowned self] _ in window.measured }) { [unowned self] decision, session, created, finished in
+            AgentSidePanes.Hooks(pane: { [weak self] in self?.window.paneOf[$0] }) { [unowned self] session, created, finished in
+                let decision = RightColumnPlacement.decide(window.measured)
                 let key = "tab-\(session)"
                 if case .tab = decision {
                     window.place(decision, key: key)

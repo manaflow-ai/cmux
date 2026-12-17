@@ -22,6 +22,7 @@ import {
   parseVisibleSlice,
   SIDEBAR_CHATS_PARTS,
   sliceSurface,
+  sliceRange,
 } from "./model";
 import { SidebarChats } from "./SidebarChats";
 
@@ -180,7 +181,13 @@ export function mountSidebarChats(
     }
     if (next.revision < block.revision) return;
     if (slice && slice.revision === next.revision && slice.top === next.top && slice.height === next.height) return;
+    // A fractional scroll can leave the mounted rows unchanged. Keep the latest slice
+    // for the next block or optimistic state, but skip the equivalent React render.
+    const drawn = drawnBlock(block, pending, open);
+    const previousRange = slice ? sliceRange(drawn, slice) : null;
+    const nextRange = sliceRange(drawn, next);
     slice = next;
+    if (previousRange && previousRange.start === nextRange.start && previousRange.end === nextRange.end) return;
     // No ready: the slice changes which rows mount, never the block's height.
     flushSync(render);
   };

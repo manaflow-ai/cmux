@@ -72,6 +72,12 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         return earlier ? "Showing messages since \(when)" : "Session started \(when)"
     }
 
+    /// What stands where older turns would load while they are on a Mac that cannot be reached
+    /// (``AgentChatStore/olderNeedsMac``).
+    static func olderNeedsMacLine(macName: String) -> String {
+        "Older messages load when \(macName.isEmpty ? "your Mac" : macName) is reachable"
+    }
+
     /// A background command's end's line (the Mac's `BackgroundTurnLine`): its words, and whether
     /// it holds the turn's rows (an acknowledgement, or a turn still running) and is open.
     struct BackgroundLine: Equatable, Sendable {
@@ -125,6 +131,9 @@ struct ChatTurnRows: Sendable {
     var rows: [ChatRow]
     /// A new value for every build: equal generations are the same rows.
     var generation: Int
+    /// The turn's edited-files card is not known yet (`ChatDiffCache` is working it out): the
+    /// turn is built again, with or without the card, once it is.
+    var waitsForDiff = false
 }
 
 /// Builds the transcript's rows from the store's turns, keeping each turn's rows until
@@ -174,6 +183,9 @@ final class ChatTranscriptBuilder {
         var rows: [ChatRow]
     }
     private var generation = 0
+    /// Turns whose rows stay memoized though a build leaves them out (the list's newest turns kept warm
+    /// below the reader's window, `ChatTranscriptList.warmNewest`, and that window while they are built).
+    var alsoKeeps: Set<String> = []
     /// The chat's senders' tones: each session that sent a message, from when the chat first heard
     /// from it (`AgentTones`, as the Mac tones a chat's agents).
     private var tones = AgentTones()
@@ -226,14 +238,14 @@ final class ChatTranscriptBuilder {
                 let built = buildTurn(turn, context: context)
                 generation += 1
                 turnBuilds += 1
-                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation)
+                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation, waitsForDiff: built.waitsForDiff)
                 memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
             }
             followsActions = rows.rows.last?.isActions ?? false
             out.append(rows)
         }
-        if memos.count > turns.count + 8 {
-            let live = Set(turns.map(\.id))
+        if memos.count > turns.count + alsoKeeps.count + 8 {
+            let live = Set(turns.map(\.id)).union(alsoKeeps)
             memos = memos.filter { live.contains($0.key) }
             blockRows = blockRows.filter { live.contains($0.value.turnID) }
         }
