@@ -1,5 +1,6 @@
 import AppKit
 import CmuxRemoteLayerKit
+import SwiftUI
 
 // The sample any-content pane: every kind of input a pane forwards lands on a control here and is listed in the event
 // log, so a screenshot shows what arrived. It also misbehaves on request, for the pane's crash and hang states:
@@ -20,6 +21,7 @@ enum SampleMain {
         func argument(_ name: String) -> String? {
             arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
+        _ = RemoteLayerApplication.shared  // the SDK's application, before any view (SwiftUI keeps the app it finds)
         if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
         let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
@@ -60,6 +62,13 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let canvas = GestureCanvas()
     private let dropZone = DropZone()
     private let hoverZone = HoverZone()
+    /// A tooltip, a popover, an alert and a sheet in AppKit, and the same from SwiftUI.
+    private let overlays = OverlayRow()
+    private lazy var swiftUIOverlays: NSHostingView<SwiftUIOverlays> = {
+        let view = NSHostingView(rootView: SwiftUIOverlays(log: { [weak self] in self?.log($0) }))
+        view.sizingOptions = []
+        return view
+    }()
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
     private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
@@ -103,6 +112,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         canvas.log = { [weak self] in self?.log($0) }
         dropZone.log = { [weak self] in self?.log($0) }
         hoverZone.log = { [weak self] in self?.log($0) }
+        overlays.log = { [weak self] in self?.log($0) }
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.string = (1...60).map { "Line \($0): scroll me with the trackpad or a wheel" }.joined(separator: "\n")
@@ -119,7 +129,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, overlays, swiftUIOverlays, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -150,7 +160,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     }
 
     /// A plain layout by hand: two columns over the log, with Crash, Hang and Quit alone in a row at the bottom, so every
-    /// control stays inside the pane from about 360 x 360 up (a pane split in two included). Those three end the helper:
+    /// control stays inside the pane from about 360 x 420 up (a pane split in two included). Those three end the helper:
     /// they sat 8 points under the slider once, and a slider drag that started a little low crashed it (2026-12-10).
     override func layout() {
         super.layout()
@@ -166,7 +176,9 @@ final class SampleView: NSView, NSTextFieldDelegate {
         checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: min(checkbox.fittingSize.width, max(column - buttonWidth - 8, 40)), height: 24)
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
         popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
-        let top: CGFloat = 136
+        overlays.frame = NSRect(x: pad, y: 132, width: w - pad * 2, height: 28)
+        swiftUIOverlays.frame = NSRect(x: pad, y: 166, width: w - pad * 2, height: 26)
+        let top: CGFloat = 200
         let statesRow: CGFloat = 28, statesGap: CGFloat = 16
         let row = max((bounds.height - top - statesRow - statesGap) * 0.42, 60)
         canvas.frame = NSRect(x: pad, y: top, width: column, height: row)

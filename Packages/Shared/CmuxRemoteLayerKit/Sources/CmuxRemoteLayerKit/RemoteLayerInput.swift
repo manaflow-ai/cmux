@@ -12,6 +12,8 @@ import CmuxRemoteLayerWire
 /// - Scrolls and gestures go to the view under the point (`hitTest`) and up its responder chain, as AppKit sends them.
 /// - Hover is computed here (``RemoteLayerHover``): AppKit drives tracking areas from the window server's pointer,
 ///   which never enters this window.
+/// - A popover, a sheet or an alert of the helper's over the pane (``RemoteLayerOverlays``) gets what happens over it,
+///   and the keys while it is up (``RemoteLayerInput+Overlays``).
 @MainActor
 final class RemoteLayerInput {
     let window: RemoteLayerWindow
@@ -19,6 +21,17 @@ final class RemoteLayerInput {
     private var eventNumber = 0
     /// Buttons down now, NSEvent's bit order (1 left, 2 right, 4 other).
     private var pressedButtons = 0
+    /// The helper's popovers, sheets and alerts over the pane.
+    weak var overlays: RemoteLayerOverlays?
+    /// Tooltips for the view under the pointer.
+    var tooltips: RemoteLayerTooltips?
+    /// Hover in each overlay window the pointer has been over (``hover(for:)``).
+    var overlayHovers: [ObjectIdentifier: (window: () -> NSWindow?, hover: RemoteLayerHover)] = [:]
+    /// The window the pointer is over, and the one that got the button that is down.
+    weak var hovered: NSWindow?
+    private weak var pressed: NSWindow?
+    /// The button went down where a sheet or an alert blocks the pane: its drags and its up go nowhere.
+    private var swallowing = false
 
     init(window: RemoteLayerWindow) {
         self.window = window
@@ -30,17 +43,14 @@ final class RemoteLayerInput {
     // MARK: Mouse
 
     func mouse(_ m: RemoteLayerMessage.Mouse) {
-        let point = window.windowPoint(x: m.x, y: m.y)
         let flags = NSEvent.ModifierFlags(rawValue: m.modifiers)
+        let target = route(x: m.x, y: m.y)
         switch m.kind {
-        case .moved:
-            hover.moved(to: point, flags: flags, timestamp: now)
-            return
-        case .entered:
-            hover.moved(to: point, flags: flags, timestamp: now)
+        case .moved, .entered:
+            pointerMoved(to: target, flags: flags, timestamp: now)
             return
         case .exited:
-            hover.exited(flags: flags, timestamp: now)
+            pointerExited(flags: flags, timestamp: now)
             return
         case .down, .up, .dragged:
             break
@@ -58,11 +68,29 @@ final class RemoteLayerInput {
         case (_, 1): type = .rightMouseDragged
         default: type = .otherMouseDragged
         }
-        if m.kind == .down { pressedButtons |= bit }
+        if m.kind == .down {
+            tooltips?.acted()
+            if pressedButtons == 0 {
+                // A click in the pane outside a popover closes it, and still does what it would have.
+                if target?.window === window { overlays?.closeTransient() }
+                pressed = target?.window
+                swallowing = target == nil
+            }
+            pressedButtons |= bit
+        }
         if m.kind == .up { pressedButtons &= ~bit }
+        // The window that got the down gets its drags and its up, wherever the pointer went.
+        let destination = swallowing ? nil : (pressed ?? target?.window)
+        if m.kind == .up, pressedButtons == 0 {
+            pressed = nil
+            swallowing = false
+        }
+        guard let destination else { return }
+        let point = destination === target?.window ? (target?.point ?? .zero)
+            : destination.convertPoint(fromScreen: window.convertPoint(toScreen: window.windowPoint(x: m.x, y: m.y)))
         eventNumber += 1
         guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: now,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber,
+                                             windowNumber: destination.windowNumber, context: nil, eventNumber: eventNumber,
                                              clickCount: max(m.clicks, m.kind == .dragged ? 0 : 1),
                                              pressure: Float(m.kind == .up ? 0 : max(m.pressure, m.kind == .down ? 1 : 0)))
         else { return }
@@ -92,9 +120,9 @@ final class RemoteLayerInput {
     /// each one on the main thread (``RemoteLayerScrolling``).
     func scroll(_ s: RemoteLayerMessage.Scroll) {
         RemoteLayerScrolling.useMainThreadScrolling()
-        let point = window.windowPoint(x: s.x, y: s.y)
-        guard let event = Self.scrollEvent(s, at: point, in: window) else { return }
-        target(at: point)?.scrollWheel(with: event)
+        tooltips?.acted()
+        guard let at = route(x: s.x, y: s.y), let event = Self.scrollEvent(s, at: at.point, in: at.window) else { return }
+        target(at: at.point, in: at.window)?.scrollWheel(with: event)
     }
 
     /// cmux's scroll as a real scroll event at `point` in `window`. Real, not a subclass that overrides the public
@@ -140,9 +168,9 @@ final class RemoteLayerInput {
     // MARK: Gestures
 
     func gesture(_ g: RemoteLayerMessage.Gesture) {
-        let point = window.windowPoint(x: g.x, y: g.y)
-        let event = RemoteLayerGestureEvent(g, at: point, in: window, number: window.windowNumber, timestamp: now)
-        guard let view = target(at: point) else { return }
+        guard let at = route(x: g.x, y: g.y) else { return }
+        let event = RemoteLayerGestureEvent(g, at: at.point, in: at.window, number: at.window.windowNumber, timestamp: now)
+        guard let view = target(at: at.point, in: at.window) else { return }
         switch g.kind {
         case .magnify: view.magnify(with: event)
         case .rotate: view.rotate(with: event)
@@ -152,8 +180,8 @@ final class RemoteLayerInput {
         }
     }
 
-    /// The view a located event goes to: the deepest view under `point`, else the content view.
-    func target(at point: NSPoint) -> NSView? {
+    /// The view a located event goes to: the deepest view of `window` under `point`, else its content view.
+    func target(at point: NSPoint, in window: NSWindow) -> NSView? {
         guard let content = window.contentView else { return nil }
         return content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
     }
@@ -167,6 +195,9 @@ final class RemoteLayerInput {
         case .flagsChanged: .flagsChanged
         }
         let flags = NSEvent.ModifierFlags(rawValue: k.modifiers)
+        if type == .keyDown { tooltips?.acted() }
+        // A popover, a sheet or an alert over the pane has the keys while it is up.
+        let window = keyWindow
         guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: now,
                                            windowNumber: window.windowNumber, context: nil,
                                            characters: k.kind == .flagsChanged ? "" : k.characters,
@@ -189,7 +220,7 @@ final class RemoteLayerInput {
 
     /// The first responder when it takes text, else nil.
     var textClient: (any NSTextInputClient & NSResponder)? {
-        window.firstResponder as? (any NSTextInputClient & NSResponder)
+        keyWindow.firstResponder as? (any NSTextInputClient & NSResponder)
     }
 
     func text(_ t: RemoteLayerMessage.TextInput) {
@@ -197,7 +228,7 @@ final class RemoteLayerInput {
         if t.op == .command {
             // crash-allow: an input method command (insertNewline:, moveLeft:...): doCommand / tryToPerform ignore one no responder implements
             let selector = NSSelectorFromString(t.command)
-            if let client = textClient { client.doCommand(by: selector) } else { _ = window.firstResponder?.tryToPerform(selector, with: nil) }
+            if let client = textClient { client.doCommand(by: selector) } else { _ = keyWindow.firstResponder?.tryToPerform(selector, with: nil) }
             return
         }
         guard let client = textClient else { return }
@@ -215,7 +246,11 @@ final class RemoteLayerInput {
     /// AppKit runs a tracking loop on the main thread (a menu the view opened, a control tracking the mouse). Hover
     /// waits for it to end, as the window under an open menu does in an app.
     var tracking = false {
-        didSet { hover.frozen = tracking }
+        didSet {
+            hover.frozen = tracking
+            overlayHovers.values.forEach { $0.hover.frozen = tracking }
+            tooltips?.suspended = tracking
+        }
     }
 
     func textState() -> RemoteLayerMessage.TextState {
@@ -255,6 +290,7 @@ final class RemoteLayerInput {
     /// there, with nothing to undo, and never reach a view that keeps its own undo.
     func editTarget(for selector: Selector) -> NSObject? {
         var chain: [NSObject] = []
+        let window = keyWindow
         var responder = window.firstResponder
         while let next = responder {
             chain.append(next)

@@ -14,6 +14,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case appearance(Appearance)
     case focus(Focus)
     case activation(Activation)
+    case visibility(Visibility)
     case mouse(Mouse)
     case scroll(Scroll)
     case gesture(Gesture)
@@ -54,6 +55,7 @@ extension RemoteLayerMessage {
         case .appearance: "appearance"
         case .focus: "focus"
         case .activation: "activation"
+        case .visibility: "visibility"
         case .mouse: "mouse"
         case .scroll: "scroll"
         case .gesture: "gesture"
@@ -178,6 +180,20 @@ extension RemoteLayerMessage {
     public struct Activation: Codable, Equatable, Sendable {
         public var active: Bool
         public init(active: Bool) { self.active = active }
+    }
+
+    /// Whether the person can see the pane, and whether cmux shows something of its own over it. A helper takes what
+    /// it shows outside its view (a tooltip, a popover, an alert, a sheet) off the screen while the pane is not
+    /// `shown` (its tab is not selected, its window is minimized or gone) or is `covered` (a card or sheet of cmux's
+    /// lies over the pane: the helper never draws over cmux's own questions). A cmux that never sends it shows the
+    /// pane; an older helper skips it.
+    public struct Visibility: Codable, Equatable, Sendable {
+        public var shown: Bool
+        public var covered: Bool
+        public init(shown: Bool, covered: Bool = false) {
+            self.shown = shown
+            self.covered = covered
+        }
     }
 
     public enum MouseKind: String, Codable, Sendable {

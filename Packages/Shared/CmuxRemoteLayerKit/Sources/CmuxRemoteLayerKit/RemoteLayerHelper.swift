@@ -68,6 +68,11 @@ public final class RemoteLayerHelper {
     private var liveResizeGeneration = 0
     private let input: RemoteLayerInput
     private let accessibility: RemoteLayerAccessibility
+    /// The popovers, sheets and alerts the view opens, kept over the pane (``RemoteLayerOverlays``).
+    private let overlays: RemoteLayerOverlays
+    /// The tooltips of the view under the pointer, and the window they show in (``RemoteLayerTooltips``).
+    private let tooltips: RemoteLayerTooltips
+    private let tooltipPanel = RemoteLayerTooltipPanel()
     private var channel: RemoteLayerMainChannel?
     private var drag: RemoteLayerDragSession?
     private var listening: RemoteLayerListener?
@@ -100,7 +105,21 @@ public final class RemoteLayerHelper {
         window = RemoteLayerWindow(size: NSSize(width: 400, height: 300))
         input = RemoteLayerInput(window: window)
         accessibility = RemoteLayerAccessibility(window: window)
-        stage = RemoteLayerContentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let stage = RemoteLayerContentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        self.stage = stage
+        overlays = RemoteLayerOverlays(pane: window) { [weak stage] in
+            guard let stage, let window = stage.window else { return .zero }
+            return window.convertToScreen(stage.convert(stage.bounds, to: nil))
+        }
+        // Before the view adds its tooltip rects (a layout pass, later): they are recorded as they are added.
+        let source = RemoteLayerTooltipSource()
+        let panel = tooltipPanel
+        tooltips = RemoteLayerTooltips(resolve: { source.tooltip(in: $0, at: $1) }, present: { hit, pointer in
+            if let hit { panel.show(hit.text, pointer: pointer) } else { panel.hide() }
+        })
+        input.overlays = overlays
+        input.tooltips = tooltips
+        accessibility.extraRoots = { [weak overlays] in overlays?.contentViews ?? [] }
         stage.autoresizingMask = [.minYMargin]
         canvas.frame = stage.frame
         canvas.wantsLayer = true
@@ -114,6 +133,7 @@ public final class RemoteLayerHelper {
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
+        overlays.onChange = { [weak self] in self?.refreshKeyState() }
     }
 
     /// A view that lays itself out with constraints (`translatesAutoresizingMaskIntoConstraints` off) ignores its
@@ -172,6 +192,7 @@ public final class RemoteLayerHelper {
             guard let self, self.channel != nil else { return }
             self.send(.frame)
         }
+        overlays.start()
         if let fd {
             connect(fd: fd, exitWhenClosed: true)
         } else if let path {
@@ -243,6 +264,10 @@ public final class RemoteLayerHelper {
         motion = RemoteLayerMotionBurst()
         window.hostActive = false
         window.hostFocused = false
+        // No pane: nothing of the helper's stays on screen.
+        tooltips.dismiss()
+        overlays.shown = false
+        overlays.stateChanged()
         endLiveResize()
         window.orderOut(nil)
         onConnection?(false)
@@ -318,21 +343,31 @@ public final class RemoteLayerHelper {
             window.hostFocused = hello.focused
             canvasPlaced = hello.canvas == true
             canvasFit = nil
+            // Shown until cmux says otherwise (`visibility`; an older cmux never does).
+            (overlays.shown, overlays.covered) = (true, false)
             apply(hello.geometry, live: false)
             input.hover.refreshTrackingAreas(all: true)
             apply(hello.appearance)
             window.orderFront(nil)
             window.makeFirstResponder(view.acceptsFirstResponder ? view : window.initialFirstResponder)
+            overlays.stateChanged()
             contentChanged()
         case .appearance(let appearance):
             apply(appearance)
         case .focus(let focus):
             window.hostFocused = focus.focused
+            if !focus.focused { paneTurnedAway() }
+            overlays.stateChanged()
             refreshKeyState()
             onFocus?(focus.focused)
         case .activation(let activation):
             window.hostActive = activation.active
+            if !activation.active { tooltips.dismiss() }
+            overlays.stateChanged()
             refreshKeyState()
+        case .visibility(let visibility):
+            if !visibility.shown || visibility.covered { tooltips.dismiss() }
+            (overlays.shown, overlays.covered) = (visibility.shown, visibility.covered)
         case .mouse(let mouse):
             input.mouse(mouse)
             acknowledge(mouse.seq)
@@ -366,6 +401,13 @@ public final class RemoteLayerHelper {
         default:
             break
         }
+    }
+
+    /// The pane lost the keyboard, moved or changed size: a tooltip goes, and so does a popover that closes when the
+    /// person turns elsewhere, as both do in an app's own window.
+    private func paneTurnedAway() {
+        tooltips.dismiss()
+        overlays.closeTransient()
     }
 
     /// Replays the newest pointer motion of a burst; its ack covers the ones it stood for (acks count up to their seq).
@@ -414,8 +456,28 @@ public final class RemoteLayerHelper {
             } else {
                 content.cacheDisplay(in: bounds, to: rep)
             }
+            self.drawOverlays(into: rep)
         }
         return .init(id: id, png: encoded?.png.base64EncodedString() ?? "", scale: Double(encoded?.scale ?? 0))
+    }
+
+    /// Draws what the helper shows over the pane now (a popover, a sheet, an alert, a tooltip) into a picture of the
+    /// pane, where each is on screen: cmux's screenshot of its window and `remoteLayer.shot` show what the person sees.
+    private func drawOverlays(into rep: NSBitmapImageRep) {
+        var shown = overlays.presentable ? overlays.windows : []
+        if let tip = tooltipPanel.window { shown.append(tip) }
+        guard !shown.isEmpty, let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        let pane = window.convertToScreen(stage.convert(stage.bounds, to: nil))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        for overlay in shown {
+            guard let view = overlay.contentView?.superview ?? overlay.contentView,
+                  let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: image)
+            _ = image.draw(in: NSRect(x: overlay.frame.minX - pane.minX, y: overlay.frame.minY - pane.minY, width: overlay.frame.width,
+                                  height: overlay.frame.height))
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     /// A picture of `size` points as PNG: at `scale` pixels per point, else 1, else 0.5, the first whose base64 fits in
@@ -460,6 +522,7 @@ public final class RemoteLayerHelper {
         let place = NSRect(x: 0, y: canvasSize.height - size.height, width: size.width, height: size.height)
         let resized = stage.frame.size != size
         let redraw = resized || stage.frame != place || window.frame.size != frame.size
+        if live, resized || window.frame.origin != frame.origin { paneTurnedAway() }
         // Only a resize's draws tell the inbox how long a draw takes; the first layout is no measure of them.
         let timed = resized && live
         if timed {
@@ -589,6 +652,7 @@ public final class RemoteLayerHelper {
             view.subviews.forEach(redraw)
         }
         if let content = window.contentView { redraw(content) }
+        overlays.windows.compactMap(\.contentView).forEach(redraw)
         contentChanged()
     }
 

@@ -14,6 +14,7 @@ let everyCase: [RemoteLayerMessage] = {
         .appearance(M.Appearance(dark: false, background: "#ffffff", foreground: "#000000", accent: "#0a84ff")),
         .focus(M.Focus(focused: true)),
         .activation(M.Activation(active: true)),
+        .visibility(M.Visibility(shown: false, covered: true)),
         .mouse(M.Mouse(seq: 11, kind: .dragged, x: 10.5, y: 20.25, button: 2, buttonNumber: 4, clicks: 3,
                        modifiers: 0x10_0000, pressure: 0.75)),
         .scroll(M.Scroll(seq: 12, x: 1, y: 2, dx: -3.5, dy: 42.125, precise: true, phase: 4, momentum: 1, modifiers: 0x8_0000)),
@@ -75,7 +76,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 29)
+        #expect(types.count == 30)
     }
 
     @Test("encoded messages are one line ending in a newline")

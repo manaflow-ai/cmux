@@ -59,6 +59,8 @@ public final class RemoteLayerPaneView: NSView {
     /// The window whose key look the pane follows (``KeyFamilyFollowing``).
     private weak var followedWindow: NSWindow?
     private var tracking: NSTrackingArea?
+    /// Tells the helper whether the pane is shown and whether cmux has something of its own over it.
+    private(set) lazy var visibility = RemoteLayerPaneVisibility(view: self)
 
     public override init(frame: NSRect) {
         super.init(frame: frame)
@@ -203,6 +205,7 @@ public final class RemoteLayerPaneView: NSView {
         lastGeometry = geometry
         seenGeometry = geometry
         sizePacer.discard()
+        visibility.helloSent()
         let appearance = currentAppearance()
         lastAppearance = appearance
         let active = isActive
@@ -235,6 +238,7 @@ public final class RemoteLayerPaneView: NSView {
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
     func reportGeometry() {
+        visibility.report()
         guard let geometry = currentGeometry(), geometry != seenGeometry else { return }
         seenGeometry = geometry
         // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
@@ -288,6 +292,7 @@ public final class RemoteLayerPaneView: NSView {
             window?.followKeyFamily(self)
             followedWindow = window
         }
+        visibility.follow(window)
         guard window != nil else { return }
         reportGeometry()
         reportActivation()

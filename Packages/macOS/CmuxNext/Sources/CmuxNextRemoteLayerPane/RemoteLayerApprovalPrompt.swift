@@ -145,6 +145,8 @@ public final class RemoteLayerApprovalPrompt {
 
     /// The card for `request`, or none.
     private func draw(_ request: RemoteLayerApprovalRequest?) {
+        // A helper takes what it shows over its pane (a popover, an alert) away while the card lies over the pane.
+        defer { NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil) }
         guard let request else {
             panel?.onHide = nil
             panel?.hide()

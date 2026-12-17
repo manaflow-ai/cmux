@@ -11,6 +11,9 @@ final class RemoteLayerAccessibility {
     /// The element behind each node id of the last tree sent.
     private var elements: [Int: NSObject] = [:]
     private var lastTree: [RemoteLayerMessage.AccessibilityNode] = []
+    /// The content of the helper's other windows over the pane (a popover, a sheet, an alert): their elements follow
+    /// the pane's own in the tree, placed where they are over the pane, so VoiceOver and `cmux helper tree` see them.
+    var extraRoots: @MainActor () -> [NSView] = { [] }
 
     init(window: NSWindow) {
         self.window = window
@@ -51,6 +54,7 @@ final class RemoteLayerAccessibility {
             for child in children { visit(child, parent: id) }
         }
         visit(content, parent: -1)
+        for root in extraRoots() { visit(root, parent: -1) }
         self.elements = elements
         return nodes
     }
@@ -68,7 +72,7 @@ final class RemoteLayerAccessibility {
         case .press:
             if let button = object as? NSButton { button.performClick(nil) } else { RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityButton.accessibilityPerformPress)) }
         case .focus:
-            if let view = object as? NSView { window.makeFirstResponder(view) } else { RemoteLayerAXElement(object)?.focus() }
+            if let view = object as? NSView { (view.window ?? window).makeFirstResponder(view) } else { RemoteLayerAXElement(object)?.focus() }
         case .increment:
             RemoteLayerAXElement(object)?.perform(#selector(NSAccessibilityStepper.accessibilityPerformIncrement))
         case .decrement:
@@ -141,6 +145,10 @@ struct RemoteLayerAXElement {
     var children: [NSObject]? {
         if let typed { return typed.accessibilityChildren() as? [NSObject] }
         return read(#selector(NSAccessibilityProtocol.accessibilityChildren)) as? [NSObject]
+    }
+    var parent: NSObject? {
+        if let typed { return typed.accessibilityParent() as? NSObject }
+        return read(#selector(NSAccessibilityProtocol.accessibilityParent)) as? NSObject
     }
 
     /// Its label, else its title, else its placeholder. A button that shows a title beside an image is named by the

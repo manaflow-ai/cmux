@@ -13,7 +13,7 @@ final class RemoteLayerHover {
     /// The cursor the pane shows now; set by the views (`NSCursor.set()` is caught in ``RemoteLayerCursorCapture``).
     var onCursor: ((RemoteLayerMessage.Cursor) -> Void)?
     /// The cursor the helper's views set last.
-    private let cursors = RemoteLayerCursorCapture()
+    private let cursors = RemoteLayerCursorCapture.shared
 
     /// Views asked for their tracking areas since the window last changed size (weak: a freed view drops out, and
     /// a new view is never taken for an old one).
@@ -124,6 +124,12 @@ final class RemoteLayerHover {
 
     private var lastReported: String?
 
+    /// The pointer came to this window from another of the helper's (the pane's view, a popover over it): the cursor
+    /// cmux shows is that window's, so this one's next is sent even when it equals the last one sent from here.
+    func forgetCursor() {
+        lastReported = nil
+    }
+
     func report(_ cursor: NSCursor) {
         let message = RemoteLayerCursorCapture.message(for: cursor)
         guard message.name != lastReported || message.name == RemoteLayerCursorName.custom.rawValue else { return }
@@ -196,15 +202,17 @@ private final class TrackingEvent: NSEvent {
 }
 
 /// Which cursor the helper's views set last: `NSCursor.set()` is swizzled to record it, since the helper's window is
-/// never under the real pointer and a set cursor would otherwise change nothing anyone sees. A helper process has one
-/// window and so one capture; a second capture would chain onto the first and both would record.
+/// never under the real pointer and a set cursor would otherwise change nothing anyone sees. One capture for the
+/// process: the pane's window and each popover, sheet or alert over it has a hover of its own, and they share it.
 @MainActor
 final class RemoteLayerCursorCapture {
+    static let shared = RemoteLayerCursorCapture()
+
     weak var last: NSCursor?
     /// Counts `set()` calls, so a hover can tell whether its events set a cursor.
     private(set) var serial = 0
 
-    init() {
+    private init() {
         guard let original = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.set)) else { return }
         typealias SetFunction = @convention(c) (NSCursor, Selector) -> Void
         let originalImplementation = unsafeBitCast(method_getImplementation(original), to: SetFunction.self)

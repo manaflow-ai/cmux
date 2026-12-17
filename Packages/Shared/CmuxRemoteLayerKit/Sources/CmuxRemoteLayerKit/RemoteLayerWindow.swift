@@ -12,7 +12,8 @@ public final class RemoteLayerApplication: NSApplication {
     /// window a person types in is in an app. AppKit's own are nil, since the window never becomes key for real, and an
     /// action sent to no target starts at them: a text view's Cut, Copy and Paste menu, a button with no target,
     /// `NSApp.sendAction(_:to: nil, from:)` found nothing and stayed disabled or did nothing.
-    public override var keyWindow: NSWindow? { super.keyWindow ?? paneWindow }
+    /// While a popover, a sheet or an alert of the helper's has the pane's keyboard, that window is the key one.
+    public override var keyWindow: NSWindow? { super.keyWindow ?? (paneWindow as? RemoteLayerWindow)?.keyOverlay ?? paneWindow }
     public override var mainWindow: NSWindow? { super.mainWindow ?? paneWindow }
 
     private var paneWindow: NSWindow? {
@@ -54,7 +55,11 @@ final class RemoteLayerWindow: NSWindow {
     /// The pane has cmux's keyboard.
     var hostFocused = false
 
-    override var isKeyWindow: Bool { hostFocused && hostActive }
+    /// The popover, sheet or alert of the helper's that has the pane's keyboard instead of this window
+    /// (``RemoteLayerOverlays``).
+    weak var keyOverlay: NSWindow?
+
+    override var isKeyWindow: Bool { hostFocused && hostActive && keyOverlay == nil }
     override var isMainWindow: Bool { hostActive }
     /// Never key for real: the window server would then send it the person's keys.
     override var canBecomeKey: Bool { false }
