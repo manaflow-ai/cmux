@@ -520,6 +520,10 @@ impl HolderSink {
             return (0, 0, false);
         }
         let (kind_len, replay) = state.leading_kind();
+        // Every run is non-empty, so queued bytes always give a kind; a 0
+        // here with bytes queued would read as the stream's end.
+        debug_assert!(kind_len > 0 || state.bytes.is_empty(), "queued bytes of no kind");
+        let kind_len = if kind_len == 0 { state.bytes.len() } else { kind_len };
         let buf_len = buf.len().min(kind_len);
         let buf = buf.get_mut(..buf_len).unwrap_or_default();
         // Taken, not parsed: the bytes stay queued (and in `pending`) until
@@ -750,6 +754,15 @@ pub(crate) enum SinkEnd {
 /// A plain reader's view of a [`HolderSink`] (the tests' parser).
 #[cfg(test)]
 pub(super) struct SinkReader(pub(super) Arc<HolderSink>);
+
+#[cfg(test)]
+impl SinkReader {
+    /// [`HolderSink::read`]: the count, the unnumbered count, and whether
+    /// the bytes are a replay.
+    pub(super) fn read_kind(&self, buf: &mut [u8]) -> (usize, usize, bool) {
+        self.0.read(buf)
+    }
+}
 
 #[cfg(test)]
 impl Read for SinkReader {

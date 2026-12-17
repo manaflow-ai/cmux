@@ -41,6 +41,28 @@ pub(super) struct ParsedOutput {
     finished_commands: Vec<crate::shell_history::FinishedCommand>,
 }
 
+/// Mutes the terminal's replies for one replayed write; dropped (also on
+/// a panic in the write) it unmutes them, so live output is answered again.
+struct MutedReplies<'a>(Option<&'a AtomicBool>);
+
+impl<'a> MutedReplies<'a> {
+    fn set(flag: &'a AtomicBool, replayed: bool) -> Self {
+        if !replayed {
+            return Self(None);
+        }
+        flag.store(true, Ordering::Relaxed);
+        Self(Some(flag))
+    }
+}
+
+impl Drop for MutedReplies<'_> {
+    fn drop(&mut self) {
+        if let Some(flag) = self.0 {
+            flag.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
 pub(super) struct OutputPublisher {
     pending_responses: Arc<Mutex<Vec<u8>>>,
     pending_bells: PendingBells,
@@ -146,13 +168,13 @@ impl LocalOutput {
             terminal_notifications = notifications;
             // Under the terminal lock: no other write to this terminal (a
             // resize's size report, a live chunk) runs while it is set.
-            self.replies_muted.store(replayed, Ordering::Relaxed);
+            let muted = MutedReplies::set(&self.replies_muted, replayed);
             let normalized = crate::prompt_mode_reset::write_rewritten_output(
                 &mut term,
                 rewritten,
                 &mut self.shell_marks,
             );
-            self.replies_muted.store(false, Ordering::Relaxed);
+            drop(muted);
             #[cfg(unix)]
             if let Some(sink) = self.parsed_sink.as_ref() {
                 sink.confirm_parsed();

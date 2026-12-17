@@ -203,7 +203,21 @@ fn a_respawn_seed_answers_no_query_into_the_new_shell() {
     );
     let screen = surface.with_terminal(|term| term.plain_text().unwrap()).unwrap();
     assert!(screen.contains("claude was here"), "the seed still shows: {screen:?}");
-    sink.exit(cmux_holder::ExitStatus::Exited(0), 2 + LIVE_QUERY.len() as u64);
+    // Control: this surface's own parser answers the same queries when they are live output,
+    // so the silence above is the replay's, not a parser that answers nothing.
+    let mut offset = 2 + LIVE_QUERY.len() as u64;
+    sink.data(offset, OLD_QUERIES);
+    offset += OLD_QUERIES.len() as u64;
+    sink.data(offset, LIVE_QUERY);
+    offset += LIVE_QUERY.len() as u64;
+    let live = shell_input_through(&mut slave, &live_reply);
+    let da1 = replies_to(b"\x1b[c");
+    assert!(
+        live.windows(da1.len()).any(|window| window == da1) && live.len() > live_reply.len(),
+        "live, the old queries are answered: {:?}",
+        String::from_utf8_lossy(&live)
+    );
+    sink.exit(cmux_holder::ExitStatus::Exited(0), offset);
     drop(surface);
     let _ = std::fs::remove_dir_all(&root);
 }

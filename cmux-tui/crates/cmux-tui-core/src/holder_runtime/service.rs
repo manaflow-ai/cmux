@@ -409,7 +409,15 @@ impl HolderService {
         let _claim = self.claiming.read().recover_poison();
         let chan = self.next_chan.fetch_add(1, Ordering::AcqRel);
         let sink = HolderSink::new(0);
-        sink.prepend(seed);
+        if !seed.is_empty() {
+            // The old screen, then a CAN: the new shell's output never
+            // continues a sequence the seed left open, so no query can
+            // start in the replay and end (and be answered) in live output.
+            let mut seeded = Vec::with_capacity(seed.len() + 1);
+            seeded.extend_from_slice(seed);
+            seeded.push(super::sink::CANCEL);
+            sink.prepend(&seeded);
+        }
         match link.spawn(chan, request, sink.clone() as Arc<dyn TerminalSink>) {
             Ok(spawned) => {
                 Ok(self.track(chan, request.id, spawned.pid, (spawned.master, spawned.ring), sink))

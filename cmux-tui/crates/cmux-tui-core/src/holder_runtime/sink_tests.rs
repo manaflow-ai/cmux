@@ -252,18 +252,29 @@ fn a_taken_chunk_stays_pending_until_the_parser_confirms_it() {
     sink.data(8, b"96mRED");
     let mut buf = [0u8; 8];
     let mut reader = SinkReader(sink.clone());
-    // The reader takes "seed\x1b[38" and is still parsing it.
-    assert_eq!(reader.read(&mut buf).unwrap(), 8);
+    // The reader takes the seed alone (a replay, never read with live
+    // output) and is still parsing it.
+    assert_eq!(reader.read(&mut buf).unwrap(), 4);
     let pending = sink.pending();
     assert_eq!((pending.confirmed, pending.received), (0, 14));
     assert_eq!(pending.head, b"seed");
     assert_eq!(pending.all, b"seed\x1b[38;5;196mRED");
+    // Parsed: no holder byte was in it, so the confirmed offset stays.
+    sink.confirm_parsed();
+    let pending = sink.pending();
+    assert_eq!((pending.confirmed, pending.received), (0, 14));
+    assert!(pending.head.is_empty());
+    assert_eq!(pending.all, b"\x1b[38;5;196mRED");
+    // It takes "\x1b[38;5;1" and is still parsing it.
+    assert_eq!(reader.read(&mut buf).unwrap(), 8);
+    let pending = sink.pending();
+    assert_eq!((pending.confirmed, pending.received), (0, 14));
+    assert_eq!(pending.all, b"\x1b[38;5;196mRED");
     // Parsed: the confirmed offset moves past its holder bytes only.
     sink.confirm_parsed();
     let pending = sink.pending();
-    assert_eq!((pending.confirmed, pending.received), (4, 14));
-    assert!(pending.head.is_empty());
-    assert_eq!(pending.all, b";5;196mRED");
+    assert_eq!((pending.confirmed, pending.received), (8, 14));
+    assert_eq!(pending.all, b"96mRED");
 }
 
 #[test]
