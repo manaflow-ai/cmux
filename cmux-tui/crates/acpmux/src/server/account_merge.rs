@@ -453,5 +453,5 @@ pub(crate) fn annotate_route_list(state: &Path, reply: &mut Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests;
