@@ -52,6 +52,10 @@ pub(super) struct MessagePlan {
     /// send`, which may find the chat in the app's own acpmux rather than the caller's): it is
     /// sent as is, and the daemon resolves and delivers it in its own acpmux.
     pub target_resolved: bool,
+    /// The acpmux the daemon delivers in, when the caller knows it (`cmux agents chat send`
+    /// found the chat there): a named send presents that home's sender token. None: this CLI's
+    /// own acpmux.
+    pub acpmux: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +117,7 @@ pub(super) fn parse_message(
         reply_to,
         idempotency_key: None,
         target_resolved: false,
+        acpmux: None,
     })
 }
 
@@ -358,6 +363,15 @@ pub(super) fn send_and_deliver(
             fields.insert(key.into(), Value::String(value.clone()));
         }
     }
+    // A named send presents the host sender token of the acpmux the daemon delivers in, which
+    // the daemon hands to acpmux with the message and never keeps (cmux-tui-core
+    // `agent_message_sender_token.rs`): acpmux labels the named sender verified by it, as an
+    // `acpmux send --from` (manaflow-ai/cmux handbook: a send proves its sender only when asked).
+    if plan.from.is_some()
+        && let Some(token) = sender_token_for(plan.acpmux.as_deref())
+    {
+        fields.insert("sender_token".into(), token.to_value());
+    }
     let key = plan.idempotency_key.as_deref().or(global.idempotency_key.as_deref());
     let message =
         connection.mutate(ResourceOperation::AgentMessageSend, Value::Object(fields), key)?;
@@ -372,6 +386,21 @@ pub(super) fn send_and_deliver(
     deliver_to_codex_terminals(&mut connection, &recipients, &mut sent);
     await_pump(&mut connection, &recipients, &mut sent);
     Ok(sent)
+}
+
+/// The host sender token a named send presents: the one of the home that serves `acpmux`, else
+/// this CLI's own acpmux (`acpmux::sender_token::for_socket`).
+fn sender_token_for(acpmux: Option<&std::path::Path>) -> Option<acpmux::sender_token::Presented> {
+    crate::acp::configure_home();
+    let own;
+    let socket = match acpmux {
+        Some(socket) => socket,
+        None => {
+            own = acpmux::config::socket_path();
+            &own
+        }
+    };
+    acpmux::sender_token::for_socket(socket)
 }
 
 /// Wait for the daemon's pump to hand the sent message to its acpmux

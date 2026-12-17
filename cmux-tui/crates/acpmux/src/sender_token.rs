@@ -111,6 +111,48 @@ pub(crate) fn of_this_send_in(
     Ok(of_home(home))
 }
 
+/// The token a send to the daemon at `socket` presents when its caller named none:
+/// `ACPMUX_SENDER_TOKEN`, else the token of the home that serves `socket`. That home is the
+/// folder the socket is in when it holds a token to trust, else this CLI's own home when `socket`
+/// is that home's own socket.
+///
+/// [`of_this_send`] reads this CLI's configured home, which is the wrong one when a program
+/// sends to a daemon other than its own. A Chief turn's shell has the Chief's acpmux home, and
+/// `cmux agents chat new` started the chat on the app's acpmux (`~/.acpmux/builds/<bundle>`).
+/// The token never matched there, and the chat drew the Chief's first prompt as "Unverified
+/// sender" (2026-12-16). A home's token is only ever presented to that home's own socket.
+pub fn for_socket(socket: &Path) -> Option<Presented> {
+    for_socket_in(
+        socket,
+        std::env::var(ENV).ok().as_deref(),
+        &crate::config::home(),
+        &crate::config::socket_path(),
+    )
+}
+
+/// [`for_socket`] with its environment, this CLI's home and that home's socket given.
+pub(crate) fn for_socket_in(
+    socket: &Path,
+    env: Option<&str>,
+    own_home: &Path,
+    own_socket: &Path,
+) -> Option<Presented> {
+    if let Some(token) = env.and_then(Presented::new) {
+        return Some(token);
+    }
+    if let Some(token) = socket.parent().and_then(of_home) {
+        return Some(token);
+    }
+    // A long home's socket is a short alias in a shared folder (`config::socket_path`): only
+    // this CLI's own home is known to serve it.
+    let same = socket == own_socket
+        || matches!(
+            (std::fs::canonicalize(socket), std::fs::canonicalize(own_socket)),
+            (Ok(a), Ok(b)) if a == b
+        );
+    same.then(|| of_home(own_home)).flatten()
+}
+
 /// The token in the daemon home `home`, when it is a file to trust ([`read_trusted`]): what a
 /// send presents when its caller named none. Missing or untrusted, the send goes on without one.
 pub fn of_home(home: &Path) -> Option<Presented> {
@@ -271,7 +313,10 @@ pub fn label(mut provenance: Value, matched: bool) -> Value {
     if provenance.get(crate::provenance_keys::VERIFIED).and_then(Value::as_bool) == Some(true) {
         return provenance;
     }
-    let named = field("from") == Some(crate::provenance_keys::NAMED_SENDER)
+    // A name it gave (`fromAgent`), or a cmux agent message the cmux daemon's pump hands over
+    // (`from` the daemon's sender, `fromName` the name its sender gave: cmux-tui-core
+    // `agent_message_prompt::provenance`). Either way a name, labelled, never a proven session.
+    let named = field("from").is_some_and(|from| !from.trim().is_empty())
         && matches!(field("kind"), Some("agent_message" | crate::provenance_keys::NOTICE_KIND))
         && field("fromName").is_some_and(|name| !name.trim().is_empty());
     if let (true, Some(fields)) = (named, provenance.as_object_mut()) {

@@ -193,3 +193,47 @@ fn a_named_send_with_the_host_token_is_a_verified_sender_in_the_inbox() {
     assert!(!shown.contains(&token), "the token was shown: {shown}");
     assert!(!shown.contains("\"senderToken\""), "the token's key was shown: {shown}");
 }
+
+/// A named prompt a program hands a chat on another home's daemon (`cmux agents chat new`'s first
+/// prompt from a Chief turn's shell, whose own `ACPMUX_HOME` is the Chief's, to the app's acpmux)
+/// presents that daemon's home token by itself and draws as a verified sender. Before, it named
+/// no one and presented this process's own home's token, which never matched there: "Unverified
+/// sender" (2026-12-16). This test process's own acpmux home is not `dir`.
+#[tokio::test]
+async fn a_named_prompt_to_another_homes_daemon_is_verified_by_that_homes_token() {
+    let dir = scratch("h");
+    let _shutdown = Shutdown(&dir);
+    let made = cli(&dir, &["run", "-n", "lane", "warm up"], None);
+    assert!(made.status.success(), "the session: {}", text(&made));
+    let socket = dir.join("acpmux.sock");
+    assert!(socket.exists(), "the daemon's socket is in its home");
+    assert_ne!(acpmux::config::home(), dir, "the sender's own home is another");
+    let info = cli(&dir, &["--json", "info", "lane"], None);
+    let info: Value = serde_json::from_slice(&info.stdout).unwrap();
+    let session = info["sessionId"].as_str().expect("the session id").to_owned();
+    let client = acpmux::client::Client::connect(&socket).await.unwrap();
+    let to = acpmux::deliver::Delivery {
+        session: &session,
+        text: "status: green",
+        prompt_id: "first-prompt-from-chief",
+        steer: false,
+        provenance: None,
+        paths: &[],
+        from: Some("chief-turn"),
+    };
+    acpmux::deliver::deliver_as(client, to, &|_| {}).await.unwrap();
+    let thread = (0..100).find_map(|_| {
+        thread_from(&dir, "chief-turn").or_else(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            None
+        })
+    });
+    let thread = thread.unwrap_or_else(|| {
+        panic!("no thread: {}", text(&cli(&dir, &["--json", "session", "inbox", "lane"], None)))
+    });
+    assert_eq!(
+        (&thread["sender"]["verification"], &thread["sender"]["verifiedBy"]),
+        (&json!("verified"), &json!("host-token")),
+        "{thread}"
+    );
+}

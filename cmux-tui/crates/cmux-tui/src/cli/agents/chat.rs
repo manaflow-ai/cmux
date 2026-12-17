@@ -433,16 +433,32 @@ fn own_chat() -> Option<String> {
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
 }
 
-/// The name the caller's own chat goes by, sent as its message's sender name. The daemon knows
-/// a chat's sender only by its launch credential, which a chat the app's acpmux starts lacks
-/// (that acpmux has no `CMUX_TUI_SOCKET` to mint one), so without a name the receiving chat
-/// showed every chat's message, a Chief's too, as `cli`, the person's shell
-/// (manaflow-ai/cmux#51004). A name claims what `--from` claims and proves nothing more: the
-/// daemon still treats the send as unverified. None from a shell, which has no chat.
-fn own_sender_name() -> Option<String> {
-    let own = own_chat()?;
-    let (_, info) = acp::lookup(&own, None).ok()?;
-    sender_name_of(&info)
+/// The name this caller's prompts to another chat go out as: its own chat's shown name
+/// ([`sender_name_of`]), else the session name acpmux gave its agent, else what an acpmux send
+/// from this shell names (`ACPMUX_FROM`, an agent harness's own shell: `acpmux::sender`). None for
+/// the person's own shell, whose prompt stays the person's.
+///
+/// The daemon knows a chat's sender only by its launch credential, which a chat the app's acpmux
+/// starts lacks, so without a name the receiving chat showed every chat's message, a Chief's too,
+/// as `cli`, the person's shell (manaflow-ai/cmux#51004). A name alone proves nothing; with one, a
+/// send presents the host's sender token (`acpmux::sender_token`), so the receiving chat shows the
+/// sender verified by it instead of "Unverified sender" (a Chief turn's `chat new`, 2026-12-16).
+pub(in crate::cli) fn caller_sender_name() -> Option<String> {
+    let own = own_chat().and_then(|own| acp::lookup(&own, None).ok()).map(|(_, info)| info);
+    caller_sender_name_in(own.as_ref(), |key| std::env::var(key).ok())
+        .or_else(acpmux::sender::of_this_process)
+}
+
+/// [`caller_sender_name`] from the caller's own chat's `_acpmux/info` (`own`) and environment,
+/// before what an acpmux send from this shell names.
+fn caller_sender_name_in(
+    own: Option<&Value>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let set = |key: &str| env(key).filter(|value| !value.trim().is_empty());
+    set("CMUX_AGENT_SESSION").or_else(|| set("ACPMUX_SESSION_ID"))?;
+    own.and_then(sender_name_of)
+        .or_else(|| sender_name_of(&json!({"name": set("ACPMUX_SESSION_NAME")?})))
 }
 
 /// The longest sender name the daemon stores (cmux-tui-core `MAX_SENDER_NAME_CHARS`) and acpmux
@@ -614,11 +630,12 @@ fn send(
     let plan = MessagePlan {
         target: Some(recipient.clone()),
         body: Body::Text(text.to_owned()),
-        from: own_sender_name(),
+        from: caller_sender_name(),
         thread: None,
         reply_to: None,
         idempotency_key: Some(key.clone()),
         target_resolved: true,
+        acpmux: socket.clone(),
     };
     let sent =
         agent_message::send_and_deliver(global, &plan, text.to_owned()).map_err(|failure| {
@@ -1233,37 +1250,34 @@ pub(in crate::cli) mod acp {
         block_on(async { client(socket).await?.request("_acpmux/peers", json!({})).await })
     }
 
-    /// Queues `text` as a prompt of `session` and returns once acpmux accepted it (started, or
-    /// queued behind a running turn), as `acpmux send --no-wait` does. With no `provenance` it
-    /// is the chat's own prompt, as a person types it; with one, another agent's message
-    /// (`prompt_provenance.rs`). `id` is the prompt id: a resend with it runs once.
+    /// Queues `text`, with the files at `paths` (`acpmux::attach::blocks_for`, as `acpmux send
+    /// --attach` adds them; the uploads' progress lines go to stderr), as a prompt of `session`
+    /// and returns once acpmux accepted it (started, or queued behind a running turn), as
+    /// `acpmux send --no-wait` does. With no `from` it is the chat's own prompt, as a person types
+    /// it; with one, that agent's message, which presents the sender token of the home whose
+    /// daemon it reaches (`acpmux::deliver::deliver_as`). `id` is the prompt id: a resend with it
+    /// runs once.
     pub(in crate::cli) fn prompt(
         session: &str,
         text: &str,
         id: &str,
-        provenance: Option<&Value>,
-        socket: Option<&Path>,
-    ) -> Result<Value, String> {
-        block_on(async {
-            let client = client(socket).await?;
-            acpmux::deliver::deliver(client, session, text, id, false, provenance).await
-        })
-    }
-
-    /// [`prompt`] with the files at `paths` (`acpmux::attach::blocks_for`, as `acpmux send
-    /// --attach` adds them); the uploads' progress lines go to stderr.
-    pub(in crate::cli) fn prompt_attached(
-        session: &str,
-        text: &str,
-        id: &str,
         paths: &[std::path::PathBuf],
+        from: Option<&str>,
         socket: Option<&Path>,
     ) -> Result<Value, String> {
         block_on(async {
             let client = client(socket).await?;
             let say = |line: &str| eprintln!("{line}");
-            acpmux::deliver::deliver_attached(client, session, text, id, false, None, paths, &say)
-                .await
+            let to = acpmux::deliver::Delivery {
+                session,
+                text,
+                prompt_id: id,
+                steer: false,
+                provenance: None,
+                paths,
+                from,
+            };
+            acpmux::deliver::deliver_as(client, to, &say).await
         })
     }
 

@@ -39,6 +39,12 @@ pub(super) fn dispatch(mux: &Mux, request: &ParsedResourceRequest) -> Result<Val
             mux.agent_message_list(selectors, &filter, limit).map(Value::Array)
         }
         Op::AgentMessageSend => {
+            // A local sender's host token, presented with the name it gives
+            // (`agent_message_sender_token.rs`): kept apart from the message, so no record,
+            // fingerprint or reply ever holds it. A paired phone's message goes as the phone.
+            let sender_token = string(fields, "sender_token").filter(|_| {
+                request.phone_lane.is_none() && string(fields, "sender_name").is_some()
+            });
             // `sender` is a claim the verified actor must match.
             let message = NewAgentMessage {
                 sender: string(fields, "sender"),
@@ -57,6 +63,11 @@ pub(super) fn dispatch(mux: &Mux, request: &ParsedResourceRequest) -> Result<Val
                     request.phone_lane.as_deref(),
                 )
                 .map_err(state_error)?;
+            if let (Some(token), Some(id)) =
+                (sender_token, commit.result.get("id").and_then(Value::as_str))
+            {
+                crate::agent_message_sender_token::keep(id, &token);
+            }
             state_result(mux, commit)
         }
         Op::AgentMessageMark => {

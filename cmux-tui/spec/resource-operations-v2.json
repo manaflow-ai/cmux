@@ -18109,6 +18109,16 @@
             },
             "description": "Caller-supplied and untrusted."
           },
+          "sender_token": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The host sender token of the acpmux home the daemon delivers in (<acpmux home>/sender-token), which a local sender presents with a sender_name. Never stored or shown: the daemon keeps it in memory only and hands it to acpmux with the message, which labels the named sender verified when it matches."
+          },
           "thread_id": {
             "required": false,
             "type": {

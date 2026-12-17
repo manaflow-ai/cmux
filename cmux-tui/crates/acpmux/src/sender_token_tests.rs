@@ -168,3 +168,48 @@ fn a_send_that_names_no_token_presents_its_homes_own() {
     std::fs::set_permissions(path_in(dir.path()), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(of_this_send_in(None, None, dir.path()).unwrap(), None);
 }
+
+/// A send to another home's daemon presents that home's token, never this CLI's own: a Chief
+/// turn's shell (the Chief's acpmux home) starting a chat on the app's acpmux drew its first
+/// prompt as "Unverified sender" (2026-12-16).
+#[cfg(unix)]
+#[test]
+fn a_send_presents_the_token_of_the_home_that_serves_its_socket() {
+    let (own, other) = (home(), home());
+    ensure(own.path()).unwrap();
+    ensure(other.path()).unwrap();
+    let own_token = Presented::new(&read_trusted(&path_in(own.path())).unwrap());
+    let other_token = Presented::new(&read_trusted(&path_in(other.path())).unwrap());
+    assert_ne!(own_token, other_token);
+    let own_socket = own.path().join("acpmux.sock");
+    let other_socket = other.path().join("acpmux.sock");
+    // The other home's socket gets the other home's token, this home's its own.
+    assert_eq!(for_socket_in(&other_socket, None, own.path(), &own_socket), other_token);
+    assert_eq!(for_socket_in(&own_socket, None, own.path(), &own_socket), own_token);
+    // A short alias socket in a shared folder: this home's token only for this home's own alias.
+    let shared = home();
+    let alias = shared.path().join("0123.sock");
+    assert_eq!(for_socket_in(&alias, None, own.path(), &alias), own_token);
+    assert_eq!(for_socket_in(&alias, None, own.path(), &own_socket), None);
+    // The environment's comes first.
+    let env = "e".repeat(64);
+    assert_eq!(
+        for_socket_in(&other_socket, Some(&env), own.path(), &own_socket),
+        Presented::new(&env)
+    );
+}
+
+/// A cmux agent message the cmux daemon's pump hands over names its sender by the daemon's
+/// sender and the name it gave: with the token it is verified by it, as a `fromAgent` name is.
+#[test]
+fn a_named_cmux_agent_message_with_the_token_is_verified() {
+    let pumped = json!({"kind": "agent_message", "from": "acp:chief", "fromName": "Chief",
+                        "to": "acp:s", "msgId": "m", "threadId": "t"});
+    let p = label(pumped.clone(), true);
+    assert!(verified_by_token(&p), "{p}");
+    assert_eq!(label(pumped, false)["verified"], Value::Null);
+    // With no name it stays as it is.
+    let nameless = json!({"kind": "agent_message", "from": "cli", "to": "acp:s", "msgId": "m",
+                          "threadId": "t"});
+    assert_eq!(label(nameless.clone(), true), nameless);
+}

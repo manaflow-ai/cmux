@@ -33,6 +33,18 @@ pub(super) fn info_params(session: &str) -> Value {
     json!({"sessionId": session, "waitLogs": false})
 }
 
+/// Where a prompt presents the host sender token (acpmux `sender_token::META_KEY`), and the
+/// feature an acpmux lists at `initialize` when it takes the token out of every request before
+/// anything keeps it (acpmux `sender_token::FEATURE`): an acpmux without it is never sent one.
+const SENDER_TOKEN_KEY: &str = "senderToken";
+const SENDER_TOKEN_FEATURE: &str = "senderToken";
+
+fn drop_sender_token(meta: &mut Value) {
+    if let Some(fields) = meta.as_object_mut() {
+        fields.remove(SENDER_TOKEN_KEY);
+    }
+}
+
 /// What the hand-over hears first.
 enum Heard {
     Accepted,
@@ -56,13 +68,27 @@ impl crate::mux::Mux {
         // (`_meta.acpmux.interrupt`, or the queue's `interrupt` op, `queue_edit.rs`) does.
         let mut meta = json!({"steer": true, "promptId": id, "resend": true});
         if let Some(provenance) = provenance(message, recipient) {
+            // The host token its local sender presented (`agent_message_sender_token.rs`), which
+            // acpmux takes out first and checks: a match labels the named sender verified.
+            if provenance.get("fromName").is_some()
+                && let Some(token) = crate::agent_message_sender_token::presented(id)
+            {
+                meta.insert(SENDER_TOKEN_KEY, json!(token));
+            }
             meta.insert("provenance", provenance);
         }
         let text = render(std::slice::from_ref(message));
         // A message a paired phone's daemon lane sent goes as that phone (T45): acpmux applies
         // its own Full access, as to the phone's own prompt.
         let phone = message[crate::mux::agent_message_pump::PHONE_LANE_FIELD].as_str();
-        self.acp_prompt_with_scope(phone, session, id, text, meta, false)
+        if phone.is_some() {
+            drop_sender_token(&mut meta);
+        }
+        let handover = self.acp_prompt_with_scope(phone, session, id, text, meta, false);
+        if matches!(handover, Handover::Delivered | Handover::Failed(_)) {
+            crate::agent_message_sender_token::forget(id);
+        }
+        handover
     }
 
     /// Hands `text` to the acpmux session `session` as one prompt whose id
@@ -148,6 +174,12 @@ impl crate::mux::Mux {
         if !known.is_ok_and(|info| session_info(&info, session, require_local)) {
             link.close();
             return Handover::Unreachable;
+        }
+        let mut meta = meta;
+        if meta.get(SENDER_TOKEN_KEY).is_some()
+            && !link.features(INFO_TIMEOUT).iter().any(|f| f == SENDER_TOKEN_FEATURE)
+        {
+            drop_sender_token(&mut meta);
         }
         let params = json!({
             "sessionId": session,

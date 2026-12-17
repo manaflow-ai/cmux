@@ -776,18 +776,18 @@ pub(in crate::cli) fn new(
     params.insert("args".into(), Value::Object(arguments));
     params.insert("background".into(), json!(true));
     // The first prompt goes in as the chat's own, as a person types it into New Agent Chat
-    // and presses Return (a chat this caller just started, as `cmux acp new PROMPT` does).
+    // and presses Return (a chat this caller just started, as `cmux acp new PROMPT` does). From
+    // an agent's shell it names that agent and presents the host's sender token
+    // (`chat::caller_sender_name`): the person did not type it.
     // It goes while the app opens the tab, not after: acpmux starts the agent when the prompt
     // reaches it, so a cold start no longer waits behind the tab (goal local-instant-start).
     // The tab shows the chat's history when it attaches, the prompt included.
     let send_prompt = || {
         chat.prompt.as_ref().map(|prompt| {
             let id = uuid::Uuid::new_v4().to_string();
-            let sent = if attachments.is_empty() {
-                chat::acp::prompt(&session, prompt, &id, None, socket)
-            } else {
-                chat::acp::prompt_attached(&session, prompt, &id, &attachments, socket)
-            };
+            let from = chat::caller_sender_name();
+            let sent =
+                chat::acp::prompt(&session, prompt, &id, &attachments, from.as_deref(), socket);
             let mut answer = match sent {
                 Ok(_) => json!({"state": "accepted", "prompt_id": id}),
                 Err(error) => json!({"state": "failed", "prompt_id": id, "error": error}),

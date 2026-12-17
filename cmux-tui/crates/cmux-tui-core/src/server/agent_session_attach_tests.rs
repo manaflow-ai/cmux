@@ -206,6 +206,9 @@ impl Drop for FakeAcpmux {
 /// own, and sessions after the watch answer's own.
 #[derive(Clone, Default)]
 pub(super) struct Fixture {
+    /// `initialize` lists acpmux's `senderToken` feature: it takes a presented host sender token
+    /// out of every request (agent_message_acpmux_tests.rs).
+    pub(super) sender_token_feature: bool,
     /// The fake acpmux handles the chat-scoped Claude sign-in methods.
     pub(super) scoped_claude_login: bool,
     /// Enable the first-chat catalog/new-session fixture, with this trust decision.
@@ -350,9 +353,10 @@ fn serve(
                 if !fixture.old_list_filters {
                     capabilities.extend(["session-list-filters-v1", "session-list-pending-v1"]);
                 }
-                Some(
-                    json!({"protocolVersion": 1, "_meta": {"acpmux": {"capabilities": capabilities}}}),
-                )
+                let features: Vec<&str> =
+                    if fixture.sender_token_feature { vec!["senderToken"] } else { vec![] };
+                Some(json!({"protocolVersion": 1,
+                    "_meta": {"acpmux": {"capabilities": capabilities, "features": features}}}))
             }
             "_acpmux/web_modes" if fixture.phone.is_some() => {
                 let phone = fixture.phone.as_ref().unwrap();

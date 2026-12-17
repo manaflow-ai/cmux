@@ -106,6 +106,16 @@ impl AcpmuxLink {
     /// `_meta` (a teammate's link names its author on every call). An acpmux that refuses or
     /// answers without the list serves none, so every gated filter is applied here instead.
     pub(crate) fn capabilities(&self, meta: Option<&Value>, timeout: Duration) -> &[String] {
+        &self.hello(meta, timeout).0
+    }
+
+    /// The features this acpmux lists (`_meta.acpmux.features`), from the same one `initialize`
+    /// as [`AcpmuxLink::capabilities`]: none from one that refuses or lists none.
+    pub(crate) fn features(&self, timeout: Duration) -> &[String] {
+        &self.hello(None, timeout).1
+    }
+
+    fn hello(&self, meta: Option<&Value>, timeout: Duration) -> &(Vec<String>, Vec<String>) {
         self.capabilities.get_or_init(|| {
             let mut hello = json!({"protocolVersion": 1,
                 "clientInfo": {"name": "cmux-agent-session", "version": "1"}, "clientCapabilities": {}});
@@ -113,13 +123,15 @@ impl AcpmuxLink {
                 fields.insert("_meta".into(), meta.clone());
             }
             let reply: Result<Value, LinkError> = self.call("initialize", hello, timeout);
-            reply
-                .ok()
-                .and_then(|reply| {
-                    let ids = reply.pointer("/_meta/acpmux/capabilities")?.as_array()?;
-                    Some(ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                })
-                .unwrap_or_default()
+            let ids = |key: &str| -> Vec<String> {
+                reply
+                    .as_ref()
+                    .ok()
+                    .and_then(|reply| reply.pointer(&format!("/_meta/acpmux/{key}"))?.as_array())
+                    .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default()
+            };
+            (ids("capabilities"), ids("features"))
         })
     }
 }

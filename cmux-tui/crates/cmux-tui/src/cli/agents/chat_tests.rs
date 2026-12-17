@@ -1,6 +1,6 @@
 use super::{
-    MAX_EVENT_PAGES, Transcript, load, sender_name_of, shown_in_workspace, turn_failure,
-    waiting_in_chat,
+    MAX_EVENT_PAGES, Transcript, caller_sender_name_in, load, sender_name_of, shown_in_workspace,
+    turn_failure, waiting_in_chat,
 };
 use serde_json::{Value, json};
 
@@ -453,4 +453,28 @@ fn a_tab_matches_this_session_by_workspace_key_not_by_id() {
     theirs["id"] = json!("ws_00000000000040008000000000000001");
     theirs["key"] = json!("00000000-0000-4000-8000-000000000001");
     assert!(!shown_in_workspace(&snapshot, &json!({"workspaces": [theirs]}), chat));
+}
+
+/// A prompt an agent's shell sends another chat (`chat new`'s first prompt, `chat send`) names
+/// that agent, so it presents the host's sender token and the chat shows it verified; the
+/// person's own shell names no one. A Chief turn's `chat new` named nobody and drew as
+/// "Unverified sender" (2026-12-16).
+#[test]
+fn a_prompt_from_an_agents_shell_names_its_sender() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |key: &str| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+    };
+    let chief = json!({"name": "optchat-home-3", "tags": {"mux.label": "Chief"}});
+    let in_chat = env(&[("ACPMUX_SESSION_ID", "s1"), ("ACPMUX_SESSION_NAME", "Fix it")]);
+    assert_eq!(caller_sender_name_in(Some(&chief), in_chat).as_deref(), Some("Chief"));
+    // Its chat could not be read: the name acpmux started its agent with.
+    assert_eq!(caller_sender_name_in(None, in_chat).as_deref(), Some("Fix it"));
+    // The person's own shell: no chat, no name.
+    assert_eq!(caller_sender_name_in(Some(&chief), env(&[])), None);
+    // An agent harness's shell outside acpmux names itself, as `acpmux send` does.
+    let claude = env(&[("CLAUDECODE", "1"), ("CLAUDE_CODE_SESSION_ID", "0123456789")]);
+    assert_eq!(
+        acpmux::sender::implicit(claude, || "mac".to_owned()).as_deref(),
+        Some("Claude Code on mac · 01234567")
+    );
 }

@@ -17,6 +17,7 @@ mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
 pub mod agent_message_prompt;
+pub(crate) mod agent_message_sender_token;
 pub mod agent_start_launch;
 mod agent_status;
 #[cfg(unix)]

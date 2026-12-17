@@ -407,8 +407,9 @@ pub(crate) struct AcpmuxLink {
     /// A reply waited for past its call's timeout ([`AcpmuxLink::call_while_alive_or_late`]): `close`
     /// leaves the socket open for it, and the wait closes it when it ends.
     late: AtomicBool,
-    /// The capability ids this acpmux serves, read once (`list_gate`'s `capabilities`).
-    capabilities: OnceLock<Vec<String>>,
+    /// The capability ids and features this acpmux serves, read once (`list_gate`'s
+    /// `capabilities` and `features`).
+    capabilities: OnceLock<(Vec<String>, Vec<String>)>,
 }
 
 impl AcpmuxLink {
