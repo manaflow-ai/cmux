@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50090876696",
+  "recorded_at": "2026-12-17T15:48:25Z",
+  "reason": "cmux-tui 0b96b74a0898 changes the image's cmux-tui (pinned 897dd7baf0f4)",
+  "dry_run": false,
+  "cmux_tui": "0b96b74a08987acff4d3c7df9dc233bffd923501",
+  "fixes": [
+    {
+      "sha": "0b96b74a08987acff4d3c7df9dc233bffd923501",
+      "mergedAt": "2026-12-17T07:19:59-08:00",
+      "subject": "perf(computer-use): project MCP outlines before copying observation trees (#83576)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T15:48:25Z",
+    "snapshot_id": "sh-de99c245358a49519cb220d141695615",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50090876696): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64c0f923b43bfee8ee980029535c88455b8873e2",
+    "image": "cloud-native-auto-0b96b74a-50090876696-1",
+    "revision": "ci-50090876696-1",
+    "at": "2026-12-17T15:48:25Z"
+  },
+  "rolled_back": false
+}
