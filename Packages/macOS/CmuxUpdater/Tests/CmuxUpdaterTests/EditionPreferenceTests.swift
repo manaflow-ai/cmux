@@ -47,16 +47,26 @@ import Testing
         let stable = UpdateFeedResolver(hostArchitecture: .arm64).resolve(infoFeedURL: Self.stableFeed)
         #expect(try driver(EditionPreference.nextValue, feed: Self.stableFeed).editionFeedURL(stable)
             == EditionPreference.nextFeedURL(for: .stable))
-        let nightly = UpdateFeedResolver(hostArchitecture: .arm64).resolve(infoFeedURL: Self.nightlyFeed)
-        #expect(EditionPreference.nextFeedURL(for: .nightly, architecture: .arm64)
-            == "https://files-next.cmux.com/nightly-next/appcast-arm64.xml")
-        #expect(nightly.channel == .nightly)
+        #expect(EditionPreference.nextFeedURL(for: .nightly, architecture: .arm64) == nil,
+                "NEXT NIGHTLY is signed with another key, so classic NIGHTLY could not install it")
+    }
+
+    /// Try cmux NEXT whose check finds no NEXT update must not leave classic reading only NEXT's feed.
+    @Test func aNextChoiceWithNoUpdateFoundGoesAway() throws {
+        let driver = try driver(EditionPreference.nextValue, feed: Self.stableFeed)
+        driver.settleEditionChoice()
+        #expect(EditionPreference.current(driver.editionDefaults) == nil)
+        driver.editionDefaults.set(EditionPreference.nextValue, forKey: EditionPreference.key)
+        driver.nextUpdateFoundThisCycle = true
+        driver.settleEditionChoice()
+        #expect(EditionPreference.current(driver.editionDefaults) == EditionPreference.nextValue)
+        #expect(!driver.nextUpdateFoundThisCycle)
     }
 
     /// cmux NEXT is Apple silicon only, has no RC for classic, and a fork's feed is not cmux's.
     @Test func tryNextIsOfferedOnlyWhereNextShips() {
         #expect(EditionPreference.canTryNext(infoFeedURL: Self.stableFeed, architecture: .arm64))
-        #expect(EditionPreference.canTryNext(infoFeedURL: Self.nightlyFeed, architecture: .arm64))
+        #expect(!EditionPreference.canTryNext(infoFeedURL: Self.nightlyFeed, architecture: .arm64))
         #expect(!EditionPreference.canTryNext(infoFeedURL: Self.stableFeed, architecture: .x86_64))
         #expect(!EditionPreference.canTryNext(infoFeedURL: "https://files.cmux.com/rc/appcast.xml", architecture: .arm64))
         #expect(!EditionPreference.canTryNext(infoFeedURL: "https://example.com/fork/appcast.xml", architecture: .arm64))

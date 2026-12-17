@@ -37,6 +37,8 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// Where the person's classic-or-NEXT choice is kept (``EditionPreference``): the app's own
     /// defaults, which cmux NEXT shares (one bundle id).
     let editionDefaults: UserDefaults
+    /// This update cycle found an update while the choice is `next` (``EditionPreference``).
+    var nextUpdateFoundThisCycle = false
 
     init(
         model: UpdateStateModel,
@@ -346,6 +348,16 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         guard EditionPreference.current(editionDefaults) == EditionPreference.nextValue,
               let next = EditionPreference.nextFeedURL(for: resolved.channel) else { return resolved.url }
         return next
+    }
+
+    /// The end of an update cycle: a `next` choice whose cycle found no cmux NEXT update (none
+    /// published for this Mac, or the feed failed) goes, so classic is never left reading only
+    /// NEXT's feed and getting no update at all. A found one keeps it, so a later check offers it again.
+    func settleEditionChoice() {
+        defer { nextUpdateFoundThisCycle = false }
+        guard EditionPreference.current(editionDefaults) == EditionPreference.nextValue, !nextUpdateFoundThisCycle else { return }
+        editionDefaults.removeObject(forKey: EditionPreference.key)
+        log.append("edition: no cmux NEXT update found; back to this classic's own feed")
     }
 
     /// While the person chose classic (NEXT's Switch to cmux classic), the newest classic item of

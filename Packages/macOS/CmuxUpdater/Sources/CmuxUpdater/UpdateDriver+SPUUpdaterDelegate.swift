@@ -84,6 +84,7 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     /// awkward to construct) so the dev/staging gate is unit-testable directly from an
     /// ``UpdateStateModel`` and an `SUAppcastItem`.
     func handleDidFindValidUpdate(_ item: SUAppcastItem) {
+        if !EditionPreference.isClassic(displayVersion: item.displayVersionString) { nextUpdateFoundThisCycle = true }
         if isDevLikeBundle {
             // DEV/staging builds are not on the public release train. ``UpdateController`` already
             // gates every known path (automatic checks, the launch probe, and manual
@@ -137,6 +138,7 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     func handleDidFinishUpdateCycle(_ updateCheck: SPUUpdateCheck, error: (any Error)?) {
         let errorText = error.map(formatErrorForLog) ?? "none"
         log.append("update cycle finished (check=\(updateCheck.rawValue), error=\(errorText))")
+        settleEditionChoice()
         eventDelegate?.updateDriverDidFinishCycle(updateCheck, error: error.map { $0 as NSError })
     }
 

@@ -8,7 +8,8 @@ public import Foundation
 ///   then takes no NEXT item from its feed (``isClassic(displayVersion:)``), so it does not update
 ///   straight back into NEXT.
 /// - `next`: classic's Try cmux NEXT wrote it. Classic then reads NEXT's feed for its channel
-///   (``nextFeedURL(for:architecture:)``) and updates into NEXT; NEXT does not offer to go back
+///   (``nextFeedURL(for:architecture:)``, stable only) and updates into NEXT; a check that finds no NEXT
+///   update drops the choice again (``UpdateDriver/settleEditionChoice()``). NEXT does not offer to go back
 ///   on its first launch.
 /// - absent: the person never chose; classic follows its own feed (which may offer NEXT).
 ///
@@ -27,14 +28,15 @@ public enum EditionPreference {
     }
 
     /// cmux NEXT's feed for a classic `channel` on this Mac, or nil when this classic has no NEXT
-    /// to go to: an RC, an Intel Mac (NEXT is Apple silicon only), or a fork's feed.
+    /// to go to: an Intel Mac (NEXT is Apple silicon only), an RC, or NIGHTLY. NEXT's NIGHTLY is
+    /// signed with another EdDSA key than classic NIGHTLY's and tags its items `cmux-next`, so
+    /// classic's Sparkle could not take it; NEXT stable is signed with classic stable's key.
     public static func nextFeedURL(for channel: UpdateFeedResolver.Channel,
                                    architecture: UpdateHostArchitecture = .current) -> String? {
         guard architecture == .arm64 else { return nil }
         switch channel {
         case .stable: return "https://files.cmux.com/stable/appcast-arm64.xml"
-        case .nightly: return "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
-        case .rc: return nil
+        case .nightly, .rc: return nil
         }
     }
 
