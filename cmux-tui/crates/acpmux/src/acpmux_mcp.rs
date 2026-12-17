@@ -1160,16 +1160,11 @@ fn ls_result(all: &Value, args: &Value) -> Value {
         .collect();
     ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
 }
-
-// The proxy stands in front of the daemon on a unix socket.
+#[cfg(all(test, acpmux_tests_rest))]
+mod mcp_args_tests;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;
-
-// mcp_args (base) read against this server's tool schemas: here, beside the schemas (RFD 0280).
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "mcp_args_tests.rs"]
-mod mcp_args_tests;
