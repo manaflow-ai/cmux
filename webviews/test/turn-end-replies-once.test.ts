@@ -4,7 +4,8 @@
 // up as the turn ends has its "Worked for" held open (useTurnActions.ts `heldWorked`) and the
 // turn's calls, which the live turn drew as no row, held out (turnEndHold.ts `rowsToHold`): the
 // open fold held only replies. `shapeTurn` drew them in the open fold as folded replies, and again
-// beside it, where a turn of only replies draws them as it ran (`dialogue`).
+// beside it, where a turn of only replies draws them as it ran (`dialogue`); #86066 lets the fold draw
+// them once. These pin it through the pane's own pass, scrolled up as the turn ends.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { shapeThoughts, withTurnEndKept } from "../src/agent-session/acpmux/conversation/thoughts";
