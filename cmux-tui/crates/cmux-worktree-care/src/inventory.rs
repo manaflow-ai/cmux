@@ -50,7 +50,7 @@ pub const MAX_ARCHIVED_DATA: u64 = 512 << 20;
 /// The most changed files whose times are read for the last activity.
 const MAX_STATS: usize = 4000;
 /// How long the walk of one worktree's ignored data may take.
-const DATA_WALK: Duration = Duration::from_secs(15);
+pub(crate) const DATA_WALK: Duration = Duration::from_secs(15);
 
 /// A repository and its linked worktrees.
 #[derive(Debug, Serialize)]
@@ -1103,12 +1103,21 @@ fn facts(
         overrides,
         &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
     )?;
+    let output_deadline = Instant::now() + DATA_WALK;
     for record in records(&ignored) {
         let path = String::from_utf8_lossy(record).into_owned();
-        if is_build_output_at(root, &path) {
-            facts.build_output.push(path);
-        } else {
+        if !is_build_output_at(root, &path) {
             facts.ignored_data.push(path);
+            continue;
+        }
+        let candidate = root.join(path.trim_end_matches('/'));
+        match crate::repository_boundary::check(root, &candidate, output_deadline) {
+            Ok(()) => facts.build_output.push(path),
+            Err(why) => {
+                // An unarchivable worktree can still be trimmed. Keep this
+                // path out of the trim list as well as blocking reclamation.
+                facts.unarchivable.get_or_insert(why);
+            }
         }
     }
 
@@ -1183,23 +1192,7 @@ fn remote_facts(
     Ok(())
 }
 
-/// Whether an ignored path (relative to `root`) is build output: it, or a
-/// folder it is in, has a build output name and one of its marker files
-/// beside it.
-pub fn is_build_output_at(root: &Path, path: &str) -> bool {
-    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
-    parts.iter().enumerate().any(|(index, part)| {
-        let Some((_, markers)) = BUILD_OUTPUT.iter().find(|(name, _)| name == part) else {
-            return false;
-        };
-        let parent = parts
-            .get(..index)
-            .unwrap_or_default()
-            .iter()
-            .fold(root.to_path_buf(), |dir, part| dir.join(part));
-        markers.is_empty() || markers.iter().any(|marker| parent.join(marker).exists())
-    })
-}
+pub use crate::repository_boundary::is_build_output_at;
 
 /// Tracked files `git status` does not show: an `assume-unchanged` entry,
 /// or a `skip-worktree` one whose file is on disk (outside a sparse
@@ -1245,9 +1238,14 @@ fn submodule_only_here(dir: &Path) -> Option<String> {
         Ok(ignored) => ignored,
         Err(error) => return unreadable(error),
     };
+    let deadline = Instant::now() + DATA_WALK;
     records(&ignored)
         .map(|r| String::from_utf8_lossy(r).into_owned())
-        .find(|path| !is_build_output_at(dir, path))
+        .find(|path| {
+            let candidate = dir.join(path.trim_end_matches('/'));
+            !is_build_output_at(dir, path)
+                || crate::repository_boundary::check(dir, &candidate, deadline).is_err()
+        })
         .map(|path| format!("has ignored data {path}"))
 }
 

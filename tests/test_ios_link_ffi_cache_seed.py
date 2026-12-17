@@ -108,6 +108,11 @@ class CacheSeedMatchesRestores(unittest.TestCase):
             self.assertIn("${{ needs.key.outputs.key }}", group["group"], job)
             self.assertIn(f"-{job}-", group["group"], job)
             self.assertFalse(group["cancel-in-progress"], job)
+        # The seed-due check coalesces per ref on a push (a superseded push's check is pending, then replaced).
+        due = jobs["seed-due"]["concurrency"]
+        self.assertIn("github.ref", due["group"])
+        self.assertIn("github.run_id", due["group"])
+        self.assertFalse(due["cancel-in-progress"])
         recheck = jobs["fleet"]["steps"][0]
         self.assertEqual(recheck.get("id"), "recheck")
         self.assertTrue(recheck["with"]["lookup-only"])
@@ -116,6 +121,23 @@ class CacheSeedMatchesRestores(unittest.TestCase):
         self.assertTrue(lookup["with"]["lookup-only"])
         for job in ("fleet", "mac"):
             self.assertIn("needs.key.outputs.hit != 'true'", jobs[job]["if"], job)
+
+    def test_mac_rechecks_the_fleet_key_before_doing_any_build_work(self):
+        jobs = self.seed["jobs"]
+        first, *rest = jobs["mac"]["steps"]
+        fleet_recheck = jobs["fleet"]["steps"][0]
+        self.assertEqual(first["id"], "recheck")
+        self.assertEqual(first["uses"], fleet_recheck["uses"])
+        self.assertEqual(first["with"], fleet_recheck["with"])
+        self.assertTrue(first["with"]["lookup-only"])
+        self.assertTrue(first["continue-on-error"])
+        self.assertEqual(first["with"]["key"], "${{ needs.key.outputs.key }}")
+        # A hit skips the build, checkout, cache writes and warm marker. A
+        # miss (or a failed lookup) keeps the original build path.
+        self.assertGreaterEqual(len(rest), 10)
+        for step in rest:
+            with self.subTest(step=step.get("name", step.get("uses"))):
+                self.assertIn("steps.recheck.outputs.cache-hit != 'true'", step.get("if", ""))
 
     def test_the_mac_saves_only_a_build_without_drift(self):
         steps = [s.get("name") for s in self.seed["jobs"]["mac"]["steps"]]

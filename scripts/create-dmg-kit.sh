@@ -11,6 +11,8 @@
 # (CREATE_DMG_VERSION) the signer used to install for itself, so the DMG is made by the same code; only the npm
 # install and its compile leave the signer. Why: docs/ci/nightly-workflow-notes/2026-12-14-create-dmg-off-the-signer.md
 set -euo pipefail
+# A failed step names its line and command, never a bare exit 1 (nightly run 49614684103, 2026-12-15).
+trap 'echo "::error::create-dmg-kit.sh line $LINENO: \`$BASH_COMMAND\` exited $?" >&2' ERR
 kit_tar="${CREATE_DMG_KIT:-${RUNNER_TEMP:?}/live-code-variant/create-dmg-kit.tar.gz}"
 kit="${RUNNER_TEMP:?}/create-dmg-kit"
 case "${1:-}" in
