@@ -636,7 +636,7 @@ fn classic_claude_idle_at_its_prompt_resumes_like_classic_even_saved_as_not_runn
         waiting.push(held);
     }
     // Another harness keeps the process-liveness rule.
-    let mut codex = idle.clone();
+    let mut codex = idle;
     codex["agent"]["kind"] = json!("codex");
     codex["resumeBinding"]["kind"] = json!("codex");
     waiting.push(codex);
@@ -680,10 +680,8 @@ fn classic_claude_resumes_in_the_folder_its_conversation_is_filed_under() {
             "launchCommand": {"workingDirectory": "/repo"}}})),
     ]}));
     let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
-    let folders: Vec<_> = tabs
-        .iter()
-        .map(|tab| tab.agent.as_ref().unwrap().working_directory.as_deref())
-        .collect();
+    let folders: Vec<_> =
+        tabs.iter().map(|tab| tab.agent.as_ref().unwrap().working_directory.as_deref()).collect();
     // A binding for another conversation says nothing about this one's folder;
     // Codex records its folder in the session and reopens where it worked;
     // with no binding, Claude's launch folder beats where it moved to.
