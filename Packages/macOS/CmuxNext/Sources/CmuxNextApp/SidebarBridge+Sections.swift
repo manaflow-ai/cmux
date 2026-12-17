@@ -155,9 +155,10 @@ extension SidebarBridge {
         let pinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true
         let isChief = item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true
         var removed = ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: isChief, isTile: tile != nil)
-        removed.formUnion(Self.pendingEdits(id, document: services.sidebarDoc.store))
-        // Keep Show Label available to restore a Chief hidden in an older layout.
-        if isChief, item?.showsLabel == true { removed.insert("sidebar.item.toggleLabel") }
+        // Pending items cannot be edited. A Chief with an old hidden label can still use Show Label.
+        if services.sidebarDoc.store?.isPending(id) == true || (isChief && item?.showsLabel == true) {
+            removed.insert("sidebar.item.toggleLabel")
+        }
         if pinned || services.sidebarLayout.document.isTopRow(id) { removed.insert("sidebar.item.remove") }
         let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: removed)
         let menu = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: entries, customize: true)
@@ -166,12 +167,6 @@ extension SidebarBridge {
         unpin.forEach { $0.menu?.removeItem($0) }
         (unpin + (menu.items.isEmpty ? [] : [.separator()])).reversed().forEach { menu.insertItem($0, at: 0) }
         return menu
-    }
-
-    /// The item menu rows an item `id` does not offer while its add waits for the daemon (a Chief just dragged in): an
-    /// edit of its own fields waits for the echo (the planner refuses it until then), so the menu leaves it out.
-    static func pendingEdits(_ id: LayoutItemID, document: SidebarDocStore?) -> Set<ActionID> {
-        document?.isPending(id) == true ? ["sidebar.item.toggleLabel"] : []
     }
 
     /// `menu` with Edit Widgets and Add Widget at its end (the sidebar's background, the widget header).

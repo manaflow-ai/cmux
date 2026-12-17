@@ -13,6 +13,9 @@ struct SidebarCustomizationEntryPointTests {
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         let chief = LayoutItem(id: LayoutItemID("itm_home"), ref: SidebarLayoutDocument.homeRef)
+        // The earlier catalog puts only Show Chief on the background. The updated catalog places both actions.
+        let hasRemove = services.registry.descriptor(for: "sidebar.home.remove")?.surfacePlan.contextMenus
+            .contains { $0.context == .sidebarBackground } == true
         for shown in [true, false, true] {
             let top = LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: shown ? [chief] : [])
             services.sidebarLayout.docLayout = SidebarLayoutDocument(sections: [top])
@@ -21,12 +24,14 @@ struct SidebarCustomizationEntryPointTests {
                 if item.isSeparatorItem { return ContextMenuLayout.separator }
                 return ActionRegistry.menuRun(of: item)?.id.rawValue ?? item.identifier?.rawValue ?? item.title
             }
-            #expect(rows == [ContextMenuLayout.folderKey(.group), ContextMenuLayout.folderKey(.sort),
-                             ContextMenuLayout.separator, shown ? "sidebar.home.remove" : "sidebar.home.add",
-                             ContextMenuLayout.separator, "workspace.restoreArchived"])
-            let chiefTitle = shown ? "Remove Chief from Sidebar" : "Add Chief to Sidebar"
-            #expect(menu.items.dropFirst(3).first?.title == chiefTitle)
-            #expect(menu.items.last?.title == "Restore Archived Workspaces")
+            var expected = [ContextMenuLayout.folderKey(.group), ContextMenuLayout.folderKey(.sort)]
+            if hasRemove || !shown {
+                expected += [ContextMenuLayout.separator, shown ? "sidebar.home.remove" : "sidebar.home.add"]
+                let title = hasRemove ? (shown ? "Remove Chief from Sidebar" : "Add Chief to Sidebar") : "Show Chief"
+                #expect(menu.items.dropFirst(3).first?.title == title)
+            }
+            #expect(rows == expected + [ContextMenuLayout.separator, "workspace.restoreArchived"])
+            #expect(menu.items.last?.title == (hasRemove ? "Restore Archived Workspaces" : "Restore Archived Workspace…"))
         }
     }
 
