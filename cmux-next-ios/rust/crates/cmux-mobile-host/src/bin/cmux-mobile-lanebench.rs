@@ -269,6 +269,7 @@ async fn main() -> Result<()> {
         wg_public_key: None,
         machine_id: None,
         sibling_device_ids: Vec::new(),
+        capabilities: Vec::new(),
     })
     .await
     .context("POST /v1/devices")?;

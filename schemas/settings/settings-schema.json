@@ -1873,7 +1873,8 @@
         ],
         "id" : "chief",
         "lead" : [
-          "chiefs"
+          "chiefs",
+          "chiefPhone"
         ],
         "symbol" : "crown",
         "title" : {

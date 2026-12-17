@@ -2,8 +2,11 @@ import type { LinkRelay } from "./link-relay.ts"
 import type { HubRelay } from "./hub-relay.ts"
 import type { TeamHub } from "./team-hub.ts"
 import type { ChunkCache } from "./chunk-cache.ts"
+import type { ChiefPhoneEnv } from "./chief-phone/carrier.ts"
+import type { ChiefPhoneLine } from "./chief-phone/line.ts"
+import type { ChiefCallRoom } from "./chief-phone/room.ts"
 
-export interface Env {
+export interface Env extends ChiefPhoneEnv {
   readonly ENVIRONMENT: string
   readonly API_VERSION: string
   /**
@@ -13,6 +16,10 @@ export interface Env {
    */
   readonly STACK_PROJECTS: string
   readonly TEAM_HUB: DurableObjectNamespace<TeamHub>
+  /** Chief phone (src/chief-phone/, PROTOCOL.md "Chief phone"): which user each number rings, one object per number. */
+  readonly CHIEF_PHONE_LINE: DurableObjectNamespace<ChiefPhoneLine>
+  /** Chief phone: one call room per call (carrier media on one side, the user's Mac on the other). */
+  readonly CHIEF_CALL_ROOM: DurableObjectNamespace<ChiefCallRoom>
   /**
    * How long past the 60 s a "member" answer is trusted anyway it may stand in for one Stack cannot give, ms
    * (src/membership.ts has the rule). Unset or 0: never, as before. At most 30 min.

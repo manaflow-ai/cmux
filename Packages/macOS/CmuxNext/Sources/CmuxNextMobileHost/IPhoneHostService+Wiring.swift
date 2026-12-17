@@ -8,12 +8,6 @@ public import CmuxNextSettings
 public import Foundation
 
 extension IPhoneHostService {
-    /// The mobile service phones and this Mac meet at: production for production sign-in, the dev
-    /// Worker for development sign-in. `CMUX_NEXT_MOBILE_API_URL` (a launch variable; CMUX_NEXT_*
-    /// survive the launch) points a Debug build at another one.
-    static let productionAPI = URL(string: "https://mobile-api.cmux.dev")
-    static let developmentAPI = URL(string: "https://cmux-mobile-api-dev.debussy.workers.dev")
-
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
     /// `mobile.allowIPhoneConnections`, `mobile.siteDataHandoff` and `mobile.phoneFolderAccess` settings it follows.
@@ -64,7 +58,8 @@ extension IPhoneHostService {
         let instanceLabel = BuildIdentity(bundle: .main).instanceLabel
         let executable = [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
         // Each Worker accepts only its own sign-in project's tokens.
-        guard let base = auth.configuration.runtimeSelection?.mobileOrigin ?? serviceOverride ?? (auth.configuration.isProductionAuth ? Self.productionAPI : Self.developmentAPI) else { return }
+        guard let base = MobileServiceOrigin.resolve(override: serviceOverride, selected: auth.configuration.runtimeSelection?.mobileOrigin,
+                                         production: auth.configuration.isProductionAuth) else { return }
         let stateRoot = Self.stateRoot(applicationSupport: DaemonLauncher.applicationSupportDirectory(), bundleID: bundleID)
         let state = MobileHostStateDirectory(parent: auth.configuration.runtimeSelection?.storageNamespace.map {
             stateRoot.appendingPathComponent($0, isDirectory: true)

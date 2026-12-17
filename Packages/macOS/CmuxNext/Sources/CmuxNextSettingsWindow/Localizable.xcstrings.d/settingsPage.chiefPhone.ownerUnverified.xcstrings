@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.ownerUnverified" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ isn't verified yet. Enter your number again for a new code."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم التحقق من %@ بعد. أدخل رقمك مرة أخرى للحصول على رمز جديد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ još nije potvrđen. Ponovo unesite svoj broj za novi kod."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ er ikke bekræftet endnu. Indtast dit nummer igen for at få en ny kode."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ist noch nicht bestätigt. Gib deine Nummer erneut ein, um einen neuen Code zu erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aún no está verificado. Vuelve a escribir tu número para obtener un código nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n’est pas encore vérifié. Saisissez à nouveau votre numéro pour obtenir un nouveau code."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ non è ancora verificato. Inserisci di nuovo il tuo numero per un nuovo codice."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はまだ確認されていません。番号をもう一度入力すると新しいコードが表示されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ មិនទាន់បានផ្ទៀងផ្ទាត់នៅឡើយទេ។ បញ្ចូលលេខរបស់អ្នកម្តងទៀត ដើម្បីទទួលបានកូដថ្មី។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@은(는) 아직 확인되지 않았습니다. 새 코드를 받으려면 번호를 다시 입력하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ er ikke bekreftet ennå. Skriv inn nummeret ditt igjen for å få en ny kode."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ nie jest jeszcze zweryfikowany. Wpisz numer ponownie, aby otrzymać nowy kod."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não foi verificado. Digite seu número novamente para receber um novo código."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ещё не подтверждён. Введите номер снова, чтобы получить новый код."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ยังไม่ได้รับการยืนยัน ใส่หมายเลขของคุณอีกครั้งเพื่อรับรหัสใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ henüz doğrulanmadı. Yeni bir kod için numaranızı yeniden girin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ще не підтверджено. Введіть номер знову, щоб отримати новий код."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ chưa được xác minh. Nhập lại số của bạn để nhận mã mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 尚未验证。再次输入你的号码以获取新代码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 尚未驗證。再次輸入你的號碼以取得新代碼。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

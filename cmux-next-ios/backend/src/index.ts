@@ -52,6 +52,9 @@ import { Timing, timingFor } from "./timing.ts"
 import { importStandbyKey, parseStandbyHeader, parseWake, STANDBY_HEADER, STANDBY_PUBLIC_KEY } from "./standby.ts"
 import { mailboxLimits } from "./mailbox-limits.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
+import { chiefPhoneHooks } from "./chief-phone/hooks.ts"
+import { chiefPhoneRoutes, releaseChiefPhone } from "./chief-phone/routes.ts"
+import { CHIEF_PHONE_CAPABILITY } from "./chief-phone/rules.ts"
 
 export { TeamHub } from "./team-hub.ts"
 export { LinkRelay } from "./link-relay.ts"
@@ -60,6 +63,8 @@ export { HubRelay } from "./hub-relay.ts"
 export { locationHintFor } from "./placement.ts"
 export { ConnectivityAlertDesk } from "./connectivity-alerts.ts"
 export { TelemetryDedupe } from "./telemetry-dedupe.ts"
+export { ChiefPhoneLine } from "./chief-phone/line.ts"
+export { ChiefCallRoom } from "./chief-phone/room.ts"
 
 const CLOUD_MACHINE = /^vm_[a-z0-9]{20}$/
 const CLOUD_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -463,11 +468,16 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1", CHIEF_PHONE_CAPABILITY], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
   if (path === "/v1/standby" && method === "GET") return standbySocket(req, env, ctx, url, space)
+
+  // Chief phone's carrier webhooks and call room sockets (PROTOCOL.md "Chief phone"): no bearer; each checks the
+  // carrier's signature or the room's token itself.
+  const chiefHook = await chiefPhoneHooks(req, env, path)
+  if (chiefHook) return chiefHook
 
   const bearer = bearerOf(req)
   if (path === "/v1/diagnostics/telemetry" && method === "POST") {
@@ -510,6 +520,9 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const me = ownerKey(env, caller)
   const who = hubOwner(env, caller)
   await t.span("limit", limit(env.USER_LIMIT, me, "requests"))
+
+  const chief = await chiefPhoneRoutes(req, env, path, { ownerKey: me, space })
+  if (chief) return chief
 
   if (path === "/v1/ice" && method === "GET") {
     await limit(env.ICE_LIMIT, me, "ICE requests")
@@ -751,6 +764,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     // purges only its own space, never stable data.
     const gone = await withStore(env, ctx, (s) => s.deleteOwner(me, space ? { space } : "all"))
     const spaces = new Set([space, ...gone.map((d) => d.space)])
+    // A Chief phone number goes back to the carrier before the hub forgets it (PROTOCOL.md "Chief phone").
+    await Promise.all(
+      [...spaces].map((sp) => releaseChiefPhone(env, { ownerKey: me, space: sp }).catch((e: unknown) => console.log(JSON.stringify({ msg: "chief phone release failed", error: String(e).slice(0, 200) }))))
+    )
     await Promise.all([...spaces].map((sp) => userHub(env, { ...caller, space: sp }).purge(hubOwner(env, { ...caller, space: sp }))))
     console.log(JSON.stringify({ msg: "account data deleted", devices: gone.length }))
     return json({ deleted: { devices: gone.length } })
@@ -947,6 +964,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (path === "/v1/devices" && method === "POST") {
     const b = await readJson(req)
     const { deviceId, kind, name, teamId, wgPublicKey, machineId, modelKind, siblingDeviceIds } = b
+    // What the Mac's host takes part in (PROTOCOL.md "Chief phone": `chief-phone-v1`); kept by the user's hub only.
+    const capabilities = b.capabilities
+    if (capabilities !== undefined && (kind !== "mac" || !Array.isArray(capabilities) || capabilities.length > 16 || capabilities.some((c) => typeof c !== "string" || !/^[a-z0-9][a-z0-9.-]{0,47}$/.test(c))))
+      throw new HttpError(400, "bad_request", "capabilities must be at most 16 names, for a Mac")
     if (typeof deviceId !== "string" || !UUID.test(deviceId.toLowerCase())) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
     if (kind !== "mac" && kind !== "phone") throw new HttpError(400, "bad_request", "kind must be mac or phone")
     if (modelKind != null && typeof modelKind !== "string") throw new HttpError(400, "bad_request", "modelKind must be a string")
@@ -1012,7 +1033,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         projectId: caller.projectId,
         machineId: r.device.machineId,
         modelKind: r.device.modelKind,
-        claimed: r.claimed
+        claimed: r.claimed,
+        ...(capabilities !== undefined ? { capabilities: [...new Set(capabilities as Array<string>)] } : {})
       })
     )
     return json({ device: publicDevice(env, r.device) })

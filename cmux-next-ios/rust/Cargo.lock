@@ -636,6 +636,7 @@ dependencies = [
  "cmux-rd-core",
  "cmux-rd-engine",
  "cmux-rd-proto",
+ "cmux-voice",
  "flate2",
  "futures-util",
  "hkdf",
@@ -844,6 +845,16 @@ dependencies = [
  "num-bigint",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-voice"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

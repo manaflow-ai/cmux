@@ -180,6 +180,7 @@ async fn register(api: &ApiClient, team: &str, device: &str, kind: &str) -> Resu
         wg_public_key: None,
         machine_id: None,
         sibling_device_ids: Vec::new(),
+        capabilities: Vec::new(),
     })
     .await
     .with_context(|| format!("POST /v1/devices ({kind})"))?;

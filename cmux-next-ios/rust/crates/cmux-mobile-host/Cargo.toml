@@ -17,6 +17,8 @@ bytes.workspace = true
 cmux-build-space.workspace = true
 # The Chief's push body as words, not Markdown (src/notify.rs).
 cmux-message-preview.workspace = true
+# Chief phone calls: the dictation catalog's transcription wire (src/chief_phone/stt.rs).
+cmux-voice.workspace = true
 cmux-mobile-link.workspace = true
 cmux-egress.workspace = true
 cmux-rd-core.workspace = true

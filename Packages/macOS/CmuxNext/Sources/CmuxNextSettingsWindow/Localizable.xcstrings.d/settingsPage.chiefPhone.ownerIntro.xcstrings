@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.ownerIntro" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only your phone can call this number. Enter your number, then call once from that phone to prove it's yours."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لهاتفك فقط الاتصال بهذا الرقم. أدخل رقمك، ثم اتصل مرة واحدة من ذلك الهاتف لإثبات أنه لك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samo vaš telefon može zvati ovaj broj. Unesite svoj broj, a zatim nazovite jednom s tog telefona da dokažete da je vaš."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kun din telefon kan ringe til dette nummer. Indtast dit nummer, og ring én gang fra den telefon for at bevise, at den er din."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur dein Telefon kann diese Nummer anrufen. Gib deine Nummer ein und ruf einmal von diesem Telefon aus an, um zu zeigen, dass es deins ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo tu teléfono puede llamar a este número. Escribe tu número y llama una vez desde ese teléfono para demostrar que es tuyo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seul votre téléphone peut appeler ce numéro. Saisissez votre numéro, puis appelez une fois depuis ce téléphone pour prouver qu’il est à vous."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo il tuo telefono può chiamare questo numero. Inserisci il tuo numero, poi chiama una volta da quel telefono per dimostrare che è tuo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この番号に電話できるのはあなたの電話だけです。番号を入力し、その電話から一度かけて本人であることを確認してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "មានតែទូរសព្ទរបស់អ្នកប៉ុណ្ណោះដែលអាចហៅលេខនេះ។ បញ្ចូលលេខរបស់អ្នក រួចហៅម្តងពីទូរសព្ទនោះ ដើម្បីបញ្ជាក់ថាវាជារបស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 번호에는 내 휴대폰만 전화할 수 있습니다. 번호를 입력한 다음 그 휴대폰으로 한 번 전화해 본인임을 확인하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bare telefonen din kan ringe dette nummeret. Skriv inn nummeret ditt, og ring én gang fra den telefonen for å bevise at den er din."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tylko Twój telefon może dzwonić na ten numer. Wpisz swój numer, a potem zadzwoń raz z tego telefonu, aby potwierdzić, że jest Twój."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somente o seu telefone pode ligar para este número. Digite seu número e ligue uma vez desse telefone para provar que é seu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звонить на этот номер может только ваш телефон. Введите свой номер, затем позвоните один раз с этого телефона, чтобы подтвердить, что он ваш."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "มีเพียงโทรศัพท์ของคุณเท่านั้นที่โทรหาหมายเลขนี้ได้ ใส่หมายเลขของคุณ แล้วโทรหนึ่งครั้งจากโทรศัพท์เครื่องนั้นเพื่อยืนยันว่าเป็นของคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu numarayı yalnızca sizin telefonunuz arayabilir. Numaranızı girin, ardından sizin olduğunu kanıtlamak için o telefondan bir kez arayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Телефонувати на цей номер може лише ваш телефон. Введіть свій номер, а потім зателефонуйте один раз із цього телефона, щоб підтвердити, що він ваш."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ điện thoại của bạn mới gọi được số này. Nhập số của bạn, rồi gọi một lần từ điện thoại đó để xác nhận nó là của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你的手机能拨打此号码。输入你的号码，然后用那部手机拨打一次，证明它属于你。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你的手機能撥打此號碼。輸入你的號碼，然後用那支手機撥打一次，證明它屬於你。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

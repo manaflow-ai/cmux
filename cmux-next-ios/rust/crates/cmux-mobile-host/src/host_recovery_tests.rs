@@ -188,6 +188,7 @@ async fn a_device_id_another_account_registered_stops_hostd() {
             wg_public_key: None,
             machine_id: None,
             sibling_device_ids: Vec::new(),
+            capabilities: Vec::new(),
         })
         .await
         .unwrap();
@@ -220,6 +221,7 @@ async fn the_owner_registering_its_id_again_is_accepted() {
         wg_public_key: None,
         machine_id: None,
         sibling_device_ids: Vec::new(),
+        capabilities: Vec::new(),
     };
     api.register_device(&registration).await.unwrap();
     api.register_device(&registration).await.unwrap();

@@ -2374,6 +2374,46 @@ export type DeveloperTokensRun =
 /** `create`'s answer: the new token, once. The host keeps no copy; the page holds it until Done. */
 export type CreatedToken = { token: string; tokenInfo: Pick<ApiToken, "scopes"> | null };
 
+/** One recent call to the Chief's number (`GET /v1/me/chief-phone` `recent`). */
+export type ChiefPhoneCall = {
+  id: string;
+  /** ISO 8601. */
+  at: string;
+  kind: "answered" | "voicemail" | "refused" | "missed";
+  seconds: number;
+};
+
+/** Settings > Chief > Phone Number: the mobile service's `GET /v1/me/chief-phone` as it answers it
+ * (plans/cmux-next/chief-phone-call-DESIGN.md 3.1), passed through by `SettingsChiefPhone`. */
+export type ChiefPhoneState = {
+  /** False when the server has no carrier set up: nothing else works. */
+  configured: boolean;
+  provider: "sim" | "twilio" | null;
+  state: "off" | "provisioning" | "active" | "paused";
+  /** E.164. */
+  number: string | null;
+  owner: { number_masked: string; verified: boolean } | null;
+  /** The code the owner types after calling the number from their phone; null once verified or expired. */
+  verify: { code: string; expires_at: string } | null;
+  /** `reason` while offline: `no_mac`, `not_supported`, `offline`, `sleep` or the Mac's own. */
+  mac: { online: boolean; reason: string | null };
+  voicemail: { waiting: number };
+  recent: ChiefPhoneCall[];
+};
+
+/** One Phone Number gesture; every one runs only on the person's click. */
+export type ChiefPhoneRun =
+  | { action: "provision"; area_code?: string }
+  | { action: "release" | "pause" | "resume" | "removeOwner" }
+  | { action: "verifyOwner"; number: string };
+
+/** A gesture's answer: the state after it (null when it could not be read) and the service's refusal. */
+export type ChiefPhoneRunReply = {
+  ok: boolean;
+  state: ChiefPhoneState | null;
+  error: { code: string; message: string } | null;
+};
+
 /** A label for one choice in the automation form (the CLI's catalog). */
 export type AutocloudChoice = { value: string; label: string };
 
@@ -3119,6 +3159,10 @@ export type SettingsOps = {
   "cmux.settings.tokens.state": [Record<string, never>, DeveloperTokensState];
   /** Native: one Developer gesture (`cmux token create|revoke|github allow|github remove`); `create` answers the token once. */
   "cmux.settings.tokens.run": [DeveloperTokensRun, { ok?: boolean; created?: CreatedToken }];
+  /** Native: Settings > Chief > Phone Number, `GET /v1/me/chief-phone` on the mobile service. */
+  "cmux.settings.chiefPhone.state": [Record<string, never>, ChiefPhoneState];
+  /** Native: one Phone Number gesture (number, pause, owner); refused without the person's click. */
+  "cmux.settings.chiefPhone.run": [ChiefPhoneRun, ChiefPhoneRunReply];
   "cmux.settings.autocloud.state": [Record<string, never>, AutocloudState];
   "cmux.settings.autocloud.run": [AutocloudAction, AutocloudAnswer];
   /** Native: Settings > Integrations > Connections: hosted MCP catalog from `cmux mcp-servers catalog --json`. */

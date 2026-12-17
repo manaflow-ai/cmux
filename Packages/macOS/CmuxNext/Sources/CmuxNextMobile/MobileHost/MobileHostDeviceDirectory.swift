@@ -44,6 +44,22 @@ public struct MobileHostDeviceDirectory: Sendable {
         return MobileHostKnownPhone.group(rows.compactMap(MobileHostRegisteredDevice.init(json:)))
     }
 
+    /// One request to another `/v1/me/*` route of the same service as the signed-in person (Settings > Chief >
+    /// Phone Number's `/v1/me/chief-phone*`): `path` starts with `/`, `body` is JSON. Answers the body and the
+    /// status, whatever it is; the caller reads the service's `{error: {code, message}}`.
+    public func call(method: String, path: String, body: Data?, token: String) async throws -> (Data, Int) {
+        guard path.hasPrefix("/v1/me/") else { throw Failure.status(0) }
+        var request = URLRequest(url: baseURL.appendingPathComponent(String(path.dropFirst())))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        try buildSpace.apply(to: &request)
+        return try await send(request)
+    }
+
     /// Removes every id of `phone` on the service (404, already gone, counts as removed).
     public func remove(_ phone: MobileHostKnownPhone, token: String) async throws {
         for id in phone.deviceIDs {

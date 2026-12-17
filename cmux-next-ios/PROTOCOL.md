@@ -172,7 +172,7 @@ Stack is unavailable, never for a user or team with no such answer and never whe
 
 | Method + path | Body / result |
 | --- | --- |
-| `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
+| `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?, capabilities?}` (`capabilities`, 0.22.0, a Mac's only: "Chief phone") → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
 | `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
 | `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
@@ -190,7 +190,7 @@ Stack is unavailable, never for a user or team with no such answer and never whe
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
 | `GET /v1/diagnostics/timeline` | Whether the caller's account records a verbose session timeline (`timeline-v1`; docs/OBSERVABILITY.md "Session timeline") → `200 {granted, why?:"disabled"\|"unverified"\|"not_manaflow"\|"agent_account"}`, decided from the account's verified primary email (exactly `manaflow.ai`), never from the request. `401` without a valid bearer, `502 user_unavailable` when the account cannot be looked up. A `timeline_event` record in a telemetry batch from any other caller is rejected `not_allowed` |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, `chief-phone-v1` from 0.22.0 ("Chief phone"), and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -3874,3 +3874,116 @@ quiet too. Turn it off with `wrangler deploy --env prod --var TELEMETRY_ENABLED:
    writes `-preview`). Never put the token in `wrangler.jsonc`, a var or a log.
 4. Deploy; the migration `v6` adds the `TelemetryDedupe` class and the two rate limit bindings are new
    (`TELEMETRY_LIMIT`, `TELEMETRY_IP_LIMIT`: namespace ids 4108/4109 dev, 4208/4209 prod).
+
+## Chief phone (API 0.22.0, `chief-phone-v1`)
+
+Each user can have a phone number for their Chief. A call to it reaches the user's own Mac, where the Chief answers
+by voice; with the Mac offline the caller leaves a voicemail the Mac picks up later. The design and its reasons:
+`plans/cmux-next/chief-phone-call-DESIGN.md` (cmuxterm-hq). The Worker only routes: it checks the caller, finds the
+Mac, relays audio frames, keeps voicemail for an offline Mac. It never transcribes and keeps no audio of a live call.
+
+Code: `backend/src/chief-phone/`. State lives in the user's hub (`TeamHub`, one per user and build space; tables
+`chief_phone`, `chief_phone_events`, `chief_calls`, `chief_voicemails`, `chief_voicemail_chunks`), the number's
+owner in `ChiefPhoneLine` (one Durable Object per E.164 number, holding `{ownerKey, space}`), each call in
+`ChiefCallRoom` (one per call id). Migration `v7` adds both classes.
+
+### Carrier
+
+`CHIEF_PHONE_PROVIDER` picks it: `sim` (the carrier simulator, `backend/scripts/chief-phone-sim/`; key
+`CHIEF_PHONE_SIM_KEY`; fictional numbers `+1555010xxxx`) or `twilio` (secrets `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN`; never made without both). Unset, or a carrier without its secret: `configured:false`, and every
+route but `GET` answers `503 chief_phone.not_configured`. Deployed environments leave it unset; the local
+top-level config runs `sim` with key `local-chief-phone-sim-key` (not a secret). `CHIEF_PHONE_ROOM_KEY` signs call
+room tokens (a built-in key stands in on `dev`, `local` and `test` only; elsewhere none means not configured).
+`CHIEF_PHONE_PUBLIC_ORIGIN` (optional) is the origin the carrier reaches the Worker at, when a proxy changes it.
+
+### App routes (Stack bearer, the caller's own hub)
+
+Numbers are E.164. The apps never get the owner's number in full, only `number_masked` (`+14••• ••0123`).
+
+| Method + path | Body / result |
+| --- | --- |
+| `GET /v1/me/chief-phone` | → `{configured, provider:"sim"\|"twilio"\|null, state:"off"\|"provisioning"\|"active"\|"paused", number, owner:{number_masked, verified}\|null, verify:{code, expires_at}\|null, mac:{online, reason}, voicemail:{waiting}, recent:[{id, at, kind:"answered"\|"voicemail"\|"refused"\|"missed", seconds}]}`. `mac.reason` is null when online, else `no_mac`, `not_supported` (no Mac lists `chief-phone-v1`), `offline`, or the Mac's own offline reason (`quit`, `sleep`, `connections_off`, `signed_out`). `verify` is the pending owner code while it still works. `recent` is newest first, at most 50 |
+| `POST /v1/me/chief-phone/number` | `{area_code?: "415"}` → the state with `state:"active"` and the number. One number per user: `409 chief_phone.has_number`; `429 rate_limited` past 3 provisions in 24 h (releases do not give one back); `503 chief_phone.not_configured`; `502 chief_phone.carrier_failed`. The live carrier's number gets its voice webhook set to `<origin>/v1/chief-phone/hooks/voice` |
+| `DELETE /v1/me/chief-phone/number` | → the state (`off`). Releases the number at the carrier and frees its line; clears owner, voicemail and recent calls |
+| `PUT /v1/me/chief-phone` | `{enabled: boolean}` → the state: `paused` (callers hear the not-taking-calls line) or `active`. `409 chief_phone.no_number` |
+| `POST /v1/me/chief-phone/owner` | `{number}` → `{verify:{code, expires_at}}`: a 6-digit code, 10 minutes, 5 tries; 3 starts an hour (`429 rate_limited`). The number becomes the owner, unverified, replacing any earlier owner. Verification finishes when the owner calls the Chief's number from that phone and types the code. `400` for a number that is not E.164, `409 chief_phone.no_number` |
+| `DELETE /v1/me/chief-phone/owner` | → the state, with no owner |
+| `GET /v1/me/chief-phone/voicemails` | → `[{id, at, seconds, from_masked}]` (a bare array, oldest first; `id` is 32 hex digits) |
+| `GET /v1/me/chief-phone/voicemails/:id/audio` | → the recording, `audio/wav` (8 kHz mono 16-bit from the simulator; as recorded by the live carrier). `404 not_found` |
+| `DELETE /v1/me/chief-phone/voicemails/:id` | → `{deleted:true, id}`; `404 not_found`. The Mac deletes each after it reached the Chief |
+
+Voicemail: at most 20 kept (the oldest go), none past 7 days, deleted with the number.
+
+### Carrier webhooks (no bearer)
+
+Each first checks `X-Twilio-Signature`: base64(HMAC-SHA1(key, URL + each POST param's name and value, sorted by
+name)), the key being the auth token (`twilio`) or `CHIEF_PHONE_SIM_KEY` (`sim`), the URL the public one (with its
+query). A request whose body is not a form signs the URL alone and carries `bodySHA256` (hex SHA-256 of the body)
+in its query. A missing or bad signature, or a body that is not the signed one, is `403` with no body. Every answer
+is TwiML (`text/xml`); an unknown `To`, or one with no `CallSid`, gets the not-taking-calls line.
+
+- `POST /v1/chief-phone/hooks/voice` (`To`, `From`, `CallSid`), in order:
+  1. The number is not active (off, paused): `<Say>This number isn't taking calls right now.</Say><Hangup/>`.
+     Never the owner's name or the Chief's.
+  2. An owner code is pending and still works, and `From` is that number: `<Gather numDigits="6" timeout="10"
+     action="<origin>/v1/chief-phone/hooks/verify" method="POST"><Say>Enter the six digit code shown in the cmux
+     app.</Say></Gather><Say>That code didn't work. Start again in the cmux app.</Say><Hangup/>`. With no verified
+     owner otherwise: step 1's line.
+  3. `From` is not the verified owner: `<Say>This number only takes calls from its owner.</Say><Hangup/>`, 5 times a
+     day per caller, then `<Reject/>`. Each is a `refused` call.
+  4. A call of the user is live already: `<Say>Chief is on another call. Leave a message after the tone and Chief
+     will get it.</Say>` and the `<Record>` below.
+  5. No Mac takes calls (none with an open signaling socket whose registration listed `chief-phone-v1`, or it said
+     `sleep`): `<Say>Your Mac isn't available right now, so Chief can't pick up. Leave a message after the tone and
+     Chief will get it when your Mac is back.</Say><Record maxLength="120" playBeep="true"
+     action="<origin>/v1/chief-phone/hooks/voicemail" method="POST"/><Hangup/>`.
+  6. Otherwise: `<Connect action="<origin>/v1/chief-phone/hooks/after" method="POST"><Stream
+     url="wss://<host>/v1/chief-phone/calls/<callId>/media/<token>"/></Connect>`, and the Mac gets `chief_call` at
+     once. The token is in the path (the carrier's stream URL takes no query); `?t=<token>` is accepted too.
+- `POST /v1/chief-phone/hooks/verify` (`Digits`, `From`): the right code → `<Say>Your phone is verified. You can call
+  Chief now.</Say><Hangup/>`; a wrong one → the Gather again with `<Say>That code didn't work. Try again.</Say>`,
+  until the 5th try: `<Say>That code didn't work. Start again in the cmux app.</Say><Hangup/>`.
+- `POST /v1/chief-phone/hooks/after` (`CallSid`): the stream ended. The room is closed if it still runs; a call the
+  Mac never answered (never joined within 5 s of the ring, or left before sending a frame) gets step 5's
+  voicemail; an answered one `<Hangup/>`.
+- `POST /v1/chief-phone/hooks/voicemail` (`RecordingUrl`, `RecordingDuration`, `CallSid`): keeps the recording (the
+  live carrier's is fetched from `RecordingUrl` + `.wav`, only under the account's own `/Recordings/`; the
+  simulator sends the WAV as the request body, `content-type: audio/wav`, params in the query with `bodySHA256`).
+  Only a RIFF/WAVE file of at most 3 MiB is kept. Answers `<Say>Got it. Goodbye.</Say><Hangup/>`. A Mac that takes
+  calls and is online gets `chief_voicemail` at once.
+
+### The call room (`ChiefCallRoom`, one per call)
+
+- Carrier side: `GET /v1/chief-phone/calls/:callId/media/:token` (WebSocket). The token is
+  `<expiresAtMs>.<base64url HMAC-SHA256(room key, "media|<callId>|<expiresAtMs>")>`, 60 s, and the room admits one
+  carrier socket. Frames are the carrier's media-stream JSON: `connected`, `start {streamSid, start:{mediaFormat}}`,
+  `media {streamSid, media:{payload}}` (base64 μ-law 8 kHz, 20 ms), `dtmf`, `mark`, `stop`.
+- Mac side: `GET <roomUrl>?ticket=<ticket>` (WebSocket; `roomUrl` and `ticket` from `chief_call`), where `roomUrl`
+  is `wss://<host>/v1/chief-phone/calls/<callId>/mac` and the ticket
+  `<macDeviceId>.<expiresAtMs>.<base64url HMAC-SHA256(room key, "mac|<callId>|<macDeviceId>|<expiresAtMs>")>`, 60 s,
+  good only for the Mac the call rang, once. `403` for a bad ticket, `409` for a second join, `410` once the call
+  ended.
+- Every carrier frame goes to the Mac verbatim. Until the Mac joins, the room keeps the carrier's `connected` and
+  `start` and the last 100 other frames (2 s of audio) and sends them first, in order.
+- The Mac sends `media` (with the `streamSid` from `start`), `mark` and `clear`, passed to the carrier verbatim; any
+  other event is dropped. The Mac's first such frame makes the call answered. `{"event":"hangup"}` (Mac only) ends
+  the call: the room closes both sockets (1000), and the carrier then requests `hooks/after`.
+- A carrier `stop` or close, or a Mac close, ends the call too. A Mac that has not joined 5 s after the ring ends it
+  (the carrier socket closes; `hooks/after` sends the caller to voicemail).
+- The room keeps no audio after the call; it reports `{answered, seconds}` (seconds from the first Mac frame) to the
+  user's hub, which lists the call as `answered` or `missed` (`voicemail` once a message is left). One live call per
+  user.
+
+### Signals to the Mac (signaling socket)
+
+A Mac takes calls when its `POST /v1/devices` listed `capabilities: ["chief-phone-v1"]` (optional, Mac only, at most
+16 names matching `[a-z0-9][a-z0-9.-]{0,47}`; omitted keeps the stored list; kept by the user's hub, not the
+database). A Mac without it counts as offline for calls. Of several, the most recently connected takes the call.
+
+- `{"type":"chief_call","callId":"<32 hex>","ticket":"<ticket>","roomUrl":"wss://<host>/v1/chief-phone/calls/<callId>/mac","fromMasked":"+14••• ••0123","startedAt":"<ISO 8601>"}`
+  when a call rings. The Mac joins the room within 5 s or the caller goes to voicemail.
+- `{"type":"chief_voicemail","waiting":N}` right after `hello` when voicemails wait (and at once when one is left
+  while the Mac is online). The Mac lists, downloads and deletes them with the routes above.
+
+Account deletion (`DELETE /v1/me`) releases the number at the carrier and frees its line before the hub is purged.

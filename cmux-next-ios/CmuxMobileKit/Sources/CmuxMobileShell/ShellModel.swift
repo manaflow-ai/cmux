@@ -196,6 +196,10 @@ final class ShellModel {
     var live: LiveCoordinator?
     /// Settings → Connection's device list and account deletion (live mode).
     private(set) var deviceDirectory: (any SettingsDeviceDirectory)?
+    /// Settings → Chief → Phone Number (live mode; the DEBUG rig with `CMUX_MOBILE_CHIEF_PHONE_DEMO`).
+    private(set) var chiefPhone: ChiefPhoneModel?
+    /// The coordinator ``chiefPhone`` was made for.
+    @ObservationIgnored private weak var chiefPhoneLive: LiveCoordinator?
     /// The Macs' terminal sizing policies (Settings and Connected Devices).
     var sizingService: (any TerminalSizingService)? { live }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
@@ -623,6 +627,13 @@ final class ShellModel {
         if self.live !== live, self.live != nil { terminalTabs.reset() }
         self.live = live
         deviceDirectory = live.map(LiveDeviceDirectory.init(live:))
+        if self.chiefPhoneLive !== live || chiefPhone == nil {
+            chiefPhoneLive = live
+            chiefPhone = live.map { ChiefPhoneModel(service: $0.chiefPhoneService()) }
+            #if DEBUG
+            if let demo = ChiefPhoneDemo() { chiefPhone = ChiefPhoneModel(service: demo.makeService()) }
+            #endif
+        }
         #if DEBUG
         if live == nil, mockMode { deviceDirectory = MockDeviceDirectory(store: store) }
         #endif
