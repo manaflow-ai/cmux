@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// `browser.agents.openSignedOut` (RFD 0125 D7.1) for every door an agent has into the cmux browser: one
 /// request's standing under it, the agent the request comes from while the setting is on.
