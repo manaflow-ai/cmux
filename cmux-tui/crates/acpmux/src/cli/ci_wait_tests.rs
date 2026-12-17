@@ -408,6 +408,9 @@ async fn with_no_caller_token_the_direct_read_goes_through_gh_never_its_raw_toke
         std::env::remove_var("GITHUB_TOKEN");
     }
     let dir = tempfile::tempdir().unwrap();
+    // The fake API is not api.github.com, so `gh` is told its host (`gh_hostname`, the same
+    // `--hostname` a GitHub Enterprise API gets).
+    let host = origin.trim_start_matches("http://").to_owned();
     let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
     let read = reader.get("/repos/o/r/pulls/7").await;
     // SAFETY: as above.
@@ -421,9 +424,17 @@ async fn with_no_caller_token_the_direct_read_goes_through_gh_never_its_raw_toke
     }
     let calls = std::fs::read_to_string(&calls).unwrap_or_default();
     assert!(!calls.contains("auth"), "the login's token was taken out of gh: {calls:?}");
-    assert!(log.lock().unwrap().is_empty(), "a raw-token read went to GitHub: {:?}", log.lock().unwrap());
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a raw-token read went to GitHub: {:?}",
+        log.lock().unwrap()
+    );
     assert_eq!(reader.counts.requests, 0);
-    assert!(calls.contains("api repos/o/r/pulls/7"), "{calls:?}");
+    assert_eq!(
+        calls,
+        format!("api --hostname {host} repos/o/r/pulls/7 -H Accept: application/vnd.github+json\n"),
+        "one `gh api` read of the pull, on the reader's API host"
+    );
     let Ok(Read::Body { body, changed }) = read else { panic!("no body through gh") };
     assert_eq!(body, open_pull());
     assert!(changed);

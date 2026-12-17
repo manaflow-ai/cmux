@@ -950,7 +950,11 @@ impl OutboxState {
 
     /// Inspect a delivery without copying its request or proof. The reader runs under the
     /// book lock and must only compute an owned result, without waiting or reentering the book.
-    pub(crate) fn with_delivery<T>(&self, id: &str, read: impl FnOnce(&Delivery) -> T) -> Option<T> {
+    pub(crate) fn with_delivery<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&Delivery) -> T,
+    ) -> Option<T> {
         // Receipt metadata is readable only through the team-authorized mesh status path.
         // In particular, disabling the relay must not expose it as an ordinary delivery.
         self.book().deliveries.get(id).filter(|d| !d.is_team_receipt()).map(read)

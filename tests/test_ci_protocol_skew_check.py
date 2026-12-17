@@ -176,6 +176,55 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
+    def gate_allow(self, **counts: int) -> str:
+        return json.dumps({"gates": {path.replace("__", "/").replace("_DOT_", "."): {"count": n}
+                                     for path, n in counts.items()}})
+
+    def test_a_new_version_equality_gate_fails(self) -> None:
+        # RFD 0246 rule 2: `peer != PROTOCOL_VERSION` refuses every peer one version off.
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/hello.rs":
+                          "fn ok(h: &Hello) -> bool {\n    h.version != crate::proto::PROTOCOL_VERSION\n}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertTrue(
+            "cmux-tui/crates/x/src/hello.rs:2: a new equality gate on a protocol version" in out
+            or "cmux-tui/crates/x/src/hello.rs: 1 protocol-version equality gate(s), 0 allowed" in out,
+            out,
+        )
+
+    def test_typescript_strict_equality_on_a_protocol_constant_fails(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"workers/presence/src/hello.ts": "if (value.v !== CONTROL_PROTOCOL_VERSION) return false;\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("workers/presence/src/hello.ts:1: a new equality gate on a protocol version", out)
+
+    def test_names_that_only_contain_proto_and_ranges_pass(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/net.rs":
+                          "if level == libc::IPPROTO_IP {}\n"
+                          "if status != StatusCode::SWITCHING_PROTOCOLS {}\n"
+                          "if p.trim() == HUB_CHANNEL {}\n"
+                          "if value == PROTOCOL_NAME {}\n"
+                          "let one = PROTOCOL_MIN == PROTOCOL_MAX;\n"
+                          "if (PROTOCOL_MIN..=PROTOCOL_MAX).contains(&peer) {}\n"
+                          "if peer >= PROTOCOL_MIN {}\n"
+                          "// a peer whose version != PROTOCOL is refused today\n",
+                          "cmux-tui/crates/x/src/hello_tests.rs": "assert!(v != PROTOCOL);\n",
+                          "cmux-tui/crates/x/src/wire_tests.rs":
+                          "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g(v: u32) -> bool { v == PROTOCOL }\n}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
+    def test_a_same_build_child_says_why_and_passes(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"Native/Side/src/server.rs":
+                          "// compat: same-build spawned from the app bundle, never outlives it\n"
+                          "if request.version != PROTOCOL_VERSION {}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
     def test_a_resource_operation_newly_refusing_extra_params_fails(self) -> None:
         self.repo.commit({skew.RESOURCE_SPEC: '{"a": {"params": {"extra": false}}}'})
         base = self.base(strips=True)

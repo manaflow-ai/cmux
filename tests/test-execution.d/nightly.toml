@@ -44,6 +44,11 @@ path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_chromium_engine_fetch_retry.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_chromium_engine_fetch_retry.py"
+
+[[test]]
 path = "tests/test_nightly_ci_scripts_fetch_fallback.py"
 lane = "linux-guard"
 
@@ -72,6 +77,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that 
 path = "tests/test_nightly_deltas_sparse_checkout.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
+
+[[test]]
+path = "tests/test_nightly_deltas_variant_from_feed.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_deltas_yield.py"
@@ -132,6 +141,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_inline_helper_lookup_budget.py"
 lane = "linux-guard"
 
 [[test]]
@@ -316,6 +329,11 @@ path = "tests/test_nightly_next_retry_guard.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_retry_same_commit.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_retry_same_commit.py"
+
+[[test]]
 path = "tests/test_nightly_next_ring.py"
 lane = "linux-guard"
 
@@ -431,6 +449,11 @@ path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_prebuild_quota.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_prebuild_quota.py"
+
+[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -452,6 +475,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_rc_dry_publishes_nothing.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_rc_resume_selector.py"
 lane = "linux-guard"
 
 [[test]]
@@ -487,8 +514,17 @@ path = "tests/test_nightly_runner_preflight.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_sealed_checkpoint_rerun.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_sign_admit.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_sign_admit_runner_pool.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_sign_admit_runner_pool.py"
 
 [[test]]
 path = "tests/test_nightly_sign_runner.py"
@@ -541,6 +577,11 @@ path = "tests/test_nightly_step_coverage.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_step_script_paths.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_step_script_paths.py"
+
+[[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"
 lane = "linux-guard"
 
@@ -586,6 +627,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Runs the war
 path = "tests/test_nightly_warm_checkout_submodules_from_mirror.py"
 lane = "manual"
 reason = "Runs the warm nightly-next builder's checkout step from nightly.yml beside temp fleet git mirrors of cmux and its submodules, behind a proxy that refuses github.com, and needs every submodule a verified mirror holds read from it (run 45782377330 timed out reading them from github.com); run python3 tests/test_nightly_warm_checkout_submodules_from_mirror.py yourself after changing that step (about 3 s, git only, no Mac)."
+
+[[test]]
+path = "tests/test_nightly_web_node_restore.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_web_restore.py"

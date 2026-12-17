@@ -18,8 +18,7 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
 
     @concurrent public func provideScope(for test: Test, testCase: Test.Case?,
                                          performing function: @concurrent @Sendable () async throws -> Void) async throws {
-        let before = await MainActor.run { Snapshot.take() }
-        try await SwitchSlot.designSettings.held(restore: { before.restore() }) {
+        try await SwitchSlot.designSettings.held(capture: { Snapshot.take() }, restore: { $0.restore() }) { before in
             do { try await function() } catch {
                 throw error
             }
@@ -30,8 +29,9 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         }
     }
 
-    /// The settings a test changes, kept to put back.
-    struct Snapshot: Sendable {
+    /// The settings a test changes, kept to put back. A test that loads a cmux.json or sets a density takes one
+    /// first and restores it in its `defer`, so it leaves the settings as it found them, whatever ran before it.
+    public struct Snapshot: Sendable {
         let densityTokens: DensityTokens
         let chromeStyle: ChromeStyle
         let sidebarSurface: SidebarSurface
@@ -41,14 +41,14 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
         let liquidGlass: Bool
         let themeSlots: [String: String]
 
-        @MainActor static func take() -> Snapshot {
+        @MainActor public static func take() -> Snapshot {
             let d = DesignSettings.shared
             return Snapshot(densityTokens: d.densityTokens, chromeStyle: d.chromeStyle, sidebarSurface: d.sidebarSurface,
                             toolbarButtonStyle: d.toolbarButtonStyle, titleAreaContrast: d.titleAreaContrast,
                             previousGlass: d.previousGlass, liquidGlass: d.liquidGlass, themeSlots: d.themeSlots)
         }
 
-        @MainActor func restore() {
+        @MainActor public func restore() {
             let d = DesignSettings.shared
             d.densityTokens = densityTokens
             d.chromeStyle = chromeStyle

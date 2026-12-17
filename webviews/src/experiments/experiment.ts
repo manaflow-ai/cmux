@@ -60,10 +60,10 @@ let stored: { text: string | null | undefined; overrides: Readonly<ArmOverrides>
 const EMPTY_OVERRIDES: Readonly<ArmOverrides> = Object.freeze({});
 
 function storedOverrides(): Readonly<ArmOverrides> {
-  const storage = globalThis.localStorage;
-  if (!storage) return EMPTY_OVERRIDES;
   let text: string | null | undefined;
   try {
+    const storage = globalThis.localStorage;
+    if (!storage) return EMPTY_OVERRIDES;
     text = storage.getItem(EXPERIMENTS_STORAGE_KEY);
   } catch {
     // No storage (a sandboxed page): no override.

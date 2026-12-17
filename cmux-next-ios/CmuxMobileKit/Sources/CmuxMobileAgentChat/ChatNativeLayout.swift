@@ -103,7 +103,20 @@ struct ChatNativeLayout: @unchecked Sendable {
         var capped: Bool
         var cardHeight: CGFloat
         var showAll: NSAttributedString
+        /// The code drawn as labels of `pieceLines` lines each, frames in the body's space: a long
+        /// card draws in layers of a screen or so, not one of 9,000 pt (past the largest texture at
+        /// 3x), and a capped card has only the pieces inside its cap, so it costs a short card's
+        /// drawing however long its code.
+        var pieces: [Piece] = []
+
+        struct Piece {
+            var text: NSAttributedString
+            var frame: CGRect
+        }
     }
+
+    /// Lines in each of a code card's labels.
+    static let pieceLines = 60
 
     struct Table {
         var cells: [Text]
@@ -235,11 +248,17 @@ struct ChatNativeLayout: @unchecked Sendable {
         let codeSize = styles.scaled(13, relativeTo: .footnote)
         let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         let lang = language?.lowercased() ?? ""
-        let body = codeText(code, language: lang, font: font, lineSpacing: codeSize * 0.46)
-        let bodySize = measure(body, width: wrapCode ? max(width - 32, 20) : .greatestFiniteMagnitude)
         let lineCount = code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
         let maxHeight: CGFloat = 480
         let capped = !expanded && CGFloat(lineCount) * codeSize * 1.46 + 20 > maxHeight
+        // Capped, only the lines its first piece can show are coloured and laid out: a streaming
+        // 1,200-line block was highlighted whole with each token (the chat bench's giantstream).
+        let shownCode = capped ? Self.prefix(code, lines: pieceLines) : code
+        let body = codeText(shownCode, language: lang, font: font, lineSpacing: codeSize * 0.46)
+        let codeWidth = wrapCode ? max(width - 32, 20) : CGFloat.greatestFiniteMagnitude
+        // Capped, the pieces past the cap are never laid out or drawn.
+        let (pieces, bodySize) = codePieces(body, lineCount: capped ? min(lineCount, pieceLines) : lineCount, width: codeWidth, gap: codeSize * 0.46,
+                                            through: capped ? maxHeight : .greatestFiniteMagnitude)
         let scrollHeight = capped ? maxHeight - 40 : 4 + bodySize.height + 16
         let isShell = ["bash", "sh", "shell", "zsh", "console"].contains(lang)
         let symbol = lang == "diff" ? "plus.forwardslash.minus" : (isShell ? "terminal" : "chevron.left.forwardslash.chevron.right")
@@ -248,8 +267,58 @@ struct ChatNativeLayout: @unchecked Sendable {
         let showAll = NSAttributedString(string: "Show all \(lineCount) lines",
                                          attributes: [.font: styles.font(.subheadline, weight: .semibold), .foregroundColor: UIColor.label])
         let card = Code(code: code, language: language, symbol: symbol, title: title, body: body, bodySize: bodySize, lineCount: lineCount,
-                        capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll)
+                        capped: capped, cardHeight: 40 + scrollHeight, showAll: showAll, pieces: pieces)
         return ChatNativeLayout(content: .code(card), height: card.cardHeight)
+    }
+
+    /// The first `lines` lines of `text`.
+    static func prefix(_ text: String, lines: Int) -> String {
+        var count = 0
+        var index = text.utf8.startIndex
+        while index != text.utf8.endIndex {
+            if text.utf8[index] == 0x0A {
+                count += 1
+                if count == lines { return String(text[..<index]) }
+            }
+            index = text.utf8.index(after: index)
+        }
+        return text
+    }
+
+    /// `body` cut into pieces of `pieceLines` lines, each measured at `width` and placed under the last
+    /// with the code's line spacing between them, up to the first piece that starts past `limit`.
+    /// The size is the pieces' (all of them when none is left out).
+    static func codePieces(_ body: NSAttributedString, lineCount: Int, width: CGFloat, gap: CGFloat,
+                           through limit: CGFloat) -> ([Code.Piece], CGSize) {
+        guard lineCount > pieceLines else {
+            let size = measure(body, width: width)
+            return ([Code.Piece(text: body, frame: CGRect(origin: .zero, size: size))], size)
+        }
+        let string = body.string as NSString
+        var pieces: [Code.Piece] = []
+        var start = 0
+        var y: CGFloat = 0
+        var widest: CGFloat = 0
+        while start < string.length, y < limit {
+            var end = start
+            var lines = 0
+            while end < string.length, lines < pieceLines {
+                let line = string.lineRange(for: NSRange(location: end, length: 0))
+                end = NSMaxRange(line)
+                lines += 1
+            }
+            // The piece's last line break is the gap to the next piece, not a blank line in it.
+            var length = end - start
+            if length > 0, end <= string.length, string.character(at: end - 1) == 0x0A { length -= 1 }
+            let text = body.attributedSubstring(from: NSRange(location: start, length: length))
+            let size = measure(text, width: width)
+            pieces.append(Code.Piece(text: text, frame: CGRect(x: 0, y: y, width: size.width, height: size.height)))
+            widest = max(widest, size.width)
+            y += size.height
+            start = end
+            if start < string.length { y += gap }
+        }
+        return (pieces, CGSize(width: widest, height: y))
     }
 
     private static func displayLanguage(_ language: String?) -> String {
@@ -530,10 +599,19 @@ final class ChatNativeLayouts {
             guard environment != oldValue else { return }
             entries = [:]
             queued = [:]
+            alternates = [:]
             generation &+= 1
         }
     }
     private var entries: [String: Entry] = [:]
+    /// The other state of rows a tap flips (a code card cut to its cap, and the same card shown whole):
+    /// laid out off the main thread while the row is on screen (`prepareAlternate`), so the tap's frame
+    /// takes it from here instead of laying out a 400-line card (syntax colours and text) on the spot.
+    /// The state a tap leaves stays here too, so flipping it back is free as well.
+    private var alternates: [String: Entry] = [:]
+    private var alternatesQueued: [String: Queued] = [:]
+    /// At most this many rows keep an alternate (a screen holds a few code cards).
+    static let alternateCap = 12
     /// Rows with a layout on its way, and for which revision, state and environment: a
     /// newer revision or a new environment queues the row again instead of waiting for a
     /// batch whose result will be discarded.
@@ -551,28 +629,45 @@ final class ChatNativeLayouts {
     func reset() {
         entries = [:]
         queued = [:]
+        alternates = [:]
+        alternatesQueued = [:]
         generation &+= 1
     }
 
     func retain(_ ids: Set<String>) {
         entries = entries.filter { ids.contains($0.key) }
+        alternates = alternates.filter { ids.contains($0.key) }
+    }
+
+    /// The row's entry in this state: its kept one, or its alternate (which then becomes the kept one).
+    private func entry(_ id: String, revision: Int, expanded: Bool) -> Entry? {
+        if let entry = entries[id], entry.revision == revision, entry.expanded == expanded { return entry }
+        guard let alternate = alternates[id], alternate.revision == revision, alternate.expanded == expanded else { return nil }
+        alternates[id] = entries[id].flatMap { $0.revision == revision ? $0 : nil }
+        entries[id] = alternate
+        alternatesTaken += 1
+        return alternate
     }
 
     func has(_ id: String, revision: Int, expanded: Bool) -> Bool {
-        guard let entry = entries[id] else { return false }
-        return entry.revision == revision && entry.expanded == expanded
+        entry(id, revision: revision, expanded: expanded) != nil
     }
 
     /// The row's height if it is laid out natively (nil when unknown or SwiftUI).
     func height(_ id: String, revision: Int, expanded: Bool) -> CGFloat? {
-        guard let entry = entries[id], entry.revision == revision, entry.expanded == expanded else { return nil }
-        return entry.layout?.height
+        entry(id, revision: revision, expanded: expanded)?.layout?.height
     }
+
+    /// Alternates a tap took (tests and the rig's log).
+    private(set) var alternatesTaken = 0
+
+    /// Whether the row's other state is laid out and waiting (tests).
+    func hasAlternate(_ id: String) -> Bool { alternates[id] != nil }
 
     /// The row's layout, made here if missing (nil: SwiftUI, or no environment yet).
     @discardableResult
     func makeNow(_ row: ChatRow, revision: Int, expanded: Bool) -> ChatNativeLayout? {
-        if let entry = entries[row.id], entry.revision == revision, entry.expanded == expanded { return entry.layout }
+        if let entry = entry(row.id, revision: revision, expanded: expanded) { return entry.layout }
         guard let environment else { return nil }
         madeNow += 1
         #if DEBUG
@@ -606,6 +701,27 @@ final class ChatNativeLayouts {
                                     layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
         }
         madeNow += fresh.count
+    }
+
+    /// Lays out off the main thread the other state of `job`'s row (`alternates`): what a tap on it shows.
+    func prepareAlternate(_ job: Job) {
+        guard let environment else { return }
+        let generation = generation
+        let want = Queued(generation: generation, revision: job.revision, expanded: job.expanded)
+        if let alternate = alternates[job.id], alternate.revision == job.revision, alternate.expanded == job.expanded { return }
+        guard alternatesQueued[job.id] != want else { return }
+        alternatesQueued[job.id] = want
+        Task { [weak self] in
+            let layout = await Task.detached(priority: .utility) {
+                ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment)
+            }.value
+            guard let self, self.generation == generation else { return }
+            if self.alternatesQueued[job.id] == want { self.alternatesQueued[job.id] = nil }
+            // Taken already (the tap came first and laid it out), or the row changed since.
+            if let entry = self.entries[job.id], entry.revision != job.revision || entry.expanded == job.expanded { return }
+            if self.alternates.count >= Self.alternateCap { self.alternates.removeAll() }
+            self.alternates[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+        }
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

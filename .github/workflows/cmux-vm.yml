@@ -1180,6 +1180,8 @@ jobs:
     outputs:
       product: ${{ steps.product.outcome }}
       boot_image: ${{ steps.product.outputs.boot_image }}
+      # "true" when the product create got the provider's 503 before any VM existed: settle smokes the roll again.
+      create_unavailable: ${{ steps.product.outputs.create_unavailable }}
       done_at: ${{ steps.product.outputs.done_at }}
       # The gate's output, "" only when no step ran (a runner lost before its first step): settle deploys again then.
       ran: ${{ steps.gate.outputs.enabled }}
@@ -1365,6 +1367,7 @@ jobs:
           PRODUCT: ${{ needs.smoke-production.outputs.product }}
           BOOT: ${{ needs.smoke-production.outputs.boot_image }}
           SMOKE_RAN: ${{ needs.smoke-production.outputs.ran }}
+          CREATE_UNAVAILABLE: ${{ needs.smoke-production.outputs.create_unavailable }}
           WORKER_DEPLOY: ${{ needs.deploy-production.outputs.worker_deploy }}
         run: |
           set -euo pipefail
@@ -1386,7 +1389,7 @@ jobs:
           git fetch --no-recurse-submodules -q --depth 1 origin "$GITHUB_SHA" || true
           git show "${GITHUB_SHA}:workers/cmux-vm/wrangler.jsonc" > "$RUNNER_TEMP/deployed-wrangler.jsonc"
           bun images/cmux-vm/auto-roll.ts settle --kind "$kind" --image "$image" --deploy "$DEPLOY" --product "$PRODUCT" \
-            --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --worker-deploy "$WORKER_DEPLOY" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
+            --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --create-unavailable "$CREATE_UNAVAILABLE" --worker-deploy "$WORKER_DEPLOY" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
           cat "$RUNNER_TEMP/settle.json"
           outcome="$(jq -r .outcome "$RUNNER_TEMP/settle.json")"
           { echo "outcome=$outcome"; echo "next=$(jq -r .nextAttempt "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"

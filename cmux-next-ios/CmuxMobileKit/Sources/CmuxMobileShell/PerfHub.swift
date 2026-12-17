@@ -71,6 +71,7 @@ final class PerfHub {
         tools.onStart = { [weak self] load in Task { await self?.start(load) } }
         tools.onStop = { [weak self] in Task { await self?.stop() } }
         tools.onLink = { [weak self] host, query in self?.open(host: host, query: query) }
+        tools.onRecording = { [weak self] in self?.recording() }
         tools.noteResult(runs.first?.lines ?? [])
 
         monitor.onSample = { [weak self] sample in self?.sampled(sample) }
@@ -296,6 +297,16 @@ final class PerfHub {
         default:
             return .status(404, "not found")
         }
+    }
+
+    /// What the monitor holds as one JSON document, for Settings' Share row: the answer to a
+    /// first `/api/samples?causes=200` (ten minutes of samples, the events, every cause and root).
+    private func recording() -> Data? {
+        guard monitor.isRunning else { return nil }
+        let page = monitor.since(sample: max(0, monitor.seq - 600), event: 0)
+        return try? JSONEncoder().encode(Page(state: state(), samples: page.samples, events: page.events,
+                                              causes: monitor.topCauses(PerfMonitor.causeLimit),
+                                              roots: monitor.topRoots(PerfMonitor.causeLimit)))
     }
 
     private static func encoded(_ value: some Encodable & Sendable) -> PerfServer.Reply {

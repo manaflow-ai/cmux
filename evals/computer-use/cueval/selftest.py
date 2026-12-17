@@ -221,6 +221,19 @@ def main(out_dir: str | None = None) -> int:
     import unittest
     route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
     expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    from .pairing_test import PairingTests
+    pair_tests = unittest.defaultTestLoader.loadTestsFromTestCase(PairingTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(pair_tests).wasSuccessful(), "matched trial coverage")
+    pair_base = {"agent": "codex", "model": "fixture", "platform": "linux",
+                 "prereg": "digest", "task": "form", "split": "dev", "trial": 0}
+    pair_rows = [dict(pair_base, arm="cmux-cu", run_id="complete", success=True),
+                 dict(pair_base, arm="cua-driver-0.38.0", run_id="complete", success=False),
+                 dict(pair_base, arm="cmux-cu", run_id="incomplete", success=True)]
+    comparison = report._matched_report(pair_rows, ["cmux-cu", "cua-driver-0.38.0"])
+    expect(any("<td>complete</td>" in line and "+100 pts" in line for line in comparison)
+           and any("<td>incomplete</td>" in line and "<td>–</td><td>–</td>" in line
+                   for line in comparison),
+           "report keeps complete and incomplete runs separate")
     codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
                   "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
                   "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
@@ -289,7 +302,18 @@ def main(out_dir: str | None = None) -> int:
                                                               "foreground_calls": []},
                "system_alerts": {"during": [{"app_id": "com.apple.UserNotificationCenter", "window_id": "7",
                                              "title": "", "first_s": 4.0, "last_s": 6.0}]}}, None, [], False,
-              "system_alert")]
+              "system_alert"),
+             # background-person-typing t0 on a lane host, 2026-12-16: only the frontmost-app sampler saw it.
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": [], "front_apps": [
+                                                                  {"at_s": 0.09, "app": "python3"},
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "system_alert"),
+             # the same front app with a foreground call of the agent's own stays the agent's
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": ["activate"], "front_apps": [
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "background_unsafe")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
     # The model API ending a trial is api_error, set aside and rerun, not a Computer Use failure (nightly
@@ -322,6 +346,14 @@ def main(out_dir: str | None = None) -> int:
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
+
+    # Multi-agent tier: two fake servers share one desktop; each scenario fails
+    # when both agents share a session (no leases) and passes with leases.
+    from . import multi_agent
+    proven, rows = multi_agent.run("fake", os.path.join(out, "multi-agent"), fake=True, settle=0.05)
+    expect(proven, "multi-agent: " + "; ".join(
+        f"{r['scenario']}/{r['leases']} ok={r['ok']} interference={r.get('interference')} {r.get('detail', '')[:80]}"
+        for r in rows))
 
     # Tool tier: each fault is caught by the case that must catch it.
     faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
@@ -482,6 +514,35 @@ def main(out_dir: str | None = None) -> int:
         row = json.loads(f.readline())
     expect(not row["success"], "a wrong final state (name 'Ada') fails form-name-save")
     expect(row["fail_cause"] == "verify_mismatch", f"a wrong final state is a verify_mismatch ({row['fail_cause']})")
+
+    # Incremental: a second run with unchanged inputs carries every passing case and runs only the rest;
+    # a changed input (the trial count asked) runs them again. The scoreboard counts ran and carried apart.
+    from . import incremental, scoreboard
+    inc_out = os.path.join(out, "agent-incremental")
+    ledger = os.path.join(inc_out, "ledger.json")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    with open(os.path.join(inc_out, "results.jsonl")) as f:
+        cases = len(f.readlines())  # one trial, so one row per case
+    first = incremental.load(ledger)["cases"]
+    passing = sum(c["verdict"] == "pass" for c in first.values())
+    expect(len(first) == cases and passing > 0, f"incremental ledger: {len(first)} cases of {cases}, {passing} pass")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    entry = scoreboard.entry_for_out(inc_out, "selftest", "selftest")
+    expect(entry["carried"] == passing and entry["ran"] == cases - passing
+           and entry["n"] == cases and entry["saved_s"] is not None,
+           f"incremental rerun: ran {entry['ran']} carried {entry['carried']} n {entry['n']} saved {entry['saved_s']}s")
+    with open(os.path.join(inc_out, "results.jsonl")) as f:
+        expect(all(isinstance(json.loads(line).get("partial"), (int, float)) for line in f), "every row has partial credit")
+    _, carried = incremental.plan([(k.split("/")[0], k.split("/")[1], c["hash"]) for k, c in first.items()],
+                                  incremental.load(ledger), trials=2)
+    expect(not carried, "asking for more trials than the ledger holds runs every case again")
+    board = os.path.join(out, "board")
+    scoreboard.append(entry, board)
+    jsonl, md = scoreboard.append(dict(entry, at="2000-01-01T00:00:00+00:00", note="older"), board)
+    with open(md) as f:
+        page_md = f.read()
+    expect(page_md.count("| selftest | none | selftest |") == 2 and page_md.index("older") > page_md.index(entry["at"][:10]),
+           "scoreboard page: two rows, newest first")
 
     page = report.render(os.path.join(out, "agent"))
     shutil.copy(os.path.join(out, "tool-clean", "tool-tier.jsonl"), os.path.join(out, "agent", "tool-tier.jsonl"))

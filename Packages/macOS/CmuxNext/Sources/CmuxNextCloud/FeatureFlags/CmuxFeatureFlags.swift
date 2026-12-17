@@ -31,22 +31,22 @@ public nonisolated struct CmuxFeatureFlag: Sendable, Hashable {
         defaultBool: false
     )
 
-    // FLAG(key: onboarding-mobile-qr-release, owner: lawrencecchen, reviewBy: 2027-03-07, defaultWhenUnavailable: false)
-    /// Shows the iOS QR screen (TestFlight) after Computer Use during cmux-next onboarding.
+    // FLAG(key: onboarding-mobile-qr-release, owner: lawrencecchen, reviewBy: 2027-03-07, defaultWhenUnavailable: true)
+    /// Shows the iOS QR screen (App Store) after Computer Use during cmux-next onboarding.
     public static let onboardingMobileQR = CmuxFeatureFlag(
         key: "onboarding-mobile-qr-release",
         owner: "lawrencecchen",
         reviewBy: "2027-03-07",
-        defaultBool: false
+        defaultBool: true
     )
 
-    // FLAG(key: onboarding-mobile-qr-url-release, owner: lucasr1b, reviewBy: 2027-03-07, defaultWhenUnavailable: https://testflight.apple.com/join/FFa4a52f)
+    // FLAG(key: onboarding-mobile-qr-url-release, owner: lucasr1b, reviewBy: 2027-03-07, defaultWhenUnavailable: https://apps.apple.com/us/app/cmux/id6783338052)
     /// Destination URL encoded into the iOS QR code during cmux-next onboarding.
     public static let onboardingMobileQRURL = CmuxFeatureFlag(
         key: "onboarding-mobile-qr-url-release",
         owner: "lucasr1b",
         reviewBy: "2027-03-07",
-        defaultString: "https://testflight.apple.com/join/FFa4a52f"
+        defaultString: "https://apps.apple.com/us/app/cmux/id6783338052"
     )
 
     // FLAG(key: onboarding-cloud-release, owner: lawrencecchen, reviewBy: 2027-03-07, defaultWhenUnavailable: false)
