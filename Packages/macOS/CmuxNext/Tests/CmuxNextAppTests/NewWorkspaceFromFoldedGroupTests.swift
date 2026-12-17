@@ -219,6 +219,27 @@ struct NewWorkspaceFromFoldedGroupTests {
         #expect(opened(section, .afterCurrent, on: machine) == 2)
     }
 
+    /// Settings > General > Work style: Terminals. A person's own terminal workspace still opens folded groups
+    /// over the current workspace under every `workspaces.newPlacement`, while automation leaves them folded.
+    @Test func aPersonsTerminalWorkspaceOpensFoldedGroupsOverTheCurrentOne() throws {
+        let machine = try #require(Self.model().workspace(WorkspaceID("deep"))?.machineID)
+        var terminal = WorkspaceSpawn(newTabPage: false)
+        terminal.personsTerminalWorkspace = true
+        for placement in NewWorkspacePlacement.allCases {
+            let model = Self.model()
+            _ = terminal.placement(setting: NewWorkspaceDefaultSlot(placement: placement, current: "deep"), opening: "new", in: "w",
+                                   tells: WindowCloseSelection(), on: machine, rows: model)
+            #expect(Self.open(model) == ["outer", "inner"],
+                    "a person's terminal workspace under \(placement.rawValue) must unfold both groups over the current workspace")
+        }
+        let cliModel = Self.model()
+        ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: true)) {
+            _ = terminal.placement(setting: NewWorkspaceDefaultSlot(placement: .top, current: "deep"), opening: "new", in: "w",
+                                   tells: WindowCloseSelection(), on: machine, rows: cliModel)
+        }
+        #expect(Self.open(cliModel).isEmpty, "CLI creates must leave folded groups folded")
+    }
+
     /// A member of a folded ARCHIVED group: a new workspace never joins an archived group (it goes beside it, and the
     /// group stays archived), so the press opens nothing, under every placement. The sidebar document marks an
     /// archived group and every row under it, which is what the rows here carry.
