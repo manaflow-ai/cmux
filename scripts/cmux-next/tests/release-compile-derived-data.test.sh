@@ -246,6 +246,33 @@ checkout_clear "$MEASURE/../cmux-one"
 rm -rf "$MEASURE"; ln -s "$victim" "$MEASURE"
 checkout_clear "$MEASURE"
 [[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the measurement DerivedData cleared $victim (exit $status)"
+# A warm DEV slot: its checkout (~/Projects/cmux-warm/slot-a) clears its own dd-live and dd-debug in
+# ~/Library/Caches/cmux-warm/slot-a, never another slot's, another folder of its cache, or a link named like one;
+# a checkout of the same name outside ~/Projects/cmux-warm clears none.
+WH="$RT/warm-home"; WCO="$WH/Projects/cmux-warm/slot-a"; WDD="$WH/Library/Caches/cmux-warm/slot-a"
+mkdir -p "$WCO/scripts/cmux-next" "$WDD/dd-live/Build" "$WDD/dd-live/SourcePackages" "$WDD/dd-debug/Build" \
+  "$WDD/app/Build" "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" "$RT/elsewhere/slot-a/scripts/cmux-next"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$WCO/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$RT/elsewhere/slot-a/scripts/cmux-next/"
+warm_clear() {
+  status=0
+  env -i PATH=/usr/bin:/bin HOME="$WH" /bin/bash "$1/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$2" >"$TMP/out" 2>&1 || status=$?
+}
+warm_clear "$WCO" "$WDD/dd-live"
+[[ $status -eq 0 ]] || fail "the warm slot's own dd-live was refused (exit $status: $(cat "$TMP/out"))"
+[[ ! -e "$WDD/dd-live/Build" && -d "$WDD/dd-live/SourcePackages" ]] || fail "the warm slot's dd-live was not cleared to its packages"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 0 && ! -e "$WDD/dd-debug/Build" ]] || fail "the warm slot's own dd-debug was not cleared (exit $status)"
+warm_clear "$WCO" "$WDD/app"
+[[ $status -eq 2 && -d "$WDD/app/Build" ]] || fail "another folder of the warm slot's cache was cleared (exit $status)"
+warm_clear "$WCO" "$WH/Library/Caches/cmux-warm/slot-b/dd-live"
+[[ $status -eq 2 && -d "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" ]] || fail "another warm slot's dd-live was cleared (exit $status)"
+mkdir -p "$WDD/dd-live/Build"
+warm_clear "$RT/elsewhere/slot-a" "$WDD/dd-live"
+[[ $status -eq 2 && -d "$WDD/dd-live/Build" ]] || fail "a slot-a checkout outside ~/Projects/cmux-warm cleared the warm dd-live (exit $status)"
+rm -rf "$WDD/dd-debug"; ln -s "$victim" "$WDD/dd-debug"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the warm slot's dd-debug cleared $victim (exit $status)"
 # An ios-live slot: its test checkout (SLOT/test-src) clears one folder of its own slot's SLOT/test-dd,
 # never test-dd itself, a folder below one, another slot's, or a link named like one.
 SLOT="$RT/slots/1"; mkdir -p "$SLOT/test-src/scripts/cmux-next" "$SLOT/test-dd/dd-ui/Build" "$SLOT/test-dd/dd-ui/SourcePackages" \

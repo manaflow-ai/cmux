@@ -1587,7 +1587,7 @@ fn claude_reinstall_removes_owned_hooks_of_events_no_longer_wired() {
     let before = json!({"hooks":{
         "FileChanged":[owned("FileChanged")],
         "WorktreeRemove":[owned("WorktreeRemove")],
-        "InstructionsLoaded":[owned("InstructionsLoaded"), user.clone()],
+        "InstructionsLoaded":[owned("InstructionsLoaded"), user],
     }});
     fs::write(&path, serde_json::to_vec(&before).unwrap()).unwrap();
 

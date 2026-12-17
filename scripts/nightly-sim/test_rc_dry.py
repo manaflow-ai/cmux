@@ -107,7 +107,7 @@ def no_ref_workflow(*, contents_write: bool = False, guard_title: bool = True) -
             "build": {
                 "if": (
                     "github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run' "
-                    "&& github.event.workflow_run.name == 'cmux-tui artifacts' "
+                    "&& github.event.workflow_run.path == '.github/workflows/cmux-tui-artifacts.yml' "
                     "&& github.event.workflow_run.conclusion == 'success' "
                     "&& github.event.workflow_run.event == 'workflow_dispatch' "
                     + title_guard
@@ -154,6 +154,40 @@ class Rules(unittest.TestCase):
         self.assertEqual(rc_dry.jobs_for(wf, green), {"build"})
         green["event"]["workflow_run"]["head_branch"] = "feat-cmux-next"
         self.assertEqual(rc_dry.jobs_for(wf, green), set())
+
+    def test_workflow_run_name_is_the_run_name_not_the_workflow_name(self) -> None:
+        # Live, run 49110159784 arrived with workflow_run.name == its display_title, the run-name: a job `if:` that
+        # compared workflow_run.name to 'cmux-tui artifacts' was skipped (run 49114865697) while this sim passed it.
+        wf = {True: {"workflow_run": {"workflows": ["cmux-tui artifacts"], "branches": ["feat-cmux-next"]}},
+              "jobs": {"by_name": {"if": "github.event.workflow_run.name == 'cmux-tui artifacts'"},
+                       "by_path": {"if": "github.event.workflow_run.path == '.github/workflows/cmux-tui-artifacts.yml'"}}}
+        titled = rc_dry.workflow_run_event("cmux-tui artifacts", "cmux-tui-artifacts.yml", "success",
+                                           branch="feat-cmux-next", title="cmux-tui artifacts (RC Intel dry run)")
+        run = titled["event"]["workflow_run"]
+        self.assertEqual(run["name"], "cmux-tui artifacts (RC Intel dry run)")
+        self.assertEqual(run["name"], run["display_title"])
+        self.assertEqual(run["path"], ".github/workflows/cmux-tui-artifacts.yml")
+        # The on.workflow_run.workflows filter still matches the workflow's `name:`, as GitHub's does.
+        self.assertEqual(rc_dry.jobs_for(wf, titled), {"by_path"})
+        # With no run-name, GitHub's name falls back to the workflow's `name:`: both start.
+        plain = rc_dry.workflow_run_event("cmux-tui artifacts", "cmux-tui-artifacts.yml", "success",
+                                          branch="feat-cmux-next")
+        self.assertEqual(rc_dry.jobs_for(wf, plain), {"by_name", "by_path"})
+        # A workflow not in the filter starts nothing, whatever its run-name says.
+        other = rc_dry.workflow_run_event("CI", "ci.yml", "success", branch="feat-cmux-next",
+                                          title="cmux-tui artifacts")
+        self.assertEqual(rc_dry.jobs_for(wf, other), set())
+
+    def test_name_compare_build_fails_the_routes_and_the_chain_path_compare_passes(self) -> None:
+        names = {"cmux-tui-artifacts.yml": "cmux-tui artifacts", "nightly.yml": "Nightly macOS build"}
+        self.assertEqual(rc_dry.check_routes(no_ref_workflow(), names), [])
+        by_name = no_ref_workflow()
+        by_name["jobs"]["build"]["if"] = by_name["jobs"]["build"]["if"].replace(
+            "github.event.workflow_run.path == '.github/workflows/cmux-tui-artifacts.yml'",
+            "github.event.workflow_run.name == 'cmux-tui artifacts'")
+        self.assertNotEqual(by_name["jobs"]["build"]["if"], no_ref_workflow()["jobs"]["build"]["if"])
+        found = rc_dry.check_routes(by_name, names)
+        self.assertTrue(any("RC Intel dry run" in f["message"] and "build" in f["message"] for f in found), found)
 
     def test_moves_no_ref_detects_dispatch_input_workflow(self) -> None:
         self.assertFalse(rc_dry.moves_no_ref(workflow(True)))

@@ -17,14 +17,15 @@ mod lock;
 mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
-#[cfg(unix)]
-pub(crate) use lock::live_holder_pid;
+pub(crate) use lock::LockOwner;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
     DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
     wait_for_lock_release_with_budget,
 };
+#[cfg(unix)]
+pub(crate) use lock::{holder_cgroup, live_holder_owner, live_holder_pid};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -880,6 +881,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
     }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
+    }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.
     if !memory_store {
@@ -1364,13 +1368,25 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let _exe_watch = hub.scope.spawn_until_cancelled("exe-swap-watch", {
         let hub = Arc::downgrade(&hub);
         async move {
-            exe_watch.await;
+            let ended = exe_watch.await;
             if let Some(hub) = hub.upgrade() {
-                tracing::info!("update: exiting for launchd to start the verified replacement");
-                supervision::stopping(cmux_supervise_core::StopCause::Update(
-                    "launchd executable swap".into(),
-                ));
-                hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                match ended {
+                    exe_swap::Ended::ForLaunchd => {
+                        tracing::info!(
+                            "update: exiting for launchd to start the verified replacement"
+                        );
+                        supervision::stopping(cmux_supervise_core::StopCause::Update(
+                            "launchd executable swap".into(),
+                        ));
+                        hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    // Its app was deleted under it: a plain stop, never a restart from a path
+                    // nothing runs at any more.
+                    exe_swap::Ended::InstallGone(why) => {
+                        tracing::warn!("stopping: {why}");
+                        supervision::stopping(cmux_supervise_core::StopCause::Intentional(why));
+                    }
+                }
                 hub.shutdown.notify_waiters();
                 hub.shutdown.notify_one();
             }
@@ -1806,7 +1822,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
+    login_placement::stopped(handing_off);
     Ok(())
 }
 
@@ -1841,7 +1857,7 @@ pub(crate) use lock::Exited;
 /// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
 /// exit: the lock freed, or that process gone with a successor holding the lock already
 /// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
@@ -1863,7 +1879,9 @@ mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::{account_home, home_is_accounts};
+#[cfg(unix)]
+pub(crate) use account_home::foreign_home_replacement;
+pub(crate) use account_home::{account_home, home_is_accounts, pin_account_home};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;

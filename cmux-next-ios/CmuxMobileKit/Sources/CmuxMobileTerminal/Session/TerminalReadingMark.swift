@@ -84,6 +84,12 @@ struct TerminalReadingMark: Equatable {
 
     /// The anchor in a rebuilt scrollback of `totalRows` rows.
     func locate(totalRows: Int, rowText: (Int) -> String?) -> TerminalScrollModel.Anchor? {
+        find(totalRows: totalRows, rowText: rowText)?.anchor
+    }
+
+    /// The anchor, and whether the rows' text placed it (`byText` false: nothing of the rows
+    /// or of the old end was found, and the anchor is the same row number).
+    func find(totalRows: Int, rowText: (Int) -> String?) -> (anchor: TerminalScrollModel.Anchor, byText: Bool)? {
         guard totalRows > 0 else { return nil }
         let center = min(max(0, row), totalRows - 1)
         var cache: [Int: String] = [:]
@@ -101,10 +107,10 @@ struct TerminalReadingMark: Equatable {
                 for (index, expected) in head.enumerated() where text(start + index) != expected { return false }
                 return true
             }
-            if matches(row) { return .init(row: row, delta: delta) }
+            if matches(row) { return (.init(row: row, delta: delta), true) }
             for distance in 0...Self.searchRows {
                 for candidate in distance == 0 ? [center] : [center - distance, center + distance] where matches(candidate) {
-                    return .init(row: candidate, delta: delta)
+                    return (.init(row: candidate, delta: delta), true)
                 }
             }
         }
@@ -130,17 +136,17 @@ struct TerminalReadingMark: Equatable {
             }
             if let best {
                 let anchor = min(max(0, best.key + anchorIndex), totalRows - 1)
-                return .init(row: anchor, delta: delta)
+                return (.init(row: anchor, delta: delta), true)
             }
         }
         // 3. The rows that were at the end: where they are now gives the shift
         // of every row above them (output during the drop moved the end).
         if let shift = tailShift(totalRows: totalRows, text: text) {
             let anchor = min(max(0, row + shift), totalRows - 1)
-            return .init(row: anchor, delta: delta)
+            return (.init(row: anchor, delta: delta), true)
         }
         // 4. The same row.
-        return .init(row: center, delta: delta)
+        return (.init(row: center, delta: delta), false)
     }
 
     /// The shift (new row - old row) most of the distinctive tail rows agree

@@ -78,12 +78,20 @@ export default componentEntry<Props>({
   load: async () => GalleryHarnessUpdates,
   variants: {
     "three-harnesses": {
-      note: "The chat's Claude Code, Codex and OpenCode: a name each, its Update on hover; Update all, the default button, in the heading; versions wait for Option.",
+      note: "Compact Strip at rest for 3 outdated agents: stacked marks, count + chevron, flush-right Update all.",
       props: { own: true, rows: [codex, opencode] },
+    },
+    "three-harnesses-expanded": {
+      note: "Compact Strip expanded: per-agent rows with quiet Update and flush-right X.",
+      props: { own: true, rows: [codex, opencode] },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-harness-updates-toggle" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-harness-updates-list") !== null);
+      },
     },
     // David Beyer (Nov 20 call): the versions show only when asked, by holding Option.
     "option-held": {
-      note: "Option held: each row adds its installed and newest versions, and the chat's own row Skip This Version.",
+      note: "Option held: expands the strip and shows installed/newest versions plus Skip This Version on each row.",
       props: { own: true, rows: [codex, opencode] },
       play: async (ctx) => {
         const view = ctx.document.defaultView!;
@@ -106,6 +114,10 @@ export default componentEntry<Props>({
         ],
         offered: (id) => id !== "acme",
       },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-harness-updates-toggle" });
+        await ctx.waitFor(() => ctx.document.querySelector('[data-harness-update="opencode-v2"]') !== null);
+      },
     },
     // Lawrence 2026-11-19 (msg 42278, "there are duplicates sometimes"): acpmux's rows as that Mac had
     // them. `cmux` (the router fallback) runs the same ~/.local/bin/claude as `claude`, and opencode-v2
@@ -126,6 +138,10 @@ export default componentEntry<Props>({
           },
         ],
       },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-harness-updates-toggle" });
+        await ctx.waitFor(() => ctx.document.querySelector('[data-harness-update="claude"]') !== null);
+      },
     },
     "one-harness": {
       note: "One outdated agent: one row, no heading; its Update is the default button.",
@@ -140,9 +156,11 @@ export default componentEntry<Props>({
       },
     },
     "update-failed": {
-      note: "A failed update is one red line in its name's place (the updater's words go to the log); Try Again on hover.",
+      note: "A failed update is one red line in its name's place (the updater's words go to the log); drawer stays open with Try Again.",
       props: { rows: [codex, opencode], updater: "fails" },
       play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-harness-updates-toggle" });
+        await ctx.waitFor(() => ctx.document.querySelector('[data-harness-update="codex"]') !== null);
         await ctx.click({ selector: '[data-harness-update="codex"] .acpmux-harness-update-run' });
         await ctx.waitFor(() => ctx.document.querySelector('[data-phase="failed"]') !== null);
       },

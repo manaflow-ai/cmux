@@ -195,11 +195,11 @@ fn paths_not_in_plain_form_are_refused_never_cleaned() {
         ".claude/commands/bell\u{7}.md",
         ".claude/commands/cafe\u{301}.md",
     ] {
-        assert_eq!(super::super::refusal(bad), Some("path form"), "{bad:?}");
+        assert_eq!(refusal(bad), Some("path form"), "{bad:?}");
     }
     let long = format!(".claude/commands/{}.md", "a".repeat(500));
-    assert_eq!(super::super::refusal(&long), Some("path form"));
-    assert_eq!(super::super::refusal(".claude/commands/caf\u{e9}.md"), None);
+    assert_eq!(refusal(&long), Some("path form"));
+    assert_eq!(refusal(".claude/commands/caf\u{e9}.md"), None);
     // A non-NFC name on disk is listed as refused, not carried under its NFC spelling.
     let tmp = tempfile::tempdir().unwrap();
     put(tmp.path(), ".claude/commands/cafe\u{301}.md", "x\n");
@@ -262,7 +262,7 @@ fn project_memory_is_keyed_by_project_id_never_by_slug() {
     // A transcript cwd whose slug is not this slug does not count for it.
     transcript(&home, "-gone-folder", cmux.to_str().unwrap());
 
-    let sources = Sources { folders: vec![other.clone()], ledger: None };
+    let sources = Sources { folders: vec![other], ledger: None };
     let plan = plan(&home, &sources, Caps::default()).unwrap();
     let by_path: BTreeMap<&str, &Carried> =
         plan.manifest.iter().map(|entry| (entry.path.as_str(), entry)).collect();
@@ -321,7 +321,7 @@ fn a_folder_with_no_remote_takes_its_start_chat_folder_id() {
     std::fs::create_dir_all(&folder).unwrap();
     let slug = claude_slug(folder.to_str().unwrap());
     put(&home, &format!(".claude/projects/{slug}/memory/m.md"), "m\n");
-    let mut sources = Sources { folders: vec![folder.clone()], ledger: None };
+    let mut sources = Sources { folders: vec![folder], ledger: None };
     let plan = plan(&home, &sources, Caps::default()).unwrap();
     assert_eq!(
         reason(&plan, &format!(".claude/projects/{slug}/memory/m.md")),

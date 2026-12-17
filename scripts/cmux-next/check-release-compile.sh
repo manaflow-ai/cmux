@@ -257,7 +257,7 @@ if (( status && kept_path )) && "$repo_root/scripts/cmux-next/stale-pcm-retry-ne
 fi
 if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

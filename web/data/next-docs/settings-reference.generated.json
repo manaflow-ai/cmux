@@ -709,7 +709,7 @@
           "title": "cmux Guidance for Claude Code",
           "help": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -717,7 +717,7 @@
           "title": "cmux Guidance for Codex",
           "help": "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -725,7 +725,7 @@
           "title": "cmux Guidance for Other Agents",
           "help": "Gemini, OpenCode and agents you added get the same guidance.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -7735,9 +7735,6 @@
           "help": "The rest are in the More menu.",
           "kind": "string_list",
           "default": [
-            "media",
-            "zoom",
-            "downloads",
             "profile"
           ],
           "group": "Toolbar"
@@ -8056,7 +8053,7 @@
           "title": "Show the Feed in Chief",
           "help": "Feed notices show among the Chief's messages. The Chief does not read them.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Chief Chat"
         },
         {
@@ -9140,6 +9137,14 @@
           "group": "Experiments"
         },
         {
+          "key": "experiments.jumpUp",
+          "title": "Jump Up Button",
+          "help": "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
           "key": "experiments.lookDescriptions",
           "title": "Look Descriptions",
           "help": "How each look in the Looks gallery is described.",
@@ -9455,7 +9460,7 @@
         {
           "key": "deviceHub.url",
           "title": "Device Hub Address",
-          "help": "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+          "help": "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
           "kind": "url",
           "default": "",
           "group": "Device Hub"
@@ -9463,7 +9468,7 @@
         {
           "key": "macScreen.debug.relayOnly",
           "title": "Relay Only",
-          "help": "Mac Screen tabs connect only through the relay, to test it.",
+          "help": "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
           "kind": "toggle",
           "default": false,
           "group": "Mac Screen"

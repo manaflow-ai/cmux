@@ -18,9 +18,26 @@ extension AuthCoordinator {
     public func recoverTeamScopeIfNeeded() async {
         // While the sign-in service says too many requests, an activation or
         // wake must not add a check; the backoff loop owns the next one.
-        guard needsTeamScopeRecovery, teamScopeRateLimit == nil else { return }
+        guard needsSessionRecovery, teamScopeRateLimit == nil else { return }
         await checkExistingSession()
     }
+
+    /// A launch restore that failed transiently (a timeout, a dropped or 5xx
+    /// refresh or `/users/me`) with no cached user to fall back on: the store
+    /// still holds the session (``CMUXAuthSessionCache/hasTokens``), but no
+    /// user is published, so the app reads signed out. Nothing else retries
+    /// on macOS (no foreground revalidation, and the team-scope loop needs a
+    /// signed-in session), so a first launch with a fresh session stayed
+    /// signed out until a restart, its refresh token never exchanged
+    /// (screen-share-vs-pair.sh app=nightly: `auth_signed_in=false
+    /// store="refresh token only"`). A sign-out clears `hasTokens`, and a
+    /// definitive rejection clears it through validation, ending the loop.
+    var needsSessionRestoreRecovery: Bool {
+        !isAuthenticated && !isRestoringSession && sessionCache.hasTokens
+    }
+
+    /// Either state the recovery loop repairs.
+    var needsSessionRecovery: Bool { needsTeamScopeRecovery || needsSessionRestoreRecovery }
 
     /// Signed in, but the team list has not loaded for the current session
     /// and no fetch is in flight to load it.
@@ -34,7 +51,8 @@ extension AuthCoordinator {
     }
 
     /// Starts the single retry loop that revalidates the session until the
-    /// team list loads or the session ends.
+    /// team list loads (or a restore that published no user signs in) or the
+    /// session ends.
     ///
     /// Launch restore and sign-in tolerate a failed team fetch or a transient
     /// validation failure and keep the cached session. iOS repairs that on its
@@ -43,7 +61,7 @@ extension AuthCoordinator {
     /// rejection during a retry routes to sign-in through the normal
     /// validation path, which also ends the loop.
     func scheduleTeamScopeRecoveryIfNeeded() {
-        guard needsTeamScopeRecovery, teamScopeRecovery == nil else { return }
+        guard needsSessionRecovery, teamScopeRecovery == nil else { return }
         let id = UUID()
         let clock = self.clock
         let task = Task { @MainActor [weak self] in
@@ -56,7 +74,7 @@ extension AuthCoordinator {
                 } catch {
                     return
                 }
-                guard let self, self.teamScopeRecovery?.id == id, self.needsTeamScopeRecovery else { break }
+                guard let self, self.teamScopeRecovery?.id == id, self.needsSessionRecovery else { break }
                 attempt += 1
                 await self.checkExistingSession()
             }

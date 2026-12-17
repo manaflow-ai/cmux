@@ -145,7 +145,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2PhasesText, v2Prewarm, v2Reply, v2Serves, v2StartPhases, v2WaitThread, v2ClaimReady, v2WriteFile, type V2StartPhases } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -4326,7 +4326,7 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
-  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string } | null;
+  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; phases?: V2StartPhases; fallback?: string } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
   claimed_spare?: boolean | null;
@@ -5282,7 +5282,12 @@ export function stubManagedRouteDetail(stdout: string, port: string): { ok: bool
  * [analytics] tables the file already has, and a second run replaces its own provider table. The program is
  * tests/fixtures/model-stub/codex_stub_config.py, which the cloud move matrix runs too (scripts/measure/codex-stub-home.py).
  */
-export const CODEX_STUB_CONFIG = readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd();
+// Read on first use, never at import: vault-e2e.yml and other sparse checkouts have scripts/ and no tests/, and they
+// import this file without running a Codex stub (run 48653170939 died on ENOENT before its first step).
+let codexStubConfigText: string | undefined;
+export function codexStubConfig(): string {
+  return (codexStubConfigText ??= readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd());
+}
 
 /** The bearer a harness sends the model endpoint for a copied login: Claude's token, Codex's ChatGPT access token. */
 export function loginBearer(provider: "claude" | "codex", value: string): string {
@@ -5469,7 +5474,7 @@ export function settingsRewrite(facts: string): string {
  * and production machines have no model route of their own (acpmux cloud_model_plane.rs where_resolves), so a copied
  * login proved a path no person's chat takes. A --preclaim-login run measures the spare.ready copy itself, so a
  * real-model one keeps it. Codex keeps the machine login and the stub's own provider
- * (CODEX_STUB_CONFIG), which a launch credential would replace with api.openai.com.
+ * (codexStubConfig()), which a launch credential would replace with api.openai.com.
  */
 export function startsOnLaunchCredential(o: { modelStub: boolean; provider?: string; login: string; gatewayAny: boolean; startVia: string; preclaimLogin?: boolean }): boolean {
   return o.provider === "claude" && Boolean(o.login) && !o.gatewayAny && o.startVia === "acp" && (o.modelStub || !o.preclaimLogin);
@@ -6285,6 +6290,59 @@ export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STAL
   return out;
 }
 
+/**
+ * A production journey can also be blocked by paused fixtures the other checks on its test account left.
+ * The hourly job has a short-lived, workflow-bound login. Only that login, on its own personal team, may
+ * collect these names. A name alone proves nothing on another account. Leave running setups alone even
+ * when idle, and protect the longest pause test and anything retained or recently used.
+ */
+export function stalePausedProbeMachines(rows: any[], nowMs: number, scope: {
+  backend: string; signIn: string; team?: string; workflow?: string; user: any;
+}): StaleMachine[] {
+  if (scope.backend !== "prod" || scope.signIn !== "oidc" || scope.team !== undefined ||
+      scope.workflow !== "manaflow-ai/cmux/.github/workflows/cloud-journey-prod.yml@refs/heads/main") return [];
+  const creator = scope.user?.id ?? scope.user?.user?.id;
+  const team = scope.user?.personal_team;
+  if (typeof creator !== "string" || !creator || typeof team !== "string" || !team) return [];
+  const old = (at: unknown) => typeof at === "number" && Number.isFinite(at) && at > 0 && nowMs - at > DAY_JOURNEY_MS;
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (r?.status !== "paused" || r.creator !== creator || r.team !== team || r.keep !== false || r.deleted_at != null) continue;
+    if (typeof r.id !== "string" || !r.id || !old(r.created_at) || (r.last_active_at !== null && !old(r.last_active_at))) continue;
+    // Exact platform setup, unclaimed lease and default chat names. Named fixtures can be parked between runs.
+    if (typeof r.name !== "string" || !/^(?:Environment setup|lease-lease_[0-9a-z]+(?:_[0-9a-f]{8})?|chat-[0-9a-f]{8,16}|cloud-chats(?:-[0-9]+)?)$/.test(r.name)) continue;
+    out.push({ id: r.id, name: r.name, status: r.status, created: new Date(r.created_at).toISOString() });
+  }
+  return out;
+}
+
+/**
+ * The production probe account's own "Environment setup" workspace machines that no running journey leg can hold:
+ * the same ownership proof as stalePausedProbeMachines (the workflow-bound login on its own personal team, the
+ * machine's creator and team, keep false), made more than STALE_JOURNEY_MS ago (past every job that runs a journey),
+ * in any state and whatever their activity. Run 49092987281 (2026-12-13 09:33Z) found quota_machines 20/20, half of it
+ * these, 2.7-18.8 h old, running and "idle 0 min" because an attached client counts as activity: the paused rule
+ * waits DAY_JOURNEY_MS and takes only paused ones, the placement rule only `cmux-<40 hex>` names, so none went.
+ */
+export function staleProbeSetupMachines(rows: any[], nowMs: number, scope: {
+  backend: string; signIn: string; team?: string; workflow?: string; user: any;
+}): StaleMachine[] {
+  if (scope.backend !== "prod" || scope.signIn !== "oidc" || scope.team !== undefined ||
+      scope.workflow !== "manaflow-ai/cmux/.github/workflows/cloud-journey-prod.yml@refs/heads/main") return [];
+  const creator = scope.user?.id ?? scope.user?.user?.id;
+  const team = scope.user?.personal_team;
+  if (typeof creator !== "string" || !creator || typeof team !== "string" || !team) return [];
+  const out: StaleMachine[] = [];
+  for (const r of rows) {
+    if (!r || r.name !== "Environment setup" || r.creator !== creator || r.team !== team || r.keep !== false || r.deleted_at != null) continue;
+    if (r.status === "deleted" || r.status === "deleting" || typeof r.id !== "string" || !r.id) continue;
+    const made = r.created_at;
+    if (typeof made !== "number" || !Number.isFinite(made) || made <= 0 || nowMs - made <= STALE_JOURNEY_MS) continue;
+    out.push({ id: r.id, name: r.name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
+  }
+  return out;
+}
+
 /** The name cmux-platform placement gives a machine it makes for a client key (spares, warm fills): cmux-sha256([team, clientKey])[:40]. */
 export const PLACEMENT_NAME = /^cmux-[0-9a-f]{40}$/;
 /**
@@ -6309,10 +6367,45 @@ export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = ST
     // No creation time, no age: never picked.
     if (!Number.isFinite(made) || nowMs - made <= maxAgeMs) continue;
     const active = at(r.last_active_at);
-    if (r.status !== "failed" && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
+    // Past LONG_JOURNEY_MS (the longest run that could still hold a spare) activity no longer keeps one: run 49088808412
+    // (2026-12-13 08:46Z) found quota_machines 20/20 with spares 3-19 h old reading "idle 0 min", because the idle clock
+    // counts an attached client, so they never aged out.
+    if (r.status !== "failed" && nowMs - made <= LONG_JOURNEY_MS && Number.isFinite(active) && nowMs - active <= IDLE_JOURNEY_MS) continue;
     const id = String(r.id ?? r.machine_id ?? "");
     if (id) out.push({ id, name, status: String(r.status ?? "?"), created: new Date(made).toISOString() });
   }
+  return out;
+}
+
+/**
+ * Every live placement-named machine (PLACEMENT_NAME) in the sweep's list, one line each, with what the platform says
+ * made it: its workspace (`cv2-*` is a Cloud v2 chat's or standby's machine, workspaceOf in cmux-platform's v2 driver;
+ * null is a placement spare or fill), its create's `origin`, kind, keep and automatic delete. The capacity preflight's
+ * holder list names only id, name, state, age and idle, so 2026-12-14's misses (quota_machines 19/20, most of it
+ * `cmux-<40 hex>` machines 1.7-4.8 h old reading "idle 0 min") could not say which path made them. Ids and fixed
+ * fields only: never a key or a token.
+ */
+export function placementCensus(rows: any[], nowMs: number): string[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const mins = (ms: number) => (Number.isFinite(ms) ? `${Math.round(ms / 60_000)}m` : "?");
+  const out: string[] = [];
+  const by = new Map<string, number>();
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const workspace = typeof r.workspace === "string" && r.workspace ? r.workspace : null;
+    const source = workspace ? (workspace.startsWith("cv2-") ? "v2" : "workspace") : r.origin ? "origin" : "spare";
+    by.set(source, (by.get(source) ?? 0) + 1);
+    const origin = r.origin == null ? "none" : JSON.stringify(r.origin).slice(0, 160);
+    out.push(
+      `placement: ${String(r.id ?? r.machine_id ?? "?")} ${name} ${String(r.status ?? "?")} age ${mins(nowMs - at(r.created_at))}` +
+        ` idle ${mins(nowMs - at(r.last_active_at))} source ${source} workspace ${workspace ?? "none"} origin ${origin}` +
+        ` kind ${String(r.kind ?? "?")} keep ${r.keep === true} evict ${r.evict_at == null ? "none" : new Date(at(r.evict_at)).toISOString()}` +
+        `${r.delete_reason ? ` reason ${String(r.delete_reason)}` : ""}${r.idle_kept?.why ? ` kept ${String(r.idle_kept.why)}` : ""}`,
+    );
+  }
+  if (out.length) out.push(`placement: ${out.length} live by source: ${[...by].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(", ")}`);
   return out;
 }
 
@@ -7848,7 +7941,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
     // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
     // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
-    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (codexStubConfig()).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
     // `write`: how a file reaches the machine (v1 fs/write by default; a v2 machine's go through its exec, v2WriteFile).
     // `placeholder`: settings.json's placeholder key (a v2 start passes no login, so Claude needs one for the stub).
@@ -7867,7 +7960,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
-        ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
+        ? `python3 - "$port" <<'PY'\n${codexStubConfig()}\nPY`
         : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholder)}\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
@@ -7962,7 +8055,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         sweptRows = rows;
         // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
-        const stale = [...staleJourneyMachines(rows, Date.now()), ...(backend.name === "prod" ? stalePlacementMachines(rows, Date.now()) : [])];
+        const now = Date.now();
+        // Which path made each placement-named machine, before any is taken (placementCensus).
+        if (backend.name === "prod") for (const line of placementCensus(rows, now)) console.log(line);
+        const scope = { backend: backend.name, signIn, team: api.team, workflow: process.env.GITHUB_WORKFLOW_REF, user };
+        const paused = stalePausedProbeMachines(rows, now, scope);
+        // And its own "Environment setup" machines no running leg holds (staleProbeSetupMachines), in any state.
+        const setups = staleProbeSetupMachines(rows, now, scope).filter((m) => !paused.some((p) => p.id === m.id));
+        const stale = [
+          ...staleJourneyMachines(rows, now),
+          ...(backend.name === "prod" ? stalePlacementMachines(rows, now) : []),
+          ...paused,
+          ...setups,
+        ];
         // And every machine a finished CI run named (journeyRunSuffix), whatever its age: the team never waits a
         // SHORT_JOURNEY_MS bound out at its cap. An unread run keeps its machines; the time rule above still applies.
         const suffix = /^ gh(\d+)-(\d+)$/.exec(journeyRunSuffix());
@@ -7971,6 +8076,24 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         for (const m of finished) if (!stale.some((s) => s.id === m.id)) stale.push(m);
         const failed: string[] = [];
         for (const m of stale) {
+          // A fixture may have resumed or been retained since the list. An unread row stays too.
+          if (paused.includes(m)) {
+            const row = await api.read("cloud.machine.get", { machine: m.id }).catch(() => null);
+            const [still] = stalePausedProbeMachines([row], Date.now(), scope);
+            if (!still || still.id !== m.id || still.name !== m.name || still.created !== m.created) {
+              failed.push(m.id + ": paused fixture changed or could not be verified");
+              continue;
+            }
+          }
+          // A setup is read again too: its owner, keep flag and age must still prove it the account's own leftover.
+          if (setups.includes(m)) {
+            const row = await api.read("cloud.machine.get", { machine: m.id }).catch(() => null);
+            const [still] = staleProbeSetupMachines([row], Date.now(), scope);
+            if (!still || still.id !== m.id || still.created !== m.created) {
+              failed.push(m.id + ": setup machine changed or could not be verified");
+              continue;
+            }
+          }
           // Each row is logged before its delete, so a wrong pick can be traced to the machine it took.
           console.log(`sweep: deleting ${m.id} "${m.name}" status ${m.status} created ${m.created}`);
           await api.deleteMachine(m.id, `${tag}-sweep-${m.id}`).catch((e) => failed.push(`${m.id}: ${err(e)}`));
@@ -8200,11 +8323,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
         // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback };
+        const phases = v2StartPhases(firstText.marks as Record<string, unknown>);
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback, phases };
         probeExtra.claimed_spare = tookStandby;
         pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
         pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });
-        pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start)` });
+        pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start; server: ${v2PhasesText(phases)})` });
         pending.push({ step: "reply", status: "pass", ms: replyAt - startAnswered, detail: reply.text.slice(0, 280) });
         return { marks };
       }, async (why) => {

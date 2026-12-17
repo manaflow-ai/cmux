@@ -26,9 +26,9 @@
 //! fleet things we shipped into the app and remove them"). With it off, a command still in the
 //! foreground after five minutes goes to the background on its own (`hub/auto_background.rs`).
 //!
-//! With it on, a CI wait (`glaeda-gh wait`, `lane-gh call ci_wait`, `gh run watch`) in the foreground is
+//! With it on, a CI wait (`cmux-gh wait`, `lane-gh call ci_wait`, `gh run watch`) in the foreground is
 //! rewritten too, a subagent's included, so no wait runs as a shell under the harness. Before,
-//! a background subagent's foreground `glaeda-gh wait` (with a 90-minute Bash `timeout`, so
+//! a background subagent's foreground `cmux-gh wait` (with a 90-minute Bash `timeout`, so
 //! neither `hub/auto_background.rs` nor Claude Code moved it) kept its chat's idle harness up:
 //! the lead's turn had ended, no turn, queue or command ran, and the idle census saw a bash
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
@@ -110,6 +110,7 @@ const SLOW: &[(&str, Option<&str>, Option<&str>, &str)] = &[
     ("xcodebuild", None, None, "an Xcode build"),
     ("gh", Some("run"), Some("watch"), "a CI wait"),
     ("gh", Some("pr"), Some("--watch"), "a CI wait"),
+    ("cmux-gh", Some("wait"), None, "a CI wait"),
     ("glaeda-gh", Some("wait"), None, "a CI wait"),
     ("lane-gh", Some("call"), Some("ci_wait"), "a CI wait"),
     ("tail", None, Some("-f"), "a follow that never ends on its own"),
@@ -214,9 +215,9 @@ pub fn slow_reason(command: &str) -> Option<&'static str> {
             if program == "tail" && rest.iter().any(|w| w.starts_with("--pid")) {
                 continue;
             }
-            // `glaeda-gh wait ... --timeout 60 --json` reads the state now: a wait whose own
+            // `cmux-gh wait ... --timeout 60 --json` reads the state now: a wait whose own
             // bound is short holds the turn no longer than a read.
-            if program == "glaeda-gh" && short_bound(rest) {
+            if matches!(program, "cmux-gh" | "glaeda-gh") && short_bound(rest) {
                 continue;
             }
             if !rest.iter().any(|w| QUICK.contains(w)) {
@@ -611,36 +612,8 @@ pub fn without_subagent_mark(command: &str) -> &str {
     if marked { rest } else { command }
 }
 
-/// The answer to a subagent's `PostToolUse` (its Bash or acpmux MCP call ended): the notices the
-/// daemon left for it (`subagent_notice.rs`: reports of turns it asked for without waiting), taken
-/// once, as `additionalContext`, which Claude Code adds to that subagent's own context. None for
-/// the lead's own call (no `agent_id`) or when none waits.
-pub fn subagent_notices(home: &std::path::Path, session: &str, input: &Value) -> Option<Value> {
-    let agent = input.get("agent_id").and_then(Value::as_str)?;
-    let dir = crate::subagent_notice::agent_dir(home, session, agent)?;
-    let texts: Vec<String> = crate::subagent_notice::take_all(&dir)
-        .iter()
-        .filter_map(|n| n.get("text").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    (!texts.is_empty()).then(|| {
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": texts.join("\n\n"),
-        }})
-    })
-}
-
-/// A subagent's `SubagentStop`: it reads no more notices, so the daemon gives the ones left for it
-/// to its lead (`hub/lane_report_subagents.rs`), and none of its tool calls runs any more
-/// (`subagent_call.rs`). Prints nothing: blocking the stop to hand one over would make the
-/// subagent's answer to it its last message, the result its lead reads.
-pub fn subagent_stopped(home: &std::path::Path, session: &str, input: &Value) {
-    let Some(agent) = input.get("agent_id").and_then(Value::as_str) else { return };
-    if let Some(dir) = crate::subagent_notice::agent_dir(home, session, agent) {
-        let _ = crate::subagent_notice::mark_stopped(&dir);
-    }
-    crate::subagent_call::end_agent(home, session, agent);
-}
+/// A subagent's notices and stop mark: `subagent_notice.rs`.
+pub use crate::subagent_notice::{subagent_notices, subagent_runs, subagent_stopped};
 
 /// The MCP tools through which an agent reaches acpmux without Bash: acpmux's own server, and
 /// cmux's in front of it (its listed tools, and `cmux_exec`, whose script calls them). acpmux's
@@ -715,6 +688,7 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         }
         Some("PostToolUseFailure") => {
             subagent_call_ends(home, session, &input);
+            subagent_runs(home, session, &input);
             return None;
         }
         Some("SubagentStop") => {

@@ -58,33 +58,35 @@ const ROW_ESTIMATE = 64;
 /** One write of a batch that the daemon refused, by name. */
 export type BatchFailure = { name: string; message: string };
 
-/** A delivery's entries (up to the vault's 512), drawn as the page's window over them (cardWindow.ts): the rows near the
+/** A delivery's entries (up to the vault's 512), or a pasted .env file's import rows, drawn as the page's window over them (cardWindow.ts): the rows near the
  * viewport, the focused one and the one whose form is open stay mounted. */
-function VaultRows({
+function VaultRows<Row extends { name: string }>({
   rows,
   editing,
+  className = "vault-rows",
   children,
 }: {
-  rows: VaultEntry[];
+  rows: Row[];
   editing: string | null;
-  children: (entry: VaultEntry, measure: (node: HTMLElement | null) => void, index: number) => ReactNode;
+  className?: string;
+  children: (entry: Row, measure: (node: HTMLElement | null) => void, index: number) => ReactNode;
 }) {
   const keys = useMemo(() => rows.map((entry) => entry.name), [rows]);
   const keep = useMemo(() => new Set(editing === null ? [] : [editing]), [editing]);
-  const rowWindow = useCardWindow(keys, ROW_ESTIMATE, (index) => (keys[index] === editing ? "editing" : ""), keep);
-  const { items: windowRows } = rowWindow;
+  const {
+    items: windowRows,
+    list: listRef,
+    padBottom,
+    onFocus,
+    onBlur,
+    measure: measureRow,
+  } = useCardWindow(keys, ROW_ESTIMATE, (index) => (keys[index] === editing ? "editing" : ""), keep);
   return (
-    <div
-      className="vault-rows"
-      ref={rowWindow.list}
-      style={{ paddingBottom: rowWindow.padBottom }}
-      onFocus={rowWindow.onFocus}
-      onBlur={rowWindow.onBlur}
-    >
+    <div className={className} ref={listRef} style={{ paddingBottom: padBottom }} onFocus={onFocus} onBlur={onBlur}>
       {windowRows.map(({ index, key, gap }) => (
         <Fragment key={key}>
           {windowGap(gap)}
-          {children(rows[index]!, rowWindow.measure, index)}
+          {children(rows[index]!, measureRow, index)}
         </Fragment>
       ))}
     </div>
@@ -105,22 +107,22 @@ export function EnvironmentVaultCard() {
   const refresh = useCallback(async () => {
     const next = await store.vault();
     setState(next ?? { available: false, unsupported: true, entries: [], grants: [] });
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   /** Writes in order, then one fresh read; answers the ones the daemon refused. Null when another write is
    * still in flight (nothing was sent). */
   const runMany = useCallback(
-    async (gestures: VaultRun[]): Promise<BatchFailure[] | null> => {
-      if (inFlight.current) return null;
+    (gestures: VaultRun[]): Promise<BatchFailure[] | null> => {
+      if (inFlight.current) return Promise.resolve(null);
       inFlight.current = true;
       setBusy(true);
       setFailure(null);
       setNotice(null);
-      const failed: BatchFailure[] = [];
-      let warned = false;
-      try {
+      const execute = async (): Promise<BatchFailure[]> => {
+        const failed: BatchFailure[] = [];
+        let warned = false;
         for (const gesture of gestures) {
           const reply = await store.runVault(gesture);
           if (reply.error !== undefined)
@@ -130,10 +132,11 @@ export function EnvironmentVaultCard() {
         if (warned) setNotice(t("settingsPage.vault.noHostsWarning"));
         if (failed.length < gestures.length) await refresh();
         return failed;
-      } finally {
+      };
+      return execute().finally(() => {
         inFlight.current = false;
         setBusy(false);
-      }
+      });
     },
     [store, refresh],
   );
@@ -790,13 +793,14 @@ export function DotenvImport({
         </>
       ) : (
         <>
-          <div className="vault-import-rows">
-            {rows.map((row) => {
+          <VaultRows rows={rows} editing={null} className="vault-import-rows">
+            {(row, measure, index) => {
               const keyShaped = KEY_SHAPED.test(row.name);
               return (
                 <div
                   className="vault-import-entry"
-                  key={row.name}
+                  ref={measure}
+                  data-index={index}
                   data-vault-import-entry={row.name}
                   data-included={row.include || undefined}
                 >
@@ -836,8 +840,8 @@ export function DotenvImport({
                   )}
                 </div>
               );
-            })}
-          </div>
+            }}
+          </VaultRows>
           {newSecrets && (
             <>
               <label className="host-field">

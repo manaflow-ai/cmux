@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_direct_lan_seed_order.py"
+lane = "linux-guard"

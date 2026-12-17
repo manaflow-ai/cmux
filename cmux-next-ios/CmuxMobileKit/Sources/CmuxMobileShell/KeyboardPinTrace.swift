@@ -202,6 +202,13 @@ final class KeyboardPinTrace: NSObject {
             let drawnKeyboard = Self.keyboardRect(in: window)
             let keyboardTop = drawnKeyboard?.minY ?? window.bounds.maxY
             let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
+            // A keyboard read at a notified end frame (ComposerPullDownFramesUITests skips it).
+            parts.append("kbp=\(placeholder ? 1 : 0)")
+            // A composer pull's keyboard top (the finger plus the dismiss padding): UIKit moves neither the
+            // placeholder nor the layout guide during an interactive dismissal on iOS 27.
+            if let pullTop = MobileComposerPull.active?.keyboardTopUnderFinger {
+                parts.append(String(format: "pull=%.2f", pullTop))
+            }
             fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
                            bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
             fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil,
@@ -480,13 +487,16 @@ final class KeyboardPinTrace: NSObject {
         return best
     }
 
-    /// The vertical scroll indicator UIKit draws in `scroll` (a private subview, or one level down
-    /// in a container of UIKit's), nil when none.
+    /// The vertical scroll indicator drawn in `scroll`: UIKit's (a private subview, or one level
+    /// down in a container of UIKit's) or the app's own where a surface draws one (Chief's
+    /// transcript, `ConversationScrollIndicatorBar`); nil when none. A scroll view can hold both,
+    /// one of them hidden: the one in use is read.
     static func verticalIndicator(of scroll: UIScrollView) -> UIView? {
         func isVertical(_ view: UIView) -> Bool {
             NSStringFromClass(type(of: view)).contains("ScrollIndicator") && view.bounds.height > view.bounds.width
         }
-        if let direct = scroll.subviews.last(where: isVertical) { return direct }
+        let direct = scroll.subviews.filter(isVertical)
+        if let shown = direct.last(where: { !$0.isHidden }) ?? direct.last { return shown }
         for sub in scroll.subviews where !(sub is UICollectionViewCell) && NSStringFromClass(type(of: sub)).hasPrefix("_") {
             if let nested = sub.subviews.last(where: isVertical) { return nested }
         }

@@ -118,13 +118,13 @@ fn table_is_well_formed() {
             for step in &plan.steps {
                 match step {
                     Step::Cmux { words, .. } => {
-                        assert!(!words.is_empty(), "{wanted}: empty cmux step")
+                        assert!(!words.is_empty(), "{wanted}: empty cmux step");
                     }
                     Step::Rpc { method, .. } => {
-                        assert!(!method.is_empty(), "{wanted}: rpc with no method")
+                        assert!(!method.is_empty(), "{wanted}: rpc with no method");
                     }
                     Step::TerminalWorkspace { workspace, .. } => {
-                        assert!(!workspace.name.is_empty(), "{wanted}: terminal with no name")
+                        assert!(!workspace.name.is_empty(), "{wanted}: terminal with no name");
                     }
                 }
             }
@@ -286,6 +286,7 @@ fn report_and_sidecar() {
 /// `paths` are repo paths, so a rename of a source folder shows up here rather than as a silent miss.
 #[test]
 fn route_paths_exist_in_the_checkout() {
+    // affected-reads: Packages/macOS/CmuxNext webviews/src agent-chat ghostty-next
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     if !root.join("Packages/macOS/CmuxNext").is_dir() {
         return; // a sparse checkout with only cmux-tui

@@ -48,6 +48,21 @@ fn cold_archive_runs_on_a_new_or_worsening_breach() {
 }
 
 #[test]
+fn steady_pressure_allows_a_bounded_archive_recheck() {
+    let pressure = pressure(100, Some(300), Some(250), Some(15));
+    let at = Instant::now();
+    let mut archive = ArchivePressure::default();
+    assert!(archive.due(pressure, at));
+    archive.observe(pressure, true);
+    archive.last_pass = Some(at);
+    assert!(!archive.due(pressure, at + ARCHIVE_RETRY_GAP));
+    assert!(!archive.due(pressure, at + STUCK_CHECK_MAX - Duration::from_secs(1)));
+    assert!(archive.due(pressure, at + STUCK_CHECK_MAX));
+    archive.last_pass = Some(at + STUCK_CHECK_MAX);
+    assert!(!archive.due(pressure, at + STUCK_CHECK_MAX));
+}
+
+#[test]
 fn cold_archive_attempts_have_a_per_chat_cooldown() {
     let mut archive = ArchivePressure::default();
     let start = Instant::now();
@@ -186,7 +201,12 @@ fn a_pass_freed_when_it_archived_or_the_store_shrank() {
     };
     assert!(!pass_freed(&report(0, 100, 100)));
     assert!(!pass_freed(&report(0, 100, 120)), "chats still writing grew it");
-    assert!(pass_freed(&report(0, 100, 90)));
+    const GB: u64 = 1 << 30;
+    assert!(pass_freed(&report(0, 17 * GB, 16 * GB)));
+    assert!(
+        !pass_freed(&report(0, 17 * GB, 17 * GB - 60 * 1024 * 1024)),
+        "recompaction churn of a few MB is not freeing: it must not reset the stuck backoff"
+    );
     assert!(pass_freed(&report(2, 100, 100)));
     let uncapped = json!({
         "coldArchived": 0,
@@ -212,7 +232,7 @@ fn the_settings_default_to_a_quarter_of_the_disk_and_15_percent() {
 }
 
 #[tokio::test]
-async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open_ones() {
+async fn a_store_over_its_cap_archives_closed_chats_and_compacts_open_ones_in_place() {
     let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
     let mut cfg = Config::default();
     cfg.store.mode = StoreMode::Local;
@@ -235,6 +255,22 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
             };
             store.append(id, &record).unwrap();
         }
+        // Keep a real prompt through compaction for the held archive candidate.
+        if id == "closed-b" {
+            store
+                .append(
+                    id,
+                    &crate::store::EventRecord {
+                        seq: 4,
+                        at: 3,
+                        dir: "mux".into(),
+                        kind: "user_message".into(),
+                        msg: json!({"text": "keep this prompt"}),
+                        host_seq: None,
+                    },
+                )
+                .unwrap();
+        }
         store.close_log(id);
     }
     drop(store);
@@ -253,17 +289,34 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
 
     let relieve = hub.clone();
     let cfg2 = store_cfg.clone();
-    let (report, next_report) = tokio::task::spawn_blocking(move || {
+    let (report, next_report, retry_report) = tokio::task::spawn_blocking(move || {
         let mut archive = ArchivePressure::default();
+        // A recently read closed chat must stay whole on the first pass.
+        relieve.cold_recent.lock().unwrap().note("closed-b", now_ms());
         let report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        assert!(!relieve.store.is_cold("closed-b"), "recently read chat was archived");
         let next_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
-        (report, next_report)
+        assert!(!relieve.store.is_cold("closed-b"));
+        // Expire the in-memory hold and advance the pass clock without sleeping
+        // or writing to the store. The same breach must now make progress.
+        relieve
+            .cold_recent
+            .lock()
+            .unwrap()
+            .note("closed-b", now_ms().saturating_sub(crate::hub::cold_archive::REARCHIVE_HOLD_MS));
+        archive.last_pass = Instant::now().checked_sub(STUCK_CHECK_MAX);
+        let retry_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        assert!(relieve.store.is_cold("closed-b"), "eligible chat was never archived");
+        (report, next_report, retry_report)
     })
     .await
     .unwrap();
     let report = report.expect("a pass ran");
     assert_eq!(report["coldArchiveRan"], json!(true));
     assert_eq!(next_report.expect("still over the cap")["coldArchiveRan"], json!(false));
+    let retry_report = retry_report.expect("steady breach gets another pass");
+    assert_eq!(retry_report["coldArchiveRan"], json!(true));
+    assert!(retry_report["coldArchived"].as_u64().is_some_and(|n| n >= 1));
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
@@ -282,11 +335,16 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
         clock.wait(later, true),
         super::store_pressure::CHECK_EVERY - std::time::Duration::from_secs(10)
     );
-    // The open chat is left whole; both closed chats still read back their messages.
-    assert_eq!(
-        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap()),
-        open_bytes_before
-    );
+    // The open chat nothing uses is compacted in place once closed chats did not relieve the
+    // store (#78794): its raw lines go, and it stays open and out of the cold archive.
+    let open_bytes_after =
+        super::store_pressure::tests_dir_bytes(&hub.store.session_path("open").unwrap());
+    assert!(open_bytes_after < open_bytes_before, "{open_bytes_after} {open_bytes_before}");
+    assert_eq!(report["liveCompacted"]["chats"], json!(1), "{report}");
+    let open = hub.resolve("open").unwrap();
+    assert_eq!(open.meta().status, SessionStatus::Idle);
+    assert!(open.meta().cold.is_none() && !hub.store.is_cold("open"), "an open chat was archived");
+    // Both closed chats still read back their messages.
     for id in ["closed-a", "closed-b"] {
         let session = hub.resolve(id).unwrap();
         assert_eq!(session.meta().status, SessionStatus::Closed);
@@ -362,4 +420,106 @@ async fn wakes_under_the_cap_walk_the_store_once() {
     assert!(walks <= 1, "{WAKES} wakes walked the store {walks} times");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// cmux#85724: an idle daemon under its cap walked its whole store every [`CHECK_EVERY`] and again
+/// at each start (NIGHTLY's daemon is taken over about every 40 minutes; a 55k-file store is a
+/// 10 s walk). The walk now bounds the store for [`WALK_TRUSTED`], and the next daemon reads it
+/// back from the pass clock's file: checks for the next hour, across a restart, walk nothing.
+///
+/// [`CHECK_EVERY`]: super::store_pressure::CHECK_EVERY
+/// [`WALK_TRUSTED`]: super::store_pressure::WALK_TRUSTED
+#[tokio::test]
+async fn an_idle_store_is_walked_at_most_once_an_hour_across_restarts() {
+    use super::store_pressure::{CHECK_EVERY, PressureClock, WALK_TRUSTED};
+    let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, &root).unwrap();
+    for i in 0..5 {
+        let id = format!("chat-{i}");
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": "claude",
+            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    }
+    drop(store);
+    let mut roomy = cfg.store.clone();
+    roomy.max_bytes = Some(4 << 30);
+    roomy.min_free_percent = Some(0);
+    let check = |hub: Arc<Hub>| {
+        let store = roomy.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                hub.relieve_store_pressure(&store, &mut ArchivePressure::default())
+            })
+            .await
+            .unwrap()
+        }
+    };
+
+    // The first daemon walks once, and its clock file keeps that walk.
+    let first = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    assert!(check(first.clone()).await.is_none());
+    let walked = first.store_pressure_memo.lock().unwrap().walk;
+    assert_eq!(first.store_pressure_memo.lock().unwrap().walks, 1);
+    let path = first.pressure_clock_path().unwrap();
+    let mut clock = PressureClock::default();
+    clock.measured(std::time::Instant::now(), false, false);
+    first.keep_walk(&mut clock);
+    assert_eq!(clock.walk, walked);
+    clock.save(&path);
+    first.shutdown_all().await;
+
+    // The daemon that takes over reads it back: its first check walks nothing.
+    let next = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    let back = PressureClock::load(&path);
+    let kept = back.walk.expect("the clock file keeps the last walk");
+    assert_eq!((kept.1, kept.2), (walked.unwrap().1, walked.unwrap().2));
+    next.adopt_kept_walk(&back);
+    assert!(check(next.clone()).await.is_none());
+    assert_eq!(next.store_pressure_memo.lock().unwrap().walks, 0, "a take-over walked the store");
+
+    // A walk older than CHECK_EVERY, younger than WALK_TRUSTED, still bounds it.
+    let aged = |age: std::time::Duration| {
+        let mut memo = next.store_pressure_memo.lock().unwrap();
+        let (_, bytes, free) = memo.walk.unwrap();
+        // A host whose clock has no instant that old (none on unix): the rest is not checked.
+        let at = std::time::Instant::now().checked_sub(age)?;
+        memo.walk = Some((at, bytes, free));
+        Some(())
+    };
+    if aged(WALK_TRUSTED + std::time::Duration::from_secs(1)).is_none() {
+        eprintln!("this host's clock has no instant an hour old: aged walks not checked");
+        next.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    aged(CHECK_EVERY * 6);
+    assert!(check(next.clone()).await.is_none());
+    assert_eq!(next.store_pressure_memo.lock().unwrap().walks, 0, "a 30-minute-old walk rewalked");
+    // Past WALK_TRUSTED it walks again, once.
+    aged(WALK_TRUSTED + std::time::Duration::from_secs(1));
+    assert!(check(next.clone()).await.is_none());
+    assert!(check(next.clone()).await.is_none());
+    assert_eq!(next.store_pressure_memo.lock().unwrap().walks, 1);
+    next.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A kept walk dated after now (the wall clock set back since it was saved) is dropped: taken as
+/// made now, it would bound the store for a whole hour more (cmux#85724 review).
+#[test]
+fn a_kept_walk_from_the_future_is_dropped() {
+    use super::store_pressure::PressureClock;
+    let now = std::time::Instant::now();
+    let now_ms = 1_800_000_000_000u64;
+    let walk = |at_ms: u64| json!({"walk": {"atMs": at_ms, "bytes": 7, "freeBytes": 9}});
+    let past = PressureClock::restored(&walk(now_ms - 60_000), now, now_ms);
+    let (at, bytes, free) = past.walk.expect("a walk a minute old is kept");
+    assert_eq!((bytes, free), (7, 9));
+    assert!(now.saturating_duration_since(at) >= std::time::Duration::from_secs(59));
+    assert!(PressureClock::restored(&walk(now_ms + 60_000), now, now_ms).walk.is_none());
+    assert!(PressureClock::restored(&json!({"walk": {"atMs": 1}}), now, now_ms).walk.is_none());
 }
