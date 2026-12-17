@@ -11259,5 +11259,15 @@ class StallHoldFailover(unittest.TestCase):
         self.assertEqual(clock.seconds, rescue.STALL_RECHECK_SECONDS)
 
 
+
+class PlainPoolDepthTest(unittest.TestCase):
+    def test_a_plain_label_reads_its_pools_depth_and_the_gates_row_of_either_spelling(self):
+        snapshot = {"pools": {"glaeda-std-xcode-27.2": {"queued": 4, "oldest_queued_minutes": 3}},
+                    "gates": {"labels": {"mac-light": {"queued": 2, "oldest_queued_s": 90}}}}
+        self.assertEqual(rescue.pool_depth(snapshot, "glaeda-std-xcode-27.2"), (4, 180))
+        self.assertEqual(rescue.pool_depth(snapshot, "mac-std"), (4, 180))
+        self.assertEqual(rescue.pool_depth(snapshot, "mac-light"), (2, 90))
+        self.assertIsNone(rescue.pool_depth(snapshot, "mac-gui"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
