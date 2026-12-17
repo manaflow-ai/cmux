@@ -310,6 +310,11 @@
       "fallback": "another runner pool",
       "after_minutes": 25
     },
+    "CI_NIGHTLY_NEXT_DEDICATED_LABEL": {
+      "fallback": "unset by default, so nightly helper and daemon jobs fall through to CI_NIGHTLY_NEXT_BUILD_RUNNER or mac-nightly",
+      "after_minutes": 25,
+      "note": "Retained as the dedicated-label exclusion after picker removal."
+    },
     "CI_NIGHTLY_ONLY_RUNNER": {
       "fallback": "another runner pool",
       "after_minutes": 25,
@@ -673,7 +678,6 @@
       ],
       "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
       "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
-    },
     }
   }
 }
