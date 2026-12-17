@@ -25,6 +25,7 @@ type Reader = std::io::BufReader<Box<dyn cmux_tui_core::platform::transport::Str
 const SELECTORS: [&str; 7] =
     ["machine", "session", "workspace", "screen", "pane", "tab", "terminal"];
 /// How long each lookup may wait; the answer it qualifies is already in hand.
+// timeout: an optional hint read after the real answer; a slow daemon keeps the plain answer.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
 /// Closed groups searched for an unknown id (the daemon's list limit).
 const CLOSED_LIST_LIMIT: u64 = 200;
