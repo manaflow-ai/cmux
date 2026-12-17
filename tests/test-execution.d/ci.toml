@@ -875,16 +875,6 @@ path = "tests/test_ci_local_cmux_tui_client_builds_set_up_toolchains.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_mac_cloud_pairs.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_mac_cloud_pairs.py"
-
-[[test]]
-path = "tests/test_ci_mac_cloud_terminal_pairs.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_mac_cloud_terminal_pairs.py"
-
-[[test]]
 path = "tests/test_ci_mac_grants.py"
 lane = "linux-guard"
 
