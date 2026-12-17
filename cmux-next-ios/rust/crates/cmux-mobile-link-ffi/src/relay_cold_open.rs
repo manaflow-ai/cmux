@@ -24,7 +24,7 @@ use crate::catch_up::{
 /// (milliseconds) is the "as of" time.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RelayColdOpenCall {
-    /// `chat-list` or `chat/<sessionId>`.
+    /// `workspaces`, `chat-list` or `chat/<sessionId>`.
     pub surface: String,
     pub path: String,
 }
@@ -33,8 +33,8 @@ pub struct RelayColdOpenCall {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RelayColdOpen {
     pub surface: String,
-    /// Apply as a `catch-up` answer would be, marked cached: `chat_list_json` for `chat-list`,
-    /// one `chats` page for a chat.
+    /// Apply as a `catch-up` answer would be, marked cached: `workspaces_json` for `workspaces`,
+    /// `chat_list_json` for `chat-list`, or one `chats` page for a chat.
     pub answer: CatchUpAnswer,
     /// When the relay stored it (ms since the epoch), from `x-cmux-cache-at`; `None` when the
     /// relay sent no time.
@@ -50,15 +50,16 @@ fn bad(message: impl Into<String>) -> CatchUpError {
 
 #[uniffi::export]
 impl PhoneCatchUp {
-    /// The first-screen fetches for a cold open: the chat list, then each of `chats` (the open
-    /// one first), each once.
+    /// The first-screen fetches for a cold open: workspaces, the chat list, then each of `chats`
+    /// (the open one first), each once.
     pub fn relay_cold_open_calls(
         &self,
         source_device: String,
         viewer_device: String,
         chats: Vec<String>,
     ) -> Vec<RelayColdOpenCall> {
-        let mut surfaces = vec![relay::CHAT_LIST.to_string()];
+        const WORKSPACES_SURFACE: &str = "workspaces";
+        let mut surfaces = vec![WORKSPACES_SURFACE.to_string(), relay::CHAT_LIST.to_string()];
         for chat in chats {
             let surface = relay::chat_surface(&chat);
             if !surfaces.contains(&surface) {
@@ -155,12 +156,16 @@ mod tests {
     }
 
     #[test]
-    fn cold_open_asks_the_chat_list_then_each_chat_first_screen_once() {
+    fn cold_open_asks_workspaces_then_chat_list_then_each_chat_first_screen_once() {
         let phone = PhoneCatchUp::open(None);
         let calls = phone.relay_cold_open_calls("mac".into(), "ph".into(), vec!["a".into(), "a".into()]);
         assert_eq!(
             calls,
             vec![
+                RelayColdOpenCall {
+                    surface: "workspaces".into(),
+                    path: "/v1/relay-cache/mac/snapshot?deviceId=ph&stream=workspaces%2Ffirst".into(),
+                },
                 RelayColdOpenCall {
                     surface: "chat-list".into(),
                     path: "/v1/relay-cache/mac/snapshot?deviceId=ph&stream=chat-list%2Ffirst".into(),

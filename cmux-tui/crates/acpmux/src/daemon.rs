@@ -1822,7 +1822,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
+    login_placement::stopped(handing_off);
     Ok(())
 }
 

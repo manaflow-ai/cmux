@@ -25,26 +25,49 @@ def get(path):
                                               timeout=30))
 
 
-def validate(env, read=get):
+def ls_remote_tag(tag):
+    out = subprocess.check_output(
+        ["git", "ls-remote", f"https://github.com/{REPO}.git", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
+        text=True,
+        timeout=30,
+    )
+    refs = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and re.fullmatch("[0-9a-f]{40}", parts[0]):
+            refs[parts[1]] = parts[0]
+    return refs
+
+
+def validate(env, read=get, ls_remote=None):
     tag, sha, draft = env.get("PREPARE_TAG", ""), env.get("PREPARE_SHA", ""), env.get("PREPARE_DRAFT", "")
     ref = env["GITHUB_REF"]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF_PROTECTED"] == "true"
-            and (ref == "refs/heads/main" or ref.startswith("refs/heads/rc/"))
+            and (ref in ("refs/heads/main", "refs/heads/feat-cmux-next") or ref.startswith("refs/heads/rc/"))
             and env["GITHUB_WORKFLOW_REF"] == f"{REPO}/.github/workflows/release.yml@{ref}",
             "expected a protected release preparation")
     require(re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag) and re.fullmatch("[0-9a-f]{40}", sha)
             and sha == env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"], "wrong version or source pin")
-    refs = read("git/matching-refs/tags/" + tag)
-    require(isinstance(refs, list), "cannot read release tags")
-    for entry in refs:
-        if entry["ref"] != "refs/tags/" + tag:
-            continue
-        obj = entry["object"]
-        if obj["type"] == "tag":
-            require(re.fullmatch("[0-9a-f]{40}", obj["sha"]), "invalid tag object")
-            obj = read("git/tags/" + obj["sha"])["object"]
-        require(obj["type"] == "commit" and obj["sha"] == sha, "tag already points elsewhere")
+    if ls_remote is not None or read is get:
+        remote_refs = (ls_remote or ls_remote_tag)(tag)
+        require(isinstance(remote_refs, dict), "cannot read release tags")
+        peeled = remote_refs.get(f"refs/tags/{tag}^{{}}")
+        direct = remote_refs.get(f"refs/tags/{tag}")
+        target = peeled or direct
+        if target is not None:
+            require(re.fullmatch("[0-9a-f]{40}", target) and target == sha, "tag already points elsewhere")
+    else:
+        refs = read("git/matching-refs/tags/" + tag)
+        require(isinstance(refs, list), "cannot read release tags")
+        for entry in refs:
+            if entry["ref"] != "refs/tags/" + tag:
+                continue
+            obj = entry["object"]
+            if obj["type"] == "tag":
+                require(re.fullmatch("[0-9a-f]{40}", obj["sha"]), "invalid tag object")
+                obj = read("git/tags/" + obj["sha"])["object"]
+            require(obj["type"] == "commit" and obj["sha"] == sha, "tag already points elsewhere")
     if draft:
         require(re.fullmatch("[1-9][0-9]{0,18}", draft), "invalid draft ID")
         release = read("releases/" + draft)
@@ -115,7 +138,7 @@ guard let raw = Data(base64Encoded: args[2]) else { exit(1) }
 let key = try Curve25519.Signing.PublicKey(rawRepresentation: raw)
 let bytes = try Data(contentsOf: URL(fileURLWithPath: args[1]), options: .mappedIfSafe)
 guard let sig = Data(base64Encoded: args[3]), key.isValidSignature(sig, for: bytes) else { exit(1) }
-""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k != "GH_TOKEN"})
+""", text=True, check=True, timeout=120, env={k: v for k, v in env.items() if k not in ("GH_TOKEN", "GH_APP_TOKEN")})
     record["verified_at"] = int(time.time())
     start = time.monotonic()
     if record["draft"]:

@@ -89,3 +89,52 @@ fn the_catalog_is_read_from_the_live_models_backend_then_cmux_com() {
 fn the_daemon_checks_every_hour() {
     assert_eq!(REFRESH_EVERY, std::time::Duration::from_secs(60 * 60));
 }
+
+#[test]
+fn specialized_subline_variants_are_dropped_from_catalog_harnesses_but_keep_metadata() {
+    let catalog = schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-07T00:00:00.000Z",
+            "source": "live",
+            "harnesses": [{
+                "id": "codex",
+                "name": "Codex",
+                "brand": "openai",
+                "families": ["codex"],
+                "modelSource": "catalog",
+                "defaultModel": "model-2-a",
+                "models": [
+                    {"id": "model-1-a-specialized", "ref": "provider/model-1-a-specialized", "name": "Model 1 A Specialized", "shortName": "Model 1 A Specialized", "family": "A"},
+                    {"id": "model-2-a-specialized", "ref": "provider/model-2-a-specialized", "name": "Model 2 A Specialized", "shortName": "Model 2 A Specialized", "family": "A"},
+                    {"id": "model-2-a", "ref": "provider/model-2-a", "name": "Model 2 A", "shortName": "Model 2 A", "family": "A"},
+                    {"id": "model-1-a", "ref": "provider/model-1-a", "name": "Model 1 A", "shortName": "Model 1 A", "family": "A"},
+                    {"id": "model-2-b-specialized", "ref": "provider/model-2-b-specialized", "name": "Model 2 B Specialized", "shortName": "Model 2 B Specialized", "family": "B"},
+                    {"id": "model-2-b", "ref": "provider/model-2-b", "name": "Model 2 B", "shortName": "Model 2 B", "family": "B"},
+                    {"id": "model-a-5-2", "ref": "provider/model-a-5-2", "name": "Model A 5.2", "shortName": "Model A 5.2", "family": "A"},
+                    {"id": "model-a-5", "ref": "provider/model-a-5", "name": "Model A 5", "shortName": "Model A 5", "family": "A"}
+                ]
+            }],
+            "models": {
+                "provider/model-1-a-specialized": {"name": "Model 1 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a-specialized": {"name": "Model 2 A Specialized", "family": "model-a", "releaseDate": "2026-11-24"},
+                "provider/model-2-a": {"name": "Model 2 A", "family": "model-a", "releaseDate": "2026-11-17"},
+                "provider/model-1-a": {"name": "Model 1 A", "family": "model-a", "releaseDate": "2026-09-29"},
+                "provider/model-2-b-specialized": {"name": "Model 2 B Specialized", "family": "model-b", "releaseDate": "2026-11-24"},
+                "provider/model-2-b": {"name": "Model 2 B", "family": "model-b", "releaseDate": "2026-11-17"},
+                "provider/model-a-5-2": {"name": "Model A 5.2", "family": "model-a", "releaseDate": "2026-11-09"},
+                "provider/model-a-5": {"name": "Model A 5", "family": "model-a", "releaseDate": "2026-06-07"}
+            },
+            "providers": {"provider": {"name": "Provider"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let svc = CatalogService::with_bundled(catalog);
+    let current = svc.current();
+    let codex = current.harnesses.iter().find(|h| h.id == "codex").unwrap();
+    let ids: Vec<&str> = codex.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["model-2-a", "model-1-a", "model-2-b", "model-a-5-2", "model-a-5"]);
+    assert!(codex.disabled.is_empty(), "variants are omitted from fallback, not disabled");
+    assert!(current.models.contains_key("provider/model-2-a-specialized"));
+}

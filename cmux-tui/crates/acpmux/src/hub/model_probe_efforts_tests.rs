@@ -263,9 +263,20 @@ fn deepseek_is_walked_and_lists_grouped_models() {
     })];
     assert_eq!(
         listed_models(&options),
-        [
-            "[\"deepseek-account\",\"deepseek-flash\"]",
-            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
-        ]
+        ["[\"deepseek-account\",\"deepseek-flash\"]", "[\"deepseek-account\",\"deepseek-v4-pro\"]",]
     );
+}
+
+#[test]
+fn signed_in_antigravity_empty_answer_is_retryable_but_signed_out_is_not() {
+    let empty = json!({"sessionId": "s1", "configOptions": [], "models": {"availableModels": []}});
+    let with_model = json!({
+        "sessionId": "s1",
+        "models": {"availableModels": [{"modelId": "gemini-4-neon", "name": "Gemini 4 Neon"}]}
+    });
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(true)).is_some());
+    assert!(antigravity_empty_retryable("antigravity", &with_model, Some(true)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, Some(false)).is_none());
+    assert!(antigravity_empty_retryable("antigravity", &empty, None).is_none());
+    assert!(antigravity_empty_retryable("claude", &empty, Some(true)).is_none());
 }
