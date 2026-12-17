@@ -653,6 +653,8 @@ impl Engine {
                     .map(|r| format!("[{}] {}", r.id, r.summary))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // retry-prompt-ok: the caller must pick which replacement it meant; retrying with a guessed
+                // id would act on an element it never chose
                 let mut out = stale(format!(
                     "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Matching element now in this window: {list}. Retry with that id if it is what you meant, or call get_ui_tree.",
                     window.id
@@ -967,3 +969,21 @@ fn size_outside_menus(e: &Element) -> usize {
 #[cfg(test)]
 #[path = "engine_stale_replacement_tests.rs"]
 mod stale_replacement_tests;
+
+impl Engine {
+    /// The adaptive settle's initial floor. A burst which finished before
+    /// the first capture is already quiet: return its count as the capture
+    /// baseline, but only for a known quiet interval; the caller still
+    /// compares with the signals after the capture.
+    pub(super) fn settle_floor(
+        &self,
+        watch: Option<&dyn Watch>,
+        seen: u32,
+        floor: Duration,
+    ) -> Option<u32> {
+        // The floor is waited out even without a watch.
+        let woke = self.wait_change(watch, seen, floor);
+        let read = watch.filter(|_| woke)?.signals();
+        read.since_last_ms.is_some_and(|ms| ms >= QUIET_MS).then(|| read.total())
+    }
+}
