@@ -405,7 +405,7 @@ def run(env, c, client, write, read=get):
             published = pinned_release(client, c, read)
             require(not published["draft"] and not published["prerelease"], "release state changed")
             require(latest_identity(read) == previous_latest, "latest changed during publication")
-            finalizer.patch(client, rid, {"make_latest": "true"})
+            finalizer.patch(client, rid, {"tag_name": c["tag"], "make_latest": "true"})
         # Check again after the Latest PATCH, including when resuming after a lost response.
         finalizer.verify_published_tag(client, rid, c["tag"], "false")
         finalized = time.monotonic()
