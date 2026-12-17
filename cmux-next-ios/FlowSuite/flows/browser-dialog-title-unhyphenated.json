@@ -1,0 +1,12 @@
+{
+  "id": "browser-dialog-title-unhyphenated",
+  "title": "A browser tab's page dialog names the page's address as it is: never hyphenated inside a word (\"events.examp-le.test\") on a German phone at a large text size",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileBrowserStreamTests/DialogTitleHyphenationTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedDialogTitle.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileBrowserStreamTests/DialogTitleHyphenationTests.swift"
+  ]
+}
