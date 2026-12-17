@@ -110,6 +110,12 @@ public final class HomeChiefSettingsView: NSView {
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
+    /// An older read must not replace a newer result or a pick made while it waited.
+    var engineReadID = UUID()
+    /// Apply picks in click order. Only the last write can update the controls.
+    var engineWrite: Task<Void, Never>?
+    var engineWriteID = UUID()
+    var engineSourceID = UUID()
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
@@ -259,26 +265,6 @@ public final class HomeChiefSettingsView: NSView {
     nonisolated public override var isFlipped: Bool { true }
 
     // MARK: Chief
-
-    /// The brain this panel shows and sets: this Mac's (the default) or a
-    /// paired server's (a cloud Chief), then a read of it.
-    @discardableResult
-    public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
-        self.source = source
-        shownEngine = nil
-        changeFailed = false
-        // A named Chief's panel keeps its own files (cx-327wl), never the default's.
-        let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
-        if let files, files.muxHome != muxHome {
-            muxHome = files.muxHome
-            brain.stringValue = String(format: HomeEngineStrings.brainFormat, muxHome.path)
-        }
-        for view in localViews { view.isHidden = !source.isLocal }
-        showHarnessRow()
-        let own = source is HomeChiefHostedEngine ? HomeEngineStrings.runsInCloud : HomeEngineStrings.runsHere
-        place.stringValue = hostPlace ?? source.place.map { String(format: HomeEngineStrings.runsOnServerFormat, $0) } ?? own
-        return refresh()
-    }
 
     /// Where this Chief runs and the other host it can switch to.
     ///
