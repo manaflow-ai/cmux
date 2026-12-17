@@ -4122,6 +4122,7 @@ dependencies = [
  "cmux-host",
  "cmux-host-budget",
  "cmux-install-check",
+ "cmux-install-import",
  "cmux-intent",
  "cmux-json",
  "cmux-layout-reducer",
