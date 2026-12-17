@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /** Safe snapshot-driven operator CLI. It is a dry run unless --apply --allow-write are both set. */
 import { readFile, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
 import { applyAccount, planAccount, receiptKey, type ClassicSnapshot, type MigrationReceipt, type MigrationTarget, type NextEntitlement, type NextMachineReference, type NextMembership, type NextTeam, type NextUser } from "../src/migration/classic-cloud.ts"
 
 type State = { users: NextUser[]; teams: NextTeam[]; memberships: NextMembership[]; entitlements: NextEntitlement[]; machines: NextMachineReference[]; accountSettings: Record<string, unknown>; workspaceManifests: Record<string, unknown>; receipts: MigrationReceipt[] }
@@ -20,8 +21,7 @@ if (args.includes("--shape-report")) {
   console.log(JSON.stringify(report, null, 2)); process.exit(0)
 }
 const nextProviderPrefix = process.env.NEXT_PROVIDER_PREFIX ?? "cmuxnp-stg-cld-"
-const allowLegacyProviderReferences = args.includes("--allow-legacy-provider-references")
-const actions = rows.map((snapshot) => ({ account: snapshot.account.id, actions: planAccount(snapshot, { nextProviderPrefix, allowLegacyProviderReferences }) }))
+const actions = rows.map((snapshot) => ({ account: snapshot.account.id, actions: planAccount(snapshot, { nextProviderPrefix }) }))
 console.log(JSON.stringify({ mode: args.includes("--apply") ? "apply" : "dry-run", writesEnabled: args.includes("--apply") && args.includes("--allow-write"), nextProviderPrefix, accounts: actions }, null, 2))
 if (!args.includes("--apply")) process.exit(0)
 if (!args.includes("--allow-write")) { console.error("Refusing to write. Add --allow-write explicitly after reviewing the dry run."); process.exit(2) }
@@ -30,7 +30,7 @@ if (!targetPath) { console.error("--target-state is required for the file adapte
 const state = JSON.parse(await readFile(targetPath, "utf8").catch(() => "{}")) as Partial<State>
 const targetState: State = { ...emptyState(), ...state, users: state.users ?? [], teams: state.teams ?? [], memberships: state.memberships ?? [], entitlements: state.entitlements ?? [], machines: state.machines ?? [], accountSettings: state.accountSettings ?? {}, workspaceManifests: state.workspaceManifests ?? {}, receipts: state.receipts ?? [] }
 const target: MigrationTarget = {
-  getReceipt: async (key) => targetState.receipts.find((r) => r.key === key) ?? null,
+  claimReceipt: async (key) => targetState.receipts.find((r) => r.key === key) ?? null,
   putUser: async (v) => { targetState.users = [...targetState.users.filter((x) => x.id !== v.id), v] },
   putTeam: async (v) => { targetState.teams = [...targetState.teams.filter((x) => x.id !== v.id), v] },
   putMembership: async (v) => { targetState.memberships = [...targetState.memberships.filter((x) => `${x.teamId}:${x.userId}` !== `${v.teamId}:${v.userId}`), v] },
@@ -38,9 +38,11 @@ const target: MigrationTarget = {
   putMachine: async (v) => { targetState.machines = [...targetState.machines.filter((x) => x.id !== v.id), v] },
   putAccountSettings: async (accountId, settings) => { targetState.accountSettings[accountId] = settings },
   putWorkspaceManifest: async (accountId, manifest) => { targetState.workspaceManifests[accountId] = manifest },
+  ensureAuthoritativeState: async () => undefined,
   putReceipt: async (v) => { targetState.receipts = [...targetState.receipts.filter((x) => x.key !== v.key), v] },
   rollback: async (receipt) => { targetState.users = targetState.users.filter((x) => x.personalTeam !== receipt.accountId); targetState.machines = targetState.machines.filter((x) => !receipt.machineIds?.includes(x.id)); delete targetState.accountSettings[receipt.accountId]; delete targetState.workspaceManifests[receipt.accountId]; targetState.receipts = targetState.receipts.filter((x) => x.key !== receipt.key) }
 }
-for (const snapshot of rows) await applyAccount(snapshot, target, { nextProviderPrefix, allowLegacyProviderReferences })
+const identity = (stackUserId: string) => { const userId = `user_${createHash("sha256").update(`stack:${process.env.NEXT_STACK_PROJECT_ID ?? "staging"}:${stackUserId}`).digest("hex").slice(0, 20)}`; return { userId, personalTeamId: `team_${createHash("sha256").update(`personal:${userId}`).digest("hex").slice(0, 20)}` } }
+for (const snapshot of rows) await applyAccount(snapshot, target, { nextProviderPrefix, identity, verifyProvider: async () => true })
 await writeFile(targetPath, JSON.stringify(targetState, null, 2) + "\n", { mode: 0o600 })
 console.error(`Applied ${rows.length} account migration(s) to ${targetPath}; no provider API was called.`)

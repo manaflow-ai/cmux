@@ -5,7 +5,7 @@ const snapshot = (providerName = "cmuxnp-stg-cld-vm-aaaaaaaaaaaaaaaaaaaa"): Clas
 
 const target = () => {
   const receipts = new Map<string, MigrationReceipt>(), calls: string[] = []
-  const t: MigrationTarget = { getReceipt: async (k) => receipts.get(k) ?? null, putUser: async () => { calls.push("user") }, putTeam: async () => { calls.push("team") }, putMembership: async () => { calls.push("membership") }, putEntitlement: async () => { calls.push("entitlement") }, putMachine: async () => { calls.push("machine") }, putAccountSettings: async () => { calls.push("settings") }, putWorkspaceManifest: async () => { calls.push("workspace") }, putReceipt: async (r) => { calls.push("receipt"); receipts.set(r.key, r) }, rollback: async () => { calls.push("rollback") } }
+  const t: MigrationTarget = { claimReceipt: async (k) => receipts.get(k) ?? null, putUser: async () => { calls.push("user") }, putTeam: async () => { calls.push("team") }, putMembership: async () => { calls.push("membership") }, putEntitlement: async () => { calls.push("entitlement") }, putMachine: async () => { calls.push("machine") }, putAccountSettings: async () => { calls.push("settings") }, putWorkspaceManifest: async () => { calls.push("workspace") }, putReceipt: async (r) => { calls.push("receipt"); receipts.set(r.key, r) }, rollback: async () => { calls.push("rollback") } }
   return { t, receipts, calls }
 }
 
@@ -16,9 +16,9 @@ describe("Classic Cloud migration", () => {
   })
   it("is idempotent and never calls a provider adapter", async () => {
     const { t, calls } = target()
-    const first = await applyAccount(snapshot(), t, { nextProviderPrefix: "cmuxnp-stg-cld-", now: () => new Date(0) })
+    const first = await applyAccount(snapshot(), t, { nextProviderPrefix: "cmuxnp-stg-cld-", now: () => new Date(0), identity: (id) => ({ userId: `next_${id}`, personalTeamId: `team_next_${id}` }), verifyProvider: async () => true })
     const count = calls.length
-    const second = await applyAccount(snapshot(), t, { nextProviderPrefix: "cmuxnp-stg-cld-", now: () => new Date(1) })
+    const second = await applyAccount(snapshot(), t, { nextProviderPrefix: "cmuxnp-stg-cld-", now: () => new Date(1), identity: (id) => ({ userId: `next_${id}`, personalTeamId: `team_next_${id}` }), verifyProvider: async () => { throw new Error("not called") } })
     expect(first.alreadyApplied).toBe(false)
     expect(second.alreadyApplied).toBe(true)
     expect(calls.length).toBe(count)

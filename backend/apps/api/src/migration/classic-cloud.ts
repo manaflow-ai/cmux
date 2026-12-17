@@ -46,7 +46,8 @@ export type NextMachineReference = { readonly id: string; readonly teamId: strin
 export type MigrationReceipt = { readonly key: string; readonly version: string; readonly accountId: string; readonly appliedAt: string; readonly machineCount: number; readonly workspaceCount: number; readonly machineIds?: ReadonlyArray<string> }
 
 export interface MigrationTarget {
-  getReceipt(key: string): Promise<MigrationReceipt | null>
+  /** Must be backed by an atomic unique claim in a real database adapter. */
+  claimReceipt(key: string, accountId: string): Promise<MigrationReceipt | null>
   putUser(user: NextUser): Promise<void>
   putTeam(team: NextTeam): Promise<void>
   putMembership(membership: NextMembership): Promise<void>
@@ -54,6 +55,8 @@ export interface MigrationTarget {
   putMachine(machine: NextMachineReference): Promise<void>
   putAccountSettings(accountId: string, settings: Record<string, unknown>): Promise<void>
   putWorkspaceManifest(accountId: string, manifest: NonNullable<ClassicAccount["workspaces"]>): Promise<void>
+  /** Seeds authoritative UserDO and TeamDO state, including profile, default grants, and team index. */
+  ensureAuthoritativeState(user: NextUser, team: NextTeam, membership: NextMembership): Promise<void>
   putReceipt(receipt: MigrationReceipt): Promise<void>
   /** Compensates only rows written by this receipt. It must never call a provider. */
   rollback(receipt: MigrationReceipt): Promise<void>
@@ -87,14 +90,14 @@ export const validateMachine = (machine: ClassicMachine): void => {
   if (machine.status !== "destroyed" && machine.providerVmId.length > 200) throw new Error(`machine ${machine.id} has an invalid provider id`)
 }
 
-export const planAccount = (snapshot: ClassicSnapshot, options: { readonly nextProviderPrefix: string; readonly allowLegacyProviderReferences?: boolean } = { nextProviderPrefix: "cmuxnp-prod-cld-" }): ReadonlyArray<MigrationAction> => {
+export const planAccount = (snapshot: ClassicSnapshot, options: { readonly nextProviderPrefix: string }): ReadonlyArray<MigrationAction> => {
   validateAccount(snapshot.account)
   for (const machine of snapshot.machines) {
     validateMachine(machine)
     if (machine.accountId !== snapshot.account.id) throw new Error(`machine ${machine.id} does not belong to account ${snapshot.account.id}`)
     // A legacy provider name cannot be driven by cmux-next's guarded driver.
     // Refusing it is safer than renaming, copying, stopping, or deleting a VM.
-    if (machine.status !== "destroyed" && !machine.providerName.startsWith(options.nextProviderPrefix) && !options.allowLegacyProviderReferences) throw new Error(`machine ${machine.id} has a legacy provider name; verify a next-safe provider tag before applying`)
+    if (machine.status !== "destroyed" && !machine.providerName.startsWith(options.nextProviderPrefix)) throw new Error(`machine ${machine.id} has a legacy provider name; verify a next-safe provider tag before applying`)
   }
   const actions: MigrationAction[] = [
     { kind: "user", key: snapshot.account.stackUserId },
@@ -109,20 +112,23 @@ export const planAccount = (snapshot: ClassicSnapshot, options: { readonly nextP
   return actions
 }
 
-export const applyAccount = async (snapshot: ClassicSnapshot, target: MigrationTarget, options: { readonly nextProviderPrefix: string; readonly allowLegacyProviderReferences?: boolean; readonly now?: () => Date } = { nextProviderPrefix: "cmuxnp-prod-cld-" }): Promise<{ readonly dryRun: false; readonly receipt: MigrationReceipt; readonly actions: ReadonlyArray<MigrationAction>; readonly alreadyApplied: boolean }> => {
+export const applyAccount = async (snapshot: ClassicSnapshot, target: MigrationTarget, options: { readonly nextProviderPrefix: string; readonly now?: () => Date; readonly identity: (stackUserId: string) => { readonly userId: string; readonly personalTeamId: string }; readonly verifyProvider: (machine: ClassicMachine) => Promise<boolean> }): Promise<{ readonly dryRun: false; readonly receipt: MigrationReceipt; readonly actions: ReadonlyArray<MigrationAction>; readonly alreadyApplied: boolean }> => {
   const actions = planAccount(snapshot, options)
   const key = receiptKey(snapshot.account.id)
-  const existing = await target.getReceipt(key)
+  const existing = await target.claimReceipt(key, snapshot.account.id)
   if (existing) return { dryRun: false, receipt: existing, actions, alreadyApplied: true }
+  for (const machine of snapshot.machines) if (machine.status !== "destroyed" && !(await options.verifyProvider(machine))) throw new Error(`read-only provider identity verification failed for ${machine.id}`)
   const account = snapshot.account
-  const user: NextUser = { id: account.stackUserId, stackUserId: account.stackUserId, email: account.email, displayName: account.displayName, personalTeam: account.personalTeamId }
-  const team: NextTeam = { id: account.personalTeamId, kind: "personal", stackTeamId: account.personalTeamId, displayName: account.displayName }
+  const identity = options.identity(account.stackUserId)
+  const user: NextUser = { id: identity.userId, stackUserId: account.stackUserId, email: account.email, displayName: account.displayName, personalTeam: identity.personalTeamId }
+  const team: NextTeam = { id: identity.personalTeamId, kind: "personal", stackTeamId: account.personalTeamId, displayName: account.displayName }
   const membership: NextMembership = { teamId: team.id, userId: user.id, role: "owner" }
   const entitlement: NextEntitlement = { teamId: team.id, planId: account.plan.id, active: account.plan.active, source: account.plan.source, sourceCustomerId: account.plan.customerId ?? null, sourceSubscriptionId: account.plan.subscriptionId ?? null, migratedFrom: account.id }
   try {
     await target.putUser(user)
     await target.putTeam(team)
     await target.putMembership(membership)
+    await target.ensureAuthoritativeState(user, team, membership)
     await target.putEntitlement(entitlement)
     if (account.settings) await target.putAccountSettings(account.id, account.settings)
     for (const machine of snapshot.machines) await target.putMachine({ id: machine.id, teamId: team.id, creator: user.id, provider: "freestyle", providerVmId: machine.providerVmId, providerName: machine.providerName, status: machine.status, name: machine.displayName, image: { id: machine.imageId, daemonVersion: machine.imageVersion ?? null }, classic: true, migrationVersion: MIGRATION_VERSION })
