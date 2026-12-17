@@ -26,17 +26,22 @@ extension ActionRegistry {
         settlingPreview(for: id) { settle in performNow(id, invocation: invocation, settle: settle) }
     }
 
+    /// Why the action lock (the first-launch onboarding walk, `onboardingActionAllowed`) refuses this
+    /// run now, or nil when no lock is set or it allows the run. A refusal tells the lock's owner
+    /// (`onOnboardingActionRejected`).
+    public func actionLockReason(for id: ActionID, _ invocation: ActionInvocation) -> String? {
+        guard let allowed = onboardingActionAllowed else { return nil }
+        let canonical = canonicalID(for: id)
+        guard !allowed(canonical, invocation) else { return nil }
+        onOnboardingActionRejected?(canonical, invocation)
+        return Self.onboardingOpenReason
+    }
+
     /// `settle` puts a preview of another action back; every path that does work calls it first,
     /// inside its timing (`ActionRegistry+Preview`).
     private func performNow(_ id: ActionID, invocation: ActionInvocation, settle: () -> Void) -> Bool {
         if disabledFeature(for: id) != nil { return false }
-        if let allowed = onboardingActionAllowed {
-            let canonical = canonicalID(for: id)
-            if !allowed(canonical, invocation) {
-                onOnboardingActionRejected?(canonical, invocation)
-                return false
-            }
-        }
+        if actionLockReason(for: id, invocation) != nil { return false }
         if let route = keyWindowRoute?(canonicalID(for: id), invocation) {
             guard case .run = route else { return route.perform { refuse($0) } }
             // A route run of an id nothing bound (rare) interns it here, once.

@@ -61,6 +61,9 @@ public enum ControlActionOutcome: Sendable, Hashable {
     case unavailable
     /// Its handler's `isEnabled` predicate refused.
     case disabled
+    /// An action lock refused it, with the lock's reason (`onboarding_open`: the first-launch
+    /// onboarding walk is open). Answers code `disabled`, as before the reason existed.
+    case locked(reason: String)
     /// The action cannot run, with a typed reason: a missing daemon
     /// capability, an unported feature, or a target it cannot act on.
     case refused(String)

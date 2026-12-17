@@ -222,10 +222,12 @@ public final class RegistryControlBridge: ControlActionExecutor {
         if registry.descriptor(for: id)?.isPersonOnly == true {
             return .refused(ControlStrings.text("control.error.personOnly", "Only a person in cmux can run this action"))
         }
+        let invocation = Self.invocation(request)
+        // The onboarding walk's lock, before the other checks: it is why the run cannot happen now.
+        if let reason = registry.actionLockReason(for: id, invocation) { return .locked(reason: reason) }
         // Reported before the context check, so a context-gated action that
         // cannot exist yet says why instead of "not available here".
         if let reason = registry.unavailableReason(for: id) { return .refused(reason) }
-        let invocation = Self.invocation(request)
         guard registry.isAvailable(id, forScript: invocation) else { return .unavailable }
         guard action.isEnabled() else { return .disabled }
         if registry.needsConfirmation(id, invocation) { return .confirmationRequired }
