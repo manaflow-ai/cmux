@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """force-quit-hosts.sh and force_quit_hosts.py: the quit-gamut rewrite still finds its check call, the wrapper adds
 the forcequit path and its round hooks, and a recording's VIDEO line becomes the round's video."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,28 @@ def main():
     expect(q.quit_app is f.quit_app and q.Gamut.round is f.round_ and q.Gamut.record_start is f.record_start,
            "the round, quit and recording hooks are in place")
     expect(f.launch.__module__ == f.__name__ and q.l5.launch is f.launch, "launches go through the self-responsible launch")
+    # Fleet step 377aa3af (2026-12-16): in every forcequit round, base and head, the agent hosts died 40 ms after
+    # the app, by SIGTERM from the tagged DEV build's own `cmux-tui __dev-reaper` (dev_reaper.rs), which a shipped
+    # app never starts. The proof measures what a shipped app's force quit does, so its launch turns the reaper off.
+    seen = {}
+    real_popen, real_info, real_resp = f.subprocess.Popen, f.smoke.bundle_info, f.smoke.self_responsible
+
+    class FakeProcess:
+        pid = 1
+
+    def fake_popen(argv, **kwargs):
+        seen.update(kwargs["env"])
+        return FakeProcess()
+    try:
+        f.subprocess.Popen = fake_popen
+        f.smoke.bundle_info = lambda app: ("com.example", "cmux")
+        f.smoke.self_responsible = lambda argv: argv
+        with tempfile.TemporaryDirectory() as home:
+            _, marks_read, _ = f.launch(Path(home) / "x.app", {"HOME": home}, Path(home) / "out.log")
+            os.close(marks_read)
+    finally:
+        f.subprocess.Popen, f.smoke.bundle_info, f.smoke.self_responsible = real_popen, real_info, real_resp
+    expect(seen.get("CMUX_DEV_KEEP_HELPERS") == "1", "the app launches without the DEV build's reaper")
 
     with tempfile.TemporaryDirectory() as tmp:
         fake = subprocess.Popen([sys.executable, "-c", "import sys; print('READY epoch_ms=1'); print('VIDEO /x/r.mp4')"],

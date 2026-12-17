@@ -588,16 +588,15 @@ where
         if replay {
             chat.replaying = true;
         }
+        let mut newest_seq = chat.cursor.0;
         let mut charged = false;
         for raw in delta.ops {
             match serde_json::from_str::<ChatOp>(raw.get()) {
                 Ok(op) => {
                     // Only a settled row and a patch carry a seq of their own. A row that begins
                     // carries the last record's, which the cursor already is at.
-                    if let ChatOp::Row { seq, .. } | ChatOp::Patch { seq, .. } = &op
-                        && let Some(chat) = self.chats.get_mut(&sid)
-                    {
-                        chat.advance(*seq);
+                    if let ChatOp::Row { seq, .. } | ChatOp::Patch { seq, .. } = &op {
+                        newest_seq = newest_seq.max(*seq);
                     }
                     let charge = !charged;
                     charged = true;
@@ -612,12 +611,13 @@ where
                     None => self.skips.missing_seq = self.skips.missing_seq.saturating_add(1),
                     Some(seq) => {
                         self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
-                        if let Some(chat) = self.chats.get_mut(&sid) {
-                            chat.advance(seq);
-                        }
+                        newest_seq = newest_seq.max(seq);
                     }
                 },
             }
+        }
+        if let Some(chat) = self.chats.get_mut(&sid) {
+            chat.advance(newest_seq);
         }
         if !charged {
             self.charge_frame_now(Some(&sid), frame_bytes);

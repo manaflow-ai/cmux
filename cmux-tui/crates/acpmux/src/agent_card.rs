@@ -515,7 +515,7 @@ pub fn for_session(
 }
 
 /// Minimal two-fact session card injected into every new chat:
-/// 1. It runs in a cmux chat (the person sees panes opened in cmux).
+/// 1. It runs in a cmux chat, with visible local panes or a headless Cloud browser if enabled.
 /// 2. Which machine it runs on (the person's computer or a Cloud Linux VM).
 /// Carries zero workflow directives; `cmux capabilities` and `cmux machine info` remain on demand.
 pub fn session_card(place: Place) -> String {
@@ -528,10 +528,10 @@ fn session_facts(place: Place) -> &'static str {
             "You're in a cmux chat on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
         }
         Place::Cloud => {
-            "You're in a cmux chat on a Cloud Linux VM; the person sees panes you open in cmux, and this folder syncs back to their Mac automatically."
+            "You're in a cmux chat on a Cloud Linux VM. This folder syncs back to the person's Mac automatically. If enabled, browser tools run headlessly on this VM."
         }
         Place::AutoCloud => {
-            "You're in a cmux chat on an AutoCloud Linux VM; the person sees panes you open in cmux, this folder syncs back to their Mac automatically, and the chat moves back when their Mac returns."
+            "You're in a cmux chat on an AutoCloud Linux VM. This folder syncs back to the person's Mac automatically, and the chat moves back when their Mac returns. If enabled, browser tools run headlessly on this VM."
         }
     }
 }
