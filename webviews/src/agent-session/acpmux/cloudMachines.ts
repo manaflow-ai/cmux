@@ -23,6 +23,9 @@ export type CloudMachine = {
   evictAt?: number;
   size?: CloudMachineSize;
   cloudRegistryId?: string;
+  /// Where the machine lives, as the app's row names it (`AgentPaneCloudMachines.Provider`: `cloud-v2`; another
+  /// provider, a classic Cloud VM, names its own). None from an older app or the Cloud bridge's rows.
+  provider?: string;
 };
 /// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
 /// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
@@ -78,7 +81,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId, provider } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({
@@ -88,6 +91,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       ...(typeof evictAt === "number" && Number.isFinite(evictAt) && evictAt > 0 ? { evictAt } : {}),
       ...(size ? { size } : {}),
       ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
+      ...(typeof provider === "string" && provider ? { provider } : {}),
     });
   }
   return machines;

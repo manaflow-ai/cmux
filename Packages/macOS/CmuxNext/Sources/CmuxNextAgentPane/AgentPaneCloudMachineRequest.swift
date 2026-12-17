@@ -3,7 +3,8 @@ public import Foundation
 
 /// Cloud account inventory and MCP servers for Cloud v2 webviews (`cloudMachine.list` and `cloudMachine.mcpServers`).
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [], complete, account?, defaultSize?, team?, teams?, plan}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines, complete, account?, defaultSize?, team?, teams?, plan}`, read-only;
+///   each machine `{id, name, stage, provider, size?}` (``AgentPaneCloudMachines/Provider``).
 ///   `cloudMachine.list {fresh: true}` (`freshList`) reads the Cloud plan again, past the kept read.
 /// - `cloudMachine.mcpServers {}` -> connected MCP servers for the composer's Cloud options.
 public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
@@ -53,7 +54,32 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
 public final class AgentPaneCloudMachines {
     public static let listAge: Duration = .seconds(60)
 
-    /// One Cloud machine row (kept empty for Cloud v2; shape preserved for callers/tests).
+    /// Where a machine of the list lives (the row's `provider`). Cloud v2 (cloud-ts: the machines the Cloud bridge
+    /// starts chats on) is the one this build lists and creates; another provider (classic Cloud VMs) adds its case
+    /// here, and the list, New Cloud Machine and New Cloud Workspace switch on it.
+    public nonisolated enum Provider: String, Sendable, Hashable, CaseIterable {
+        /// A Cloud v2 machine (`<api>/v1/cloud/v2/v1/machines`); its chats run through the Cloud bridge.
+        case cloudV2 = "cloud-v2"
+
+        /// The provider New Cloud Machine's `--provider` names: none, `cloud`, `cloud-v2` or `v2` is Cloud v2. Nil for
+        /// a provider this build cannot create on.
+        public init?(argument: String?) {
+            switch argument?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case nil, "", "cloud", "cloud-v2", "v2": self = .cloudV2
+            default: return nil
+            }
+        }
+
+        /// A chat of this Mac's Cloud bridge can start on a machine of this provider: New Cloud Workspace's last
+        /// usable machine is only ever one of these.
+        public var hostsCloudChats: Bool {
+            switch self {
+            case .cloudV2: true
+            }
+        }
+    }
+
+    /// One row of the person's machine list (`cloudMachine.list` `machines`).
     public struct Machine: Equatable, Sendable {
         public var id: String
         public var name: String
@@ -61,9 +87,13 @@ public final class AgentPaneCloudMachines {
         public var evictAt: Date?
         public var size: Size?
         public var cloudRegistryID: String?
-        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil) {
+        /// Where the machine lives (the row's `provider`).
+        public var provider: Provider
+        public init(id: String, name: String, stage: String, evictAt: Date? = nil, size: Size? = nil, cloudRegistryID: String? = nil,
+                    provider: Provider = .cloudV2) {
             (self.id, self.name, self.stage, self.evictAt, self.size) = (id, name, stage, evictAt, size)
             self.cloudRegistryID = cloudRegistryID
+            self.provider = provider
         }
 
         public struct Size: Equatable, Sendable {
@@ -150,7 +180,7 @@ extension AgentPaneCloudMachineRequest {
             if self == .freshList { machines?.planReads.forget() }
             let inventory = await list()
             let rows: [[String: Any]] = inventory.machines.prefix(Self.maximumListed).map { machine in
-                var row: [String: Any] = ["id": machine.id, "name": machine.name, "stage": machine.stage]
+                var row: [String: Any] = ["id": machine.id, "name": machine.name, "stage": machine.stage, "provider": machine.provider.rawValue]
                 if let evictAt = machine.evictAt { row["evictAt"] = (evictAt.timeIntervalSince1970 * 1000).rounded() }
                 if let size = machine.size?.reply, !size.isEmpty { row["size"] = size }
                 if let id = machine.cloudRegistryID { row["cloudRegistryId"] = id }
