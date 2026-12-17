@@ -15,20 +15,6 @@
         "ja": {"stringUnit": {"state": "translated", "value": "cmux の改善にご協力ください"}}
       }
     },
-    "onboarding.diagnostics.page.intro": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Diagnostics help us find crashes and fix connection problems. Sharing stays off unless you turn it on."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten helfen uns, Abstürze zu finden und Verbindungsprobleme zu beheben. Das Teilen bleibt aus, solange du es nicht einschaltest."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Les diagnostics nous aident à trouver les plantages et à corriger les problèmes de connexion. Le partage reste désactivé tant que vous ne l’activez pas."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "تساعدنا بيانات التشخيص على اكتشاف الأعطال وإصلاح مشكلات الاتصال. تظل المشاركة متوقفة ما لم تفعّلها."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Los diagnósticos nos ayudan a encontrar fallos y a resolver problemas de conexión. Compartirlos permanece desactivado a menos que lo actives."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "診斷資料能幫助我們找出當機並修正連線問題。除非你開啟，否則分享會保持關閉。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "诊断数据可帮助我们发现崩溃并修复连接问题。除非你开启，否则共享会保持关闭。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보는 충돌을 찾고 연결 문제를 해결하는 데 도움이 됩니다. 직접 켜지 않는 한 공유는 꺼진 상태로 유지됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "診断情報は、クラッシュの発見や接続の問題の解決に役立ちます。オンにしない限り、共有はオフのままです。"}}
-      }
-    },
     "onboarding.diagnostics.switch": {
       "extractionState": "manual",
       "localizations": {
@@ -57,46 +43,18 @@
         "ja": {"stringUnit": {"state": "translated", "value": "使用状況、パフォーマンス、クラッシュ、接続のレポート"}}
       }
     },
-    "onboarding.diagnostics.ip": {
+    "onboarding.diagnostics.footer": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "When you share, our crash reporting provider may use your IP address to estimate your approximate location."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Wenn du teilst, kann unser Anbieter für Absturzberichte deine IP-Adresse nutzen, um deinen ungefähren Standort zu schätzen."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Si vous partagez, notre service de rapports de plantage peut utiliser votre adresse IP pour estimer votre position approximative."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "عند المشاركة، قد يستخدم موفّر خدمة تقارير الأعطال عنوان IP الخاص بك لتقدير موقعك التقريبي."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Si compartes, nuestro proveedor de informes de fallos puede usar tu dirección IP para estimar tu ubicación aproximada."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分享時，當機報告服務供應商可能會使用你的 IP 位址推估你的大概位置。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享时，崩溃报告服务提供商可能会使用你的 IP 地址估算你的大致位置。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "공유하면 충돌 보고 서비스 제공업체가 IP 주소를 사용해 대략적인 위치를 추정할 수 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "共有すると、クラッシュレポートのサービス提供者が IP アドレスを使っておおよその位置を推定する場合があります。"}}
-      }
-    },
-    "onboarding.diagnostics.retention": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Usage, performance and connection reports are kept for 30 days under a random installation ID. Reports never include terminal content, messages or files."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Nutzungs-, Leistungs- und Verbindungsberichte werden 30 Tage lang unter einer zufälligen Installations-ID gespeichert. Terminalinhalte, Nachrichten und Dateien sind nie enthalten."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Les rapports d’utilisation, de performance et de connexion sont conservés 30 jours avec un identifiant d’installation aléatoire. Ils n’incluent jamais le contenu du terminal, les messages ou les fichiers."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يُحتفظ بتقارير الاستخدام والأداء والاتصال لمدة 30 يومًا باستخدام معرّف تثبيت عشوائي. لا تتضمن التقارير أبدًا محتوى الطرفية أو الرسائل أو الملفات."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Los informes de uso, rendimiento y conexión se conservan durante 30 días con un identificador de instalación aleatorio. Nunca incluyen el contenido del terminal, los mensajes ni los archivos."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用情況、效能與連線報告會以隨機安裝識別碼保存 30 天。報告絕不包含終端機內容、訊息或檔案。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用情况、性能和连接报告会使用随机安装标识符保留 30 天。报告绝不包含终端内容、消息或文件。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "사용, 성능 및 연결 보고서는 임의의 설치 ID로 30일 동안 보관됩니다. 보고서에는 터미널 내용, 메시지 또는 파일이 절대 포함되지 않습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "使用状況、パフォーマンス、接続のレポートはランダムなインストール ID で 30 日間保存されます。ターミナルの内容、メッセージ、ファイルが含まれることはありません。"}}
-      }
-    },
-    "onboarding.diagnostics.settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "You can change this anytime in Settings."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Du kannst das jederzeit in den Einstellungen ändern."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Vous pouvez modifier ce choix à tout moment dans les Réglages."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "يمكنك تغيير ذلك في أي وقت من الإعدادات."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Puedes cambiarlo en cualquier momento en Ajustes."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你可以隨時在「設定」中更改。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你可以随时在“设置”中更改。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "언제든지 설정에서 변경할 수 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この設定はいつでも「設定」で変更できます。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Your IP address may be used to estimate your approximate location. You can change this anytime in Settings."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine IP-Adresse kann genutzt werden, um deinen ungefähren Standort zu schätzen. Du kannst das jederzeit in den Einstellungen ändern."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre adresse IP peut servir à estimer votre position approximative. Vous pouvez modifier ce choix à tout moment dans les Réglages."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "قد يُستخدم عنوان IP الخاص بك لتقدير موقعك التقريبي. يمكنك تغيير ذلك في أي وقت من الإعدادات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu dirección IP puede usarse para estimar tu ubicación aproximada. Puedes cambiarlo en cualquier momento en Ajustes."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 IP 位址可能會用於推估你的大概位置。你可以隨時在「設定」中更改。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 IP 地址可能会用于估算你的大致位置。你可以随时在“设置”中更改。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "IP 주소가 대략적인 위치를 추정하는 데 사용될 수 있습니다. 언제든지 설정에서 변경할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "IP アドレスがおおよその位置の推定に使われる場合があります。この設定はいつでも「設定」で変更できます。"}}
       }
     },
     "onboarding.diagnostics.policy": {
