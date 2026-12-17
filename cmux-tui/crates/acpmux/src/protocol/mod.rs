@@ -24,6 +24,12 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
+/// The `_meta.acpmux` field of `session/new` that asks for a mode that asks the person
+/// (`hub/require_asking.rs`).
+pub const REQUIRE_ASKING_FIELD: &str = "requireAsking";
+/// The `_meta.acpmux` field of `session/new` that keys a create (`hub/create_key.rs`).
+pub const CREATE_KEY_FIELD: &str = "createKey";
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
