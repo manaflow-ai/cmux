@@ -9,6 +9,8 @@ public enum HomeFirstRunAction: Sendable, Equatable {
     case openTerminal
     /// A new agent chat (`palette.newAgentChat`).
     case startAgent
+    /// Import Workspaces from Classic cmux (`workspace.importClassic`): its preview, then its toast.
+    case importClassic
 }
 
 /// The empty Chief conversation's first-run panel, the Chief's front page: the Chief's face
@@ -21,6 +23,11 @@ public enum HomeFirstRunAction: Sendable, Equatable {
 final class HomeFirstRunView: NSView {
     let terminal = HomeFirstRunRow(title: HomeStrings.firstRunOpenTerminal, icon: .terminalNew)
     let agent = HomeFirstRunRow(title: HomeStrings.firstRunStartAgent, icon: .agentChat)
+    /// Import Workspaces from Classic cmux: arranged only while classic left workspaces not yet here
+    /// (`setOffersClassic`), so an upgrade never lands on an empty list without the way back to them.
+    let classic = HomeFirstRunRow(title: HomeStrings.firstRunImportClassic, icon: .actionDownload)
+    /// Classic left workspaces that are not here yet.
+    private(set) var offersClassic = false
     /// The Chief's face and what it does; out of the layout when it does not fit.
     let hero = HomeFirstRunHero()
     /// The Chief's first-open message, above the hero (`setIntro`); out of the layout until it has text and fits.
@@ -68,6 +75,7 @@ final class HomeFirstRunView: NSView {
     private struct Measured: Equatable {
         var column, scale: CGFloat
         var intro: String?
+        var offersClassic: Bool
         var prompts: [String]
         var startersLook: HomeStarterChips.Look
         var switching: HomeSwitchKeys?
@@ -92,7 +100,7 @@ final class HomeFirstRunView: NSView {
 
     var rows: [HomeFirstRunRow] { actionRows + agentRows }
     /// The action rows, in panel order.
-    var actionRows: [HomeFirstRunRow] { [agent, terminal] }
+    var actionRows: [HomeFirstRunRow] { offersClassic ? [agent, terminal, classic] : [agent, terminal] }
 
     /// The theme's colours, kept for agent rows made after the last theme pass.
     private struct Colors {
@@ -122,6 +130,7 @@ final class HomeFirstRunView: NSView {
         headerWidth.isActive = true
         terminal.onClick = { [weak self] in self?.onAction(.openTerminal) }
         agent.onClick = { [weak self] in self?.onAction(.startAgent) }
+        classic.onClick = { [weak self] in self?.onAction(.importClassic) }
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
@@ -227,7 +236,9 @@ final class HomeFirstRunView: NSView {
 
     private func applySpacing() {
         stack.spacing = 6 * scale
-        stack.setCustomSpacing(14 * scale, after: terminal)
+        // The group gap follows the last action row; a row before it keeps the row gap.
+        stack.setCustomSpacing(offersClassic ? NSStackView.useDefaultSpacing : 14 * scale, after: terminal)
+        if offersClassic { stack.setCustomSpacing(14 * scale, after: classic) }
         stack.setCustomSpacing(14 * scale, after: starters)
         stack.setCustomSpacing(Self.heroGap * scale, after: hero)
         // Only while the intro is arranged: NSStackView throws for a view that is not in it.
@@ -250,6 +261,15 @@ final class HomeFirstRunView: NSView {
         if appearing { intro.animateIn() }
     }
 
+    /// Shows or removes the Import Workspaces from Classic cmux row; the same answer again changes nothing.
+    func setOffersClassic(_ offers: Bool) {
+        guard offers != offersClassic else { return }
+        offersClassic = offers
+        arrange()
+        applyStoredColors()
+        needsLayout = true
+    }
+
     /// Applies the live interface scale to this native empty state.
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
@@ -260,7 +280,7 @@ final class HomeFirstRunView: NSView {
         starters.applyScale(scale)
         agentsHeader.font = .systemFont(ofSize: TypeScale.Base.detail * scale, weight: TypeScale.emphasis)
         applySpacing()
-        for row in rows { row.applyScale(scale) }
+        for row in rows + (offersClassic ? [] : [classic]) { row.applyScale(scale) }
         invalidateIntrinsicContentSize()
         needsLayout = true
     }
@@ -311,7 +331,7 @@ final class HomeFirstRunView: NSView {
         super.layout()
         guard !isHidden else { return }
         let width = max(0, min(Self.maxWidth * scale, bounds.width - 48 * scale))
-        let inputs = Measured(column: width, scale: scale, intro: introText,
+        let inputs = Measured(column: width, scale: scale, intro: introText, offersClassic: offersClassic,
                               prompts: starters.prompts, startersLook: starters.look, switching: switchCard.keys, agents: agents)
         if inputs == measured {
             // Nothing the parts are measured from changed (a pane width change around a column that keeps its

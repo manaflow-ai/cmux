@@ -7,6 +7,48 @@ import QuartzCore
 /// on new tabs or across workspaces.
 @MainActor
 final class BrowserChromeSiteTheme {
+    /// Captures every visual input read by ``applyToolbarSurfaces(animated:)`` so repeated
+    /// `BrowserChromeView.render()` passes during a page load skip redundant layer, divider,
+    /// button-corner, and address-field ink repaints when nothing visual changed.
+    private struct SurfaceKey: Equatable {
+        var activeARGB: UInt32?
+        var inShellRow: Bool
+        var isDividedBare: Bool
+        var isToolbarHidden: Bool
+        var showsNavigation: Bool
+        var fieldOnly: Bool
+        var isNewTabRow: Bool
+        var scale: CGFloat
+        var extensionCount: Int
+        var toolbarButtonCount: Int
+        var chromeTokens: AnyHashable
+        var toolbarTokens: AnyHashable
+        var appearanceName: NSAppearance.Name
+        var hasToolbarLayer: Bool
+        var hasAccessoryLayer: Bool
+        var hasSeparatorLayer: Bool
+
+        @MainActor
+        init(chrome: BrowserChromeView, activeARGB: UInt32?) {
+            self.activeARGB = activeARGB
+            inShellRow = chrome.hosted.rowField.inRow && CornerFlush.isShellActive
+            isDividedBare = OmnibarStyle.isDividedBare(chrome: chrome)
+            isToolbarHidden = chrome.isToolbarHidden
+            showsNavigation = chrome.showsNavigation
+            fieldOnly = chrome.hosted.rowField.fieldOnly
+            isNewTabRow = chrome.hosted.rowField.isNewTabRow
+            scale = OmnibarStyle.scale(of: chrome)
+            extensionCount = chrome.extensionSlot.arrangedSubviews.count
+            toolbarButtonCount = chrome.toolbarButtons.arrangedSubviews.count
+            chromeTokens = AnyHashable(chrome.themeTokens)
+            toolbarTokens = AnyHashable(chrome.toolbar.themeTokens)
+            appearanceName = chrome.effectiveAppearance.name
+            hasToolbarLayer = chrome.toolbar.layer != nil
+            hasAccessoryLayer = chrome.accessoryBar.layer != nil
+            hasSeparatorLayer = chrome.separator.layer != nil
+        }
+    }
+
     private weak var chrome: BrowserChromeView?
     /// Child scope rooted on `toolbar` and `accessoryBar` so icons, URL text, badges, and hover fills
     /// automatically take high-contrast dark or light ink for the active website header color.
@@ -17,6 +59,10 @@ final class BrowserChromeSiteTheme {
     private(set) var activeARGB: UInt32?
     /// True during initial tab attach (`BrowserChromeView.attach`) so tab switches snap without crossfading.
     private(set) var isAttaching = false
+    /// Inputs of the last full toolbar surface paint; nil forces the next `sync` to paint.
+    private var lastSurfaceKey: SurfaceKey?
+    /// Number of full toolbar surface paints executed (tests verify unchanged renders skip repaints).
+    private(set) var surfaceRepaints = 0
 
     init(chrome: BrowserChromeView) {
         self.chrome = chrome
@@ -33,12 +79,14 @@ final class BrowserChromeSiteTheme {
 
     func refreshDividers() {
         guard let chrome else { return }
+        lastSurfaceKey = nil
         zoneDividers.refresh(for: chrome)
     }
 
     func reparent() {
         guard let chrome else { return }
         attachRoots()
+        lastSurfaceKey = nil
         let parent = chrome.superview?.themeScope ?? chrome.window?.themeScope ?? .app
         toolbarScope.setParent(parent, animated: false)
     }
@@ -71,7 +119,10 @@ final class BrowserChromeSiteTheme {
         attachRoots()
         let next = resolvedARGB(for: chrome)
         guard next != activeARGB else {
-            applyToolbarSurfaces(animated: false)
+            let key = SurfaceKey(chrome: chrome, activeARGB: activeARGB)
+            if key != lastSurfaceKey {
+                applyToolbarSurfaces(animated: false, key: key)
+            }
             return
         }
         activeARGB = next
@@ -84,9 +135,16 @@ final class BrowserChromeSiteTheme {
     /// or the theme's card surface, while `zoneDividers` overlays contrast-matched 1 px hairlines.
     func applyToolbarSurfaces(animated: Bool) {
         guard let chrome else { return }
+        applyToolbarSurfaces(animated: animated, key: SurfaceKey(chrome: chrome, activeARGB: activeARGB))
+    }
+
+    private func applyToolbarSurfaces(animated: Bool, key: SurfaceKey) {
+        guard let chrome else { return }
+        lastSurfaceKey = key
+        surfaceRepaints += 1
         chrome.performWithTheme {
             let surface = WindowBackdrop.current(chrome.themeTokens).panesPaintBackground ? Palette.surfaceBackground.cgColor : nil
-            let inShellRow = chrome.hosted.rowField.inRow && CornerFlush.isShellActive
+            let inShellRow = key.inShellRow
             let siteCG = activeARGB.map(PageBackground.cgColor)
             let toolbarSurface = siteCG ?? Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
             chrome.layer?.backgroundColor = inShellRow ? nil : surface

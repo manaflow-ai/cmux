@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the NIGHTLY download used by scripts/perf-bench/fetch_browsers.py."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import os
+import plistlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import subprocess
@@ -12,6 +15,67 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fetch_browsers as fb  # noqa: E402
+
+
+class NightlyBuild(unittest.TestCase):
+    def test_build_bypasses_feed_and_default_tracks_latest(self):
+        prefix = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-"
+        with patch.object(fb, "get", return_value=f'<enclosure url="{prefix}456.dmg"/>'.encode()) as feed:
+            self.assertEqual(fb.source("cmux-nightly", "123"), ("123", prefix + "123.dmg"))
+            for bad in ("", "../latest", "１２３", "12.3"):
+                with self.assertRaises(ValueError):
+                    fb.source("cmux-nightly", bad)
+            feed.assert_not_called()
+            self.assertEqual(fb.source("cmux-nightly"), ("456", prefix + "456.dmg"))
+
+    def test_cached_bundle_must_match_requested_build(self):
+        with tempfile.TemporaryDirectory() as cache, patch.object(fb, "runs_here", return_value=True):
+            bundle = Path(cache) / "cmux-nightly/123/App.app"
+            (bundle / "Contents").mkdir(parents=True)
+            info = bundle / "Contents/Info.plist"
+            for actual in ("123", "456"):
+                info.write_bytes(plistlib.dumps({"CFBundleVersion": actual}))
+                feed = b'<enclosure url="https://example.invalid/arm64-123.dmg"/>'
+                for option in (["--nightly-build=123"], []):
+                    out, err = io.StringIO(), io.StringIO()
+                    args = ["fetch_browsers.py", "--cache", cache, *option, "cmux-nightly"]
+                    with patch.object(sys, "argv", args), patch.object(fb, "get", return_value=feed), \
+                            redirect_stdout(out), redirect_stderr(err):
+                        fb.main()
+                    if actual == "123":
+                        self.assertEqual(out.getvalue().strip(), f"cmux-nightly={bundle}")
+                    else:
+                        self.assertEqual(out.getvalue(), "")
+                        self.assertIn("requested NIGHTLY 123, found 456", err.getvalue())
+
+    def test_probes_use_selected_bundle_and_stop_when_pin_is_unavailable(self):
+        scripts = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as root:
+            # Run both wrappers in an empty workspace and capture their fetch and launch arguments.
+            fake = 'echo "$@" >> calls; case "$1" in */fetch_browsers.py) echo "$BUNDLE" ;; esac'
+            for name, body in (("git", "pwd"), ("python3", fake)):
+                tool = Path(root) / name
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            calls = Path(root) / "calls"
+            env = dict(os.environ, PATH=root + os.pathsep + os.environ["PATH"])
+            for probe, extra in (("rivals", ["apps=cmux,zed"]), ("idle-renderer-born", [])):
+                script = scripts / "measure" / (probe + ".sh")
+                for option, bundle in (([], "cmux-nightly=/Latest.app"), (["build=123"], "cmux-nightly=/Pin.app"),
+                                       (["build=123"], "zed=/Zed.app")):
+                    calls.write_text("")
+                    result = subprocess.run(["bash", script, *option, *extra], env=dict(env, BUNDLE=bundle),
+                                            cwd=root, capture_output=True, text=True, timeout=15)
+                    fetch, *launch = calls.read_text().splitlines()
+                    self.assertEqual("--nightly-build=123" in fetch.split(), bool(option))
+                    self.assertIn("cmux-nightly", fetch.split())
+                    if bundle.startswith("cmux-nightly="):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(bundle.split("=")[1], launch[0])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(launch)
+                        self.assertIn("NIGHTLY", result.stderr)
 
 
 class NightlyDownload(unittest.TestCase):

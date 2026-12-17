@@ -13,6 +13,7 @@ import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
+import CmuxNextImportCards
 import CmuxNextHostedChief
 import CmuxNextLayout
 import CmuxNextOnboarding
@@ -46,7 +47,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private var agentsWatch: Task<Void, Never>?
     private var chiefIntroWatch: Task<Void, Never>?
     private var chiefOnboardingWatch: Task<Void, Never>?
-    private var shortcutsWatch: Task<Void, Never>?
+    private var shortcutsWatch: Task<Void, Never>?, classicOfferWatch: Task<Void, Never>?
     private var spellCheckingWatch: Task<Void, Never>?
     private var firstPage: Task<Void, Never>?
     /// Which brain answers this conversation (this Mac's or a paired server's).
@@ -211,6 +212,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             let id: ActionID = switch action {
             case .openTerminal: Self.openTerminalAction
             case .startAgent: Self.startAgentAction
+            case .importClassic: "workspace.importClassic"
             }
             _ = registry.perform(id, invocation: ActionInvocation(origin: .user))
         }
@@ -265,6 +267,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 self?.transcript.setFirstRunShortcuts(terminal: keys.terminal, agent: keys.agent, switching: keys.switching)
             }
         }
+        // task-owner: lives as long as this view; event-driven (Observation of the import scan): the Classic row
+        classicOfferWatch = Task { [weak self] in for await offers in ObservationStream({ ImportSuggestionsCenter.shared.offersClassicWorkspaces }) { self?.transcript.setFirstRunOffersClassic(offers) } }
         // The first-run panel waits for the first page, so a conversation
         // with history never flashes it (at once when the page is cached).
         transcript.holdsFirstRun = true
@@ -318,7 +322,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     // the app's claim registry and cancels its wake on the app's timer (both outlive this view). A guard that
     // returned off main skipped all of it.
     nonisolated deinit {
-        for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
+        for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, classicOfferWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
             task?.cancel()
         }
         let card = card, transcript = transcript, setupCard = setupCard, computerPopup = computerPopup

@@ -15,6 +15,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 COUNTS = (1, 2, 4, 8, 16, 32)
+SETUP_WORKERS = 8
+CLEANUP_WORKERS = 8
 
 
 def fixtures(manifest):
@@ -45,6 +47,23 @@ def resolve(client, prefix, app_id, title):
     if window_id is None or not str(window_id):
         raise ValueError("fixture window has no ID")
     return str(window_id)
+
+
+def initialize_bindings(pending, prefix, app_id):
+    """Initialize independent clients and resolve each client's owned window."""
+    def bind(item):
+        client, fixture = item
+        client.initialize()
+        window = resolve(client, prefix, app_id, fixture["title"])
+        return client, window, fixture["marker"]
+
+    if len(pending) < 2:
+        return [bind(item) for item in pending]
+    with ThreadPoolExecutor(max_workers=min(SETUP_WORKERS, len(pending)),
+                            thread_name_prefix="cu-setup") as pool:
+        futures = [pool.submit(bind, item) for item in pending]
+        # Join all admitted work before cleanup, including on failure.
+        return [future.result() for future in futures]
 
 
 def check_tree(data, window_id, marker, all_markers):
@@ -121,6 +140,47 @@ def summarize(rows):
     return {"first_round": phase(rows[:1]), "steady": phase(rows[1:])}
 
 
+def close_clients(clients):
+    """Close each owned client once, overlapping independent process waits."""
+    if len(clients) < 2:
+        for client in clients:
+            client.close()
+        return
+
+    claimed = set()
+    errors = [None] * len(clients)
+    lock = threading.Lock()
+
+    def close_once(index):
+        # A submit can enqueue a task and then fail to start a thread.
+        # Claim the close inside the task, including the serial fallback.
+        with lock:
+            if index in claimed:
+                return
+            claimed.add(index)
+        try:
+            clients[index].close()
+        except BaseException as exc:
+            errors[index] = exc
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(CLEANUP_WORKERS, len(clients))) as pool:
+            for index in reversed(range(len(clients))):
+                pool.submit(close_once, index)
+    except (RuntimeError, OSError):
+        # Thread admission can fail under pressure. Fall back after the
+        # executor has joined any workers that did start.
+        pass
+    finally:
+        for index in reversed(range(len(clients))):
+            close_once(index)
+    # ExitStack previously raised the last error in LIFO cleanup order.
+    # Report the same classification independent of completion order.
+    for error in errors:
+        if error is not None:
+            raise error
+
+
 def main(argv=None):
     from .arms import load_arm, mcp_config
     from .mcp import McpClient
@@ -157,15 +217,20 @@ def main(argv=None):
         else:
             try:
                 with ExitStack() as cleanup:
+                    clients = []
+                    cleanup.callback(close_clients, clients)
                     try:
                         bindings = []
+                        pending = []
                         for i, fixture in enumerate(windows[:n]):
                             env = {**config["env"], "ACPMUX_COMPUTER_USE_SESSION": f"cu-scale-{run}-{n}-{i}"}
                             client = McpClient([config["command"], *config["args"]], env=env)
-                            cleanup.callback(client.close)
-                            client.initialize()
-                            window = resolve(client, prefix, app_id, fixture["title"])
-                            bindings.append((client, window, fixture["marker"]))
+                            clients.append(client)
+                            pending.append((client, fixture))
+                            if len(pending) == SETUP_WORKERS:
+                                bindings.extend(initialize_bindings(pending, prefix, app_id))
+                                pending.clear()
+                        bindings.extend(initialize_bindings(pending, prefix, app_id))
                         rows = measure(bindings, prefix, markers, args.rounds, args.timeout)
                         summary = summarize(rows)
                         result.update(summary=summary, observations=rows)
@@ -173,7 +238,7 @@ def main(argv=None):
                     except Exception as exc:
                         result["setup_error"] = type(exc).__name__
             except Exception as exc:
-                # ExitStack still runs every registered close callback. Preserve
+                # Every created client gets its close attempt. Preserve
                 # any completed observations and any earlier setup failure.
                 result["cleanup_error"] = type(exc).__name__
                 cleanup_failed = True

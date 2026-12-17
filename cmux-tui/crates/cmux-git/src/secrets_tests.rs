@@ -15,10 +15,27 @@ fn secrets_are_named() {
         "deploy/server.KEY",
         "bundle.p12",
         ".netrc",
+        ".codex/auth.json",
+        "nested/.codex/auth.json",
+        ".claude/.credentials.json",
+        ".credentials.json",
+        ".claude.json",
+        ".config/claude/oauth-token",
+        ".config/gh/hosts.yml",
     ] {
         assert!(reason(top, path.as_bytes()).is_some(), "{path}");
     }
-    for path in ["README.md", "id_rsa.pub", "src/env.rs", ".envrc-notes/x", "keyboard.rs"] {
+    for path in [
+        "README.md",
+        "id_rsa.pub",
+        "src/env.rs",
+        ".envrc-notes/x",
+        "keyboard.rs",
+        "src/auth.json",
+        ".claude/settings.json",
+        ".claude/CLAUDE.md",
+        "deploy/hosts.yml",
+    ] {
         assert_eq!(reason(top, path.as_bytes()), None, "{path}");
     }
 }

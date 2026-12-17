@@ -4,3 +4,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 
 - the job: [2026-11-28-sign-live-code-variant-comments.md](../2026-11-28-sign-live-code-variant-comments.md)
 - `runs-on`: [2026-12-03-sign-live-code-variant-runs-on.md](../2026-12-03-sign-live-code-variant-runs-on.md)
+- step `Download the grafted variant`: [nightly-workflow-notes.md#note-56](../../nightly-workflow-notes.md#note-56)
