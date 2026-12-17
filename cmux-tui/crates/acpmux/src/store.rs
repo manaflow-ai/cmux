@@ -481,6 +481,28 @@ pub trait Store: Send + Sync {
         })?;
         Ok((count, last))
     }
+    /// [`Self::tail_after`] that stops when a caller's shutdown fence is raised. `None` means
+    /// the scan was cancelled before it could publish a count.
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let mut count = 0;
+        let mut last = after;
+        let mut stopped = false;
+        self.scan(id, after, &mut |rec| {
+            if cancelled() {
+                stopped = true;
+                return false;
+            }
+            count += 1;
+            last = last.max(rec.seq);
+            true
+        })?;
+        Ok((!stopped).then_some((count, last)))
+    }
     /// Where the newest `n` records before seq `before` start ([`NewestWindow`]): a replay that
     /// may send only `n` records sends the newest ones (`session/load`), not the oldest. A file
     /// store reads the lines' seqs back from the end and parses none, so the answer costs `n`
@@ -1722,6 +1744,38 @@ impl Store for LocalStore {
             }
         }
         Ok((count, last))
+    }
+
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let mut count = 0;
+        let mut last = after;
+        let mut done = false;
+        let mut stopped = false;
+        for (_, path) in self.segments(id)?.into_iter().rev() {
+            for_each_line_rev(&path, &mut |line| {
+                if cancelled() {
+                    stopped = true;
+                    return false;
+                }
+                let Ok(rec) = serde_json::from_slice::<EventRecord>(line) else { return true };
+                if rec.seq <= after {
+                    done = true;
+                    return false;
+                }
+                count += 1;
+                last = last.max(rec.seq);
+                true
+            })?;
+            if stopped || done {
+                break;
+            }
+        }
+        Ok((!stopped).then_some((count, last)))
     }
 
     fn scan_kinds(

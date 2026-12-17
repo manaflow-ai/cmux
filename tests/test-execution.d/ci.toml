@@ -641,6 +641,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_web_control.py"
 
 [[test]]
+path = "tests/test_ci_incident_webviews_control.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_infra_overlay_retired.py"
 lane = "linux-guard"
 
