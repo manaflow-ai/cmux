@@ -6007,7 +6007,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-      id-token: write  # the crash gate's app goes to the fleet store, signed by OIDC
+      id-token: write
       # Why: note-296
       statuses: write
     # Why: note-72
@@ -6484,13 +6484,15 @@ jobs:
       # Why: note-77
       - name: Pack the app for the crash gate
         id: crash-pack
-        if: ${{ !cancelled() && inputs.dev_daily != true && env.CMUX_NEXT_DERIVED_DATA != '' && (github.event_name != 'pull_request' || github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' || contains(github.event.pull_request.labels.*.name, 'ready-to-land') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
+        if: ${{ !cancelled() && inputs.dev_daily != true && env.CMUX_NEXT_DERIVED_DATA != '' }}
         continue-on-error: true
         timeout-minutes: 10
+        env:
+          FULL_CI: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh pack
       - name: Hand the app to the crash gate
         id: crash-app
-        if: ${{ !cancelled() && steps.crash-pack.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.crash-pack.outputs.pack == 'true' }}
         continue-on-error: true
         uses: ./.github/actions/r2-artifact/upload
         with:
@@ -6561,7 +6563,7 @@ jobs:
     needs: [cmux-scheme-compile, macos-placement]
     if: ${{ !cancelled() && (inputs.dev_daily != true && needs.cmux-scheme-compile.result != 'skipped') && !(vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next crash ends the app
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || needs.cmux-scheme-compile.outputs.crash_app && (github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.macos-placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.macos-placement.outputs.gui_runner || needs.macos-placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.macos-placement.outputs.gui_overflow != '' && needs.macos-placement.outputs.gui_overflow || 'mac-gui') || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ needs.cmux-scheme-compile.outputs.crash_app && (github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.macos-placement.outputs.gui_runner || 'mac-gui') || 'ubuntu-24.04' }}
     timeout-minutes: 25
     permissions:
       contents: read

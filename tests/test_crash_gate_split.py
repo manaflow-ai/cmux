@@ -6,7 +6,7 @@ whole gate in place and wrote no app.tgz; the hand-off failed and crash-ends-app
 copy must carry the modes itself (the ci-infra lay does not always resolve), and the gate job's runner must be a
 GUI route only: a runner with no GUI session can only report infra/display, never a pass.
 """
-import os, pathlib, re, stat, subprocess, tarfile, tempfile, unittest
+import os, pathlib, re, stat, subprocess, sys, tarfile, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh"
@@ -17,10 +17,18 @@ RESULT = ROOT / "scripts/cmux-next/crash-result.sh"
 def run(mode, tmp, launchctl_ok=True):
     bin_dir = tmp / "bin"
     bin_dir.mkdir(exist_ok=True)
-    for name, code in (("launchctl", 0 if launchctl_ok else 113), ("python3", 97)):
+    for name, code in (("launchctl", 0 if launchctl_ok else 113),):
         path = bin_dir / name  # python3 stands in for the gate: reaching it is "the gate ran"
         path.write_text(f"#!/bin/sh\necho {name} \"$@\" >> '{tmp}/calls'\nexit {code}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    python = bin_dir / "python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        f"echo python3 \"$@\" >> '{tmp}/calls'\n"
+        "case \"$*\" in *crash-ends-app-gate.py*) exit 97;; esac\n"
+        f"exec {sys.executable} \"$@\"\n"
+    )
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", RUNNER_TEMP=str(tmp / "rt"),
                CMUX_NEXT_DERIVED_DATA=str(tmp / "dd"), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", RUNNER_NAME="r1")
     (tmp / "rt").mkdir(exist_ok=True)
@@ -48,14 +56,14 @@ class SplitScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with tarfile.open(self.tmp / "rt/crash-gate/app.tgz") as tar:
             self.assertIn("cmux DEV x.app/Contents/Info.plist", tar.getnames())
-        self.assertNotIn("python3", self.calls())
+        self.assertNotIn("crash-ends-app-gate.py", self.calls())
 
     def test_gate_on_a_runner_with_no_gui_session_is_infra_display_never_a_pass(self):
         self.assertEqual(run("pack", self.tmp).returncode, 0)
         result = run("gate", self.tmp, launchctl_ok=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("infra/display", result.stdout)
-        self.assertNotIn("python3", self.calls())
+        self.assertNotIn("crash-ends-app-gate.py", self.calls())
 
     def test_gate_with_a_gui_session_runs_the_gate_on_the_handed_on_app(self):
         self.assertEqual(run("pack", self.tmp).returncode, 0)
@@ -91,28 +99,22 @@ FORK_PR = ("github.event_name == 'pull_request' && "
 class GateRunnerTests(unittest.TestCase):
     def test_the_gate_takes_only_gui_routes_when_an_app_is_handed_on(self):
         runs_on = re.search(r"\n    runs-on: (.*)\n", job_text("crash-ends-app")).group(1)
-        # The fork pull-request branch comes first, ahead of any picker read
-        # (tests/test_ci_fork_runner_routing.py); a fork pull request packs no app, so Linux is right for it.
-        head = (f"${{{{ {FORK_PR} && 'ubuntu-24.04' || "
-                "needs.cmux-scheme-compile.outputs.crash_app && (")
+        head = "${{ needs.cmux-scheme-compile.outputs.crash_app && ("
         self.assertTrue(runs_on.startswith(head), runs_on)
         gui, _, no_app = runs_on[len(head):].partition(") || ")
         self.assertTrue(gui.endswith("|| 'mac-gui'"), gui)
-        for not_gui in ("vars.", "RUNNER_POOLS", "CI_SIDE_LANE_RUNNER", "mac-std", "cmux-linux", "ubuntu"):
+        for not_gui in ("vars.", "RUNNER_POOLS", "CI_SIDE_LANE_RUNNER", "mac-std", "cmux-linux"):
             self.assertNotIn(not_gui, gui)
         self.assertIn("outputs.gui_runner", gui)
-        # The no-app route ends in the sanctioned switch tail, so it adds no Linux variable read
-        # (tests/test_ci_linux_runs_on_no_variable.py).
-        self.assertTrue(no_app.endswith(
-            "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
-        ), no_app)
+        self.assertEqual(no_app, "'ubuntu-24.04' }}", no_app)
 
     def test_the_compile_packs_the_app_only_off_the_per_push_path(self):
         compile_job = job_text("cmux-scheme-compile", "crash-ends-app")
         step = compile_job[compile_job.index("- name: Pack the app for the crash gate"):]
         cond = re.search(r"\n        if: (.*)\n", step).group(1)
-        self.assertIn(f"&& ({OFF_PUSH})", cond)
-        self.assertIn(f"&& !({FORK_PR})", cond)
+        self.assertIn("env.CMUX_NEXT_DERIVED_DATA != ''", cond)
+        self.assertNotIn(OFF_PUSH, cond)
+        self.assertNotIn(FORK_PR, cond)
 
     def test_a_push_the_gate_is_kept_off_is_no_red(self):
         job = job_text("crash-ends-app")

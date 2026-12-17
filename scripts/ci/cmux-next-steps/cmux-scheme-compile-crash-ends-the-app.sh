@@ -14,7 +14,47 @@ derived_app() {
   [[ -d "$built" ]] || { echo "::error::crash gate: no cmux DEV app in $CMUX_NEXT_DERIVED_DATA (not a crash freeze)"; exit 1; }
   printf '%s\n' "$built"
 }
+should_pack() {
+  python3 - <<'PY'
+import json
+import os
+
+try:
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+        event = json.load(stream)
+except (KeyError, OSError, ValueError):
+    event = {}
+pull = event.get("pull_request") or {}
+labels = {item.get("name") for item in pull.get("labels") or []}
+name = os.environ.get("GITHUB_EVENT_NAME", "")
+action = event.get("action", "")
+label = (event.get("label") or {}).get("name", "")
+base = (pull.get("base") or {}).get("ref", "")
+head_repo = (pull.get("head") or {}).get("repo", {}).get("full_name", "")
+repository = os.environ.get("GITHUB_REPOSITORY", "")
+one_shot = os.environ.get("FULL_CI", "1")
+run = (
+    name != "pull_request"
+    or action == "labeled" and label == "ready-to-land"
+    or "ready-to-land" in labels
+    or "full-ci" in labels and (
+        base != "feat-cmux-next"
+        or action == "labeled" and label == "full-ci"
+        or one_shot == "0"
+    )
+)
+if name == "pull_request" and head_repo != repository:
+    run = False
+print("true" if run else "false")
+PY
+}
 if [[ "$mode" == pack ]]; then
+  if [[ "$(should_pack)" != true ]]; then
+    echo "pack=false" >> "${GITHUB_OUTPUT:-/dev/null}"
+    echo "crash gate: not scheduled on this push"
+    exit 0
+  fi
+  echo "pack=true" >> "${GITHUB_OUTPUT:-/dev/null}"
   built="$(derived_app)"
   mkdir -p "$RUNNER_TEMP/crash-gate"
   tar -C "$(dirname "$built")" -czf "$RUNNER_TEMP/crash-gate/app.tgz" "$(basename "$built")"
