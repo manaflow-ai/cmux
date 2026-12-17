@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1'
+IR_SHA256 = '90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2'
 
 
 @dataclass(frozen=True)
@@ -3329,7 +3329,7 @@ COMMANDS = {
             'expect_agent': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'expect_foreground': CommandFieldMetadata(None, 'send-expect-foreground-v1'),
             'flow': CommandFieldMetadata(None, None),
-            'key': CommandFieldMetadata(None, 'send-key-v1'),
+            'input_id': CommandFieldMetadata(None, 'send-input-id-v1'),
             'paste': CommandFieldMetadata(7, None),
             'submit': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'surface': CommandFieldMetadata(None, None),

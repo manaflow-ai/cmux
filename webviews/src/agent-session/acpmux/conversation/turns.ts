@@ -3008,7 +3008,7 @@ function shapeTurn(
       summary.status === "completed" &&
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
-      work.every(isDialogue);
+      dialogue;
     // Such a line with nothing under it when closed reads as words alone, "Worked for 3s" with no
     // chevron and no toggle (`foldEmpty`, TurnRows.tsx `WorkedFor`), as a failed turn's does: a
     // chevron over nothing promises rows the line never opens to.
@@ -3125,7 +3125,11 @@ function shapeTurn(
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
-            ? [row]
+            // A reply-only Worked for already draws these rows when open. A second copy
+            // gives the scroll anchor two positions for the same row ID.
+            ? holdsHeader
+              ? []
+              : [row]
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
               // and an Agent call whose subagent's row is in sight draws as that row alone.
               unlabeled

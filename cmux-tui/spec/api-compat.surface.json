@@ -18210,7 +18210,7 @@
         "ty": "uint64",
         "nullable": true
       },
-      "/key": {
+      "/input_id": {
         "ty": "string",
         "nullable": true
       },
@@ -28574,6 +28574,9 @@
     "response:select-tab": {},
     "response:select-workspace": {},
     "response:send": {
+      "/data/duplicate": {
+        "ty": "boolean"
+      },
       "/data/queued": {
         "ty": "boolean"
       }
