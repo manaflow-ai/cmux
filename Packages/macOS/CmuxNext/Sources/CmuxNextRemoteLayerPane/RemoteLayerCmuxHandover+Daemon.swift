@@ -1,3 +1,4 @@
+public import CmuxNextControl
 public import CmuxNextDaemon
 import Foundation
 
@@ -22,5 +23,15 @@ nonisolated extension RemoteLayerCmuxHandover {
             guard case .object(let fields)? = answer, case .string(let credential)? = fields["credential"] else { return nil }
             return credential
         })
+    }
+}
+
+nonisolated extension RemoteLayerHelperPIDs {
+    /// What the app's control socket asks about helpers (``admission``), with the handover set: a helper with access
+    /// is told where this cmux is (its socket and the variables its terminals get, from `launch`; its bundled `cmux`).
+    public func admission(link: CloudAPIDaemonLink, launch: LaunchIdentity, bundle: Bundle = .main) -> ControlHelperAdmission {
+        let cli = bundle.resourceURL?.appending(path: "bin/cmux", directoryHint: .notDirectory).path
+        handover = .make(link: link, terminal: launch.terminalEnvironment, cli: cli)
+        return admission
     }
 }

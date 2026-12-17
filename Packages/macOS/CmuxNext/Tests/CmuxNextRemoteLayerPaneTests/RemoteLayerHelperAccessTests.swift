@@ -302,6 +302,55 @@ struct RemoteLayerHelperAccessTests {
         #expect(told.levels.withLock { $0.allSatisfy { $0.hasSuffix("=none") } })
     }
 
+    /// A helper's own `accessRequest` only asks: without the person's click on the card nothing changes, and with it
+    /// the running helper has the level from then on. A helper cannot be raised past what its code asks for.
+    @Test func aHelpersOwnRequestTakesThePersonsClick() async throws {
+        guard try RemoteLayerSealedHelperTests.thisMacSealsProcesses() else { return }
+        let path = try Self.helper("control", access: "control")
+        let signer = try RemoteLayerCode.file(path).get().signer
+        let socket = "/tmp/rlp-access-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(socket) }
+        func level(_ panes: RemoteLayerPanes) async -> String { await panes.approvals.all().first?.access?.rawValue ?? "none" }
+        func started(_ panes: RemoteLayerPanes) async throws -> RemoteLayerPaneSession {
+            await panes.approvals.add(signer, name: "control")
+            panes.prepare("tab", source: .launch(path: path, arguments: [socket]))
+            let session = panes.session(for: "tab")
+            try await RemoteLayerPaneSessionTests.until { session.pid > 0 }
+            #expect(panes.helpers.grant(of: session.pid) == nil)
+            return session
+        }
+
+        // Declined: it stays without.
+        let declining = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        var card = Card(declining, answer: .declined)
+        var session = try await started(declining)
+        declining.accessRequested(.init(id: 1, access: .control), session: session)
+        try await RemoteLayerPaneSessionTests.until { card.shown.count == 1 }
+        #expect(card.shown.first?.widening == true && card.shown.first?.requester == .insideCmux("control"))
+        try await declining.settle()
+        #expect(await level(declining) == "none")
+        #expect(declining.helpers.grant(of: session.pid) == nil)
+        session.forceQuit()
+        declining.close("tab")
+
+        // Their click: the running helper has it.
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        card = Card(panes, answer: .added)
+        session = try await started(panes)
+        panes.accessRequested(.init(id: 2, access: .see), session: session)
+        try await RemoteLayerPaneSessionTests.until { panes.helpers.grant(of: session.pid)?.access == .see }
+        #expect(await level(panes) == "see")
+        try await RemoteLayerPaneSessionTests.until { session.access.standing.helper?.access == .see }
+        // Asking for what it has, or less, asks the person nothing and lowers nothing.
+        panes.accessRequested(.init(id: 3, access: .see), session: session)
+        panes.accessRequested(.init(id: 4, access: .none), session: session)
+        try await panes.settle()
+        #expect(card.shown.count == 1)
+        #expect(await level(panes) == "see")
+        session.forceQuit()
+        panes.close("tab")
+    }
+
     /// What the pane tells its helper (`hello.cmux`, `access`) and reports (`remoteLayer.state`).
     @Test func thePaneTellsItsHelperItsLevelAndWhereCmuxIs() {
         let access = RemoteLayerPaneAccess()
@@ -328,5 +377,15 @@ struct RemoteLayerHelperAccessTests {
         #expect(key == RemoteLayerHelperStanding.daemonKey("local:/Users/me/Notes.app"))
         #expect(key != RemoteLayerHelperStanding.daemonKey("local:/Users/me/Other.app"))
         #expect(key.count == 33 && key.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) })
+    }
+}
+
+extension RemoteLayerPanes {
+    /// Lets the tasks a request started run to their end (each hops to the approvals' queue and back).
+    func settle() async throws {
+        for _ in 0..<20 {
+            _ = await approvals.all()
+            try await Task.sleep(for: .milliseconds(10)) // test: lets queued hops finish, a fixed number of rounds
+        }
     }
 }

@@ -151,7 +151,6 @@ extension RemoteLayerPanes {
         _ = await helpers.handover?.facts(entry.id, entry.name, nil)
     }
 
-
     /// The person pressed Add or Show Once on a pane whose start was refused: cmux asks them on the card, and starts it
     /// again on Add. An added helper whose code is not sealed is asked about for this start alone: on
     /// Show Once the pane starts it again with the person's word, and the list is unchanged.

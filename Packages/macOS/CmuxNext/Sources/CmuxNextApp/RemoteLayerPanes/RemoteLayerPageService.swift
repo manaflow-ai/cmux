@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextAgentPane
-import CmuxNextControl
 import CmuxNextDaemonService
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
@@ -35,13 +34,6 @@ final class RemoteLayerPageService: InternalPageProvider {
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
-    }
-
-    /// What the control socket asks about helpers; a helper with access is told where cmux is (``RemoteLayerCmuxHandover``).
-    static func admission(_ services: AppServices, _ launch: LaunchIdentity) -> ControlHelperAdmission {
-        guard let helpers = (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers else { return .none }
-        helpers.handover = .make(link: services.daemon.cloudAPILink, terminal: launch.terminalEnvironment, cli: Bundle.main.resourceURL?.appendingPathComponent("bin/cmux").path)
-        return helpers.admission
     }
 
     var page: InternalPageID { .remoteLayer }

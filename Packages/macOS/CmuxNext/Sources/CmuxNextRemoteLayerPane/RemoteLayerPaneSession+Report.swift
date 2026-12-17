@@ -44,15 +44,26 @@ extension RemoteLayerPaneSession {
     /// What the running helper may use of cmux is read again (the person changed its level, removed it, or chose Use
     /// This Build): the control socket holds it to the new level at once, and the helper is told.
     func refreshAccess() {
-        let pid = pid
-        guard pid > 0 else { return }
         // task-owner: one read of the helper's standing; a helper that ended or started again meanwhile drops it.
-        Task { [weak self, launcher] in
+        Task { [weak self] in await self?.readAccess() }
+    }
+
+    /// ``refreshAccess()``, done when it returns. `request`, `answer`: the helper's `accessRequest` this answers
+    /// (`granted`, `declined`, `timed_out` or `refused`); the helper is then told even when nothing changed.
+    func readAccess(answering request: Int? = nil, _ answer: String? = nil) async {
+        let pid = pid
+        if pid > 0 {
             let (standing, facts) = await launcher.standing(of: pid)
-            guard let self, self.pid == pid, standing != access.standing || facts != access.facts else { return }
-            access.set(standing, facts: facts)
-            sendState(.access(access.message))
+            guard self.pid == pid else { return }
+            if standing != access.standing || facts != access.facts {
+                access.set(standing, facts: facts)
+                if request == nil { sendState(.access(access.message)) }
+            }
         }
+        guard let request else { return }
+        var message = access.message
+        (message.request, message.answer) = (request, answer)
+        sendState(.access(message))
     }
 
     /// Use This Build was pressed with `event`.

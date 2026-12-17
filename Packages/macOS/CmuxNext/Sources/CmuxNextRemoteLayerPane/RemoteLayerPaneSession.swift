@@ -73,6 +73,8 @@ public final class RemoteLayerPaneSession {
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
 
     let launcher: any RemoteLayerHelperLaunching
+    /// The helper asks for a level of access to cmux (``RemoteLayerPanes/accessRequested(_:session:)``).
+    var onAccessRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
     /// What its helper may use of cmux itself (``RemoteLayerPaneSession/refreshAccess()``).
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     private var channel: RemoteLayerMainChannel?
@@ -356,6 +358,7 @@ public final class RemoteLayerPaneSession {
             onTitle?(tabTitle)
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: view.helperCommitted()
+        case .accessRequest(let request): onAccessRequest?(request)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
