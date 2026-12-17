@@ -118,6 +118,16 @@ public struct FeedItem: Identifiable, Hashable, Sendable, Codable {
 public enum FeedFilter: String, CaseIterable, Hashable, Sendable {
     case all = "All", needsYou = "Needs you", finished = "Finished", errors = "Errors"
 
+    /// The chip's and menu's name, in the phone's language (the raw value stays the stored key).
+    var title: String {
+        switch self {
+        case .all: FeedText.all
+        case .needsYou: FeedText.needsYou
+        case .finished: FeedText.finished
+        case .errors: FeedText.errors
+        }
+    }
+
     func matches(_ item: FeedItem) -> Bool {
         switch self {
         case .all: true

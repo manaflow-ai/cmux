@@ -65,7 +65,7 @@ final class FeedFoldCell: UITableViewCell {
                                height: layout.height - layout.dividerY)
         button.accessibilityIdentifier = "feed.fold"
         button.accessibilityLabel = fold.spoken
-        button.accessibilityValue = fold.expanded ? "Expanded" : "Collapsed"
+        button.accessibilityValue = fold.expanded ? FeedText.expanded : FeedText.collapsed
     }
 }
 

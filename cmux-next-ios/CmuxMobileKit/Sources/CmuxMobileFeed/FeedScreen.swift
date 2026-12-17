@@ -56,7 +56,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
             #endif
             .background(Color.cmuxMobileBackground)
-            .navigationTitle("Feed")
+            .navigationTitle(FeedText.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 sidebarItem
@@ -64,19 +64,19 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             }
             .agentChatDestinations()
             // The next step is the alert's own button: Try Again runs the same request (I37).
-            .alert("Couldn't clear notifications", isPresented: Binding(get: { clearFailure != nil }, set: { if !$0 { clearFailure = nil } })) {
+            .alert(FeedText.couldntClear, isPresented: Binding(get: { clearFailure != nil }, set: { if !$0 { clearFailure = nil } })) {
                 // retry-prompt-ok: clearing the Mac's notifications again is the person's call (it removes what arrived since).
-                Button("Try Again") { FeedNotificationActions.clearAll(failure: $clearFailure) }
+                Button(FeedText.tryAgain) { FeedNotificationActions.clearAll(failure: $clearFailure) }
                     .accessibilityIdentifier("feed.clearAllNotifications.tryAgain")
-                Button("Cancel", role: .cancel) {}
+                Button(FeedText.cancel, role: .cancel) {}
             } message: {
                 Text(clearFailure ?? "")
             }
-            .alert("Couldn't mark notifications as read", isPresented: Binding(get: { markFailure != nil }, set: { if !$0 { markFailure = nil } })) {
+            .alert(FeedText.couldntMarkRead, isPresented: Binding(get: { markFailure != nil }, set: { if !$0 { markFailure = nil } })) {
                 // retry-prompt-ok: marking every Mac's tabs read again is the person's call (it reads what arrived since).
-                Button("Try Again") { FeedNotificationActions.markAllRead(store, failure: $markFailure) }
+                Button(FeedText.tryAgain) { FeedNotificationActions.markAllRead(store, failure: $markFailure) }
                     .accessibilityIdentifier("feed.markAllRead.tryAgain")
-                Button("Cancel", role: .cancel) {}
+                Button(FeedText.cancel, role: .cancel) {}
             } message: {
                 Text(markFailure ?? "")
             }
@@ -103,7 +103,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                       let tab = workspace.tabs.first(where: { $0.id == item.tabID }) else {
                     // A chat with no tab in a workspace on the Mac (one the Mac started on its own):
                     // the reply was never sent, so it must not read as sent.
-                    return .failed("Open this chat in cmux on the Mac to answer it.")
+                    return .failed(FeedText.openInCmuxToAnswer)
                 }
                 let mac = appStore.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? "Mac"
                 let chat = AgentSessionDirectory.shared.store(workspace: workspace, tab: tab, macName: mac)
@@ -165,9 +165,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { store.filter = filter }
                     } label: {
                         HStack(spacing: 10) {
-                            Text(filter.rawValue)
+                            Text(filter.title)
                             if filter == .needsYou, store.needsYouCount > 0 {
-                                Text("\(store.needsYouCount)")
+                                Text(verbatim: "\(store.needsYouCount)")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(Color.cmuxMobileOnAccent)
                                     .padding(.horizontal, 6)
@@ -216,7 +216,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel("Dismiss")
+            .accessibilityLabel(Text(FeedText.dismiss))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -232,7 +232,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             Button {
                 list.scrollToTop()
             } label: {
-                Label("\(count) new", systemImage: "arrow.up")
+                Label(FeedText.newCount(count), systemImage: "arrow.up")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 14)
                     .frame(height: 36)
@@ -252,7 +252,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     private var connectingState: some View {
         VStack(spacing: 10) {
             CmuxSpinner(role: .connecting)
-            Text("Connecting to your Mac…")
+            Text(FeedText.connecting)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -266,14 +266,14 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 .font(.system(size: 28))
                 .padding(.bottom, 10)
                 .accessibilityHidden(true)
-            Text(store.filter == .all ? "No events" : "No matching events").font(.headline)
-            Text(store.filter == .all ? "Agent updates, questions and finished tasks show up here." : "Try another filter.")
+            Text(store.filter == .all ? FeedText.noEvents : FeedText.noMatchingEvents).font(.headline)
+            Text(store.filter == .all ? FeedText.emptyBody : FeedText.tryAnotherFilter)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
             if store.filter != .all {
-                Button("Show all") { store.filter = .all }
+                Button(FeedText.showAll) { store.filter = .all }
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
                     .padding(.top, 14)
             }
@@ -319,8 +319,8 @@ struct FeedFilterMenu: View {
         let _ = FeedMenuProbe.shared.menuBodies += 1
         #endif
         Menu {
-            Picker("Show", selection: $store.filter) {
-                ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue) }
+            Picker(FeedText.show, selection: $store.filter) {
+                ForEach(FeedFilter.allCases, id: \.self) { Text($0.title) }
             }
             .pickerStyle(.inline)
             // The Mac's Mark All Notifications as Read (NotificationActionCatalog): every Feed
@@ -331,19 +331,19 @@ struct FeedFilterMenu: View {
             if FeedRouting.shared.clearAllNotifications != nil {
                 // The Mac's Clear All Notifications: its notification ledger, as its panel's Clear All.
                 Section {
-                    Button("Clear All Notifications", systemImage: "clear", role: .destructive) {
+                    Button(FeedText.clearAll, systemImage: "clear", role: .destructive) {
                         FeedNotificationActions.clearAll(failure: $clearFailure)
                     }
                     .accessibilityIdentifier("feed.clearAllNotifications")
                 }
             }
-            Section("Workspaces") {
+            Section(FeedText.workspaces) {
                 FeedWorkspaceToggles(store: store)
             }
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
+            Label(FeedText.filter, systemImage: "line.3.horizontal.decrease")
         }
-        .accessibilityLabel("Filter")
+        .accessibilityLabel(Text(FeedText.filter))
     }
 }
 
@@ -384,7 +384,7 @@ struct FeedMarkAllReadButton: View {
         #if DEBUG
         let _ = FeedMenuProbe.shared.markAllBodies += 1
         #endif
-        Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
+        Button(FeedText.markAllRead, systemImage: "checkmark.circle") {
             FeedNotificationActions.markAllRead(store, failure: $markFailure)
         }
         .disabled(!store.hasUnread && FeedRouting.shared.markAllNotificationsRead == nil)
@@ -434,16 +434,16 @@ private struct DoneUndoBar: View {
         ZStack {
             if let id = store.lastDoneID {
                 HStack(spacing: 14) {
-                    Label("Marked done", systemImage: "checkmark.circle")
+                    Label(FeedText.markedDone, systemImage: "checkmark.circle")
                         .font(.subheadline.weight(.medium))
-                    Button("Undo") { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.undoDone() } }
+                    Button(FeedText.undo) { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.undoDone() } }
                         .font(.subheadline.weight(.semibold))
                 }
                 .padding(.horizontal, 18)
                 .frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 // Swipe down or sideways to dismiss (it came from the bottom); a tap is Undo's.
-                .cmuxMobileDismissibleToast(entry: .bottom, announcement: "Marked done", tapDismisses: false) {
+                .cmuxMobileDismissibleToast(entry: .bottom, announcement: FeedText.markedDone, tapDismisses: false) {
                     if store.lastDoneID == id { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.clearDone() } }
                 }
                 .padding(.bottom, 12)

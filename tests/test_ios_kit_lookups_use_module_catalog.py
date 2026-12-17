@@ -132,19 +132,31 @@ def findings(sources: Path) -> list[str]:
 # Give the module a `Resources/Localizable.xcstrings`, `resources: [.process("Resources")]` and `bundle: .module`.
 UNCATALOGED_LOOKUPS = {
     "CmuxMobileRealtime": 8,
-    "CmuxMobileScreenSharing": 19,
+    "CmuxMobileScreenSharing": 40,
 }
 LOOKUP = re.compile(r"String\(localized: ")
 
 
 def lookup_count(module: Path) -> int:
-    """`String(localized:)` calls on the module's code lines (not comments)."""
-    return sum(
+    """`String(localized:)` calls on the module's code lines (not comments), plus the literal titles and labels
+    (`Text("…")`, `Button("…")`, `.accessibilityLabel("…")`, a `searchable` prompt…) that look themselves up.
+
+    Both resolve in the app's bundle when the module has no catalog. Counting only `String(localized:)` let a module
+    with none of those and no catalog through: the diff viewer and the Feed read English on every phone
+    (2026-12-17: "1 file changed", "Wrap Lines", "Needs you", "Mark All Notifications as Read")."""
+    calls = sum(
         len(LOOKUP.findall(line))
         for path in module.rglob("*.swift")
         for line in path.read_text(encoding="utf-8").splitlines()
         if not line.strip().startswith("//")
     )
+    literals = sum(
+        1
+        for path in module.rglob("*.swift")
+        for found in bare_lookups(path.read_text(encoding="utf-8"), lab=any(w in path.stem for w in ("Lab", "Demo", "Gallery")))
+        if not found.startswith("String(localized:")
+    )
+    return calls + literals
 
 
 def uncataloged(sources: Path, allowed: dict[str, int] = UNCATALOGED_LOOKUPS) -> list[str]:
@@ -157,7 +169,7 @@ def uncataloged(sources: Path, allowed: dict[str, int] = UNCATALOGED_LOOKUPS) ->
             continue
         count, limit = lookup_count(module), allowed.get(module.name, 0)
         if count > limit:
-            out.append(f"{module.name}: {count} String(localized:) lookups but no catalog (allowed {limit}); add one")
+            out.append(f"{module.name}: {count} lookups (String(localized:) and literal titles) but no catalog (allowed {limit}); add one")
         elif count < limit:
             out.append(f"{module.name}: {count} lookups, allowance {limit} is stale; lower it to {count}")
     return out
@@ -167,13 +179,17 @@ def test_uncataloged(tmp: Path) -> None:
     mod = tmp / "CmuxMobileFake"
     mod.mkdir()
     (mod / "A.swift").write_text('let a = String(localized: "Deny")\n// String(localized: "x")\n')
-    assert uncataloged(tmp, {}) == ["CmuxMobileFake: 1 String(localized:) lookups but no catalog (allowed 0); add one"]
+    assert uncataloged(tmp, {}) == ["CmuxMobileFake: 1 lookups (String(localized:) and literal titles) but no catalog (allowed 0); add one"]
     assert uncataloged(tmp, {"CmuxMobileFake": 1}) == []
     assert "stale" in uncataloged(tmp, {"CmuxMobileFake": 2})[0]
     (mod / "Resources").mkdir()
     (mod / "Resources" / "Localizable.xcstrings").write_text("{}")
     assert uncataloged(tmp, {}) == []
     assert "remove its" in uncataloged(tmp, {"CmuxMobileFake": 1})[0]
+    other = tmp / "CmuxMobileOther"
+    other.mkdir()
+    (other / "B.swift").write_text('Text("No events")\nButton("Done") { }\nText(verbatim: "x")\n')
+    assert uncataloged(tmp, {}) == ["CmuxMobileOther: 2 lookups (String(localized:) and literal titles) but no catalog (allowed 0); add one"]
 
 
 def test_patterns() -> None:
@@ -254,7 +270,7 @@ def main() -> int:
     found = findings(SOURCES)
     missing = uncataloged(SOURCES)
     if missing:
-        print("FAIL: String(localized:) in a module with no catalog of its own stays English on every phone:")
+        print("FAIL: lookups in a module with no catalog of its own stay English on every phone:")
         for line in missing:
             print(f"  {line}")
         return 1

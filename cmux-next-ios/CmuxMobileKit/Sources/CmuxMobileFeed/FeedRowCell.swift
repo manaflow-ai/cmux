@@ -155,7 +155,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     private let errorLabel = UILabel()
     private lazy var decline: UIButton = {
         var configuration = UIButton.Configuration.bordered()
-        configuration.title = "Decline"
+        configuration.title = FeedText.decline
         configuration.baseForegroundColor = .systemRed
         let button = UIButton(configuration: configuration)
         button.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.rowDecline($0.id) } }, for: .touchUpInside)
@@ -223,7 +223,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         unread.layer.cornerRadius = 4.5
         unread.layer.borderWidth = 2
         unread.isAccessibilityElement = true
-        unread.accessibilityLabel = "Unread"
+        unread.accessibilityLabel = FeedText.unread
         row.addSubview(unread)
 
         for label in [name, source, time] {
@@ -235,7 +235,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         menuButton.setImage(UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15)), for: .normal)
         menuButton.tintColor = .secondaryLabel
         menuButton.showsMenuAsPrimaryAction = true
-        menuButton.accessibilityLabel = "Event actions"
+        menuButton.accessibilityLabel = FeedText.eventActions
         menuButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             MainActor.assumeIsolated {
                 guard let self, let delegate = self.delegate else { return completion([]) }
@@ -268,7 +268,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         row.addSubview(failureLabel)
 
 
-        for (index, title) in ["Reply", "Open", "Copy", "Share"].enumerated() {
+        for (index, title) in [FeedText.reply, FeedText.open, FeedText.copy, FeedText.share].enumerated() {
             let button = UIButton(type: .custom)
             button.tag = index
             button.accessibilityLabel = title
@@ -320,7 +320,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerPlaceholder.textColor = .placeholderText
         composer.addSubview(composerPlaceholder)
         send.layer.cornerRadius = 15
-        send.accessibilityLabel = "Send reply"
+        send.accessibilityLabel = FeedText.sendReply
         send.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.rowSendReply($0.id) } }, for: .touchUpInside)
         composer.addSubview(send)
         row.addSubview(composer)
@@ -659,7 +659,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         if field.text != layout.key.state.replyDraft { field.text = layout.key.state.replyDraft }
         field.frame = CGRect(x: 0, y: 0, width: frame.width - 40 - 8, height: frame.height)
         composerPlaceholder.font = styles.font(.body)
-        composerPlaceholder.text = "Reply to \(item.agentName)"
+        composerPlaceholder.text = FeedText.replyTo(item.agentName)
         composerPlaceholder.isHidden = !layout.key.state.replyDraft.isEmpty
         composerPlaceholder.frame = CGRect(x: 14, y: 9, width: frame.width - 14 - 48, height: ceil(styles.font(.body).lineHeight))
         let empty = layout.key.state.replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -691,8 +691,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)
         let copied = layout.key.state.copied
-        let entries: [(Int, String, String)] = (layout.footerHasReply ? [(0, "bubble.left", "Reply")] : [])
-            + [(1, "arrow.up.right.square", "Open"), (2, copied ? "checkmark" : "doc.on.doc", "Copy"), (3, "square.and.arrow.up", "Share")]
+        let entries: [(Int, String, String)] = (layout.footerHasReply ? [(0, "bubble.left", FeedText.reply)] : [])
+            + [(1, "arrow.up.right.square", FeedText.open), (2, copied ? "checkmark" : "doc.on.doc", FeedText.copy), (3, "square.and.arrow.up", FeedText.share)]
         var widths: [CGFloat] = []
         for (tag, symbol, title) in entries {
             let button = footerButtons[tag]
@@ -816,8 +816,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     /// A link's hold rows: Open Link, then Copy Link (as the chat's).
     static func linkMenu(_ url: URL, open: @escaping (URL) -> Void) -> [UIMenuElement] {
         [
-            UIAction(title: "Open Link", image: UIImage(systemName: "arrow.up.right.square")) { _ in open(url) },
-            UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+            UIAction(title: FeedText.openLink, image: UIImage(systemName: "arrow.up.right.square")) { _ in open(url) },
+            UIAction(title: FeedText.copyLink, image: UIImage(systemName: "link")) { _ in
                 UIPasteboard.general.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
             },
         ]
@@ -960,7 +960,7 @@ final class FeedQuoteView: UIView {
         } else {
             thread.isHidden = true
         }
-        accessibilityLabel = part.outgoing ? "In reply to your message: \(part.text.string)" : "In reply to: \(part.text.string)"
+        accessibilityLabel = part.outgoing ? FeedText.inReplyToYours(part.text.string) : FeedText.inReplyTo(part.text.string)
         updateColors()
     }
 
@@ -1173,7 +1173,7 @@ final class FeedCommandCardView: UIView, UIScrollViewDelegate {
         addSubview(title)
         copy.setImage(UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15)), for: .normal)
         copy.tintColor = .secondaryLabel
-        copy.accessibilityLabel = "Copy code"
+        copy.accessibilityLabel = FeedText.copyCode
         copy.addAction(UIAction { [weak self] _ in self?.onCopy?() }, for: .touchUpInside)
         addSubview(copy)
         scroll.showsHorizontalScrollIndicator = false
@@ -1284,7 +1284,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
         other.addSubview(otherIcon)
         otherField.backgroundColor = .cmuxMobileFillSelected
         otherField.layer.cornerRadius = 14
-        otherField.placeholder = "Other…"
+        otherField.placeholder = FeedText.other
         otherField.returnKeyType = .done
         otherField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
         otherField.leftViewMode = .always
@@ -1294,7 +1294,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             self.onInput?(.otherText(self.otherField.text ?? ""))
         }, for: .editingChanged)
         addSubview(otherField)
-        back.setTitle("Back", for: .normal)
+        back.setTitle(FeedText.back, for: .normal)
         back.setTitleColor(.secondaryLabel, for: .normal)
         back.addAction(UIAction { [weak self] _ in self?.onInput?(.previousItem) }, for: .touchUpInside)
         addSubview(back)
@@ -1356,7 +1356,7 @@ final class FeedQuestionCardView: UIView, UITextFieldDelegate {
             } else {
                 other.isHidden = false
                 other.frame = entry.frame
-                let title = NSMutableAttributedString(string: "Other…", attributes: [.foregroundColor: UIColor.secondaryLabel,
+                let title = NSMutableAttributedString(string: FeedText.other, attributes: [.foregroundColor: UIColor.secondaryLabel,
                                                                                     .font: UIFont.preferredFont(forTextStyle: .body)])
                 other.setAttributedTitle(title, for: .normal)
                 other.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)

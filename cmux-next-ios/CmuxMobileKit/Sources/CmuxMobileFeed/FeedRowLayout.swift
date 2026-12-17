@@ -373,7 +373,7 @@ private struct FeedRowBuilder {
     mutating func quoteLayout(_ quote: FeedItem.Quote) -> FeedRowLayout.Quote {
         let outgoing = quote.author == .you
         let captionFont = styles.font(.caption2, weight: .semibold)
-        let caption = symbolText(outgoing ? "arrowshape.turn.up.left.fill" : CmuxSymbol.agent, outgoing ? "You" : "Asked you",
+        let caption = symbolText(outgoing ? "arrowshape.turn.up.left.fill" : CmuxSymbol.agent, outgoing ? FeedText.you : FeedText.askedYou,
                                  font: captionFont, color: .tertiaryLabel, symbolWeight: .semibold, symbolSize: 9, gap: 4)
         // The caption's line is the text's (an HStack of a 9 pt symbol and caption2 text).
         let captionSize = CGSize(width: nativeTextSize(caption, width: columnWidth - 24).width, height: ceil(captionFont.lineHeight))
@@ -405,10 +405,10 @@ private struct FeedRowBuilder {
     mutating func chipLayout() -> FeedRowLayout.Chip? {
         let content: (dot: UIColor?, symbol: String?, text: String)?
         switch item.kind {
-        case .permission where item.resolution == nil: content = (.cmuxMobileWarning, nil, "Needs permission")
-        case .question(let question) where question.isPending: content = (nil, "questionmark.bubble", "Question")
-        case .failed: content = (.cmuxMobileDanger, nil, "Failed")
-        case .needsInput where item.resolution == nil: content = (.cmuxMobileWarning, nil, "Needs input")
+        case .permission where item.resolution == nil: content = (.cmuxMobileWarning, nil, FeedText.needsPermission)
+        case .question(let question) where question.isPending: content = (nil, "questionmark.bubble", FeedText.question)
+        case .failed: content = (.cmuxMobileDanger, nil, FeedText.failed)
+        case .needsInput where item.resolution == nil: content = (.cmuxMobileWarning, nil, FeedText.needsInput)
         default: content = nil
         }
         guard let content else { return nil }
@@ -464,7 +464,7 @@ private struct FeedRowBuilder {
         if overflowing {
             // VStack spacing 6, then the 44 pt button drawn 8 pt into its neighbors (28 pt).
             y += 6 + 28
-            showMore = (attributed(state.expanded ? "Show less" : "Show more", styles.font(.subheadline, weight: .semibold)),
+            showMore = (attributed(state.expanded ? FeedText.showLess : FeedText.showMore, styles.font(.subheadline, weight: .semibold)),
                         CGRect(x: columnX, y: top + shown + 6 - 8, width: columnWidth, height: 44))
         }
         return FeedRowLayout.Body(content: content, frame: CGRect(x: columnX, y: top, width: columnWidth, height: shown),
@@ -505,7 +505,7 @@ private struct FeedRowBuilder {
         switch item.kind {
         case .question(let question):
             if case .answered(let answer) = question.state { return answeredLayout(question, answer) }
-            if question.state == .cancelled { return secondaryLine("xmark.circle", "Question cancelled") }
+            if question.state == .cancelled { return secondaryLine("xmark.circle", FeedText.questionCancelled) }
             let card = questionLayout(question)
             // A terminal agent's question: answered here, or in its terminal.
             guard item.opensTerminal, question.isPending, item.resolution == nil else { return .question(card, openTerminal: nil) }
@@ -574,10 +574,10 @@ private struct FeedRowBuilder {
     /// The Mac agent pane's words: "Allow once", "Always allow", "Deny", "Always deny".
     static func feedTitle(_ option: ACPPermissionOption) -> String {
         switch option.kind {
-        case .allowOnce: "Allow once"
-        case .allowAlways: "Always allow"
-        case .rejectOnce: "Deny"
-        case .rejectAlways: "Always deny"
+        case .allowOnce: FeedText.allowOnce
+        case .allowAlways: FeedText.alwaysAllow
+        case .rejectOnce: FeedText.deny
+        case .rejectAlways: FeedText.alwaysDeny
         }
     }
 
@@ -591,14 +591,14 @@ private struct FeedRowBuilder {
         let natural = nativeTextSize(code, width: .greatestFiniteMagnitude)
         let capped = !state.codeExpanded && CGFloat(lines) * codeSize * 1.46 + 20 > 120
         let scrollHeight = capped ? 120 - 40 : natural.height + 4 + 16
-        let title = attributed("Command", styles.font(.footnote, weight: .medium), .secondaryLabel)
+        let title = attributed(FeedText.command, styles.font(.footnote, weight: .medium), .secondaryLabel)
         var card = FeedRowLayout.CommandCard(
             frame: CGRect(x: 0, y: 0, width: columnWidth, height: 40 + scrollHeight), title: title, code: code,
             codeFrame: CGRect(x: 16, y: 4, width: natural.width, height: natural.height),
             scrollFrame: CGRect(x: 0, y: 40, width: columnWidth, height: scrollHeight), capped: capped
         )
         if capped {
-            card.showAll = attributed("Show all \(lines) lines", styles.font(.subheadline, weight: .semibold), .label, alignment: .center)
+            card.showAll = attributed(FeedText.showAllLines(lines), styles.font(.subheadline, weight: .semibold), .label, alignment: .center)
             card.showAllFrame = CGRect(x: 0, y: 40 + scrollHeight - 40, width: columnWidth, height: 40)
             card.fadeFrame = CGRect(x: 0, y: 40 + scrollHeight - 88, width: columnWidth, height: 48)
         }
@@ -634,7 +634,7 @@ private struct FeedRowBuilder {
         card.promptFrame = CGRect(x: 16, y: cy, width: inner, height: promptSize.height)
         cy += promptSize.height + 12
         if item.multiSelect {
-            let hint = attributed("Choose any", styles.font(.footnote), .secondaryLabel)
+            let hint = attributed(FeedText.chooseAny, styles.font(.footnote), .secondaryLabel)
             let size = nativeTextSize(hint, width: inner)
             card.hint = hint
             card.hintFrame = CGRect(x: 16, y: cy, width: inner, height: size.height)
@@ -675,7 +675,7 @@ private struct FeedRowBuilder {
         var trailing = 16 + inner
         let needsNext = item.multiSelect || cardState.editingOther || !(cardState.otherDrafts[item.id] ?? "").isEmpty
         if cardState.activeItem == count - 1 || cardState.canSubmit {
-            let title = attributed("Answer", font, capsuleColor(.primary, enabled: cardState.canSubmit), alignment: .center)
+            let title = attributed(FeedText.answer, font, capsuleColor(.primary, enabled: cardState.canSubmit), alignment: .center)
             let width = nativeTextSize(title, width: inner).width + 40
             trailing -= width
             card.buttons.append(capsule("answer", title, kind: .primary, x: trailing, y: cy, width: width, enabled: cardState.canSubmit))
@@ -683,7 +683,7 @@ private struct FeedRowBuilder {
         }
         if cardState.activeItem < count - 1, needsNext {
             let enabled = cardState.answer.selections[item.id]?.isEmpty == false
-            let title = attributed("Next", font, capsuleColor(.secondary, enabled: enabled), alignment: .center)
+            let title = attributed(FeedText.next, font, capsuleColor(.secondary, enabled: enabled), alignment: .center)
             let width = nativeTextSize(title, width: inner).width + 40
             trailing -= width
             card.buttons.append(capsule("next", title, kind: .secondary, x: trailing, y: cy, width: width, enabled: enabled))
@@ -697,7 +697,7 @@ private struct FeedRowBuilder {
     }
 
     mutating func answeredLayout(_ question: AgentQuestion, _ answer: AgentQuestionAnswer) -> FeedRowLayout.Answer {
-        let caption = attributed("You answered", styles.font(.footnote), .secondaryLabel, alignment: .right)
+        let caption = attributed(FeedText.youAnswered, styles.font(.footnote), .secondaryLabel, alignment: .right)
         let captionSize = nativeTextSize(caption, width: columnWidth)
         var cy = captionSize.height
         var items: [(NSAttributedString, CGRect, FeedRowLayout.Bubble)] = []
@@ -747,7 +747,7 @@ private struct FeedRowBuilder {
     mutating func repliesLayout() -> FeedRowLayout.Replies? {
         guard !item.replies.isEmpty else { return nil }
         // A terminal agent's reply went into its terminal on the Mac.
-        let caption = attributed(item.opensTerminal ? "Sent to the terminal" : "You replied", styles.font(.caption1), .tertiaryLabel, alignment: .right)
+        let caption = attributed(item.opensTerminal ? FeedText.sentToTerminal : FeedText.youReplied, styles.font(.caption1), .tertiaryLabel, alignment: .right)
         let captionSize = nativeTextSize(caption, width: columnWidth)
         var cy = captionSize.height
         var bubbles: [FeedRowLayout.Bubble] = []

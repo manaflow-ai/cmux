@@ -16,7 +16,7 @@ struct FeedWebCensusProbe: View {
                 .frame(width: 2, height: 2)
                 .accessibilityElement()
                 .accessibilityIdentifier("feed.webCensus")
-                .accessibilityLabel("web census")
+                .accessibilityLabel(Text(verbatim: "web census"))
                 .accessibilityValue(text)
         }
         .allowsHitTesting(false)

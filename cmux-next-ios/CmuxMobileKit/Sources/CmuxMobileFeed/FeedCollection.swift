@@ -3186,12 +3186,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             mutateState(id) { $0.replyFailure = nil; $0.replying = false; $0.replyDraft = "" }
             let route = FeedRouting.shared.replyToTerminal
             store.replyToTerminal(id, text: text) { item, text in
-                guard let route else { return "Open the terminal to reply." }
+                guard let route else { return FeedText.openTerminalToReply }
                 return await route(item, text)
             }
             return
         }
-        let sent = FeedRouting.shared.sendPrompt?(item, text) ?? .failed("Open this chat to reply.")
+        let sent = FeedRouting.shared.sendPrompt?(item, text) ?? .failed(FeedText.openChatToReply)
         switch sent {
         case .sent(let chat):
             store.reply(id, text: text)
@@ -3284,15 +3284,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let item = items[id] else { return UIMenu() }
         let store = store, context = context
         var children: [UIMenuElement] = [
-            UIAction(title: "Open Tab", image: UIImage(systemName: "arrow.up.right.square")) { _ in context.open(item) },
-            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = item.markdown },
+            UIAction(title: FeedText.openTab, image: UIImage(systemName: "arrow.up.right.square")) { _ in context.open(item) },
+            UIAction(title: FeedText.copy, image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = item.markdown },
         ]
         // Everything the trailing swipe leaves out lives here (SPEC swipe rules).
         children.append(item.isRead
-            ? UIAction(title: "Mark as Unread", image: UIImage(systemName: "envelope.badge")) { _ in store.markUnread(item.id) }
-            : UIAction(title: "Mark as Read", image: UIImage(systemName: "envelope.open")) { _ in store.markRead(item.id) })
-        children.append(UIAction(title: "Done", image: UIImage(systemName: "checkmark")) { _ in store.markDone(item.id) })
-        children.append(UIAction(title: "Mute This Workspace", image: UIImage(systemName: "bell.slash")) { _ in
+            ? UIAction(title: FeedText.markUnread, image: UIImage(systemName: "envelope.badge")) { _ in store.markUnread(item.id) }
+            : UIAction(title: FeedText.markRead, image: UIImage(systemName: "envelope.open")) { _ in store.markRead(item.id) })
+        children.append(UIAction(title: FeedText.done, image: UIImage(systemName: "checkmark")) { _ in store.markDone(item.id) })
+        children.append(UIAction(title: FeedText.muteWorkspace, image: UIImage(systemName: "bell.slash")) { _ in
             _ = store.mutedWorkspaces.insert(item.workspaceID)
         })
         return UIMenu(title: item.createdAt.formatted(.dateTime.weekday(.wide).hour().minute()), options: .displayInline, children: children)
