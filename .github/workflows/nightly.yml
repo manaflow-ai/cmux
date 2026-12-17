@@ -1985,9 +1985,6 @@ jobs:
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
       - name: Save Xcode compilation cache
-        # A source-specific key normally misses while its restore prefix supplies the newest warm cache.
-        # Do not upload another multi-gigabyte generation for that prefix hit. The six-hour refresh job owns
-        # advancing the seed to a new source key; a true miss still saves the first usable cache.
         if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-matched-key == '' && steps.compilation-cache-bound.outputs.save == 'true'
         uses: ./.github/actions/cache-save
         env: &cache-save-env
