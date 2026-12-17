@@ -167,7 +167,7 @@ extension WorkspaceTabsSource {
         drafts?.clear(key)
         surfaces[id] = nil
         browsers[id] = nil
-        streamed.drop(tab: id)
+        streamed.drop(tab: id, macID: macID)
         native.drop(tab: id, macID: macID)
         return draft
     }

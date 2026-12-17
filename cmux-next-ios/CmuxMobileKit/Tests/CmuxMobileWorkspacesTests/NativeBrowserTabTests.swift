@@ -222,6 +222,15 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(!native.isNative(tab: "s9", macID: "mac-studio"))
     }
 
+    @Test func sameSurfaceIDOnAnotherMacDoesNotRetainAClosedPage() {
+        let native = NativeBrowserTabs.unsaved()
+        native.open(tab: "s1", macID: "mac-a", at: URL(string: "https://a.example"))
+        native.open(tab: "s1", macID: "mac-b", at: URL(string: "https://b.example"))
+        native.retain(tabsByMac: ["mac-a": ["s1"], "mac-b": []])
+        #expect(native.isNative(tab: "s1", macID: "mac-a"))
+        #expect(!native.isNative(tab: "s1", macID: "mac-b"))
+    }
+
     /// A Mac page only the mirror can show has no Open on iPhone row to refuse with a toast.
     @Test func theMacsLocalhostStaysMirrored() async throws {
         let (source, _, _) = try await linked(at: "http://localhost:3000/", native: NativeBrowserTabs.unsaved())
@@ -288,6 +297,96 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         #expect(other.problem?.detail?.contains("Another Mac's tab") == true)
         native.drop(tab: "s1", macID: "mac-a")
         native.drop(tab: "s2", macID: "mac-b")
+    }
+
+    /// A tab keeps its listener while it visits another page, so returning to the
+    /// dev server still reaches the original Mac. Another Mac must not retarget it.
+    @Test func aNavigatedTabKeepsItsLoopbackPortReserved() async throws {
+        let native = NativeBrowserTabs.unsaved()
+        native.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
+        native.macForwardsLocalhost = { _ in true }
+        let port = try freePort()
+        await Self.warmWebKit()
+
+        let first = native.open(tab: "s1", macID: "mac-a", at: URL(string: "http://127.0.0.1:\(port)/"))
+        let firstWindow = UIWindow(frame: first.webView.frame)
+        firstWindow.addSubview(first.webView)
+        firstWindow.isHidden = false
+        defer { firstWindow.isHidden = true }
+        for _ in 0..<2000 where native.forwarder?.ports.contains(port) != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(native.forwarder?.ports.contains(port) == true, "the first Mac owns the listener")
+
+        native.open(tab: "s1", macID: "mac-a", at: URL(string: "https://example.com/"))
+        for _ in 0..<2000 where first.url?.host() != "example.com" {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(first.url?.host() == "example.com", "the tab navigated away while retaining its port")
+
+        let second = native.open(tab: "s2", macID: "mac-b", at: URL(string: "http://127.0.0.1:\(port)/"))
+        let secondWindow = UIWindow(frame: second.webView.frame)
+        secondWindow.addSubview(second.webView)
+        secondWindow.isHidden = false
+        defer { secondWindow.isHidden = true }
+        for _ in 0..<2000 where native.forwarder?.forwardsElsewhere(port, than: "mac-b") != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(native.forwarder?.forwardsElsewhere(port, than: "mac-b") == true,
+                "the retained port stays owned by mac-a")
+        native.drop(tab: "s1", macID: "mac-a")
+        native.drop(tab: "s2", macID: "mac-b")
+    }
+
+    /// A native localhost tab is persisted before its web view is made. After a relaunch,
+    /// another Mac must not claim that port while the restored tab's model is still lazy.
+    @Test func aPersistedLocalhostTabReservesItsPortBeforeItsModelLoads() async throws {
+        let saved = file()
+        let port = try freePort()
+        let address = URL(string: "http://127.0.0.1:\(port)/")!
+        let first = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        first.open(tab: "s1", macID: "mac-a", at: address)
+        await first.saved()
+
+        let relaunched = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        relaunched.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
+        relaunched.macForwardsLocalhost = { _ in true }
+        for _ in 0..<200 where relaunched.forwarder?.ports.contains(port) != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let other = relaunched.open(tab: "s2", macID: "mac-b", at: address)
+
+        guard case .macOnly(let detail) = other.loopbackPolicy?(address) else {
+            Issue.record("the restored Mac A tab did not reserve localhost:\(port) before its model loaded")
+            return
+        }
+        #expect(detail?.contains("Another Mac's tab") == true)
+        relaunched.drop(tab: "s2", macID: "mac-b")
+    }
+
+    /// The restored tab is known before its listener rebinds. A competing Mac must
+    /// be refused immediately, rather than racing the asynchronous listener restore.
+    @Test func aRestoredLocalhostTabBlocksACompetingMacBeforeRebind() async throws {
+        let saved = file()
+        let port = try freePort()
+        let address = URL(string: "http://127.0.0.1:\(port)/")!
+        let first = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        first.open(tab: "s1", macID: "mac-a", at: address)
+        await first.saved()
+
+        let relaunched = NativeBrowserTabs(disk: .database(saved, pace: nil))
+        relaunched.macForwardsLocalhost = { _ in true }
+        relaunched.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
+        defer {
+            relaunched.drop(tab: "s1", macID: "mac-a")
+            relaunched.drop(tab: "s2", macID: "mac-b")
+        }
+        let other = relaunched.open(tab: "s2", macID: "mac-b", at: address)
+        guard case .macOnly(let detail) = other.loopbackPolicy?(address) else {
+            Issue.record("a competing Mac was allowed before the restored listener rebound")
+            return
+        }
+        #expect(detail?.contains("Another Mac's tab") == true)
     }
 
     /// WebKit's first page in a freshly booted simulator waits for its web content and

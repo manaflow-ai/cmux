@@ -86,6 +86,35 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     /// its stream is still open and of the old link's close after. It opens on the new link
     /// then; it waited for a link that had already come, on a frozen frame, until the next
     /// redial (phone rows: link up 10:30:49.875, link down 49.883, stream closed 49.945).
+    @Test func droppingAMacPageDoesNotDropAnUnownedPendingPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        let focused = FakeOpener()
+        directory.opener = { focused }
+        directory.macOpener = { _ in focused }
+        let pending = try #require(directory.model(tab: "s1", url: nil))
+        let owned = try #require(directory.model(tab: "s1", url: nil, macID: "mac-a"))
+
+        directory.drop(tab: "s1", macID: "mac-a")
+
+        #expect(directory.model(tab: "s1", url: nil) === pending,
+                "a Mac-specific close must not discard the unowned pending page")
+        #expect(directory.model(tab: "s1", url: nil, macID: "mac-a") !== owned)
+    }
+
+    @Test func aSecondaryMacReconnectDoesNotWakeAnUnownedPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        let focused = FakeOpener()
+        directory.opener = { focused }
+        let page = try #require(directory.model(tab: "s1", url: nil))
+        await show(page, on: focused)
+
+        await dropLink(focused, ["s1"])
+        directory.linkChanged(macID: "secondary-mac")
+        await settle()
+
+        #expect(focused.tabs == ["s1"], "a Mac-specific reconnect must not reopen an unowned page")
+    }
+
     @Test func aStreamThatClosesAfterTheNewLinkIsUpOpensOnIt() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()
@@ -154,6 +183,33 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     /// Live check (switch row): a browser workspace made on the phone opens
     /// its page under the placeholder tab id; the Mac's real tab id must take
     /// it over, or the redial reopens a new blank host for the real id.
+    @Test func droppingOneMacKeepsTheOtherMacsFrozenFrame() async throws {
+        let directory = StreamedBrowserDirectory()
+        let macA = FakeOpener()
+        let macB = FakeOpener()
+        directory.macOpener = { id in id == "mac-a" ? macA : macB }
+        let a = try #require(directory.model(tab: "s1", url: nil, macID: "mac-a"))
+        let b = try #require(directory.model(tab: "s1", url: nil, macID: "mac-b"))
+        await show(a, on: macA)
+        await show(b, on: macB)
+
+        let units = try DecoderTests.encode(frames: 1, width: 32, height: 32)
+        for (opener, model) in [(macA, a), (macB, b)] {
+            opener.sink("s1")?.browserFrame(BrowserStreamFrame(stream: 0, frame: 0, keyframe: true,
+                                                                  accessUnit: units[0], captureMicros: 0,
+                                                                  receivedMicros: 0, ageMicros: nil))
+            await until { model.meter.frames == 1 }
+            model.setVisible(false)
+            model.takeSnapshot()
+            await until { model.snapshot != nil }
+        }
+        directory.reset()
+        directory.drop(tab: "s1", macID: "mac-a")
+
+        let restored = try #require(directory.model(tab: "s1", url: nil, macID: "mac-b"))
+        #expect(restored.snapshot != nil, "dropping Mac A must not discard Mac B's retained frame")
+    }
+
     @Test func aPlaceholderTabsPageMovesToTheRealTab() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()
@@ -173,6 +229,20 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
         await until { !second.tabs.isEmpty }
         // The same Mac host (its key stays the placeholder's): the page, history and all.
         #expect(second.tabs == ["new-ab12-t1"])
+    }
+
+    @Test func aPlaceholderRenameOnlyMovesTheOwningMacsPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        let first = FakeOpener()
+        directory.macOpener = { _ in first }
+        let a = try #require(directory.model(tab: "new-same", url: nil, macID: "mac-a"))
+        let b = try #require(directory.model(tab: "new-same", url: nil, macID: "mac-b"))
+
+        directory.rename(tab: "new-same", to: "s108", macID: "mac-a")
+
+        #expect(directory.model(tab: "s108", url: nil, macID: "mac-a") === a)
+        #expect(directory.model(tab: "new-same", url: nil, macID: "mac-b") === b)
+        #expect(directory.model(tab: "s108", url: nil, macID: "mac-b") !== b)
     }
 
     @Test func tabsTheMacNoLongerListsAreDropped() async throws {

@@ -47,6 +47,7 @@ public final class StreamedBrowserDirectory {
     public var missingGrace: Duration = .seconds(10)
     private var missingSince: [String: ContinuousClock.Instant] = [:]
     private var lastRetained: Set<String> = []
+    private var lastRetainedByMac: [String: Set<String>]?
     private var recheck: Task<Void, Never>?
     private var appActive = true
 
@@ -136,7 +137,9 @@ public final class StreamedBrowserDirectory {
     /// Hears the tabs the Macs list (``retain(tabs:)``) and placeholder tabs that
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
-    public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
+    /// Hears each Mac's tab list separately. Surface ids repeat across Macs.
+    public var tabsRetainedByMac: (@MainActor ([String: Set<String>]) -> Void)?
+    public var tabRenamed: (@MainActor (_ macID: String?, _ old: String, _ new: String) -> Void)?
     /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
     /// the last list opens where Settings → Browser → Open New Pages says.
     /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
@@ -226,9 +229,12 @@ public final class StreamedBrowserDirectory {
     /// phone finds its page under the real id. The page keeps its Mac host's
     /// key (the placeholder's), so a redial reopens this page, history and
     /// all, not a new blank host for the real id.
-    public func rename(tab old: String, to new: String) {
-        tabRenamed?(old, new)
-        let renamed = models.keys.filter { Self.parts($0).tab == old }
+    public func rename(tab old: String, to new: String, macID: String? = nil) {
+        tabRenamed?(macID, old, new)
+        let renamed = models.keys.filter {
+            let parts = Self.parts($0)
+            return parts.tab == old && (macID == nil || parts.macID == nil || parts.macID == macID)
+        }
         guard old != new, !renamed.isEmpty else {
             log.notice("browser rename \(old, privacy: .public) -> \(new, privacy: .public): no model")
             return
@@ -244,11 +250,15 @@ public final class StreamedBrowserDirectory {
 
     /// The tab closed on the phone (`macID`: its Mac; nil: the tab on any Mac).
     public func drop(tab: String, macID: String? = nil) {
-        for key in models.keys where Self.parts(key).tab == tab && (macID == nil || Self.parts(key).macID == nil || Self.parts(key).macID == macID) {
+        for key in models.keys where Self.parts(key).tab == tab &&
+            (macID == nil || Self.parts(key).macID == macID) {
             log.notice("browser drop \(tab, privacy: .public)")
             models.removeValue(forKey: key)?.close()
         }
-        for key in stills.keys where Self.parts(key).tab == tab { stills.removeValue(forKey: key) }
+        for key in stills.keys where Self.parts(key).tab == tab &&
+            (macID == nil || Self.parts(key).macID == nil || Self.parts(key).macID == macID) {
+            stills.removeValue(forKey: key)
+        }
     }
 
     /// The tabs the Macs list now (every workspace's, and this phone's
@@ -256,14 +266,34 @@ public final class StreamedBrowserDirectory {
     /// a redial never opens it again (transport-verify-20261019.md defect 7).
     public func retain(tabs: Set<String>) {
         tabsRetained?(tabs)
+        lastRetainedByMac = nil
         lastRetained = tabs
+        retainModels(tabs: tabs, tabsByMac: nil)
+    }
+
+    /// Retains native pages using the Mac that owns each surface id.
+    public func retain(tabsByMac: [String: Set<String>]) {
+        tabsRetainedByMac?(tabsByMac)
+        lastRetainedByMac = tabsByMac
+        let tabs = tabsByMac.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        lastRetained = tabs
+        retainModels(tabs: tabs, tabsByMac: tabsByMac)
+    }
+
+    private func retainModels(tabs: Set<String>, tabsByMac: [String: Set<String>]?) {
         // A reconnect can publish a workspace with tabs missing for a few seconds (the Mac's
         // list comes back in pieces): closing the model then drops its select-menu sheet and JS
         // alert. A tab goes only once it stays missing for ``missingGrace``.
         let now = ContinuousClock.now
         var held = false
         for key in models.keys {
-            if tabs.contains(Self.parts(key).tab) {
+            let parts = Self.parts(key)
+            let retained = if let tabsByMac, let macID = parts.macID {
+                tabsByMac[macID]?.contains(parts.tab) == true
+            } else {
+                tabs.contains(parts.tab)
+            }
+            if retained {
                 missingSince[key] = nil
                 continue
             }
@@ -285,9 +315,18 @@ public final class StreamedBrowserDirectory {
         recheck = Task { [weak self] in
             try? await Task.sleep(for: self?.missingGrace ?? .seconds(10))
             guard !Task.isCancelled, let self else { return }
-            retain(tabs: lastRetained)
+            if let lastRetainedByMac { retain(tabsByMac: lastRetainedByMac) }
+            else { retain(tabs: lastRetained) }
         }
-        for key in stills.keys where !tabs.contains(Self.parts(key).tab) { stills.removeValue(forKey: key) }
+        for key in stills.keys {
+            let parts = Self.parts(key)
+            let retained = if let tabsByMac, let macID = parts.macID {
+                tabsByMac[macID]?.contains(parts.tab) == true
+            } else {
+                tabs.contains(parts.tab)
+            }
+            if !retained { stills.removeValue(forKey: key) }
+        }
     }
 
     /// A new link (`macID`: that Mac's; nil: any): the shown tab's stream
@@ -298,7 +337,7 @@ public final class StreamedBrowserDirectory {
     public func linkChanged(macID: String? = nil) {
         for (key, model) in models where model.isShown {
             let owner = Self.parts(key).macID
-            if macID == nil || owner == nil || owner == macID { model.linkCameUp() }
+            if macID == nil || owner == macID { model.linkCameUp() }
         }
         lastWarm = nil
         if !models.isEmpty { warmMedia() }

@@ -1,0 +1,17 @@
+{
+  "id": "browser-stream-close-by-mac",
+  "title": "Closing a streamed browser tab only drops the owning Mac's page",
+  "source": [
+    "aziz:ios-breaker-codex#9"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/ClosedUnderYouTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+ClosedUnderYou.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/ClosedUnderYouTests.swift"
+  ]
+}

@@ -682,10 +682,10 @@ final class ShellModel {
             StreamedBrowserDirectory.shared.macOpener = { [weak live] macID in await live?.browserLink(macID: macID) }
             // Chief info's Computer card reads the connected Mac's Cloud directory.
             ChiefComputer.shared.source = live
-            creator.onTabResolved = { from, to in StreamedBrowserDirectory.shared.rename(tab: from, to: to) }
+            creator.onTabResolved = { macID, from, to in StreamedBrowserDirectory.shared.rename(tab: from, to: to, macID: macID) }
             // Browser tabs opened on this iPhone follow the Macs' tab lists.
             StreamedBrowserDirectory.shared.tabsRetained = { NativeBrowserTabs.shared.retain(tabs: $0) }
-            StreamedBrowserDirectory.shared.tabRenamed = { NativeBrowserTabs.shared.rename(tab: $0, to: $1) }
+            StreamedBrowserDirectory.shared.tabRenamed = { macID, old, new in NativeBrowserTabs.shared.rename(tab: old, to: new, macID: macID) }
             // New browser tabs open on the phone or stream (Settings → Browser → Open New Pages),
             // and an HTML file on the Mac reads over its link to show here.
             StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }

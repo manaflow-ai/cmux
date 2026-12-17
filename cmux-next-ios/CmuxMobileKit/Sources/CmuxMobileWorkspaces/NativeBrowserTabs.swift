@@ -53,10 +53,14 @@ public final class NativeBrowserTabs {
     @ObservationIgnored var writes = 0
     /// Forwards a tab's `localhost:<port>` page to its Mac's loopback (nil: those
     /// pages stay on the Mac).
-    @ObservationIgnored public var forwarder: LocalhostForwarder?
+    @ObservationIgnored public var forwarder: LocalhostForwarder? {
+        didSet { restoreLoopbackPorts() }
+    }
     /// Whether a Mac serves `localhost` (its `version` says `localhost-forward-v1`); nil
     /// while it is not known yet (the Mac's link has not answered since launch).
-    @ObservationIgnored public var macForwardsLocalhost: @MainActor (_ macID: String?) -> Bool? = { _ in false }
+    @ObservationIgnored public var macForwardsLocalhost: @MainActor (_ macID: String?) -> Bool? = { _ in false } {
+        didSet { restoreLoopbackPorts() }
+    }
     /// Whether a tab of the Mac `macID` can show its Mac's page now (linked, so it mirrors).
     @ObservationIgnored public var mirrorAvailable: @MainActor (_ macID: String?) -> Bool = { _ in false }
     public static let forwardCapability = "localhost-forward-v1"
@@ -267,10 +271,14 @@ public final class NativeBrowserTabs {
         // still shows it (a tab that was refused the port never holds it).
         let owner = forwarder?.forwardsElsewhere(port, than: macID) == true
         let shownThere = nativeKeys.contains { other in
-            other != key && Self.macID(ofKey: other) != macID && models[other]?.problem == nil
-                && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
+            guard other != key, Self.macID(ofKey: other) != macID else { return false }
+            // Keep a port reserved after its tab navigates away. The tab can return to
+            // the dev server, so another Mac must not retarget the listener meanwhile.
+            let reserved = tabPorts[other]?.contains(port) == true
+            let current = entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
+            return (reserved || current) && (models[other]?.problem == nil || reserved)
         }
-        if owner && shownThere {
+        if shownThere {
             return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first."))
         }
         return .forwarded
@@ -303,6 +311,28 @@ public final class NativeBrowserTabs {
         tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
         let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
         forwarder.retain(ports: Set(shown).union(tabPorts.values.joined()))
+    }
+
+    /// Reclaims persisted localhost listeners before a restored tab's lazy web view is made.
+    /// This keeps a second Mac from winning the port during the relaunch gap.
+    private func restoreLoopbackPorts() {
+        guard let forwarder else { return }
+        for key in nativeKeys {
+            guard let port = entries[key]?.url.flatMap({ URL(string: $0) }).flatMap(PhoneReach.port),
+                  macForwardsLocalhost(Self.macID(ofKey: key)) == true else { continue }
+            let macID = Self.macID(ofKey: key)
+            Task { @MainActor [weak self, weak forwarder] in
+                guard let self, let forwarder else { return }
+                do {
+                    try await forwarder.forward(port: port, macID: macID)
+                    guard self.nativeKeys.contains(key) else { return }
+                    self.tabPorts[key, default: []].insert(port)
+                } catch {
+                    // A live owner or a local app may already own it. The tab's model will
+                    // show the regular refusal card when it is first displayed.
+                }
+            }
+        }
     }
 
     public func isNative(tab: String, macID: String?) -> Bool {
@@ -476,10 +506,22 @@ public final class NativeBrowserTabs {
         for key in Array(nativeKeys) where !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
     }
 
+    /// The Macs' tab lists keyed by owner. Surface ids repeat across Macs.
+    public func retain(tabsByMac: [String: Set<String>]) {
+        for key in Array(nativeKeys) {
+            guard let macID = Self.macID(ofKey: key), let tabs = tabsByMac[macID] else {
+                if Self.macID(ofKey: key) != nil { forget(key) }
+                continue
+            }
+            if !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
+        }
+    }
+
     /// A new workspace's placeholder tab became the Mac's real tab.
-    public func rename(tab old: String, to new: String) {
+    public func rename(tab old: String, to new: String, macID: String? = nil) {
         guard old != new else { return }
-        for key in Array(nativeKeys) where Self.tab(ofKey: key) == old {
+        for key in Array(nativeKeys) where Self.tab(ofKey: key) == old &&
+                (macID == nil || Self.macID(ofKey: key) == nil || Self.macID(ofKey: key) == macID) {
             let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
             entries[next] = entries.removeValue(forKey: key)
             models[next] = models.removeValue(forKey: key)

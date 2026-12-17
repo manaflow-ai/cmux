@@ -1,3 +1,4 @@
+import CmuxMobileBrowserStream
 import CmuxMobileModel
 import Foundation
 import Testing
@@ -43,13 +44,14 @@ import SwiftUI
         let source: WorkspaceTabsSource
         let clock: GridTestClock
         let terminal: Terminal
+        let streamed: StreamedBrowserDirectory
         let exits: Box
     }
 
     final class Box { var count = 0 }
 
     static func rig(_ workspaceID: String = "ws-cmux", on tab: String = "t-zsh", layout: WorkspaceLayout? = nil,
-                    backend: RecordingBackend? = nil) -> Rig {
+                    backend: RecordingBackend? = nil, streamed: StreamedBrowserDirectory = StreamedBrowserDirectory()) -> Rig {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.macConnection[mac] = .connected
         if let layout, let index = store.workspaces.firstIndex(where: { $0.id == workspaceID }) {
@@ -59,7 +61,7 @@ import SwiftUI
         let terminal = Terminal()
         let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal,
                                          sessions: AgentSessionDirectory(),
-                                         creator: backend.map { WorkspaceCreator(store: store, backend: $0) }, clock: clock)
+                                         creator: backend.map { WorkspaceCreator(store: store, backend: $0) }, streamed: streamed, clock: clock)
         source.drafts = nil
         source.dismissKeyboard = {}
         let exits = Box()
@@ -67,7 +69,7 @@ import SwiftUI
         source.opened()
         source.activate(tab)
         source.refreshTabs()
-        return Rig(store: store, source: source, clock: clock, terminal: terminal, exits: exits)
+        return Rig(store: store, source: source, clock: clock, terminal: terminal, streamed: streamed, exits: exits)
     }
 
     /// The Mac's list with `tabs` gone from `workspaceID` (or the workspace gone).
@@ -93,6 +95,20 @@ import SwiftUI
         guard source.tabs.isEmpty, let option = source.newTabOptions.first else { return }
         _ = await source.createTab(option)
         for _ in 0..<100 { await Task.yield() }
+    }
+
+    @Test func closingATabOnlyDropsItsOwningMacsStreamedPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        directory.macOpener = { _ in nil }
+        let rig = Self.rig(streamed: directory)
+        let owner = try #require(directory.model(tab: "t-zsh", url: nil, macID: Self.mac))
+        let other = try #require(directory.model(tab: "t-zsh", url: nil, macID: "mac-other"))
+
+        rig.source.dropClosedTabs(["t-zsh"])
+
+        #expect(directory.model(tab: "t-zsh", url: nil, macID: Self.mac) !== owner)
+        #expect(directory.model(tab: "t-zsh", url: nil, macID: "mac-other") === other,
+                "closing a tab on one Mac must not close the same surface id on another Mac")
     }
 
     @Test func aTabTheMacClosesLandsAtOnceAndSaysSo() async {

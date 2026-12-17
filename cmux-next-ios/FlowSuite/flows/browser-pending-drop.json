@@ -1,0 +1,11 @@
+{
+  "id": "browser-pending-drop",
+  "title": "A Mac-specific streamed close does not discard an unowned pending page",
+  "source": ["aziz:ios-breaker-codex#12"],
+  "kit": ["CmuxMobileBrowserStreamTests/RedialTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileBrowserStreamTests/RedialTests.swift"
+  ]
+}

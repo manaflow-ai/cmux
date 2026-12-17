@@ -35,4 +35,18 @@ import Testing
         await until { directory.model(tab: "s1", url: nil) !== page }
         #expect(directory.model(tab: "s1", url: nil) !== page)
     }
+
+    @Test func sameSurfaceIDOnAnotherMacDoesNotKeepAClosedStreamedPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        directory.missingGrace = .zero
+        let opener = FakeOpener()
+        directory.macOpener = { _ in opener }
+        let macA = try #require(directory.model(tab: "s1", url: nil, macID: "mac-a"))
+        let macB = try #require(directory.model(tab: "s1", url: nil, macID: "mac-b"))
+
+        directory.retain(tabsByMac: ["mac-a": ["s1"], "mac-b": []])
+
+        #expect(directory.model(tab: "s1", url: nil, macID: "mac-a") === macA)
+        #expect(directory.model(tab: "s1", url: nil, macID: "mac-b") !== macB)
+    }
 }

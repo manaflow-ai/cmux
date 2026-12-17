@@ -1682,8 +1682,11 @@ extension LiveCoordinator {
         // Streamed browser tabs of workspaces closed on the Mac go: a redial
         // must not open them again (transport-verify-20261019.md defect 7).
         // This phone's pending workspaces keep theirs.
-        let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
-        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabStubs.map(\.id) }))
+        var liveTabsByMac = sessions.reduce(into: [String: Set<String>]()) { tabs, pair in
+            tabs[pair.key, default: []].formUnion(pair.value.tree?.surfaces.keys ?? [:].keys)
+        }
+        liveTabsByMac[macID, default: []].formUnion(store.workspaces.flatMap { $0.tabStubs.map(\.id) })
+        StreamedBrowserDirectory.shared.retain(tabsByMac: liveTabsByMac)
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
         // Only a workspace with a browser tab has its tabs read (the rest may wait on disk).
         let browserTabs = tree.workspaces.flatMap { workspace in
