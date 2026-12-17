@@ -1,0 +1,321 @@
+/* Composer motion polish variants (`composer-motion-polish` experiment: composerMotion.experiment.ts).
+   Strictly scoped to `[data-composer-motion]` off the default `"off"` arm so shipped defaults draw
+   zero changed pixels. Every duration, curve, spacing step, radius and colour comes from the shared
+   token scales (--cmux-motion-*, --cmux-ease-*, --ds-space-*, --acpmux-composer-radius). Every
+   transition sits under prefers-reduced-motion: no-preference and the host's motion gate. */
+
+/* ---------- Variant A, B, C shared polish: Send morph, focus settle, suggestions fade ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    :is(.acpmux-composer-box, .nt-box)[data-composer-motion] {
+    transition:
+      box-shadow var(--cmux-motion-micro) var(--cmux-ease-settle),
+      border-radius var(--cmux-motion-standard) var(--cmux-ease-settle);
+  }
+
+  /* Smooth cross-morph on the Send button when transitioning between idle and send-ready. */
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    :is(.acpmux-composer-box, .nt-composer)[data-composer-motion]
+    .acpmux-send:not(.acpmux-resume) {
+    transition:
+      background-color var(--cmux-motion-micro) var(--cmux-ease-settle),
+      color var(--cmux-motion-micro) var(--cmux-ease-settle),
+      transform var(--cmux-motion-micro) var(--cmux-ease-settle),
+      opacity var(--cmux-motion-quick) var(--cmux-ease-out);
+  }
+
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    :is(.acpmux-composer-box, .nt-composer)[data-composer-motion]
+    .acpmux-send.acpmux-send-ready:not(.acpmux-cancel, .acpmux-resume, :disabled) {
+    animation: acpmux-send-ready-pop var(--cmux-motion-micro) var(--cmux-ease-settle) both;
+  }
+
+  /* New Tab below-composer cards/lists smoothly soften and nudge upward while actively drafting,
+     then glide back in when cleared to empty. */
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    .nt-screen[data-composer-motion]
+    :is(.nt-chats, .nt-stage-cards) {
+    transition:
+      opacity var(--cmux-motion-standard) var(--cmux-ease-settle),
+      transform var(--cmux-motion-standard) var(--cmux-ease-settle);
+  }
+
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    .nt-screen[data-composer-motion][data-composer-has-text="true"]
+    :is(.nt-chats, .nt-stage-cards) {
+    transition-duration: var(--cmux-motion-quick);
+    transition-timing-function: var(--cmux-ease-out);
+  }
+}
+
+.nt-screen[data-composer-motion][data-composer-has-text="true"] :is(.nt-chats, .nt-stage-cards) {
+  opacity: 0.28;
+  transform: translateY(calc(-1 * var(--ds-space-fixed-1)));
+}
+
+@keyframes acpmux-send-ready-pop {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* ---------- Variant B & C: Compact single-line Pill -> Multi-line Card Morph ---------- */
+
+/* New Tab compact single-line pill: +, prompt, chips and actions share one sleek horizontal row.
+   The pill radius stays harmoniously soft (RFD 0207 corner + 4 px) and softens seamlessly to the
+   unified composer radius when expanding into a multi-line card. */
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"] {
+  border-radius: calc(var(--nt-box-radius, var(--acpmux-composer-radius)) + var(--ds-space-fixed-1));
+}
+
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split] {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  grid-template-rows: minmax(var(--acpmux-bar-min-height, 52px), auto);
+  grid-template-areas: "plus field chips pick";
+  align-items: center;
+  column-gap: var(--ds-space-fixed-2);
+  padding-inline: var(--ds-space-fixed-3);
+}
+
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  > .nt-field-slot {
+  padding: 0;
+  margin-inline-end: 0;
+  align-self: center;
+}
+
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  .nt-field {
+  padding-top: var(--ds-space-fixed-3);
+  padding-bottom: var(--ds-space-fixed-3);
+}
+
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  .nt-field.acpmux-md-field
+  .acpmux-md-placeholder {
+  top: var(--ds-space-fixed-3);
+}
+
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  .acpmux-picker.nt-split-plus,
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  > .nt-foot,
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  > .acpmux-chrome-area,
+:root .nt-screen .nt-composer:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])
+  .nt-box[data-composer-multiline="false"]
+  > .nt-input[data-split]
+  > .acpmux-chrome-area
+  > .nt-pickers {
+  align-self: center;
+  margin: 0;
+}
+
+/* Agent Chat compact single-line pill on the Codex look: collapses the resting 2-row box into a
+   single pill row when single-line, then morphs back to Codex's 2-row card on multi-line input. */
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"] {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  border-radius: calc(var(--acpmux-composer-radius) + var(--ds-space-fixed-1));
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  > .acpmux-composer-field-menu
+  > .acpmux-md-field {
+  grid-column: 2;
+  grid-row: 1;
+  padding-top: var(--ds-space-fixed-3);
+  padding-bottom: var(--ds-space-fixed-3);
+  padding-inline: var(--ds-space-fixed-2);
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  > .acpmux-composer-field-menu
+  > .acpmux-md-field
+  > .acpmux-md-root {
+  min-height: var(--text-content--line-height);
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  > .acpmux-composer-field-menu
+  > .acpmux-md-field
+  .acpmux-md-placeholder {
+  top: var(--ds-space-fixed-3);
+  left: var(--ds-space-fixed-2);
+  right: var(--ds-space-fixed-2);
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  .acpmux-composer-inner
+  > :not(.acpmux-composer-actions) {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  margin-block: var(--ds-space-fixed-2);
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  > .acpmux-chrome-area
+  > .acpmux-composer-foot {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: center;
+  margin-block: var(--ds-space-fixed-2);
+}
+
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid]:is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="false"]
+  .acpmux-composer-inner
+  > .acpmux-composer-actions {
+  grid-column: 4;
+  grid-row: 1;
+  align-self: center;
+  margin-block: var(--ds-space-fixed-2);
+}
+
+/* ---------- Top-right Expand (⤢) affordance (Variants B & C, multi-line only) ---------- */
+
+.acpmux-composer-expand {
+  position: absolute;
+  top: var(--ds-space-fixed-2);
+  inset-inline-end: var(--ds-space-fixed-3);
+  z-index: var(--layer-raised, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-control-compact, 24px);
+  height: var(--ds-control-compact, 24px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--agent-muted);
+  opacity: 0;
+  transform: scale(0.84);
+  pointer-events: none;
+}
+
+.acpmux-composer-expand > .acpmux-icon {
+  width: var(--ds-space-fixed-4);
+  height: var(--ds-space-fixed-4);
+}
+
+.acpmux-composer-expand[data-visible="true"] {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .acpmux-composer-expand[data-visible="true"]:hover {
+    background: var(--acpmux-row-hover, var(--ds-surface-hover));
+    color: var(--agent-text);
+  }
+}
+
+.acpmux-composer-expand:focus-visible {
+  outline: var(--cmux-focus-ring-width, 2px) solid var(--cmux-focus-ring-color, currentColor);
+  outline-offset: var(--grid-half-step);
+  color: var(--agent-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    .acpmux-composer-expand {
+    transition:
+      opacity var(--cmux-motion-quick) var(--cmux-ease-out),
+      transform var(--cmux-motion-quick) var(--cmux-ease-out),
+      background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+      color var(--cmux-motion-quick) var(--cmux-ease-out);
+  }
+
+  :root:not(
+      [data-cmux-motion="off"],
+      [data-cmux-motion="reduced"],
+      [data-agent-motion="off"],
+      [data-agent-motion="reduced"]
+    )
+    .acpmux-composer-expand[data-visible="true"] {
+    transition-duration: var(--cmux-motion-micro), var(--cmux-motion-micro), var(--cmux-motion-quick),
+      var(--cmux-motion-quick);
+    transition-timing-function: var(--cmux-ease-settle), var(--cmux-ease-settle), var(--cmux-ease-out),
+      var(--cmux-ease-out);
+  }
+}
+
+/* Reserve top-right clearance for the expand button when multi-line so long first lines stay clear. */
+:is(.acpmux-composer-box, .nt-box):is([data-composer-motion="pill-morph"], [data-composer-motion="hero-dock"])[data-composer-multiline="true"]
+  .acpmux-md-field {
+  padding-inline-end: calc(var(--ds-space-fixed-4) + var(--ds-control-compact, 24px));
+}
+
+/* Expanded editing state toggled by the top-right ⤢ affordance. */
+:is(.acpmux-composer-box, .nt-box)[data-composer-expanded="true"] {
+  --acpmux-composer-max-height: min(68vh, 560px);
+}
+
+:is(.acpmux-composer-box, .nt-box)[data-composer-expanded="true"] .acpmux-md-field > .acpmux-md-root {
+  min-height: min(32vh, calc(10 * var(--text-content--line-height)));
+}
+
+/* ---------- Variant C: Continuous Hero-to-Dock glide GPU layer hint ---------- */
+
+.acpmux-composer-box[data-hero-gliding="true"],
+:is(.acpmux-composer-box, .nt-box)[data-pill-morphing="true"] {
+  will-change: transform, height;
+}
