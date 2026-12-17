@@ -95,12 +95,12 @@ def one_label(name: str, runs_on: str) -> bool:
 # cmux-need-xl was lost 17 min in after every leg was green); it holds only R2 credentials.
 NIGHTLY_TREE_JOBS = ("publish-tree",)
 # Credentialed jobs whose runs-on line is marked `# frozen-label:` (tests/test_ci_linux_overflow_switch_read.py):
-# pinned to one fixed label on purpose, so the overflow switch does not move them.
-FROZEN_LABEL_JOBS = {"publish", "publish-try-mac-live"}
+# pinned to one Blacksmith label on purpose, so the overflow switch does not move them.
+FROZEN_LABEL_JOBS = {"publish"}
 # RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
-                        "darwin-fallback-plan", "darwin-fallback-plan-intel", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
@@ -157,9 +157,10 @@ LINUX_RUNNER_VALUES = (
     HOSTED,
 )
 TRUSTED_RUNNER_VALUES = ("", "ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404")
-# Jobs outside this workflow's measured Linux sizes on purpose. The gate and compile-check jobs are short control
-# decisions, while the two credentialed publishers use fixed deployment labels.
-HOSTED_GATE_JOBS = ("push-gate", "compile-check-fleet", "publish", "publish-try-mac-live")
+# The one job outside this workflow's measured sizes on purpose: a ~20 s decision, before any
+# job takes a preflight-sized runner, whether a lane-branch push is superseded. It reads the
+# one-minute control pool, RUNNER_POOLS.linux_2 (tests/test_cmux_tui_superseded_gate.py pins it).
+HOSTED_GATE_JOBS = ("push-gate",)
 # Mac jobs of this workflow, as .github/runners.json `macos_jobs` declares them. compile-check-fleet (#72187, #72981)
 # holds the gateway Mac; only its fork branch names ubuntu-24.04, which a manaflow-ai run never takes, so it is no
 # Linux route and has no Blacksmith Linux size.
@@ -214,18 +215,12 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
         pin = "inputs.nightly_runner && 'cmux-need-xl' || "
-        package_route = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + pin +
-                         "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
-                         "!= github.repository && 'ubuntu-24.04' || 'cmux-linux' " + "}}")
-        target_route = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
-                        "!= github.repository && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && "
-                        "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' " + "}}")
-        for expr, expected in ((jobs["plan-build"]["runs-on"], package_route),
-                               (jobs["package"]["runs-on"], package_route),
-                               (targets["env"]["LINUX_RUNNER"], target_route)):
+        for expr, arm in ((jobs["plan-build"]["runs-on"], pin), (jobs["package"]["runs-on"], pin),
+                          (targets["env"]["LINUX_RUNNER"], "")):
             with self.subTest(expression=expr):
-                self.assertEqual(expr.replace(OVERFLOW_READ, ""), expected)
+                self.assertEqual(expr.replace(OVERFLOW_READ, ""), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + arm +
+                                 "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "
+                                 "!= github.repository && 'ubuntu-24.04' || 'cmux-linux' " + "}}")
 
     def test_the_short_jobs_are_linux_jobs_of_this_workflow(self) -> None:
         names = {name for name, _ in linux_routes()}
