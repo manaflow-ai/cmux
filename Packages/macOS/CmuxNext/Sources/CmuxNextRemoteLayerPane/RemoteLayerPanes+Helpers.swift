@@ -89,7 +89,7 @@ extension RemoteLayerHelperApprovals {
     /// One added helper as `remoteLayer.helpers.list` gives it.
     public nonisolated static func json(_ entry: RemoteLayerAddedHelper) -> [String: Any] {
         ["id": entry.id, "name": entry.name, "path": entry.path, "identifier": entry.identifier, "team_id": entry.teamID ?? NSNull(),
-         "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
+         "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none", "takes_shortcuts": entry.takesShortcuts == true]
     }
 }
 

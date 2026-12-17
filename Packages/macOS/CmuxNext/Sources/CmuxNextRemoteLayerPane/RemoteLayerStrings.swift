@@ -110,4 +110,27 @@ nonisolated enum RemoteLayerStrings {
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
+
+    // A helper taking cmux's shortcuts (RemoteLayerPaneShortcuts): the card that asks, and the pane's bar.
+    static func shortcutsTitle(_ name: String) -> String {
+        String(format: t("remoteLayer.shortcuts.title", "Let “%@” use cmux’s keyboard shortcuts?"), name)
+    }
+    static func shortcutsChanges(_ name: String) -> String {
+        String(format: t("remoteLayer.shortcuts.changes",
+                         "While its pane has the keyboard, cmux’s shortcuts stop working there: keys such as ⌘W, ⌘T, ⌘D and ⌘1 to ⌘9 go to %@ instead."), name)
+    }
+    static func shortcutsWayOut(key: String) -> String {
+        String(format: t("remoteLayer.shortcuts.wayOut",
+                         "%@ always gives them back to cmux, and a bar on the pane shows while the app has them. Stop Allowing on that bar turns this off."), key)
+    }
+    static var shortcutsAllow: String { t("remoteLayer.shortcuts.allow", "Allow") }
+    static func shortcutsWithHelper(_ name: String, key: String) -> String {
+        String(format: t("remoteLayer.shortcuts.bar.helper",
+                         "%1$@ gets cmux’s shortcuts while this pane has the keyboard. Press %2$@ to give them back to cmux."), name, key)
+    }
+    static var shortcutsReturned: String {
+        t("remoteLayer.shortcuts.bar.returned", "cmux has its shortcuts back until you leave this pane and return.")
+    }
+    static var shortcutsResume: String { t("remoteLayer.shortcuts.bar.resume", "Resume") }
+    static var shortcutsStop: String { t("remoteLayer.shortcuts.bar.stop", "Stop Allowing") }
 }

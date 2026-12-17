@@ -73,6 +73,10 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     /// input's: the terminal's shortcuts (Paste, Copy, Select All) do not run on the terminal, and
     /// the key goes on to the input through AppKit.
     public var typingOutsideFocusedTerminal = false
+    /// The key window's first responder is an any-content pane whose helper app the person lets take cmux's shortcuts
+    /// (`RemoteLayerPaneSession.takesShortcuts`): a key bound to a cmux action goes to that app instead of running
+    /// (HelperPaneKeys.takes).
+    public var helperTakesShortcuts = false
 
     public init(hasMarkedText: Bool = false, terminalCopyMode: Bool = false,
                 terminalAlternateScreen: Bool = false, primaryInputReady: Bool = false,
@@ -84,7 +88,8 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
                 topPage: String? = nil, pageKeySequencePending: Bool = false,
                 textBoxFocused: Bool = false, sidebarMultiSelection: Bool = false,
                 fileExplorerFocused: Bool = false, workspacesAsTabs: Bool = false,
-                pageReportsUnhandledKeys: Bool = false, typingOutsideFocusedTerminal: Bool = false) {
+                pageReportsUnhandledKeys: Bool = false, typingOutsideFocusedTerminal: Bool = false,
+                helperTakesShortcuts: Bool = false) {
         self.hasMarkedText = hasMarkedText
         self.terminalCopyMode = terminalCopyMode
         self.terminalAlternateScreen = terminalAlternateScreen
@@ -107,5 +112,6 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
         self.workspacesAsTabs = workspacesAsTabs
         self.pageReportsUnhandledKeys = pageReportsUnhandledKeys
         self.typingOutsideFocusedTerminal = typingOutsideFocusedTerminal
+        self.helperTakesShortcuts = helperTakesShortcuts
     }
 }

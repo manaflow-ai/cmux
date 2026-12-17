@@ -3,9 +3,9 @@
 //! the same params (cmux-tui's `catalog_request_matches_cli` compares each with its CLI verb).
 //!
 //! These pin what the rows promise: the method and params each sends, which ones the palette
-//! offers, that the three that wait on cmux's card (Open, Add, and Access when it raises a level)
-//! get the person deadline, that none is person-only, destructive or kept from MCP, and that
-//! every title is translated.
+//! offers, that the rows that wait on cmux's card (Open, Add, Allow Shortcuts, and Access when it
+//! raises a level) get the person deadline, that none is person-only, destructive or kept from
+//! MCP, and that every title is translated.
 
 use cmux_action_catalog::request::list_source;
 use cmux_action_catalog::{
@@ -25,6 +25,18 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
     ("helper.add", "helper add", "remoteLayer.helpers.add", &["path"]),
     ("helper.list", "helper list", "remoteLayer.helpers.list", &[]),
     ("helper.remove", "helper remove", "remoteLayer.helpers.remove", &["helper"]),
+    (
+        "helper.allowShortcuts",
+        "helper allow-shortcuts",
+        "remoteLayer.helpers.allowShortcuts",
+        &["helper"],
+    ),
+    (
+        "helper.revokeShortcuts",
+        "helper revoke-shortcuts",
+        "remoteLayer.helpers.revokeShortcuts",
+        &["helper"],
+    ),
     ("helper.reload", "helper reload", "remoteLayer.helpers.reload", &["helper"]),
     ("helper.access", "helper access", "remoteLayer.helpers.access", &["helper", "access"]),
     ("helper.check", "helper check", "remoteLayer.helpers.check", &["path", "socket"]),
@@ -37,7 +49,14 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
 /// answers the tabs it restarted, Access the helper's level).
-const IN_PALETTE: &[&str] = &["helper.open", "helper.openNamed", "helper.add", "helper.remove"];
+const IN_PALETTE: &[&str] = &[
+    "helper.open",
+    "helper.openNamed",
+    "helper.add",
+    "helper.remove",
+    "helper.allowShortcuts",
+    "helper.revokeShortcuts",
+];
 
 fn row(id: &str) -> &'static Action {
     find(id).unwrap_or_else(|| panic!("{id} is not a catalog action"))
@@ -85,7 +104,8 @@ fn tree_says_it_answers_only_inside_cmux() {
 }
 
 /// The approval card is cmux's own and the person answers it there, so no row is person-only, and
-/// every row reaches MCP. Nothing deletes a person's data: Remove narrows trust, Quit keeps the tab.
+/// every row reaches MCP. Nothing deletes a person's data: Remove and Revoke Shortcuts narrow
+/// trust, Quit keeps the tab.
 #[test]
 fn every_row_reaches_mcp_and_none_is_person_only_or_destructive() {
     for (id, ..) in ROWS {
@@ -120,14 +140,21 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
     assert!(argument(row("helper.add"), "path").required);
 }
 
-/// Open and Add wait for the person's answer on the approval card, and so does Access when it
-/// raises a level, so `action.run` gives them the person deadline; the checks that read a signature, an accessibility tree or restart a process
-/// get the waited-run one.
+/// Open, Add and Allow Shortcuts wait for the person's answer on cmux's card, and so does Access
+/// when it raises a level, so `action.run` gives them the person deadline (Revoke Shortcuts asks
+/// nothing); the checks that read a signature, an accessibility tree or restart a process get the
+/// waited-run one.
 #[test]
 fn waits_match_the_work() {
-    for id in ["helper.open", "helper.openNamed", "helper.add", "helper.access"] {
+    for id in
+        ["helper.open", "helper.openNamed", "helper.add", "helper.access", "helper.allowShortcuts"]
+    {
         assert!(row(id).waits_for_person, "{id} waits for the approval card");
     }
+    assert!(
+        !row("helper.revokeShortcuts").waits_for_person,
+        "taking the shortcuts back asks nothing"
+    );
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
         assert!(row(id).waits_for_result, "{id} outlasts the 2 s control-plane deadline");
     }
@@ -176,10 +203,16 @@ fn access_takes_one_of_three_levels_and_says_who_grants_it() {
     }
 }
 
-/// Remove, Reload and Access pick an added helper from the app's own list, by id, titled by name.
+/// Remove, Reload, Access and the two shortcut rows pick an added helper from the app's own list, by id, titled by name.
 #[test]
 fn the_helper_argument_lists_the_added_helpers() {
-    for id in ["helper.remove", "helper.reload", "helper.access"] {
+    for id in [
+        "helper.remove",
+        "helper.reload",
+        "helper.access",
+        "helper.allowShortcuts",
+        "helper.revokeShortcuts",
+    ] {
         let helper = argument(row(id), "helper");
         assert!(helper.required, "{id}");
         let suggestions = helper.suggestions.expect("suggestions");

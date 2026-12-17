@@ -7363,6 +7363,1062 @@
           }
         }
       }
+    },
+    "remoteLayer.shortcuts.title": {
+      "comment": "Card title: asks whether a helper app (its name) may receive cmux's keyboard shortcuts. cmux is the app's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let “%@” use cmux’s keyboard shortcuts?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد السماح لـ “%@” باستخدام اختصارات لوحة مفاتيح cmux؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dozvoliti da „%@” koristi prečice na tastaturi aplikacije cmux?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du lade “%@” bruge cmux’ tastaturgenveje?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ die Tastaturkurzbefehle von cmux verwenden lassen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Permitir que “%@” use los atajos de teclado de cmux?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autoriser « %@ » à utiliser les raccourcis clavier de cmux ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consentire a “%@” di usare le abbreviazioni da tastiera di cmux?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”にcmuxのキーボードショートカットの使用を許可しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុញ្ញាតឱ្យ “%@” ប្រើផ្លូវកាត់ក្ដារចុចរបស់ cmux ឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”이(가) cmux의 키보드 단축키를 사용하도록 허용하시겠습니까?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du la «%@» bruke tastatursnarveiene til cmux?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pozwolić aplikacji „%@” używać skrótów klawiszowych cmux?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir que “%@” use os atalhos de teclado do cmux?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить «%@» использовать сочетания клавиш cmux?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุญาตให้ “%@” ใช้ปุ่มลัดของ cmux หรือไม่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” uygulamasının cmux klavye kısayollarını kullanmasına izin verilsin mi?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозволити «%@» використовувати сполучення клавіш cmux?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép “%@” dùng các phím tắt của cmux?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许“%@”使用 cmux 的键盘快捷键吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要允許「%@」使用 cmux 的鍵盤快速鍵嗎？"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.changes": {
+      "comment": "Card line: what changes when a helper app (its name, at the end) may receive cmux's shortcuts. The key symbols stay as written.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While its pane has the keyboard, cmux’s shortcuts stop working there: keys such as ⌘W, ⌘T, ⌘D and ⌘1 to ⌘9 go to %@ instead."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ما دامت لوحته تملك لوحة المفاتيح، تتوقف اختصارات cmux عن العمل هناك: مفاتيح مثل ⌘W و⌘T و⌘D ومن ⌘1 إلى ⌘9 تذهب إلى %@ بدلاً من ذلك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dok njen panel ima tastaturu, prečice aplikacije cmux tamo ne rade: tipke kao što su ⌘W, ⌘T, ⌘D i ⌘1 do ⌘9 umjesto toga idu aplikaciji %@."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så længe dens panel har tastaturet, virker cmux’ genveje ikke der: taster som ⌘W, ⌘T, ⌘D og ⌘1 til ⌘9 går til %@ i stedet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solange der Bereich der App die Tastatur hat, funktionieren die Kurzbefehle von cmux dort nicht: Tasten wie ⌘W, ⌘T, ⌘D und ⌘1 bis ⌘9 gehen stattdessen an %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mientras su panel tenga el teclado, los atajos de cmux dejan de funcionar ahí: teclas como ⌘W, ⌘T, ⌘D y de ⌘1 a ⌘9 van a %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tant que son panneau a le clavier, les raccourcis de cmux n’y fonctionnent plus : des touches comme ⌘W, ⌘T, ⌘D et ⌘1 à ⌘9 vont à %@ à la place."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finché il suo pannello ha la tastiera, le abbreviazioni di cmux lì non funzionano: tasti come ⌘W, ⌘T, ⌘D e da ⌘1 a ⌘9 vanno invece a %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "そのペインにキーボードがある間、cmuxのショートカットはそこで機能しなくなり、⌘W、⌘T、⌘D、⌘1〜⌘9などのキーは代わりに%@に送られます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខណៈពេលដែលផ្ទាំងរបស់វាមានក្ដារចុច ផ្លូវកាត់របស់ cmux ឈប់ដំណើរការនៅទីនោះ៖ គ្រាប់ចុចដូចជា ⌘W, ⌘T, ⌘D និង ⌘1 ដល់ ⌘9 នឹងទៅកាន់ %@ ជំនួសវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "해당 패널에 키보드가 있는 동안에는 cmux 단축키가 그곳에서 작동하지 않으며, ⌘W, ⌘T, ⌘D, ⌘1~⌘9 같은 키가 대신 %@(으)로 전달됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så lenge panelet har tastaturet, slutter snarveiene til cmux å virke der: taster som ⌘W, ⌘T, ⌘D og ⌘1 til ⌘9 går til %@ i stedet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gdy panel aplikacji ma klawiaturę, skróty cmux przestają tam działać: klawisze takie jak ⌘W, ⌘T, ⌘D oraz ⌘1 do ⌘9 trafiają do aplikacji %@."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enquanto o painel do app tiver o teclado, os atalhos do cmux deixam de funcionar ali: teclas como ⌘W, ⌘T, ⌘D e ⌘1 a ⌘9 vão para %@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока клавиатура находится в панели приложения, сочетания клавиш cmux там не работают: такие клавиши, как ⌘W, ⌘T, ⌘D и ⌘1–⌘9, получает %@."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ขณะที่บานหน้าต่างของแอปมีคีย์บอร์ดอยู่ ปุ่มลัดของ cmux จะไม่ทำงานที่นั่น ปุ่มอย่าง ⌘W, ⌘T, ⌘D และ ⌘1 ถึง ⌘9 จะถูกส่งไปที่ %@ แทน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bölmesi klavyeye sahipken cmux kısayolları orada çalışmaz: ⌘W, ⌘T, ⌘D ve ⌘1 ile ⌘9 arası gibi tuşlar bunun yerine %@ uygulamasına gider."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поки клавіатура перебуває в панелі програми, сполучення клавіш cmux там не працюють: такі клавіші, як ⌘W, ⌘T, ⌘D і ⌘1–⌘9, отримує %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi ngăn của ứng dụng đang giữ bàn phím, các phím tắt của cmux không hoạt động ở đó: các phím như ⌘W, ⌘T, ⌘D và ⌘1 đến ⌘9 sẽ được gửi đến %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当它的面板拥有键盘时，cmux 的快捷键在那里不再起作用：⌘W、⌘T、⌘D 以及 ⌘1 到 ⌘9 等按键会改为发送给 %@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當它的面板擁有鍵盤時，cmux 的快速鍵在那裡不再有作用：⌘W、⌘T、⌘D 以及 ⌘1 到 ⌘9 等按鍵會改為傳送給 %@。"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.wayOut": {
+      "comment": "Card line: how to get cmux's shortcuts back. %@ is a key combination in symbols (⌥⌘↩). Stop Allowing is the bar's button (remoteLayer.shortcuts.bar.stop): use the same wording.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ always gives them back to cmux, and a bar on the pane shows while the app has them. Stop Allowing on that bar turns this off."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ يعيدها دائمًا إلى cmux، ويظهر شريط على اللوحة ما دامت لدى التطبيق. خيار “إيقاف السماح” في ذلك الشريط يوقف هذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ih uvijek vraća aplikaciji cmux, a traka na panelu je vidljiva dok ih aplikacija ima. „Prestani dozvoljavati” na toj traci ovo isključuje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ giver dem altid tilbage til cmux, og en bjælke på panelet vises, så længe appen har dem. “Stop med at tillade” på bjælken slår dette fra."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ gibt sie jederzeit an cmux zurück, und eine Leiste am Bereich zeigt an, solange die App sie hat. „Nicht mehr erlauben“ in dieser Leiste schaltet dies wieder aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ siempre se los devuelve a cmux, y una barra en el panel se muestra mientras la app los tiene. “Dejar de permitir” en esa barra lo desactiva."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ les rend toujours à cmux, et une barre sur le panneau s’affiche tant que l’app les a. « Ne plus autoriser » dans cette barre désactive cette option."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ le restituisce sempre a cmux, e una barra sul pannello è visibile finché l’app le ha. “Non consentire più” su quella barra disattiva questa opzione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@でいつでもcmuxに戻せます。アプリがショートカットを持っている間はペインにバーが表示され、そのバーの“許可をやめる”でオフにできます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ តែងតែប្រគល់ពួកវាត្រឡប់ទៅ cmux វិញ ហើយរបារមួយនៅលើផ្ទាំងនឹងបង្ហាញខណៈពេលដែលកម្មវិធីមានពួកវា។ “ឈប់អនុញ្ញាត” នៅលើរបារនោះបិទមុខងារនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@을(를) 누르면 언제든지 cmux로 되돌아오며, 앱이 단축키를 가진 동안에는 패널에 막대가 표시됩니다. 그 막대의 ‘허용 중지’로 이 기능을 끌 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ gir dem alltid tilbake til cmux, og en linje på panelet vises så lenge appen har dem. «Slutt å tillate» på linjen slår dette av."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ zawsze oddaje je cmux, a pasek na panelu jest widoczny, dopóki ma je aplikacja. „Przestań zezwalać” na tym pasku wyłącza tę funkcję."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ sempre os devolve ao cmux, e uma barra no painel aparece enquanto o app os tem. “Parar de Permitir” nessa barra desativa isso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ всегда возвращает их cmux, а пока они у приложения, на панели отображается полоса. Кнопка «Больше не разрешать» на этой полосе отключает эту возможность."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ จะคืนปุ่มลัดให้ cmux ได้เสมอ และจะมีแถบแสดงบนบานหน้าต่างขณะที่แอปมีปุ่มลัดอยู่ “หยุดอนุญาต” บนแถบนั้นจะปิดการทำงานนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ onları her zaman cmux’a geri verir ve uygulama onlara sahipken bölmede bir çubuk görünür. Bu çubuktaki “İzni Kaldır” bunu kapatır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ завжди повертає їх cmux, а поки вони в програми, на панелі показано смугу. Кнопка «Більше не дозволяти» на цій смузі вимикає це."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ luôn trả chúng lại cho cmux, và một thanh trên ngăn sẽ hiển thị trong khi ứng dụng giữ chúng. “Ngừng cho phép” trên thanh đó sẽ tắt tính năng này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 %@ 始终可将快捷键交还给 cmux；应用拥有快捷键期间，面板上会显示一个栏。点按该栏上的“停止允许”即可关闭此功能。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 %@ 一律可將快速鍵交還給 cmux；App 擁有快速鍵期間，面板上會顯示一個列。按一下該列上的「停止允許」即可關閉此功能。"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.allow": {
+      "comment": "Button on the card: lets the helper app receive cmux's shortcuts. Only the person's own click presses it.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "السماح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dozvoli"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillad"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autoriser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អនុញ្ញាត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitir"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อนุญาต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İzin Ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дозволити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.bar.helper": {
+      "comment": "Bar above a helper app's pane: %1$@ is the app's name, %2$@ a key combination in symbols (⌥⌘↩).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ gets cmux’s shortcuts while this pane has the keyboard. Press %2$@ to give them back to cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحصل %1$@ على اختصارات cmux ما دامت هذه اللوحة تملك لوحة المفاتيح. اضغط على %2$@ لإعادتها إلى cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ dobija prečice aplikacije cmux dok ovaj panel ima tastaturu. Pritisnite %2$@ da ih vratite aplikaciji cmux."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ får cmux’ genveje, så længe dette panel har tastaturet. Tryk på %2$@ for at give dem tilbage til cmux."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ erhält die Kurzbefehle von cmux, solange dieser Bereich die Tastatur hat. Drücke %2$@, um sie an cmux zurückzugeben."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ recibe los atajos de cmux mientras este panel tenga el teclado. Pulsa %2$@ para devolvérselos a cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ reçoit les raccourcis de cmux tant que ce panneau a le clavier. Appuyez sur %2$@ pour les rendre à cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ riceve le abbreviazioni di cmux finché questo pannello ha la tastiera. Premi %2$@ per restituirle a cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペインにキーボードがある間、cmuxのショートカットは%1$@に送られます。%2$@を押すとcmuxに戻ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ទទួលបានផ្លូវកាត់របស់ cmux ខណៈពេលដែលផ្ទាំងនេះមានក្ដារចុច។ ចុច %2$@ ដើម្បីប្រគល់ពួកវាត្រឡប់ទៅ cmux វិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 패널에 키보드가 있는 동안 %1$@이(가) cmux 단축키를 받습니다. cmux로 되돌리려면 %2$@을(를) 누르세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ får snarveiene til cmux så lenge dette panelet har tastaturet. Trykk på %2$@ for å gi dem tilbake til cmux."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ otrzymuje skróty cmux, gdy ten panel ma klawiaturę. Naciśnij %2$@, aby oddać je cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ recebe os atalhos do cmux enquanto este painel tiver o teclado. Pressione %2$@ para devolvê-los ao cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ получает сочетания клавиш cmux, пока клавиатура находится в этой панели. Нажмите %2$@, чтобы вернуть их cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ จะได้รับปุ่มลัดของ cmux ขณะที่บานหน้าต่างนี้มีคีย์บอร์ดอยู่ กด %2$@ เพื่อคืนให้ cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölme klavyeye sahipken cmux kısayollarını %1$@ alır. Onları cmux’a geri vermek için %2$@ tuşlarına basın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ отримує сполучення клавіш cmux, поки клавіатура перебуває в цій панелі. Натисніть %2$@, щоб повернути їх cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nhận các phím tắt của cmux khi ngăn này đang giữ bàn phím. Nhấn %2$@ để trả chúng lại cho cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此面板拥有键盘时，%1$@ 会收到 cmux 的快捷键。按 %2$@ 可将它们交还给 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此面板擁有鍵盤時，%1$@ 會收到 cmux 的快速鍵。按 %2$@ 可將它們交還給 cmux。"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.bar.returned": {
+      "comment": "Bar above a helper app's pane after the person took cmux's shortcuts back there.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux has its shortcuts back until you leave this pane and return."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استعاد cmux اختصاراته إلى أن تغادر هذه اللوحة وتعود إليها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ponovo ima svoje prečice dok ne napustite ovaj panel i ne vratite se."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux har sine genveje tilbage, indtil du forlader dette panel og vender tilbage."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux hat seine Kurzbefehle zurück, bis du diesen Bereich verlässt und zurückkehrst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ha recuperado sus atajos hasta que salgas de este panel y vuelvas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux a récupéré ses raccourcis jusqu’à ce que vous quittiez ce panneau et y reveniez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ha di nuovo le sue abbreviazioni finché non lasci questo pannello e vi ritorni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペインを離れて戻るまで、ショートカットはcmuxに戻っています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux មានផ្លូវកាត់របស់វាវិញ រហូតដល់អ្នកចាកចេញពីផ្ទាំងនេះហើយត្រឡប់មកវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 패널을 떠났다가 돌아올 때까지 cmux가 단축키를 다시 가집니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux har snarveiene sine tilbake til du forlater dette panelet og kommer tilbake."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux odzyskał swoje skróty do czasu, aż opuścisz ten panel i do niego wrócisz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux tem seus atalhos de volta até você sair deste painel e voltar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сочетания клавиш снова у cmux, пока вы не покинете эту панель и не вернётесь."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ได้ปุ่มลัดคืนแล้ว จนกว่าคุณจะออกจากบานหน้าต่างนี้แล้วกลับมา"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölmeden ayrılıp geri dönene kadar kısayollar yeniden cmux’ta."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сполучення клавіш знову в cmux, доки ви не залишите цю панель і не повернетеся."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux đã lấy lại các phím tắt cho đến khi bạn rời ngăn này rồi quay lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你离开此面板并返回之前，快捷键已交还给 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你離開此面板並返回之前，快速鍵已交還給 cmux。"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.bar.resume": {
+      "comment": "Button on the bar: the helper app gets cmux's shortcuts again in this pane.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استئناف"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nastavi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Genoptag"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsetzen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reanudar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reprendre"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riprendi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再開"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្ត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "재개"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsett"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wznów"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retomar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Возобновить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ดำเนินการต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sürdür"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відновити"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếp tục"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續"
+          }
+        }
+      }
+    },
+    "remoteLayer.shortcuts.bar.stop": {
+      "comment": "Button on the bar: the helper app no longer receives cmux's shortcuts, in any pane, until the person allows it again.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Allowing"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف السماح"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prestani dozvoljavati"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop med at tillade"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht mehr erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dejar de permitir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne plus autoriser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non consentire più"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可をやめる"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ឈប់អនុញ្ញាត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허용 중지"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slutt å tillate"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przestań zezwalać"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de Permitir"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Больше не разрешать"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หยุดอนุญาต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İzni Kaldır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Більше не дозволяти"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngừng cho phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止允许"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止允許"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

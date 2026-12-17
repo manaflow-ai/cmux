@@ -19,6 +19,9 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     public var standing = RemoteLayerHelperStanding()
     /// Where cmux is, when it may use it.
     public var facts: RemoteLayerCmuxFacts?
+    /// The helper the person added that this code is, sealed (``RemoteLayerHelperLauncher/sealedHelper(_:)``): the only
+    /// code their word on cmux's shortcuts can reach. Nil for any other.
+    public var sealedHelper: RemoteLayerAddedHelper?
 }
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
@@ -197,11 +200,13 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             // swapped after the check above (the sample's too) is caught here, before the pane shows a frame of it or
             // sends it a key. It is checked stopped, before any of its code runs: started running, other code could
             // pass the socket on and exec the added helper's in its place before this check.
-            var preview: RemoteLayerHelperSigner?
+            var preview: RemoteLayerHelperSigner?, sealed: RemoteLayerAddedHelper?
             do {
                 let activeSources = await sourcePolicy.current()
                 if approvals != nil || activeSources != .any {
-                    preview = try admit(RemoteLayerCode.process(pid), once: once, launched: true, sources: activeSources)
+                    let code = RemoteLayerCode.process(pid)
+                    preview = try admit(code, once: once, launched: true, sources: activeSources)
+                    sealed = sealedHelper(code)
                 }
             } catch {
                 Darwin.kill(pid, SIGKILL)
@@ -217,7 +222,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             } else if allowed.helper != nil { _ = await handOver(allowed, pid: pid) }
             Darwin.kill(pid, SIGCONT)
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path),
-                                           standing: allowed, facts: allowed.helper == expected.helper ? facts : nil)
+                                           standing: allowed, facts: allowed.helper == expected.helper ? facts : nil, sealedHelper: sealed)
         } catch let refused as Failure {
             Darwin.close(pair[0])
             throw refused
@@ -278,7 +283,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         // (PROTOCOL.md, "Isolation and safety"). It is told its level and where cmux is, as a started one is.
         let allowed = standing(code, launched: false)
         return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)),
-                                       standing: allowed, facts: await handOver(allowed))
+                                       standing: allowed, facts: await handOver(allowed), sealedHelper: sealedHelper(code))
     }
 
     /// The code of the process listening on connected socket `fd`, by the kernel's audit token for it.
