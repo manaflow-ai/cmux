@@ -29,7 +29,7 @@ enum TerminalHostActionRoute {
         case .toggleSplitZoom:
             return Route(id: "toggleSplitZoom")
         case .newTab:
-            return Route(id: "newSurface")
+            return Route(id: "newTab.default") // Cmd-T's action and kind rule (`tabs.newTabTemplate`), not a plain terminal: a Cmd-T Ghostty took differed from the +
         case .closeTab(let mode):
             return Route(id: closeTab(mode))
         case .gotoTab(let target):

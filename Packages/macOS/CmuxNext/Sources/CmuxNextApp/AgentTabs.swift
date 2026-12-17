@@ -89,10 +89,10 @@ final class AgentTabStore {
     /// Moves fork tab `key`, opened in chat tab `chat`'s pane, to a new strip column (`left`: before the chat's) or, nil, a new row.
     var placeFork: @MainActor (_ key: String, _ chat: String, _ left: Bool?) -> Void = { _, _, _ in }
     var placeForkScoped: @MainActor (_ key: AgentTabKey, _ chat: AgentTabKey, _ left: Bool?) -> Void = { _, _, _ in }
-    /// Keeps a tab about to be made in pane `pane` for a move elsewhere out of its strip (``OutboundTab``).
-    var holdOutbound: @MainActor (_ pane: PaneID, _ daemon: DaemonService) -> OutboundTab? = { _, _ in nil }
+    var holdOutbound: @MainActor (_ pane: PaneID, _ daemon: DaemonService) -> OutboundTab? = { _, _ in nil } // keeps a tab about to be made in `pane` for a move elsewhere out of its strip (``OutboundTab``)
     var chatInAgentDockScoped: @MainActor (_ chat: AgentTabKey) -> Bool = { _ in false } // its pane is in the agent chat dock (#46926)
     var moveToNewWorkspace: @MainActor (_ key: String, _ machine: String, _ newWindow: Bool) async -> Bool = { _, _, _ in false } // true once its window is placed
+    var terminalFirst: @MainActor () -> Bool = { false } // `tabs.newTabTemplate` is `terminal`, read at each call (the next new tab follows a change)
     /// Selects tab `key` in its pane without moving keyboard focus (an unfocused subagent tab).
     var selectInPane: @MainActor (String) -> Void = { _ in }
     var selectInPaneScoped: @MainActor (AgentTabKey) -> Void = { _ in }

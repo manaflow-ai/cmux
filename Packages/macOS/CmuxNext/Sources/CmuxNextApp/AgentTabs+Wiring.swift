@@ -9,6 +9,7 @@ import CmuxNextDaemonService
 import CmuxNextFloating
 import CmuxNextHomeEngine
 import CmuxNextTabs
+import CmuxNextWindowRules
 import enum CmuxNextLayout.ChatColumnPlacement
 import struct CmuxNextLayout.MainPaneLayout
 import Foundation
@@ -80,9 +81,8 @@ extension AgentTabStore {
         return response.surface
     }
 
-    /// Whether a new or empty workspace of `daemon` opens with an agent tab: this Mac's opens the
-    /// New Tab page; another machine's opens only a chat it asked for (its terminal otherwise).
-    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool { canHost(on: daemon) && (daemon.isLocal || chat) }
+    /// Whether a new or empty workspace of `daemon` opens with an agent tab: a chat it asked for, else what `PersonsFirstTab` gives (`tabs.newTabTemplate`) on this Mac.
+    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool { canHost(on: daemon) && (daemon.isLocal || chat) && (chat || PersonsFirstTab.kind(canHostAgent: true, terminalFirst: terminalFirst()) == .page) }
 
     /// The chat seed of new `workspace`, held before its tab is known: the
     /// tree can list the tab before new-conversation-tab replies, and a view
@@ -260,7 +260,7 @@ extension AgentTabStore {
                 guard kind == .browser else { guard target.daemon.connection != nil else { return false }; target.newTerminalTab(cwd: start, daemonResolvesCwd: true, placementOwner: placed != nil, then: placed); return true }
                 return target.newBrowserTab(placementOwner: placed != nil, then: placed)
             }
-        }
+        }; tabs.terminalFirst = { [weak services] in services?.settings?.snapshot.newTabTemplate == .terminal }
         tabs.lookupScoped = { [weak services] key in
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
             return (record: record, store: services.machines.daemon(forTab: tab).store)

@@ -52,7 +52,7 @@ struct WorkspaceSpawner {
     /// so the row's title is the daemon's from the first frame.
     func start() -> () async throws -> String {
         // A plain Cmd-N into a window shows the workspace its daemon reserved before the key (`AgentTabStore.reserveWorkspace`).
-        let use = daemon.connection == nil ? nil : daemon.store.reservedWorkspaceUse(plain: windowID != nil && spawn.isPlainNewTabPage && windows.services.agentTabs.showsWorkspaceAtOnce(on: daemon), home: windows.services.daemon.store)
+        let use = daemon.connection == nil ? nil : daemon.store.reservedWorkspaceUse(plain: windowID != nil && spawn.isPlainNewTabPage && windows.services.agentTabs.showsWorkspaceAtOnce(on: daemon) && WorkspaceCreation.opensPage(spawn, on: daemon, tabs: windows.services.agentTabs), home: windows.services.daemon.store)
         if let span = use?.span { BenchSpans.mark(span) }
         let key = spawn.key ?? use?.key ?? WorkspaceKey.generate(), daemon = daemon, services = windows.services, machine = MachineID(daemon.machineID)
         let (row, rule) = spawn.placement(setting: NewWorkspacePlacements.rule(for: windowID, in: windows), opening: key.rawValue, in: windowID, tells: windows.registry.closeSelection, on: daemon.connection == nil ? nil : machine, rows: windowID.flatMap(windows.controller(for:))?.sidebar.model) // one read of the rows; the rule hears of a person's create before the window can show it, and a folded group over the current workspace opens
@@ -100,7 +100,7 @@ struct WorkspaceSpawner {
         let browser = spawn.showFirstBrowser(key, name: name, on: daemon, create: { try await repair.createBrowserWorkspace(key, name: name, tab: $0, on: $1) }, handOver: { key, tab in // the focus rules drop an address bar's focus when its pane's tab changes: a person typing in the stand-in's field keeps it
             if services.cache.moveBrowser(key, to: tab), let content = windows.controller(for: windowID)?.content, content.focus.state.target == .addressBar, content.focus.state.resolved.tab == key { content.expectFocus(on: tab.surface, target: .addressBar) }
         })
-        guard browser != nil || (spawn.showsBeforeDaemon(local: daemon.isLocal) && services.agentTabs.showsWorkspaceAtOnce(on: daemon)) else { return nil }
+        guard browser != nil || (spawn.showsBeforeDaemon(local: daemon.isLocal) && services.agentTabs.showsWorkspaceAtOnce(on: daemon) && WorkspaceCreation.opensPage(spawn, on: daemon, tabs: services.agentTabs)) else { return nil } // a terminal first tab (`tabs.newTabTemplate`) waits for the daemon
         let room = services.machines.local.store.profile(spawn.profile ?? profile)
         let cwd = spawn.startFolder(roomFolder: room?.defaults?.cwd, local: daemon.isLocal, daemonDefault: NewTerminalStart.defaultFolder(on: daemon))
         // Claimed at the press (`start`): the intent's reconcile selects it in this window in this turn, and the window swaps to it in this turn's
