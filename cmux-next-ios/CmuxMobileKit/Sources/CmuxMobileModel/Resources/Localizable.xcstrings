@@ -181,7 +181,7 @@
         }
       }
     },
-    "mobile.error.interrupted": {
+    "mobile.connection.interrupted": {
       "comment": "Shown after the Mac stayed unreachable; the page retries by itself.",
       "extractionState": "manual",
       "localizations": {

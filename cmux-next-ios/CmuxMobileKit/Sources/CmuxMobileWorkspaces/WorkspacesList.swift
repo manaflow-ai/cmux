@@ -2396,7 +2396,7 @@ struct StatusLine: View {
         case .idle:
             let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
             return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
-        case .offline: return [String(localized: "mobile.workspaces.offline", defaultValue: "offline", bundle: .module), place(workspace, macName: nil)].filter { !$0.isEmpty }
+        case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }
 }
