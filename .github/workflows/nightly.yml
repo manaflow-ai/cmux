@@ -5909,41 +5909,11 @@ jobs:
       - uses: *a-checkout
         with: *nightly-with-dup-6
       - *ci-infra-scripts-local
-      # Stopgap: the overlaid supersede script (ci-infra/stable) still cancels a run whose
-      # nightly-next-build has started. cmux-infra 47bcc9d9 fixes that in the script; remove this
-      # step and the mode switch below once ci-infra/stable carries it. Until then, while any other
-      # nightly-next run has a started (or finished) nightly-next-build, the pass only logs (dry).
-      # Any read error also means dry: a missed supersede costs a queued run, a wrong one a build.
-      - name: Keep runs whose nightly-next-build has started
-        id: started-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -uo pipefail
-          mode=dry
-          if runs=$(gh api "repos/$REPO/actions/workflows/nightly.yml/runs?branch=nightly-next&status=in_progress&per_page=50" --jq '.workflow_runs[].id'); then
-            mode=on
-            for r in $runs; do
-              [ "$r" = "$RUN_ID" ] && continue
-              if ! started=$(gh api "repos/$REPO/actions/runs/$r/jobs?filter=latest&per_page=100" --paginate \
-                  --jq '.jobs[] | select(.name == "nightly-next-build" and (.status | IN("queued", "pending", "waiting", "requested") | not)) | .id'); then
-                mode=dry; echo "could not read the jobs of run $r: this pass only logs"; break
-              fi
-              if [ -n "$started" ]; then
-                mode=dry; echo "run $r has a started nightly-next-build: this pass only logs"; break
-              fi
-            done
-          else
-            echo "could not list in-progress nightly-next runs: this pass only logs"
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Cancel older queued nightly-next runs this commit contains
         env:
           GH_TOKEN: ${{ github.token }}
-          NIGHTLY_NEXT_SUPERSEDE_QUEUED: ${{ steps.started-build.outputs.mode == 'on' && (vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED || 'on') || 'dry' }}
-        run: bash scripts/ci/nightly-steps/inline-22-cancel-older-queued-nightly-ne.sh
+          NIGHTLY_NEXT_SUPERSEDE_QUEUED: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED || 'on' }}
+        run: bash scripts/nightly-next-no-cancel.sh # stopgap until infra 47bcc9d9
   # Why: jobs/admit-nightly-next-source.md
   admit-nightly-next-source:
     needs: [decide, resolve-nightly-cmux-tui-client]
