@@ -1,0 +1,9 @@
+{
+  "id": "cloud-plan-counts-localized",
+  "title": "On a German phone Cloud machines' plan rows read 2 von 5 and 3,5 von 10, not 2 of 5",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileChiefTests/CloudPlanCountsLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachinesScreen.swift"
+  ]
+}

@@ -11,6 +11,8 @@ private let theme = CmuxMobileTheme.standard
 /// Pause, Keep, Grow, Snapshots, Archive and Delete, Delete). **+** makes a new machine; archives
 /// of deleted machines restore as new ones.
 public struct CloudMachinesScreen: View {
+    /// The module's catalog, where the plan rows' "2 of 5" resolves (the app bundle has none).
+    static var catalogBundle: Bundle { .module }
     @State private var model: CloudMachinesModel
     @State private var creating = false
     /// Opens the Cloud chats through a paired Mac (the shell's Cloud Chats sheet); nil hides it.
@@ -64,10 +66,10 @@ public struct CloudMachinesScreen: View {
             if let plan = model.plan {
                 Section {
                     LabeledContent(String(localized: "Plan", bundle: .module), value: plan.planID.capitalized)
-                    LabeledContent(String(localized: "Running", bundle: .module), value: "\(plan.active) of \(plan.maxActive)")
-                    LabeledContent(String(localized: "Saved", bundle: .module), value: "\(plan.saved) of \(plan.maxSaved)")
+                    LabeledContent(String(localized: "Running", bundle: .module), value: String(localized: "mobile.cloud.countOf", defaultValue: "\(plan.active) of \(plan.maxActive)", bundle: .module))
+                    LabeledContent(String(localized: "Saved", bundle: .module), value: String(localized: "mobile.cloud.countOf", defaultValue: "\(plan.saved) of \(plan.maxSaved)", bundle: .module))
                     if let used = plan.hoursUsed {
-                        LabeledContent(String(localized: "Machine hours", bundle: .module), value: plan.hoursIncluded.map { "\(used.formatted(.number.precision(.fractionLength(0...1)))) of \($0.formatted())" }
+                        LabeledContent(String(localized: "Machine hours", bundle: .module), value: plan.hoursIncluded.map { String(localized: "mobile.cloud.hoursOf", defaultValue: "\(used.formatted(.number.precision(.fractionLength(0...1)))) of \($0.formatted())", bundle: .module) }
                             ?? used.formatted(.number.precision(.fractionLength(0...1))))
                     }
                 }

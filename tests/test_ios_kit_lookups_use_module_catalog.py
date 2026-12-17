@@ -172,6 +172,9 @@ HAND_PLURAL = re.compile(r'== 1 \? "[^"\n]*" : "\\\([^)\n]+\) [A-Za-z][^"\n]*"')
 # A literal title for an action type (`FeedSwipeAction(id: "read", title: "Read", ...)`): the String is drawn as it is
 # (2026-12-17: the Feed's swipe actions, Unread, Done, Allow, Deny, read English on a German phone).
 ACTION_TITLE = re.compile(r'\b[A-Z][A-Za-z]*Action\((?:id: [^,\n]+, )?title: "[A-Z][^"\n]*"')
+# A literal value that joins numbers with an English word (`LabeledContent("Running", value: "\\(a) of \\(b)")`):
+# drawn as it is (2026-12-17: Cloud machines' "2 of 5" and "3.5 of 10" machine hours on a German phone).
+VALUE_WORDS = re.compile(r'\bvalue: "\\\([^"\n]*\) [a-z]+ \\\(')
 FAILED_SENTENCE = re.compile(r"\.failed\((?:message: )?\"[A-Z][^\"\\]* [^\"\\]*\.\"\)")
 
 
@@ -189,6 +192,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
             found += [m.group(0) for m in FAILED_SENTENCE.finditer(text)]
             found += [m.group(0) for m in HAND_PLURAL.finditer(text)]
             found += [m.group(0) for m in ACTION_TITLE.finditer(text)]
+            found += [m.group(0) for m in VALUE_WORDS.finditer(text)]
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -366,6 +370,8 @@ def test_patterns() -> None:
     assert bare_lookups('Text(n == 1 ? "1 tab" : "\\(n) tabs")') != []
     assert bare_lookups('FeedSwipeAction(id: "read", title: "Read", systemImage: "envelope.open")') != []
     assert bare_lookups('FeedSwipeAction(id: "read", title: FeedText.read, systemImage: "envelope.open")') == []
+    assert bare_lookups('LabeledContent(t, value: "\\(plan.active) of \\(plan.maxActive)")') != []
+    assert bare_lookups('LabeledContent(t, value: String(localized: "k", defaultValue: "\\(a) of \\(b)", bundle: .module))') == []
     assert bare_lookups('let id = i % 3 == 1 ? "\\(root)-b" : "\\(root)-b-c"') == []
     assert bare_lookups('Text(String(localized: "k", defaultValue: "\\(n) tabs", bundle: .module))') == []
     assert bare_lookups('members = .failed(String(localized: "k", defaultValue: "Couldn\'t load.", bundle: .module))') == []
