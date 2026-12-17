@@ -473,9 +473,45 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// not counted by the screen (verify/terminal-scroll-flood.md, Open).
     @MainActor
     func testOlderRowsAreNotAskedForOnceThePhonesCopyIsFull() throws {
+        _ = try mirrorLimit(rest: 3, seconds: 135)
+    }
+
+    /// "isn't there a viewport jump in the terminal?" (Aziz, 2026-12-17, of the recording of the
+    /// test above): at rest on the oldest rows the phone's copy holds, with no touch, every row
+    /// on screen was replaced by rows 888 further on. A full copy drops its oldest page of rows
+    /// for each page of new ones, the reader stood on that page, and the screen showed the copy's
+    /// new first rows: once per page of output, every 7 s at this agent's 120 rows a second.
+    ///
+    /// The same run as the test above, with 24 s at rest at the oldest row held instead of 3
+    /// (three pages of output). What fails it: a row count that dropped the rows under a page at
+    /// rest (`rows-renumbered` in a reading phase), no output held for the
+    /// reader, held output that did not go on at Jump to bottom, and everything the test above
+    /// fails on (the page must end following the prompt on the last row written).
+    @MainActor
+    func testTheOldestRowsHeldStayUnderAReaderAtRestWhileAnAgentStreams() throws {
+        let scroll = try mirrorLimit(rest: 24, seconds: 160)
+        let counters = scroll["counters"] as? [String: Int] ?? [:]
+        let timeline = scroll["timeline"] as? [String] ?? []
+        let renumbered = counters.filter { $0.key.hasPrefix("rows-renumbered.") && !$0.key.contains("interacting") }
+        func sum(_ prefix: String) -> Int { counters.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +) }
+        let line = "READER_HOLD renumbered=\(counters.filter { $0.key.hasPrefix("rows-renumbered.") }) holds=\(counters.filter { $0.key.hasPrefix("reader-hold") }) prunes=\(counters.filter { $0.key.hasPrefix("history-prune.") }) \(timeline.filter { $0.contains("held for") }.prefix(3))"
+        print(line)
+        let said = XCTAttachment(string: line)
+        said.name = "reader-hold"
+        said.lifetime = .keepAlways
+        add(said)
+        XCTAssertEqual(renumbered.values.reduce(0, +), 0, "the rows under a page at rest were dropped for newer ones: \(renumbered)")
+        XCTAssertGreaterThan(sum("reader-hold."), 0, "no output was held for the reader at the oldest rows: \(counters)")
+        XCTAssertGreaterThan(sum("reader-hold-ended."), 0, "the output held for the reader never went on: \(counters)")
+        XCTAssertEqual(sum("reader-hold-spent."), 0, "the held output went over its limit in a run that writes under 1 MB")
+    }
+
+    /// The run both tests above make: `rest` seconds at the oldest row held before the pull.
+    @MainActor
+    private func mirrorLimit(rest: TimeInterval, seconds: Int) throws -> [String: Any] {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "135",
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "\(seconds)",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
         ]
@@ -511,6 +547,10 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         }
         hold(3)
         keep("2-at-rest-at-the-oldest-row-held")
+        if rest > 3 {
+            hold(rest - 3)
+            keep("2b-still-at-rest-at-the-oldest-row-held")
+        }
         // A finger pulls down at the oldest row held and lets go: the page springs back to it.
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 1)
         hold(2)
@@ -584,6 +624,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         // Jump to bottom from the oldest row held ends at the prompt, and the page rests on the last row.
         XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page does not follow the prompt after Jump to bottom")
         XCTAssertLessThanOrEqual((scroll["restBelowBottomPt"] as? NSNumber)?.doubleValue ?? 99, 0.5, "the page rests above the last row")
+        return scroll
     }
 
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a
