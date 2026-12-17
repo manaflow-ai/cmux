@@ -130,7 +130,7 @@ enum StreamKeyBarItem: Hashable {
     var title: String {
         switch self {
         case let .key(key): key.title
-        case .paste: String(localized: "Paste")
+        case .paste: String(localized: "mobile.browser.key.paste", defaultValue: "Paste", bundle: .module)
         }
     }
 
@@ -294,7 +294,7 @@ struct StreamKeyBarRow: View {
         .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .circle)
         .padding(.trailing, controls.side + (controls.size - StreamKeyBarMetrics.key) / 2)
-        .accessibilityLabel(Text("Hide Keyboard"))
+        .accessibilityLabel(Text(String(localized: "mobile.browser.sim.hideKeyboard", defaultValue: "Hide Keyboard", bundle: .module)))
         .accessibilityIdentifier("browser.key.done")
     }
 }

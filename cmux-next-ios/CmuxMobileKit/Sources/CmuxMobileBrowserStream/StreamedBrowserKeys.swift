@@ -24,16 +24,16 @@ public enum StreamedBrowserKey: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .escape: String(localized: "Escape")
-        case .tab: String(localized: "Tab")
-        case .left: String(localized: "Left Arrow")
-        case .up: String(localized: "Up Arrow")
-        case .down: String(localized: "Down Arrow")
-        case .right: String(localized: "Right Arrow")
-        case .selectAll: String(localized: "Select All")
-        case .copy: String(localized: "Copy")
-        case .cut: String(localized: "Cut")
-        case .undo: String(localized: "Undo")
+        case .escape: String(localized: "mobile.browser.key.escape", defaultValue: "Escape", bundle: .module)
+        case .tab: String(localized: "mobile.browser.key.tab", defaultValue: "Tab", bundle: .module)
+        case .left: String(localized: "mobile.browser.key.left", defaultValue: "Left Arrow", bundle: .module)
+        case .up: String(localized: "mobile.browser.key.up", defaultValue: "Up Arrow", bundle: .module)
+        case .down: String(localized: "mobile.browser.key.down", defaultValue: "Down Arrow", bundle: .module)
+        case .right: String(localized: "mobile.browser.key.right", defaultValue: "Right Arrow", bundle: .module)
+        case .selectAll: String(localized: "mobile.browser.key.selectAll", defaultValue: "Select All", bundle: .module)
+        case .copy: String(localized: "mobile.browser.key.copy", defaultValue: "Copy", bundle: .module)
+        case .cut: String(localized: "mobile.browser.key.cut", defaultValue: "Cut", bundle: .module)
+        case .undo: String(localized: "mobile.browser.key.undo", defaultValue: "Undo", bundle: .module)
         }
     }
 
