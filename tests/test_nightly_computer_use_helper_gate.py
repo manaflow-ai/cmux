@@ -18,6 +18,7 @@ another run, or no build ran here).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -247,6 +248,85 @@ class ComputerUseHelperGate(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("refused=true\n", outputs)
         self.assertIn("publish-require-computer-use-helper.sh is neither beside publish-final-gate.sh nor at", outputs)
+
+    # cmux#82466 (RFD 0217, "signer only signs"): nightly-next-one-publish publishes on a Linux pool runner from the
+    # signer's hand-off. There is no signed app and no hdiutil there, so the helper check runs on the macOS signer
+    # (one-job.sh source), which records it with each DMG's sha256 in publish-handoff/computer-use-helper.facts; the
+    # publisher's gate verifies that record against the DMGs it is about to publish and refuses when it is missing,
+    # says the signer refused, or names other bytes.
+    def signer_attests(self, helper: bool) -> subprocess.CompletedProcess:
+        out_dir = self.tmp / "nightly-out"
+        out_dir.mkdir(exist_ok=True)
+        (out_dir / "cmux-nightly-next-macos-arm64.dmg").write_bytes(b"signed dmg bytes")
+        env = dict(self.env, CHANNEL_APP_PATH=str(make_app(self.tmp, helper=helper)))
+        return subprocess.run(["bash", str(CHECK), "attest"], env=env, cwd=self.tmp, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=60)
+
+    def linux_gate(self) -> tuple[subprocess.CompletedProcess, str]:
+        """The publisher: no CHANNEL_APP_PATH (publish.env drops it) and no hdiutil on PATH."""
+        env = dict(self.env)
+        env.pop("CHANNEL_APP_PATH", None)
+        env["CU_HELPER_NO_HDIUTIL"] = "1"
+        out = subprocess.run(["bash", str(GATE)], env=env, cwd=self.tmp, capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=120)
+        output = self.tmp / "out"
+        return out, output.read_text() if output.exists() else ""
+
+    def test_the_signer_records_the_helper_with_each_dmg_sha256(self) -> None:
+        out = self.signer_attests(helper=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        facts = (self.tmp / "publish-handoff/computer-use-helper.facts").read_text()
+        digest = hashlib.sha256(b"signed dmg bytes").hexdigest()
+        self.assertIn("computer-use-helper=present\n", facts)
+        self.assertIn(f"build={self.env['NIGHTLY_BUILD']}\n", facts)
+        self.assertIn(f"dmg {digest} cmux-nightly-next-macos-arm64.dmg\n", facts)
+
+    def test_a_linux_publisher_with_a_valid_signer_fact_publishes(self) -> None:
+        self.assertEqual(self.signer_attests(helper=True).returncode, 0)
+        # Assemble legacy nightly names copies a DMG byte for byte; a copy matches by its sha256.
+        shutil.copy(self.tmp / "nightly-out/cmux-nightly-next-macos-arm64.dmg", self.tmp / "nightly-out/legacy.dmg")
+        out, outputs = self.linux_gate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("refused=true", outputs)
+        self.assertIn("the signer checked the app in each of 2 DMG(s)", out.stdout)
+
+    def test_a_linux_publisher_with_no_signer_fact_refuses(self) -> None:
+        (self.tmp / "nightly-out").mkdir()
+        (self.tmp / "nightly-out/cmux-nightly-next-macos-arm64.dmg").write_bytes(b"signed dmg bytes")
+        out, outputs = self.linux_gate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("could not check for the Computer Use helper", outputs)
+        self.assertIn("no record from the signer", outputs)
+
+    def test_a_linux_publisher_with_a_sha_mismatch_refuses(self) -> None:
+        self.assertEqual(self.signer_attests(helper=True).returncode, 0)
+        (self.tmp / "nightly-out/cmux-nightly-next-macos-arm64.dmg").write_bytes(b"other bytes")
+        out, outputs = self.linux_gate()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("matches no DMG the signer checked", outputs)
+
+    def test_a_linux_publisher_refuses_a_fact_for_another_build(self) -> None:
+        self.assertEqual(self.signer_attests(helper=True).returncode, 0)
+        self.env["NIGHTLY_BUILD"] = "4987665376399"
+        out, outputs = self.linux_gate()
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("for build 4987665376301, not 4987665376399", outputs)
+
+    def test_a_linux_publisher_refuses_when_the_signer_found_no_helper(self) -> None:
+        out = self.signer_attests(helper=False)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        facts = (self.tmp / "publish-handoff/computer-use-helper.facts").read_text()
+        self.assertIn("computer-use-helper=refused\n", facts)
+        self.assertNotIn("\ndmg ", facts)
+        out, outputs = self.linux_gate()
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("the Computer Use helper is missing", outputs)
+
+    def test_the_signer_hand_off_runs_the_attestation(self) -> None:
+        text = (ROOT / "scripts/ci/nightly-steps/one-job.sh").read_text()
+        self.assertIn('publish-require-computer-use-helper.sh" attest', text)
 
     def test_the_helper_build_stays_non_blocking(self) -> None:
         bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh").read_text()

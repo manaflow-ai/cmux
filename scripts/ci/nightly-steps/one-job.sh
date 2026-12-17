@@ -220,6 +220,11 @@ case "${1:-}" in
       | grep -vE '^(NIGHTLY_NEXT_PREBUILT|CHANNEL_APP_PATH)=' > publish-handoff/publish.env || true
     cp -c final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/ 2>/dev/null || \
       cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
+    # The Computer Use helper check, where the signed bundle exists: nightly-next-one-publish (a Linux pool runner, no
+    # app, no hdiutil) verifies this record against each DMG's sha256 and refuses without it. A failure here leaves
+    # no record, which the publisher refuses; it does not stop this hand-off.
+    bash "$(dirname "$0")/publish-require-computer-use-helper.sh" attest ||
+      echo "::warning::the Computer Use helper record was not written; the publisher will refuse this build"
     if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
     # The packs and their pin only (not the split's stage/), as the language-packs artifact carries.
     if [ "${LANGUAGE_PACKS:-false}" = true ]; then

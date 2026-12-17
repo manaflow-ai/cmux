@@ -9,8 +9,17 @@
 # computer_use_unavailable. The helper BUILD stays non-blocking (cmux#59422: a failed part does not stop the
 # build, app-bundle-chief-and-mobile-host.sh); publishing an app without the helper is what this refuses.
 #
-# Reads CHANNEL_APP_PATH (the signed app nightly-next-one restored) when it is a directory, else mounts each
-# nightly-out/*.dmg read-only (hdiutil, a Mac publisher).
+# Reads CHANNEL_APP_PATH (the signed app nightly-next-one restored) when it is a directory; else verifies the
+# signer's record ($CU_HELPER_FACTS, default publish-handoff/computer-use-helper.facts) against each
+# nightly-out/*.dmg; else mounts each nightly-out/*.dmg read-only (hdiutil, a Mac publisher).
+#
+# `attest` (the macOS signer, one-job.sh source; RFD 0217 and cmux#82466: nightly-next-one-publish publishes on a
+# Linux pool runner, which has no signed app and no hdiutil) runs the same check where the bundle exists and writes
+# the record into the hand-off: computer-use-helper=present|refused, build=, build_sha=, then on present one line
+# "dmg <sha256> <name>" per nightly-out/*.dmg, or on refused "reason <text>". It exits 0 once the record is written
+# either way (the publisher refuses a refused record); a record it cannot write exits nonzero and leaves none, which
+# the publisher also refuses. The gate passes only when every DMG it publishes hashes to a "dmg" line of a present
+# record for this build: no record, a refused one, another build's, or other bytes refuse.
 #   exit 0  every app carries the helper (prints what it checked)
 #   exit 3  refuse (prints the reason): an app lacks the helper, or nothing here could be checked (no app and no
 #           DMG, no hdiutil, a DMG that does not mount). The check fails closed: what it cannot read, it does
@@ -26,6 +35,7 @@ set -euo pipefail
 BUILD_STEP="Bundle the OptChat Chief and the iPhone host"
 HELPER_EXE=cmux-screen-sharing
 STATE="${RUNNER_TEMP:-}/nightly-helper-builds"
+FACTS="${CU_HELPER_FACTS:-publish-handoff/computer-use-helper.facts}"
 
 has_helper() {
   local helper
@@ -88,6 +98,69 @@ refuse_missing() {
   refuse "the Computer Use helper is missing: $1 has no Contents/Library/<app> Helper.app/Contents/MacOS/$HELPER_EXE, and Computer Use has no in-process fallback, so every display look on this build fails with computer_use_unavailable; $(cause)"
 }
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{ print $1 }'
+  else shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
+
+if [ "${1:-}" = attest ]; then
+  # A record left by an earlier run never stands in for this check: drop it, and check the bundle itself.
+  rm -f "$FACTS"
+  status=0
+  note="$(CU_HELPER_FACTS=/nonexistent/computer-use-helper.facts bash "${BASH_SOURCE[0]}")" || status=$?
+  note="${note//[$'\r\n']/ }"
+  out="${NIGHTLY_OUT:-nightly-out}"
+  mkdir -p "$(dirname "$FACTS")"
+  tmp="$FACTS.tmp.$$"
+  {
+    if [ "$status" = 0 ]; then echo "computer-use-helper=present"; else echo "computer-use-helper=refused"; fi
+    echo "build=${NIGHTLY_BUILD:-}"
+    echo "build_sha=${BUILD_SHA:-}"
+    if [ "$status" = 0 ]; then
+      shopt -s nullglob
+      for dmg in "$out"/*.dmg; do echo "dmg $(sha256_of "$dmg") $(basename "$dmg")"; done
+      shopt -u nullglob
+    else
+      echo "reason ${note:-the Computer Use helper check exited $status without a reason}"
+    fi
+  } > "$tmp"
+  mv -f "$tmp" "$FACTS"
+  echo "Computer Use helper record for the publisher ($FACTS): $(head -n1 "$FACTS"); $note"
+  exit 0
+fi
+
+# The signer's record, checked against the bytes this job is about to publish.
+verify_facts() {
+  local state build build_sha dmgs=() dmg digest checked=0
+  state="$(sed -n 's/^computer-use-helper=//p' "$FACTS" | head -n1)"
+  build="$(sed -n 's/^build=//p' "$FACTS" | head -n1)"
+  build_sha="$(sed -n 's/^build_sha=//p' "$FACTS" | head -n1)"
+  case "$state" in
+    present) ;;
+    refused) refuse "the signer refused this build's Computer Use helper check: $(sed -n 's/^reason //p' "$FACTS" | head -n1)" ;;
+    *) refuse "could not check for the Computer Use helper: the signer's record $FACTS says '${state:-<nothing>}', not present or refused; an app this gate cannot read is not published" ;;
+  esac
+  if [ -n "${NIGHTLY_BUILD:-}" ] && [ "$build" != "$NIGHTLY_BUILD" ]; then
+    refuse "could not check for the Computer Use helper: the signer's record $FACTS is for build ${build:-<none>}, not $NIGHTLY_BUILD; an app this gate cannot read is not published"
+  fi
+  if [ -n "${BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ "$build_sha" != "$BUILD_SHA" ]; then
+    refuse "could not check for the Computer Use helper: the signer's record $FACTS is for $build_sha, not $BUILD_SHA; an app this gate cannot read is not published"
+  fi
+  shopt -s nullglob
+  dmgs=("$out"/*.dmg)
+  shopt -u nullglob
+  [ "${#dmgs[@]}" != 0 ] || refuse "could not check for the Computer Use helper: no DMG in $out to match against the signer's record; an app this gate cannot read is not published"
+  for dmg in "${dmgs[@]}"; do
+    digest="$(sha256_of "$dmg")"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || refuse "could not check for the Computer Use helper: $(basename "$dmg") could not be hashed; a DMG this gate cannot read is not published"
+    grep -q "^dmg $digest " "$FACTS" || refuse "the Computer Use helper is unverified: $(basename "$dmg") (sha256 $digest) matches no DMG the signer checked in $FACTS, so this is not the app the signer found the helper in"
+    checked=$((checked + 1))
+  done
+  echo "Computer Use helper: the signer checked the app in each of $checked DMG(s) (sha256 matched its record $FACTS)"
+  exit 0
+}
+
 if [ -n "${CHANNEL_APP_PATH:-}" ] && [ -d "$CHANNEL_APP_PATH" ]; then
   has_helper "$CHANNEL_APP_PATH" || refuse_missing "$(basename "$CHANNEL_APP_PATH")"
   echo "Computer Use helper: $(basename "$CHANNEL_APP_PATH") carries it"
@@ -95,14 +168,16 @@ if [ -n "${CHANNEL_APP_PATH:-}" ] && [ -d "$CHANNEL_APP_PATH" ]; then
 fi
 
 out="${NIGHTLY_OUT:-nightly-out}"
+[ ! -f "$FACTS" ] || verify_facts
 shopt -s nullglob
 dmgs=("$out"/*.dmg)
 shopt -u nullglob
 if [ "${#dmgs[@]}" = 0 ]; then
   refuse "could not check for the Computer Use helper: no signed app (CHANNEL_APP_PATH=${CHANNEL_APP_PATH:-<unset>}) and no DMG in $out to read; an app this gate cannot read is not published"
 fi
-if ! command -v hdiutil >/dev/null 2>&1; then
-  refuse "could not check for the Computer Use helper: no signed app here and no hdiutil to read the DMGs in $out (a non-Mac publisher); an app this gate cannot read is not published"
+# CU_HELPER_NO_HDIUTIL=1 (the tests, on a Mac) takes the non-Mac path: it can only refuse, never pass.
+if [ "${CU_HELPER_NO_HDIUTIL:-}" = 1 ] || ! command -v hdiutil >/dev/null 2>&1; then
+  refuse "could not check for the Computer Use helper: no signed app here, no record from the signer ($FACTS, written by one-job.sh source on the macOS signer) and no hdiutil to read the DMGs in $out (a non-Mac publisher); an app this gate cannot read is not published"
 fi
 missing=""
 checked=0
