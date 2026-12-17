@@ -28,9 +28,13 @@ nonisolated struct HomeChiefEngineTitles {
 
     /// - Parameter listed: this Mac's acpmux harness ids, offered after the official engines.
     init(_ snapshot: HomeChiefSnapshot, recents: [String] = [], listed: [String] = []) {
+        // A harness can report "default" in place of a release. Let the rules match its
+        // resolved release to a menu alias, including on older versions of engineTitles.
+        var input = HomeChiefSnapshotWire(snapshot)
+        if input.effective?.model == "default" || input.effective?.model == "" { input.effective?.model = nil }
         let reply: Reply? = try? HomeRules.call(
             "chief_settings.engineTitles",
-            Request(snapshot: HomeChiefSnapshotWire(snapshot), recents: recents, listed: listed, strings: HomeChiefRuleStrings()))
+            Request(snapshot: input, recents: recents, listed: listed, strings: HomeChiefRuleStrings()))
         harnesses = reply?.harnesses.map { ($0.value, $0.title) } ?? []
         models = reply?.models.map { ($0.value, $0.title) } ?? []
         menu = HomeChiefModelMenu(entries: reply?.menu.entries.map(\.entry) ?? [])
@@ -42,17 +46,15 @@ nonisolated struct HomeChiefEngineTitles {
         standingEffort = reply?.standingEffort
         offersFast = reply?.offersFast ?? false
         if reply != nil, snapshot.model == nil, standingModel == models.first?.value {
-            checkFirstRow(snapshot)
+            checkFirstRow(input)
         }
     }
 
     /// Older engineTitles replies select the first row for both an unknown and an unlisted model.
     /// Keep the library's release and alias matching, including context variants.
-    private mutating func checkFirstRow(_ snapshot: HomeChiefSnapshot) {
-        let reported = snapshot.effective?.model
-        let resolved = snapshot.models.first { $0.id == "default" }?.resolvedModel
-        let id = [reported, resolved].compactMap { $0 }.first { !$0.isEmpty && $0 != "default" }
-        guard let id else {
+    private mutating func checkFirstRow(_ snapshot: HomeChiefSnapshotWire) {
+        let model = snapshot.effective?.model ?? snapshot.models.first { $0.id == "default" }?.resolvedModel
+        guard let id = model, !id.isEmpty, id != "default" else {
             standingModel = nil
             return
         }

@@ -59,6 +59,27 @@ import Testing
         #expect(view.model.itemArray.contains { $0.title == "Opus 5.5" })
     }
 
+    @Test func aReportedDefaultSelectsTheReleaseAlias() {
+        var snapshot = HomeChiefModelMenuTests.snapshot()
+        snapshot.effective?.model = "default"
+        snapshot.models[0].resolvedModel = "claude-sonnet-5-5"
+        let titles = HomeChiefEngineTitles(snapshot)
+        #expect(titles.standingModel == "sonnet")
+        #expect(!titles.models.contains { $0.value == "claude-sonnet-5-5" })
+    }
+
+    @Test func aLiveAutomaticChoiceClearsAnOlderExplicitModel() throws {
+        var snapshot = UnsetChief.start
+        snapshot.model = "claude-opus-5-5"
+        let report = try JSONDecoder().decode(ChiefEngineReport.self, from: Data(#"""
+        {"engine":{"harness":"claude","model":"claude-sonnet-5-5"},"choice":{"harness":"claude"}}
+        """#.utf8))
+        let current = snapshot.offering(report)
+        #expect(current.model == nil)
+        #expect(current.effective?.model == "claude-sonnet-5-5")
+        #expect(HomeChiefEngineTitles(current).standingModel == "claude-sonnet-5-5")
+    }
+
     @Test func pickingTheRowThatRunsWritesNothingAndAnotherWritesIt() async throws {
         let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
