@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// cmux classic and cmux NEXT share one app slot: NEXT updates classic in place (same bundle id,
 /// same Developer ID team, a higher build), so both read one defaults domain. This is the one key
@@ -11,6 +11,9 @@ import Foundation
 ///   (``nextFeedURL(for:architecture:)``) and updates into NEXT; NEXT does not offer to go back
 ///   on its first launch.
 /// - absent: the person never chose; classic follows its own feed (which may offer NEXT).
+///
+/// A classic build that honours this key says so with `CMUXEditionAware` in its Info.plist; NEXT's Switch to
+/// cmux classic installs only such a build, so an older classic never updates the person back into NEXT.
 ///
 /// NEXT keeps the same key in `CmuxNextUpdater/ClassicSwitch/ClassicEdition.swift` on feat-cmux-next.
 public enum EditionPreference {
