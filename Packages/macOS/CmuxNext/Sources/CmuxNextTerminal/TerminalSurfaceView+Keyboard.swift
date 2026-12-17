@@ -34,6 +34,7 @@ extension TerminalSurfaceView {
 
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
         keyTextAccumulator = []
+        inputMethodPassedKeyOn = false
         defer { keyTextAccumulator = nil }
 
         let hadMarkedText = markedText.length > 0
@@ -62,7 +63,7 @@ extension TerminalSurfaceView {
             for text in committed where !GhosttyInput.isComposingControl(text, composing: composing) {
                 sendCommittedText(text, action: action)
             }
-            if GhosttyInput.shouldReplayAfterCommit(event) {
+            if GhosttyInput.shouldReplayAfterCommit(event, passedOn: inputMethodPassedKeyOn) {
                 sendKey(action, event: event, translationEvent: translationEvent)
             }
             return
@@ -122,8 +123,11 @@ extension TerminalSurfaceView {
     }
 
     /// Swallows unhandled selectors so AppKit does not beep, and re-sends a
-    /// Command/Control chord that `performKeyEquivalent` passed on.
+    /// Command/Control chord that `performKeyEquivalent` passed on. Inside
+    /// keyDown it notes that the input method passed the key on: Korean 2-Set
+    /// commits its syllable, then asks for insertNewline: or deleteBackward:.
     public override func doCommand(by selector: Selector) {
+        if keyTextAccumulator != nil { inputMethodPassedKeyOn = true }
         guard let previous = lastPerformKeyEventTimestamp,
               let current = NSApp.currentEvent,
               previous == current.timestamp else { return }

@@ -147,7 +147,7 @@ struct TerminalIMEInputTests {
                 keyCode: UInt16(kVK_DownArrow)
             )
         )
-        #expect(GhosttyInput.shouldReplayAfterCommit(event))
+        #expect(GhosttyInput.shouldReplayAfterCommit(event, passedOn: false))
         let left = try #require(
             NSEvent.keyEvent(
                 with: .keyDown,
@@ -162,6 +162,6 @@ struct TerminalIMEInputTests {
                 keyCode: UInt16(kVK_LeftArrow)
             )
         )
-        #expect(!GhosttyInput.shouldReplayAfterCommit(left))
+        #expect(!GhosttyInput.shouldReplayAfterCommit(left, passedOn: true))
     }
 }

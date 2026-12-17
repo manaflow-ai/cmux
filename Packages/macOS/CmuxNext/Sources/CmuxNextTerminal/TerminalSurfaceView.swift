@@ -163,7 +163,7 @@ public final class TerminalSurfaceView: NSView {
 
     // Keyboard state (see TerminalSurfaceView+Keyboard.swift).
     var markedText = NSMutableAttributedString()
-    var keyTextAccumulator: [String]?
+    var keyTextAccumulator: [String]?, inputMethodPassedKeyOn = false // the IME passed keyDown's key on (doCommand)
     /// A UTF-16 lead surrogate an input method inserted alone (UnicodeHexInput); the next
     /// insertText brings its trail (upstream Ghostty #13737).
     var leadSurrogate: UTF16.CodeUnit?
