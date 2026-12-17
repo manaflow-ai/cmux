@@ -290,6 +290,13 @@ fn helper_has_its_help() {
     }
 }
 
+/// The help says where `tree` and `shot` answer: the app refuses both from outside cmux.
+#[test]
+fn the_help_says_tree_and_shot_answer_only_inside_cmux() {
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    assert!(help.contains("answers `tree` and `shot` only from inside cmux"), "{help}");
+}
+
 /// `helper list` with nothing added says so instead of printing nothing.
 #[test]
 fn an_empty_list_says_no_helper_is_added() {

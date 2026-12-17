@@ -290,8 +290,9 @@ shows a PNG) and check it against what was asked: anything cut off at an edge,
 centered with empty bands, overlapping, unreadable or blank is a layout to fix
 (see "The pane decides the view's size"). The shot's `width` and `height` are
 pixels: the pane's `size` (points, also in `helper state`) times its `scale`.
-`helper shot` answers only programs started inside cmux, such as you in a cmux
-terminal or chat; from anywhere else it fails with `outside_cmux`. It fails
+`helper shot` and `helper tree` answer only programs started inside cmux, such
+as you in a cmux terminal or chat; from anywhere else they fail with
+`outside_cmux`. It fails
 with `no_picture` while the helper starts (run it again in a second) or when
 the helper sends none.
 

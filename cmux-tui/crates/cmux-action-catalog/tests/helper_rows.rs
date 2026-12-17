@@ -82,6 +82,14 @@ fn open_says_what_a_parked_tab_is() {
     assert!(description.contains("focus moves nothing"), "{description}");
 }
 
+/// `helper tree` tells its caller where it answers: the app refuses it from outside cmux.
+#[test]
+fn tree_says_it_answers_only_inside_cmux() {
+    let description = row("helper.tree").description.expect("a description");
+    assert!(description.contains("only from inside cmux"), "{description}");
+    assert!(description.contains("outside_cmux"), "{description}");
+}
+
 /// The approval card is cmux's own and the person answers it there, so no row is person-only, and
 /// every row reaches MCP. Nothing deletes a person's data: Remove narrows trust, Quit keeps the tab.
 #[test]
