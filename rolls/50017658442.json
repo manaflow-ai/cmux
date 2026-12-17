@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50017658442",
+  "recorded_at": "2026-12-17T09:23:33Z",
+  "reason": "cmux-tui 830937afacfd changes the image's cmux-tui (pinned b1c24d2f7d37)",
+  "dry_run": false,
+  "cmux_tui": "830937afacfd5842e4fc66421337342006794954",
+  "fixes": [
+    {
+      "sha": "830937afacfd5842e4fc66421337342006794954",
+      "mergedAt": "2026-12-17T00:53:29-08:00",
+      "subject": "perf(remote-sidecar): replace 250ms mux-monitor polling loop with event-driven kqueue/poll wait (#84063)"
+    },
+    {
+      "sha": "0b1ba1ac7fcacced5a476beb24511d72b7bf6008",
+      "mergedAt": "2026-12-17T00:47:59-08:00",
+      "subject": "cmux-tui: distinguish ended agents from unread turns in the terminal guide (#85562)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-17T09:23:33Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
