@@ -1,0 +1,11 @@
+{
+  "id": "browser-unowned-reconnect",
+  "title": "A Mac-specific reconnect does not wake an unowned focused browser page",
+  "source": ["aziz:ios-breaker-codex#11"],
+  "kit": ["CmuxMobileBrowserStreamTests/RedialTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileBrowserStreamTests/RedialTests.swift"
+  ]
+}
