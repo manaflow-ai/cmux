@@ -109,6 +109,12 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
         &["palette.newCloudChat"],
     ),
     (
+        "view",
+        "Step A of an app FFI change (docs/ci/app-ffi-release.md): the pinned FFI has no such action \
+         yet; step B, after the re-pin, puts it under Toggle Left Sidebar in MainMenu.compactActionIDs",
+        &["helper.sidebar.clear"],
+    ),
+    (
         "help",
         "Help keeps to the Support rows; diagnostics, links and sharing stay palette rows",
         &[

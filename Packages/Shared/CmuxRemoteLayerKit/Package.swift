@@ -41,6 +41,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
+            name: "RemoteLayerSampleTests",
+            dependencies: ["RemoteLayerSample", "CmuxRemoteLayerKit"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
             name: "CmuxRemoteLayerKitTests",
             dependencies: ["CmuxRemoteLayerKit", "CmuxRemoteLayerWire"],
             swiftSettings: [.swiftLanguageMode(.v6)]

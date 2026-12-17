@@ -23,6 +23,11 @@ public protocol SidebarAppSectionProvider: AnyObject {
     /// This window's own workspace list (`cmux.sidebar/1`, opt-in), drawn in place of the built-in
     /// list while it is drawn; nil keeps the built-in list.
     var workspaceList: WorkspaceList? { get }
+    /// A helper app's sidebar, named here so a conformer needs no CmuxNextDesign import.
+    typealias HelperRegion = any SidebarRegionReplacement
+    /// This window's helper app that draws the sidebar from the Chief entry to the last workspace row
+    /// (`sidebar.workspaceListApp` as `helper:PATH`, opt-in); nil keeps cmux's own sidebar.
+    var helperRegion: HelperRegion? { get }
     /// App sections the provider draws that the layout document does not hold (the widget area),
     /// shown at the end of the band below the list.
     var providedSections: [LayoutSection] { get }
@@ -31,5 +36,6 @@ public protocol SidebarAppSectionProvider: AnyObject {
 public extension SidebarAppSectionProvider {
     func release(_ contribution: String) {}
     var workspaceList: WorkspaceList? { nil }
+    var helperRegion: HelperRegion? { nil }
     var providedSections: [LayoutSection] { [] }
 }

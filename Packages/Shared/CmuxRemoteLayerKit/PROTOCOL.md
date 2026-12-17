@@ -336,6 +336,40 @@ connected to cmux and may not support cmux panes, with "Reopen". The SDK sends `
 the view draws. The slowest start measured, a whole cmux embedded as a helper, takes about 2 to 5 seconds from its
 launch to listening, and about a second from its socket to its first picture.
 
+## A helper as the left sidebar
+
+A helper can draw the left sidebar's list in place of cmux's own. It is a helper like any other: the same socket,
+the same messages, the same admission (signature, approval card, the list of added helpers, Preview and Use This Build
+for a new build). Nothing on the wire is new.
+
+- **How it is chosen.** The person chooses it, or a program asks and the person answers cmux's approval card:
+  `cmux helper sidebar set PATH_OR_ADDED_HELPER` (in a development build, `cmux helper sidebar set --sample`) sets the
+  setting `sidebar.workspaceListApp` to `helper:PATH`. `cmux helper sidebar clear`, "Use Built-In Sidebar" (the View
+  menu, and the notice cmux shows whenever the helper does not draw) or clearing the setting goes back to cmux's own
+  sidebar. `cmux helper sidebar state` reports which is shown. An added helper starts with each window, at launch too;
+  code the person has not added is never started, and cmux's notice offers Add.
+- **One process per window.** cmux starts the helper once for each window, with two arguments after its own:
+  `--cmux-sidebar --cmux-window WINDOW_ID`. A helper that is also a pane helper tells the two apart by the first.
+- **The region.** The helper's view fills the sidebar from the top of the band that holds the Chief entry (just under
+  the title bar row) down to the last workspace row. cmux keeps drawing the rest: the title bar row (window buttons,
+  New Workspace, the Priority bell), the spaces strip and the Priority panel above the list when they show, the
+  "needs you" tray, the app sections below the list, update and notice cards, and the footer. `geometry.width` is the
+  sidebar's width, which the person drags between 160 and 360 points; lay out for all of it, with no minimum width.
+  The person can hide the sidebar: the helper keeps running, unseen, and shows again with it.
+- **The background.** cmux's sidebar has no fill of its own; it is clear over the window's backdrop. For a sidebar
+  helper `appearance.background` is the sidebar's background color, not the content's. Fill the view with it, opaque,
+  and follow each `appearance`.
+- **Fallback.** cmux shows its own sidebar, without asking, while the helper is not added, is starting (no first
+  picture yet), is not responding (input unacknowledged for 3 seconds), crashed or quit, or is blocked. So draw the
+  first frame fast and never block the main thread: a slow sidebar helper is one the person never sees.
+- **Keys.** cmux's shortcuts stay cmux's, as in a pane (see [Keyboard and text input](#keyboard-and-text-input)). A
+  click in the helper's region gives it the keyboard.
+- **What it cannot show.** As in a pane, no tooltips, popovers, sheets or alerts yet (see
+  [What a helper's view can't use yet](#what-a-helpers-view-cant-use-yet)); menus work. Draw hover detail in the view.
+- **cmux's state.** A helper sidebar gets no workspace list over this protocol. It reads cmux (workspaces, tabs,
+  agents' status) and acts on it (switching workspace) as any helper does, with the access the person gave it: see
+  [Using cmux from a helper](#using-cmux-from-a-helper). Until it has access it can show only what it knows itself.
+
 ## Which helpers cmux shows
 
 A helper is native code that runs as the person, draws inside cmux's window and sees what is typed into its pane, so
@@ -720,6 +754,13 @@ the other controls:
   `remoteLayer.state` reports the fences sent, carried and let go, and `helper_lag_ms` (from cmux sending a fence to
   the helper's commit carrying it).
 - `--draw-delay MS` takes MS milliseconds more to lay out each new size, as a heavy app does.
+- `--cmux-sidebar` (with `--cmux-window ID`, as cmux starts [the left sidebar's helper](#a-helper-as-the-left-sidebar))
+  draws the sidebar sample instead: a Chief row, then workspace rows with a status mark, a title cut to the width and
+  an unread count, with hover drawn in the rows, up, down and Return, a menu on a right click, and rows that are
+  accessibility buttons. Its rows are cmux's own workspaces once the person gave it access (it reads `cmux agents snapshot` through
+  `helper.cmux`, and a row runs `cmux agents workspace select`); until then they are made up, the same in every window.
+  `--start-delay` works here too; `--sidebar-test-controls` adds Crash, Hang and Quit under the rows, which do what
+  the three buttons below do.
 - "Crash Helper" raises SIGSEGV, to show the crashed state.
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
 - "Quit Helper" exits with status 0, to show the quit state.

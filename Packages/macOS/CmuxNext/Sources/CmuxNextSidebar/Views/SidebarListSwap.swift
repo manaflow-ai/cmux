@@ -8,6 +8,8 @@ import CmuxNextDesign
 final class SidebarListSwap {
     /// The extension's view now in the list's place; nil while the built-in list draws.
     private(set) var shown: NSView?
+    /// A helper app's sidebar over the whole region from the Chief entry to the last workspace row.
+    let region = SidebarRegionSwap()
 
     /// The view to draw in the list's place, or nil for the built-in list.
     static func drawable(_ content: (any SidebarCustomContent)?) -> NSView? {
@@ -29,5 +31,14 @@ final class SidebarListSwap {
         }
         let hidesNative = next != nil
         if native.isHidden != hidesNative { native.isHidden = hidesNative }
+    }
+
+    /// The sidebar's layout: a helper app's sidebar (`region`) takes the band above the list and the list while it
+    /// draws, and the extension's list then draws nothing; otherwise the list's frame goes as ``apply(_:in:frame:native:)``.
+    func apply(_ content: (any SidebarCustomContent)?, region replacement: (any SidebarRegionReplacement)?, in sidebar: SidebarView,
+               listFrame: NSRect) {
+        let helperDraws = region.apply(replacement, in: sidebar, listFrame: listFrame)
+        apply(helperDraws ? nil : content, in: sidebar, frame: listFrame, native: sidebar.edgeFade)
+        if helperDraws, !sidebar.edgeFade.isHidden { sidebar.edgeFade.isHidden = true }
     }
 }
