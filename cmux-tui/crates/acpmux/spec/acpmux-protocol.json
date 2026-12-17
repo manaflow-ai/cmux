@@ -1119,6 +1119,42 @@
     },
     {
       "kind": "request",
+      "name": "artifact/create",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/update",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/list",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/delete",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/export",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/history/read",
       "params": true,
       "result": true
