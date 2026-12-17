@@ -11632,6 +11632,53 @@
       "args" : [
         {
           "kind" : "string",
+          "name" : "app",
+          "required" : false
+        },
+        {
+          "kind" : "int",
+          "max" : 4294967295,
+          "min" : 1,
+          "name" : "window",
+          "required" : false
+        },
+        {
+          "kind" : "string",
+          "name" : "device",
+          "required" : false
+        }
+      ],
+      "cli" : "offered",
+      "cli_name" : "app-pane open",
+      "context_menu" : "undeclared",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "appPane.open",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.tab",
+        "order" : 104,
+        "title" : "Tabs",
+        "title_key" : "category.tab",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Open App in Pane…",
+      "title_key" : "action.appPane.open",
+      "title_table" : "ActionCatalog"
+    },
+    {
+      "args" : [
+        {
+          "kind" : "string",
           "name" : "device",
           "required" : false
         },

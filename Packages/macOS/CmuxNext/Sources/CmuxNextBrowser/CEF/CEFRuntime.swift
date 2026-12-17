@@ -330,19 +330,15 @@ final class CEFRuntime {
     }
 
     /// The load to await for `candidate`: the early load of that layout when one began, else a new load at `priority`.
-    ///
-    /// The new load reads the framework binary into the file cache at once (no lock), then maps it only once
-    /// ``initializeAfter`` is open. The map holds dyld's loader lock for seconds on a loaded Mac, and while the
-    /// first window builds the main thread takes that lock for each AppKit class it makes first
-    /// (`+[NSView clipsToBounds]` asks dyld for the linked SDK): Leo's NIGHTLY held the main thread 3.5 s in
-    /// `SidebarRailCardView.init`'s first `NSStackView` while launch's preload mapped (hq#12524).
+    /// Waits for ``initializeAfter`` before reading or mapping the framework, avoiding both the 250+ MiB pre-read on
+    /// empty launches and dyld loader-lock contention while the first window builds (hq#12524).
     private func newLoadTask(_ candidate: CEFRuntimeLayout?, priority: TaskPriority) -> CEFEarlyLoad.LoadTask {
         if let early = earlyLoad?.task(for: candidate) { return early }
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
-            if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
             // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
             if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
+            if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
             return libraryLoader(candidate)
         }
     }
@@ -372,13 +368,12 @@ final class CEFRuntime {
         state = .ready; CEFZoomSync.observeSiteZoom(on: self)
     }
 
-    /// `cef_log_severity_t` LOGSEVERITY_WARNING for cef.log and every helper.
-    /// At Chromium's default (INFO), each console call of a page or an
-    /// extension that no handler takes became an `INFO:CONSOLE` line in
-    /// cef.log (an idle 1Password extension wrote 32 lines a minute, all
-    /// day). DevTools and the automation console read the inspector
-    /// protocol, not this log; warnings, errors and FATAL lines stay.
+    /// `cef_log_severity_t` for cef.log and every helper: WARNING (3) in DEBUG, ERROR (4) in release to avoid idle log churn.
+    #if DEBUG // dev-nightly: Debug keeps CEF warnings in cef.log; Release logs errors only
     nonisolated static let logSeverity: Int32 = 3
+    #else
+    nonisolated static let logSeverity: Int32 = 4
+    #endif
 
     /// Process start, from the kernel (`kinfo_proc.p_starttime`).
     nonisolated static let launchUptime: Double = {

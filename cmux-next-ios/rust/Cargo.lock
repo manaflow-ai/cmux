@@ -734,6 +734,7 @@ dependencies = [
  "cmux-rd-proto",
  "cmux-relay-snapshot",
  "cmux-terminal-prediction",
+ "cmux-terminal-sizing",
  "cmux-vnc",
  "cmux-window-rules",
  "p256",

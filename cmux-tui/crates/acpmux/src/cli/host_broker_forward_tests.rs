@@ -667,3 +667,21 @@ fn only_an_absolute_path_is_a_direct_owner() {
     assert!(direct_owner("broker-a").is_none());
     assert!(direct_owner("broker-b").is_none());
 }
+
+/// An owner that fails three checks in a row is due a redial (a new circuit); one good check clears it.
+#[test]
+fn an_owner_failing_checks_in_a_row_is_due_a_redial() {
+    let owners = Owners::new(&["m".to_owned()], None);
+    for _ in 0..REDIAL_AFTER_MISSES - 1 {
+        owners.note("m", Err("no ping answer within 5 s".into()));
+    }
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("no ping answer within 5 s".into()));
+    assert!(owners.needs_redial("m"));
+    owners.note_redial("m");
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("x".into()));
+    owners.note("m", Ok(Duration::from_millis(5)));
+    owners.note("m", Err("x".into()));
+    assert!(!owners.needs_redial("m"), "a good check starts the count over");
+}

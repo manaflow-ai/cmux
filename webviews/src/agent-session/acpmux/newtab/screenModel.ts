@@ -685,7 +685,9 @@ export function shellEntry(
   previous: string,
   next: string,
   previousWasSelected: boolean,
+  hasAttachments = false,
 ): { command: string } | undefined {
+  if (hasAttachments) return undefined;
   if (previous !== "" && !previousWasSelected) return undefined;
   if (!next.startsWith(TERMINAL_PREFIX)) return undefined;
   return { command: next.slice(TERMINAL_PREFIX.length).replace(/^\s+/, "") };

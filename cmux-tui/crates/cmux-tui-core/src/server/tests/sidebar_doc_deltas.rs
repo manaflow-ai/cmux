@@ -590,3 +590,8 @@ fn identify_lists_the_sidebar_delta_and_known_personal_capabilities() {
         );
     }
 }
+
+/// The personal rows' change sets on `personal-changed` (`personal-deltas-v1`), with this
+/// module's lines and phones.
+#[path = "personal_deltas.rs"]
+mod personal_deltas;
