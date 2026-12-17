@@ -387,7 +387,12 @@ fn turn_summary(end: &Value) -> Value {
 /// The model that answered the newest of `ends` (oldest first) that ran on `harness` asked for
 /// `model` (None: the harness's own default), as the offered row it is (`models`), else as the
 /// harness named it; None when no such turn said what answered.
-fn served_model(ends: &[Value], harness: &str, model: Option<&str>, models: &[Value]) -> Option<String> {
+fn served_model(
+    ends: &[Value],
+    harness: &str,
+    model: Option<&str>,
+    models: &[Value],
+) -> Option<String> {
     let served = ends.iter().rev().find_map(|end| {
         let same = end["harness"].as_str() == Some(harness) && end["model"].as_str() == model;
         same.then(|| end["served_model"].as_str().filter(|id| !id.is_empty()))
@@ -402,13 +407,17 @@ fn offered_row<'a>(id: &str, models: &'a [Value]) -> Option<&'a str> {
     let row = |id: &str| {
         models.iter().find_map(|m| {
             let own = m["id"].as_str()?;
-            let alias = m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == id));
+            let alias = m["aliases"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == id));
             (own != "default" && (own == id || alias)).then_some(own)
         })
     };
     row(id).or_else(|| {
         let (base, date) = id.rsplit_once('-')?;
-        (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())).then(|| row(base)).flatten()
+        (date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| row(base))
+            .flatten()
     })
 }
 
@@ -462,7 +471,10 @@ mod served_model_tests {
             json!({"harness": "claude", "model": null, "served_model": "claude-opus-5-5"}),
             json!({"harness": "claude", "model": null, "served_model": "claude-sonnet-5-5-20261101"}),
         ];
-        assert_eq!(served_model(&ends, "claude", None, &catalog()).as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(
+            served_model(&ends, "claude", None, &catalog()).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
     }
 
     #[test]
@@ -472,14 +484,24 @@ mod served_model_tests {
             // A newer pick (Opus) has not run yet, and a codex turn is another engine.
             json!({"harness": "codex", "model": null, "served_model": "gpt-6.2-sol"}),
         ];
-        assert_eq!(served_model(&ends, "claude", Some("claude-opus-5-5"), &catalog()), None);
-        assert_eq!(served_model(&ends, "claude", None, &catalog()).as_deref(), Some("claude-sonnet-5-5"));
+        assert_eq!(
+            served_model(&ends, "claude", Some("claude-opus-5-5"), &catalog()),
+            None
+        );
+        assert_eq!(
+            served_model(&ends, "claude", None, &catalog()).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
         // An older brain's trace names no served model.
         let old = vec![json!({"harness": "claude", "model": null})];
         assert_eq!(served_model(&old, "claude", None, &catalog()), None);
         // A model the catalog lacks keeps the harness's own id.
-        let unlisted = vec![json!({"harness": "claude", "model": null, "served_model": "claude-mythos-6"})];
-        assert_eq!(served_model(&unlisted, "claude", None, &catalog()).as_deref(), Some("claude-mythos-6"));
+        let unlisted =
+            vec![json!({"harness": "claude", "model": null, "served_model": "claude-mythos-6"})];
+        assert_eq!(
+            served_model(&unlisted, "claude", None, &catalog()).as_deref(),
+            Some("claude-mythos-6")
+        );
     }
 }
 
@@ -500,7 +522,10 @@ mod served_default_tests {
         assert_eq!(models[0]["resolvedModel"], "claude-sonnet-5-5");
         assert_eq!(models[0]["resolves_to"], "claude-sonnet-5-5");
         // A list without a default row gets one; an empty list (acpmux did not answer) stays empty.
-        let mut bare = vec![json!({"id": "claude-opus-5-5"}), json!({"id": "claude-sonnet-5-5"})];
+        let mut bare = vec![
+            json!({"id": "claude-opus-5-5"}),
+            json!({"id": "claude-sonnet-5-5"}),
+        ];
         follow_served_default(&mut bare, "claude-sonnet-5-5");
         assert_eq!(bare.last().unwrap()["resolvedModel"], "claude-sonnet-5-5");
         let mut empty = Vec::new();

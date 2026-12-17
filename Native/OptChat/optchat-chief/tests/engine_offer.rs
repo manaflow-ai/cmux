@@ -1145,8 +1145,14 @@ fn the_engine_answer_names_the_model_the_turns_ran_on() {
     let answer = engine(&mut brain, EngineRequest::Show);
 
     assert_eq!(answer["engine"]["harness"], "claude-sr", "{answer:#}");
-    assert_eq!(answer["engine"]["model"], "claude-sonnet-5-5-20261101", "{answer:#}");
-    assert_eq!(answer["engine"]["served_model"], "claude-sonnet-5-5-20261101");
+    assert_eq!(
+        answer["engine"]["model"], "claude-sonnet-5-5-20261101",
+        "{answer:#}"
+    );
+    assert_eq!(
+        answer["engine"]["served_model"],
+        "claude-sonnet-5-5-20261101"
+    );
     assert_eq!(answer["engine"]["model_is_default"], true);
     let default = answer["offered"]["models"]
         .as_array()
@@ -1154,10 +1160,16 @@ fn the_engine_answer_names_the_model_the_turns_ran_on() {
         .iter()
         .find(|m| m["id"] == "default")
         .unwrap_or_else(|| panic!("no default row: {answer:#}"));
-    assert_eq!(default["resolvedModel"], "claude-sonnet-5-5-20261101", "{answer:#}");
+    assert_eq!(
+        default["resolvedModel"], "claude-sonnet-5-5-20261101",
+        "{answer:#}"
+    );
     assert_eq!(default["resolves_to"], "claude-sonnet-5-5-20261101");
     // The recent turns name what answered too (the card's "Last turn", the phone's list).
-    assert_eq!(answer["recent"][1]["model"], "claude-sonnet-5-5-20261101", "{answer:#}");
+    assert_eq!(
+        answer["recent"][1]["model"], "claude-sonnet-5-5-20261101",
+        "{answer:#}"
+    );
     assert_eq!(answer["recent"][2]["model"], "claude-opus-5-5");
 
     // A pick that has not run yet names no served model: the card shows the pick.
