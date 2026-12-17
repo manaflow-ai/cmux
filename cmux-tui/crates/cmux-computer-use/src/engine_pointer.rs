@@ -8,11 +8,11 @@
 
 use serde_json::Value;
 
+use super::acts::screenshot_pixel_point;
 use super::{
     CallContext, Engine, TargetApp, ToolOutput, args_f64, args_str, contains, lock, need_f64,
     parse_delivery,
 };
-use super::acts::screenshot_pixel_point;
 use crate::desktop::{PointerTarget, Window};
 use crate::policy::PolicyConfig;
 

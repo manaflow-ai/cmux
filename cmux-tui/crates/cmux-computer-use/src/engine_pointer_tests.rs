@@ -301,11 +301,8 @@ fn display_pixels_outside_observation_cannot_select_a_window() {
     *d.reframed.lock().unwrap() =
         vec![("1".into(), Rect { x: 1000.0, y: 100.0, width: 800.0, height: 600.0 })];
     for tool in ["click", "move_pointer"] {
-        let out = e.call(
-            &ctx(),
-            tool,
-            &json!({"x": width + 5.0, "y": height / 2.0, "observe": false}),
-        );
+        let out =
+            e.call(&ctx(), tool, &json!({"x": width + 5.0, "y": height / 2.0, "observe": false}));
         assert_eq!(out.code.as_deref(), Some("point_outside_screenshot"), "{}", out.body);
     }
     assert!(d.events().is_empty(), "{:?}", d.events());
