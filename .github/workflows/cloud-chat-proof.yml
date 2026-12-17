@@ -959,6 +959,7 @@ jobs:
       - name: Upload the staging matrix
         if: always() && inputs.matrix
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: cloud-workspace-matrix-staging
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-staging/
@@ -1008,6 +1009,7 @@ jobs:
       - name: Upload the evidence
         if: always() && steps.evidence.outputs.clean == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: cloud-chat-proof-evidence-staging
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json
@@ -1264,6 +1266,7 @@ jobs:
       - name: Upload the prod matrix
         if: always() && inputs.matrix
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: cloud-workspace-matrix-prod
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-prod/
@@ -1302,6 +1305,7 @@ jobs:
       - name: Upload the evidence
         if: always() && steps.evidence.outputs.clean == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: cloud-chat-proof-evidence-prod
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json

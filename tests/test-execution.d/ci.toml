@@ -341,6 +341,10 @@ path = "tests/test_ci_delta_since_green.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_diagnostic_upload_never_fails_job.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_dispatch_ref_and_lipo_archs.py"
 lane = "linux-guard"
 
