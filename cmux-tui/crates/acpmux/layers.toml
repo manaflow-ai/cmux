@@ -57,7 +57,6 @@ hub = [
     "resolve",
     "send_relay",
     "abi_compat",
-    "abi_hello",
     "agent_text",
     "attach",
     "caller_stats",

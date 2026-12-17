@@ -381,7 +381,7 @@ class TaskEnv:
                                 raise RuntimeError(
                                     f"the browser opened {step['name']}'s page as a tab of this trial's window "
                                     f"{sorted(h['windows_before'])}, not a window of its own: set it to open "
-                                    "pages in windows (cueval-guest.sh sets Safari's TabCreationPolicy)")
+                                    "pages in windows (platform_env.app_command opens a running Safari's pages as new documents)")
                             own_browser_windows |= {str(w.get("window_id")) for w in new_windows}
             elif "snapshot" in step:
                 self.snapshots[step["snapshot"]] = "fake" if self.fake else penv.snapshot(step["snapshot"])

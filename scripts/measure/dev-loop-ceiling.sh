@@ -20,6 +20,10 @@ here="$root/scripts/measure/dev-loop"
 if [[ "$loops" == daemon_ab ]]; then
   exec "$here/daemon_ab.sh" "$out" "$n" "${4:-}"
 fi
+# A fixed preset, not arbitrary compiler flags from the step argument.
+if [[ "$loops" == debug_link && "${4:-}" == compare-edits ]]; then
+  export DLC_LINK_COMPARE_EDITS=1
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$root"

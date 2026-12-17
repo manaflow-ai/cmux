@@ -131,6 +131,24 @@ ar rcs "$CI_TOOLS/zlib/lib/libz.a" "${objs[@]}"
 # manifest). A runner with no rustup gets it the way setup-cmux-tui-rust does, from a checksummed rustup-init.
 rust = '''
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+# Every runner user's jobs on one host share one rustup home, and rustup empties its downloads/ after each install:
+# two jobs installing at once removed each other's .partial ("could not rename 'downloaded' file ... No such file or
+# directory", pr pipeline / ios, run 49901504095). Each install here holds the lock setup-cmux-tui-rust's install holds
+# (RUSTUP_HOME/cmux-toolchain.lock, fcntl flock: macOS has no flock(1)), so one host installs one toolchain at a time.
+rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+rustup_locked() {
+  mkdir -p "$rustup_home"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o666)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.execvp(sys.argv[2], sys.argv[2:])' "$rustup_home/cmux-toolchain.lock" "$@"
+  else
+    echo "::warning::no python3 to lock $rustup_home; installing without the lock" >&2
+    "$@"
+  fi
+}
 if [ ! -x "$cargo_bin/rustup" ]; then
   # The ios job runs on a Mac: rustup-init for its triple, checked with the shasum macOS ships.
   case "$(uname -s)" in
@@ -143,7 +161,7 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   echo "$sum  $CI_TOOLS/rustup-init" | sha256 -c -
   chmod +x "$CI_TOOLS/rustup-init"
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
-  RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
+  RUSTUP_INIT_SKIP_PATH_CHECK=yes rustup_locked "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
@@ -151,7 +169,7 @@ rust_version=1.94.0
 if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
 fi
 # A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
 # wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
@@ -164,7 +182,7 @@ done | sort -u | while IFS= read -r ch; do
   if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
     || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
     || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
-    "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
   fi
 done
 mkdir -p "$CI_TOOLS/bin"

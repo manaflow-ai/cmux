@@ -13,6 +13,7 @@ use super::Origin;
 use super::host_power;
 use crate::hub::Hub;
 use crate::rpc::RpcError;
+use crate::store::SessionStatus;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -72,6 +73,20 @@ pub(crate) async fn host_health_with(
         "liveSessions": hub.live_session_count(),
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
     });
+    let now = crate::store::now_ms();
+    let mut running = 0;
+    let mut latest = Some(0_u64);
+    for session in hub.live_session_handles() {
+        if session.status() == SessionStatus::Running {
+            running += 1;
+            latest = latest
+                .and_then(|at| session.turn_progress_at(now).map(|progress| at.max(progress)));
+        }
+    }
+    v.set("progressSessions", json!(running));
+    if let Some(last) = latest.filter(|at| *at > 0) {
+        v.set("progressAgeMs", json!(now.saturating_sub(last)));
+    }
     // The disk acpmux's home is on, or will be: a home not made yet reads its
     // nearest folder that is.
     let home = crate::config::home();

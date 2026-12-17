@@ -969,3 +969,21 @@ fn size_outside_menus(e: &Element) -> usize {
 #[cfg(test)]
 #[path = "engine_stale_replacement_tests.rs"]
 mod stale_replacement_tests;
+
+impl Engine {
+    /// The adaptive settle's initial floor. A burst which finished before
+    /// the first capture is already quiet: return its count as the capture
+    /// baseline, but only for a known quiet interval; the caller still
+    /// compares with the signals after the capture.
+    pub(super) fn settle_floor(
+        &self,
+        watch: Option<&dyn Watch>,
+        seen: u32,
+        floor: Duration,
+    ) -> Option<u32> {
+        // The floor is waited out even without a watch.
+        let woke = self.wait_change(watch, seen, floor);
+        let read = watch.filter(|_| woke)?.signals();
+        read.since_last_ms.is_some_and(|ms| ms >= QUIET_MS).then(|| read.total())
+    }
+}
