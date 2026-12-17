@@ -56,8 +56,21 @@ public struct RemoteLayerControlMethods {
                 guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
                 let stopped = await panes.restartTabs(showing: removed.path)
+                await panes.revokeAtDaemon(removed)
                 return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])
             },
+            // Reads, or sets, what an added helper may use of cmux itself. Lowering asks nothing; raising asks the
+            // person on the card and waits for their click, whoever calls (a helper with access too).
+            .async("remoteLayer.helpers.access") { call in
+                guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
+                guard let word = call.params["access"]?.stringValue else {
+                    return try answer(await panes.setAccess(query, to: nil, read: true, requester: .cmuxTerminal))
+                }
+                guard word == "none" || ControlHelperAccess(rawValue: word) != nil else {
+                    return try answer(["error": "access is none, see or control", "code": "invalid_params"])
+                }
+                return try answer(await panes.setAccess(query, to: ControlHelperAccess(rawValue: word), requester: requester(await caller(call))))
+            }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.reload") { call in
                 // Grants nothing: a new build of a helper built on this Mac starts in Preview until the person uses it.
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
@@ -150,7 +163,7 @@ public struct RemoteLayerControlMethods {
         case .attach(let socket): await panes.check(socket: socket)
         }
         if let signer = check.signer, check.asksEachStart {
-            let answer = await panes.askOnce(signer, requester: requester(asker))
+            let answer = await panes.askOnce(signer, requester: requester(asker), access: check.grantedAccess)
             return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))
         }
         if check.isAdded || check.changed { return Admission() }

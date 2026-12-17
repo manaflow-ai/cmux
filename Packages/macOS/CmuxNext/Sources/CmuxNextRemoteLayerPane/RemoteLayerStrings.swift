@@ -74,6 +74,29 @@ nonisolated enum RemoteLayerStrings {
         t("remoteLayer.approval.onceGives",
           "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits.")
     }
+    // What a helper that asks to use cmux itself gets (``RemoteLayerCode/statedAccess``): one more sentence on the same
+    // card. All of the card's wording about access is here.
+    static var approvalGivesSee: String {
+        t("remoteLayer.approval.givesSee", "It can also see your workspaces, tabs and agent status.")
+    }
+    static var approvalGivesControl: String {
+        t("remoteLayer.approval.givesControl", "It can also read and type into your terminals and chats, and run commands.")
+    }
+    static var approvalOnceNoAccess: String { t("remoteLayer.approval.onceNoAccess", "It can’t use cmux this time.") }
+    // A helper already added that asks for more.
+    static func approvalAccessTitleSee(_ name: String) -> String {
+        String(format: t("remoteLayer.approval.accessTitleSee", "Let “%@” see your cmux layout?"), name)
+    }
+    static func approvalAccessTitleControl(_ name: String) -> String {
+        String(format: t("remoteLayer.approval.accessTitleControl", "Let “%@” control cmux?"), name)
+    }
+    static var approvalAccessSee: String {
+        t("remoteLayer.approval.accessSee", "It can see your workspaces, tabs and agent status.")
+    }
+    static var approvalAccessControl: String {
+        t("remoteLayer.approval.accessControl", "It can read and type into your terminals and chats, and run commands.")
+    }
+    static var approvalAllow: String { t("remoteLayer.approval.allow", "Allow") }
     static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }

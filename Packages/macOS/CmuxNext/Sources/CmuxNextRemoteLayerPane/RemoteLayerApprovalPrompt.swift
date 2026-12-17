@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextWakeups
 import os
@@ -40,9 +41,15 @@ public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     public var requester: RemoteLayerApprovalRequester
     /// The app's icon as PNG, nil for a bare executable.
     public var icon: Data?
+    /// What the helper asks to use of cmux itself, which the answer grants: the card says so in one more sentence.
+    public var access: ControlHelperAccess?
+    /// A helper already added asks for `access`: the answer changes its level and nothing else.
+    public var widening: Bool
 
     public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, once: Bool = false, requester: RemoteLayerApprovalRequester,
-                icon: Data?) {
+                icon: Data?, access: ControlHelperAccess? = nil, widening: Bool = false) {
+        self.access = access
+        self.widening = widening
         self.signer = signer
         self.name = name
         self.changed = changed
@@ -115,7 +122,8 @@ public final class RemoteLayerApprovalPrompt {
             // (review of #79207: a program's opens joined the person's Show Once card, and its one click opened them all).
             if !request.once, let index = queue.firstIndex(where: {
                 !$0.request.once && $0.request.signer == request.signer && $0.request.changed == request.changed
-                    && $0.request.requester == request.requester
+                    && $0.request.requester == request.requester && $0.request.access == request.access
+                    && $0.request.widening == request.widening
             }) {
                 queue[index].waiters.append(waiter)
                 return
@@ -188,6 +196,12 @@ public final class RemoteLayerApprovalPrompt {
         return panel
     }
 
+    /// Every word the card for `request` shows: its title, its paragraphs, its buttons.
+    static func words(_ request: RemoteLayerApprovalRequest) -> [String] {
+        let card = spec(request)
+        return [card.title] + card.lines + card.buttons.map(\.title)
+    }
+
     /// The card: what is asked about, who signed it, who asked, and what Add gives it.
     static func spec(_ request: RemoteLayerApprovalRequest) -> CmuxDialogSpec {
         let signer = request.signer
@@ -199,15 +213,26 @@ public final class RemoteLayerApprovalPrompt {
         case .cmuxTerminal: RemoteLayerStrings.approvalAskedTerminal
         case .outsideCmux(let name): RemoteLayerStrings.approvalAskedOutside(name)
         }
-        let gives = request.once ? RemoteLayerStrings.approvalOnceGives
+        var gives = request.once ? RemoteLayerStrings.approvalOnceGives
             : request.changed ? RemoteLayerStrings.approvalChangedGives : RemoteLayerStrings.approvalGives
-        let title = request.once ? RemoteLayerStrings.approvalOnceTitle(request.name)
+        var title = request.once ? RemoteLayerStrings.approvalOnceTitle(request.name)
             : request.changed ? RemoteLayerStrings.approvalChangedTitle(request.name) : RemoteLayerStrings.approvalTitle(request.name)
-        let add = request.once ? RemoteLayerStrings.approvalShowOnce
+        var add = request.once ? RemoteLayerStrings.approvalShowOnce
             : request.changed ? RemoteLayerStrings.approvalAllowChange : RemoteLayerStrings.approvalAdd
+        // Access to cmux itself is one more sentence on the same card, never a card or a step of its own; only a
+        // helper already added that asks for more gets a question about that alone.
+        switch (request.access, request.widening, request.once) {
+        case (nil, _, _): break
+        case (.see?, true, _): (title, gives, add) = (RemoteLayerStrings.approvalAccessTitleSee(request.name), RemoteLayerStrings.approvalAccessSee, RemoteLayerStrings.approvalAllow)
+        case (.control?, true, _): (title, gives, add) = (RemoteLayerStrings.approvalAccessTitleControl(request.name), RemoteLayerStrings.approvalAccessControl, RemoteLayerStrings.approvalAllow)
+        case (_, false, true): gives += " " + RemoteLayerStrings.approvalOnceNoAccess
+        case (.see?, false, false): gives += " " + RemoteLayerStrings.approvalGivesSee
+        case (.control?, false, false): gives += " " + RemoteLayerStrings.approvalGivesControl
+        }
         return CmuxDialogSpec(
             title: title,
-            lines: [signed, asked, gives],
+            // Two short paragraphs: who it is and who asked, then what it gets.
+            lines: [signed + " " + asked, gives],
             fields: [.code(label: RemoteLayerStrings.approvalPathLabel, text: signer.path)],
             buttons: [CmuxDialogButton(id: addID, title: add, role: .default, personOnly: true),
                       CmuxDialogButton(id: notNowID, title: RemoteLayerStrings.approvalNotNow, role: .cancel)],

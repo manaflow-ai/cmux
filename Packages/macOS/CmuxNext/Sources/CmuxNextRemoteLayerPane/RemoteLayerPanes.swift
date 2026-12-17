@@ -163,6 +163,9 @@ public final class RemoteLayerPanes {
     func report(_ key: String, _ session: RemoteLayerPaneSession) -> [String: Any] {
         var report = session.report
         report["store_tab"] = storeTabID(key) ?? NSNull()
+        let counts = helpers.calls(of: session.pid)
+        report["calls"] = counts.calls
+        report["calls_refused"] = counts.refused
         return report
     }
 

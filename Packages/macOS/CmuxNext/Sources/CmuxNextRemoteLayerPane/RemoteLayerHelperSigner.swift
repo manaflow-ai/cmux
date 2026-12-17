@@ -1,3 +1,4 @@
+public import CmuxNextControl
 public import Darwin
 import Foundation
 import Security
@@ -70,6 +71,10 @@ nonisolated struct RemoteLayerCode {
     /// status word for it, both (false when either could not be read). A helper without it is asked about each time it
     /// starts (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
     var sealed: Bool
+    /// What the code asks to use of cmux itself: `CMUXHelperAccess` (`see` or `control`) in the Info.plist its
+    /// signature covers (an app's, or the one embedded in a bare executable); nil when it asks for nothing. The
+    /// card shows it, and the person's Add grants it.
+    var statedAccess: ControlHelperAccess?
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
 
@@ -213,8 +218,9 @@ nonisolated struct RemoteLayerCode {
             // the checks' @concurrent paths and an embedded cmux's check of who connects, off the main thread.
             return SecStaticCodeCheckValidity(onDisk, strict, sameBuild) == errSecSuccess
         }
+        let stated = ((fields.object(forKey: kSecCodeInfoPList) as? [String: Any])?[accessKey] as? String).flatMap(ControlHelperAccess.init(rawValue:))
         return .success(RemoteLayerCode(signer: signer, hardenedRuntime: flags.map { $0 & runtimeFlag != 0 } ?? true, sealed: sealed,
-                                        check: check, checkFiles: checkFiles))
+                                        statedAccess: stated, check: check, checkFiles: checkFiles))
     }
 
     /// The name on the leaf certificate: "Developer ID Application: Jane Doe (TEAM)" reads "Jane Doe".
@@ -225,6 +231,9 @@ nonisolated struct RemoteLayerCode {
         if name.hasSuffix(")"), let open = name.lastIndex(of: "(") { name = name[..<open].trimmingCharacters(in: .whitespaces) }
         return name.isEmpty ? nil : name
     }
+
+    /// The Info.plist key a helper states its access with.
+    static let accessKey = "CMUXHelperAccess"
 
     static func requirement(_ text: String) -> SecRequirement? {
         var made: SecRequirement?

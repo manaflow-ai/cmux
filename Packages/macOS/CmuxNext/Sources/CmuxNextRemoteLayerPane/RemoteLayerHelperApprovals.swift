@@ -1,4 +1,5 @@
 import CmuxNextCompat
+public import CmuxNextControl
 public import Foundation
 
 /// One helper the person added: the code cmux shows in a pane (PROTOCOL.md, "Which helpers cmux shows").
@@ -17,8 +18,12 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// That build's code for each architecture, when it came from a universal file (the kernel runs one of them).
     public var cdhashes: [String]?
     public var addedAt: Date
+    /// What the person let it use of cmux itself (``ControlHelperAccess``); nil for nothing, as every helper added
+    /// before levels existed. Only their click on cmux's card sets or raises it; lowering it asks nothing.
+    public var access: ControlHelperAccess?
 
-    public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date()) {
+    public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date(), access: ControlHelperAccess? = nil) {
+        self.access = access
         id = signer.teamID.map { "\($0).\(signer.identifier)" } ?? "local:\(signer.path)"
         self.name = name
         path = signer.path
@@ -108,8 +113,8 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
 
     /// Adds `signer` (the person said Add), in place of an entry for the same helper.
     @concurrent @discardableResult
-    public func add(_ signer: RemoteLayerHelperSigner, name: String) async -> RemoteLayerAddedHelper {
-        let entry = RemoteLayerAddedHelper(signer: signer, name: name)
+    public func add(_ signer: RemoteLayerHelperSigner, name: String, access: ControlHelperAccess? = nil) async -> RemoteLayerAddedHelper {
+        let entry = RemoteLayerAddedHelper(signer: signer, name: name, access: access)
         change { $0.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }; $0.append(entry) }
         return entry
     }
@@ -128,6 +133,16 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         else { return nil }
         entry.cdhash = signer.cdhash
         entry.cdhashes = signer.cdhashes
+        change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
+        return entry
+    }
+
+    /// Sets what the helper `query` names may use of cmux (nil: nothing); the entry after, nil when none matched.
+    /// SECURITY: the caller decides who may: raising a level takes the person's click on the card
+    /// (``RemoteLayerPanes/setAccess(_:to:requester:)``).
+    @concurrent @discardableResult public func setAccess(_ query: String, to access: ControlHelperAccess?) async -> RemoteLayerAddedHelper? {
+        guard var entry = Self.find(query, in: loaded()) else { return nil }
+        entry.access = access
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
     }

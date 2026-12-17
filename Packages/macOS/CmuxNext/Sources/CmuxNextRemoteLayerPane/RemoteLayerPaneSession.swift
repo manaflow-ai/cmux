@@ -72,7 +72,9 @@ public final class RemoteLayerPaneSession {
     /// Use This Build on the Preview strip, with the event that pressed it: the app checks it is the person's click.
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
 
-    private let launcher: any RemoteLayerHelperLaunching
+    let launcher: any RemoteLayerHelperLaunching
+    /// What its helper may use of cmux itself (``RemoteLayerPaneSession/refreshAccess()``).
+    @ObservationIgnored let access = RemoteLayerPaneAccess()
     private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
     private var generation = 0
@@ -161,6 +163,7 @@ public final class RemoteLayerPaneSession {
         }
         pid = handle.pid
         setPreview(handle.preview)
+        access.set(handle.standing, facts: handle.facts)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
@@ -243,6 +246,7 @@ public final class RemoteLayerPaneSession {
         (sentSeq, ackedSeq, contextID) = (0, 0, 0)
         view.show(contextID: 0)
         setPreview(nil)
+        access.ended()
         generation += 1
     }
 
@@ -294,7 +298,8 @@ public final class RemoteLayerPaneSession {
 
     /// The first message, once the view knows its place and look.
     func sendHelloIfReady() {
-        guard let channel, !helloSent, let hello = view.hello() else { return }
+        guard let channel, !helloSent, var hello = view.hello() else { return }
+        hello.cmux = access.hello
         helloSent = channel.send(.hello(hello))
         // A ping right away: a helper that never answers is not responding, even before any input.
         if helloSent { send { .ping(.init(seq: $0)) } }
