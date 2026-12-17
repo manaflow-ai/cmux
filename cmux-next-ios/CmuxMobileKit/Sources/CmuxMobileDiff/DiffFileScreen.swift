@@ -66,7 +66,7 @@ public struct DiffFileScreen: View {
         Group {
             if isViewed {
                 ScrollView {
-                    Label("Viewed. Tap Viewed to show the diff again.", systemImage: "checkmark.circle.fill")
+                    Label(DiffText.viewedNote, systemImage: "checkmark.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(20)
@@ -125,9 +125,9 @@ public struct DiffFileScreen: View {
                 DiffOptionsMenu(state: state, allowsSplit: DiffLayout.allowsSplit(width: viewportWidth))
             }
             ToolbarItemGroup(placement: .bottomBar) {
-                Button("Previous file", systemImage: "chevron.up") { move(-1) }
+                Button(DiffText.previousFile, systemImage: "chevron.up") { move(-1) }
                     .disabled(index == 0)
-                Button("Next file", systemImage: "chevron.down") { move(1) }
+                Button(DiffText.nextFile, systemImage: "chevron.down") { move(1) }
                     .disabled(index >= files.count - 1)
             }
             ToolbarItemGroup(placement: .bottomBar) {
@@ -145,7 +145,7 @@ public struct DiffFileScreen: View {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { state.toggleViewed(file) }
                 } label: {
                     // The same name as the header's check ("Viewed"), so the copy above matches it.
-                    Label(isViewed ? "Viewed" : "Mark Viewed", systemImage: isViewed ? "checkmark.circle.fill" : "checkmark.circle")
+                    Label(isViewed ? DiffText.viewed : DiffText.markViewed, systemImage: isViewed ? "checkmark.circle.fill" : "checkmark.circle")
                         .labelStyle(.titleAndIcon)
                         .fixedSize()
                 }
@@ -176,9 +176,9 @@ public struct DiffFileScreen: View {
     // MARK: Next / Previous Hunk, Search
 
     /// The Mac's titles (`action.diffViewerNextHunk`, `…PreviousHunk`, `…Search`, without "Diff:").
-    static let nextHunkTitle = "Next Hunk"
-    static let previousHunkTitle = "Previous Hunk"
-    static let searchTitle = "Search in File"
+    static var nextHunkTitle: String { DiffText.nextHunk }
+    static var previousHunkTitle: String { DiffText.previousHunk }
+    static var searchTitle: String { DiffText.searchInFile }
 
     /// The file's lines as shown (Hide Whitespace drops blank-only changes), as `DiffRows` shows them.
     private var lines: [DiffLine] { DiffNavigation.visibleLines(file.lines, hideWhitespace: state.hideWhitespace) }
@@ -222,7 +222,7 @@ public struct DiffFileScreen: View {
         let matches = matches
         return HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search in this file", text: $query)
+            TextField(DiffText.searchField, text: $query)
                 .focused($queryFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -230,22 +230,22 @@ public struct DiffFileScreen: View {
                 .onSubmit { stepMatch(1) }
                 .accessibilityIdentifier("diff.search.field")
             if !query.isEmpty {
-                Text(matches.isEmpty ? "No matches" : "\(min(matchIndex + 1, matches.count)) of \(matches.count)")
+                Text(matches.isEmpty ? DiffText.noMatches : DiffText.matchOf(min(matchIndex + 1, matches.count), matches.count))
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
                     .accessibilityIdentifier("diff.search.count")
             }
-            Button("Previous match", systemImage: "chevron.up") { stepMatch(-1) }
+            Button(DiffText.previousMatch, systemImage: "chevron.up") { stepMatch(-1) }
                 .labelStyle(.iconOnly)
                 .frame(width: 44, height: 44)
                 .disabled(matches.isEmpty)
-            Button("Next match", systemImage: "chevron.down") { stepMatch(1) }
+            Button(DiffText.nextMatch, systemImage: "chevron.down") { stepMatch(1) }
                 .labelStyle(.iconOnly)
                 .frame(width: 44, height: 44)
                 .disabled(matches.isEmpty)
-            Button("Done") {
+            Button(DiffText.done) {
                 withAnimation(.cmuxMobileSnap.unlessReduceMotion) { searching = false }
                 query = ""
                 queryFocused = false
@@ -292,13 +292,13 @@ public struct DiffFileScreen: View {
             ViewedToggle(isViewed: isViewed) { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { state.toggleViewed(file) } }
             Menu {
                 if openFile.isAvailable, file.status != .deleted {
-                    Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
+                    Button(DiffText.openFile, systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
                 }
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
+                Button(DiffText.copyPath, systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect)
             }
-            .accessibilityLabel("File actions")
+            .accessibilityLabel(Text(DiffText.fileActions))
         }
         return Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -340,9 +340,9 @@ extension DiffLine {
     var accessibilityText: String {
         func at(_ number: Int?) -> String { number.map { " \($0)" } ?? "" }
         return switch kind {
-        case .added: "added line\(at(newNumber)): \(text)"
-        case .removed: "removed line\(at(oldNumber)): \(text)"
-        case .context: "line\(at(newNumber)): \(text)"
+        case .added: DiffText.addedLine(at(newNumber), text)
+        case .removed: DiffText.removedLine(at(oldNumber), text)
+        case .context: DiffText.contextLine(at(newNumber), text)
         }
     }
 }

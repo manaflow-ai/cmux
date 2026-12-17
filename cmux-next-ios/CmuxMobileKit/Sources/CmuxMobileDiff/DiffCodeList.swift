@@ -225,8 +225,8 @@ final class DiffCodeListController: NSObject, UICollectionViewDelegate {
         // Built on demand, for the pressed line only.
         return UIContextMenuConfiguration(actionProvider: { _ in
             UIMenu(children: [
-                UIAction(title: "Copy Line", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = line.text },
-                UIAction(title: "Copy with Line Number", image: UIImage(systemName: "number")) { _ in
+                UIAction(title: DiffText.copyLine, image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = line.text },
+                UIAction(title: DiffText.copyWithLineNumber, image: UIImage(systemName: "number")) { _ in
                     UIPasteboard.general.string = "\(line.newNumber ?? line.oldNumber ?? 0): \(line.text)"
                 },
             ])
@@ -496,13 +496,13 @@ final class DiffBandCell: UICollectionViewCell, DiffCell {
             label.font = fonts.header
             label.text = text
             icon.isHidden = true
-            accessibilityLabel = text == "⋯" ? "Lines not shown" : text
+            accessibilityLabel = text == "⋯" ? DiffText.linesNotShown : text
             accessibilityTraits = []
         case .collapsed(let count):
             label.font = .preferredFont(forTextStyle: .footnote)
-            label.text = count > 40 ? "Expand 20 lines" : "Expand \(count) lines"
+            label.text = DiffText.expandLines(count > 40 ? 20 : count)
             icon.isHidden = false
-            accessibilityLabel = "Expand \(count) hidden lines"
+            accessibilityLabel = DiffText.expandHiddenLines(count)
             accessibilityTraits = .button
         }
         setNeedsLayout()

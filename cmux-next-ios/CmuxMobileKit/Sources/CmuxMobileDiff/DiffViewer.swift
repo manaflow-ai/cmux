@@ -43,7 +43,7 @@ public struct DiffChangesScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(state.changeSet.title).font(.headline)
-                    Text("\(state.changeSet.subtitle) · \(state.changeSet.files.count) \(state.changeSet.files.count == 1 ? "file" : "files")").font(.footnote).foregroundStyle(.secondary)
+                    Text(DiffText.subtitleFiles(state.changeSet.subtitle, state.changeSet.files.count)).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) { DiffOptionsMenu(state: state, allowsSplit: DiffLayout.allowsSplit(width: listWidth)) }
@@ -52,12 +52,12 @@ public struct DiffChangesScreen: View {
 
     private func summary(viewedCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(state.changeSet.files.count) \(state.changeSet.files.count == 1 ? "file" : "files") changed").font(.headline)
+            Text(DiffText.filesChanged(state.changeSet.files.count)).font(.headline)
             HStack(spacing: 8) {
                 DiffCounts(additions: state.changeSet.additions, deletions: state.changeSet.deletions)
                 DiffStatBar(additions: state.changeSet.additions, deletions: state.changeSet.deletions)
                 Spacer()
-                Text("\(viewedCount) of \(state.changeSet.files.count) viewed").font(.footnote).foregroundStyle(.secondary)
+                Text(DiffText.viewedOf(viewedCount, state.changeSet.files.count)).font(.footnote).foregroundStyle(.secondary)
                     .contentTransition(.numericText())
             }
         }
@@ -77,14 +77,14 @@ public struct DiffCounts: View {
 
     public var body: some View {
         HStack(spacing: 4) {
-            Text("+\(additions)").foregroundStyle(Color.cmuxMobileDiffAddText)
-            Text("−\(deletions)").foregroundStyle(Color.cmuxMobileDiffDelText)
+            Text(verbatim: "+\(additions)").foregroundStyle(Color.cmuxMobileDiffAddText)
+            Text(verbatim: "−\(deletions)").foregroundStyle(Color.cmuxMobileDiffDelText)
         }
         .font(.footnote.monospacedDigit().weight(.medium))
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement()
-        .accessibilityLabel(Text("\(additions) additions, \(deletions) deletions"))
+        .accessibilityLabel(Text(DiffText.counts(additions: additions, deletions: deletions)))
     }
 }
 
@@ -136,10 +136,10 @@ struct StatusBadge: View {
 
     private var label: String {
         switch status {
-        case .modified: "Modified"
-        case .added: "Added"
-        case .deleted: "Deleted"
-        case .renamed: "Renamed"
+        case .modified: DiffText.modified
+        case .added: DiffText.added
+        case .deleted: DiffText.deleted
+        case .renamed: DiffText.renamed
         }
     }
 }
@@ -213,7 +213,7 @@ struct ViewedToggle: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFillTinted)
-        .accessibilityLabel(isViewed ? "Viewed" : "Mark as viewed")
+        .accessibilityLabel(isViewed ? DiffText.viewed : DiffText.markAsViewed)
         .sensoryFeedback(.selection, trigger: isViewed)
     }
 }
@@ -231,19 +231,19 @@ struct DiffOptionsMenu: View {
     var body: some View {
         Menu {
             if allowsSplit {
-                Picker("Layout", selection: $state.layout) {
-                    ForEach(DiffViewerState.Layout.allCases, id: \.self) { Text($0.rawValue) }
+                Picker(DiffText.layout, selection: $state.layout) {
+                    ForEach(DiffViewerState.Layout.allCases, id: \.self) { Text($0.title) }
                 }
                 .pickerStyle(.inline)
             }
-            Toggle("Wrap Lines", systemImage: "text.word.spacing", isOn: $state.wrapLines)
-            Toggle("Hide Whitespace", systemImage: "space", isOn: $state.hideWhitespace)
-            Toggle("Show Viewed Files", systemImage: "checkmark.circle", isOn: $state.showViewed)
+            Toggle(DiffText.wrapLines, systemImage: "text.word.spacing", isOn: $state.wrapLines)
+            Toggle(DiffText.hideWhitespace, systemImage: "space", isOn: $state.hideWhitespace)
+            Toggle(DiffText.showViewedFiles, systemImage: "checkmark.circle", isOn: $state.showViewed)
         } label: {
             // A Label: the bar hosts a native button that takes the whole 44 pt circle.
-            Label("Diff options", systemImage: "ellipsis")
+            Label(DiffText.options, systemImage: "ellipsis")
         }
-        .accessibilityLabel("Diff options")
+        .accessibilityLabel(Text(DiffText.options))
     }
 }
 #endif

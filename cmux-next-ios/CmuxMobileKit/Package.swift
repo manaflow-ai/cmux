@@ -114,7 +114,7 @@ let package = Package(
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web"), .process("Resources/Localizable.xcstrings")]),
         // Diff model (line + word diff, unified parser) and the GitHub-mobile-style viewer.
-        .target(name: "CmuxMobileDiff", dependencies: ["CmuxMobileDesign"]),
+        .target(name: "CmuxMobileDiff", dependencies: ["CmuxMobileDesign"], resources: [.process("Resources")]),
         // Session artifacts: the reference model and extractor, sources (mock, inline, the Mac's `file`
         // link service), the browser and previews. Shared by the terminal and agent sessions.
         .target(name: "CmuxMobileArtifacts", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime"], resources: [.process("Resources")]),

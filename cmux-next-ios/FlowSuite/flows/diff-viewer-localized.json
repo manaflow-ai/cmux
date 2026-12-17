@@ -1,0 +1,15 @@
+{
+  "id": "diff-viewer-localized",
+  "title": "On a German phone the diff viewer reads German: 1 Datei geändert, 0 von 1 angesehen, Zeilen umbrechen, and the list search says Suchen",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileAgentChatTests/DiffTextLocalizedTests", "CmuxMobileAgentChatTests/SearchPromptLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/DiffText.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/DiffViewer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/DiffFileScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/DiffCodeList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDiff/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PullDownSearch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift"
+  ]
+}

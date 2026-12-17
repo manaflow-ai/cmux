@@ -6,7 +6,12 @@ import Observation
 @MainActor
 @Observable
 public final class DiffViewerState {
-    public enum Layout: String, CaseIterable, Sendable { case unified = "Unified", split = "Split" }
+    public enum Layout: String, CaseIterable, Sendable {
+        case unified = "Unified", split = "Split"
+
+        /// The menu's name for it, in the phone's language (the raw value stays the stored key).
+        var title: String { self == .unified ? DiffText.unified : DiffText.split }
+    }
 
     public var changeSet: DiffChangeSet
     public var layout: Layout = .unified
