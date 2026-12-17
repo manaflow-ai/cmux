@@ -642,6 +642,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_web_control.py"
 
 [[test]]
+path = "tests/test_ci_incident_webviews_control.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_infra_overlay_retired.py"
 lane = "linux-guard"
 
@@ -869,16 +873,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_local_cmux_tui_client_builds_set_up_toolchains.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_mac_cloud_pairs.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_mac_cloud_pairs.py"
-
-[[test]]
-path = "tests/test_ci_mac_cloud_terminal_pairs.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_mac_cloud_terminal_pairs.py"
 
 [[test]]
 path = "tests/test_ci_mac_grants.py"

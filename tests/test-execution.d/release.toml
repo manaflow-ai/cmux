@@ -6,15 +6,7 @@ path = "tests/test_release_changelog_lines.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_release_compile_once_thin.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_release_fast_linux_preflight_gate.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_release_ghostty_r2.py"
 lane = "linux-guard"
 
 [[test]]
@@ -42,10 +34,6 @@ path = "tests/test_release_one_command_helper.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_release_presign_checkpoint.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_release_publish_preflight.py"
 lane = "linux-guard"
 
@@ -58,10 +46,6 @@ path = "tests/test_release_resolve_cmux_tui_client.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_release_signed_checkpoint.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_release_signer_nightly.py"
 lane = "linux-guard"
 
@@ -71,10 +55,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_release_signer_sign_app.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_release_stage_resume.py"
 lane = "linux-guard"
 
 [[test]]

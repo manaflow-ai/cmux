@@ -341,6 +341,7 @@ pub(super) fn advertised_capabilities(
         crate::LAYOUT_REVISION_FENCE_CAPABILITY,
         creating_input::TERMINAL_INPUT_WHILE_CREATING_CAPABILITY,
         creating_input::CREATING_INPUT_CANCEL_CAPABILITY,
+        cmd_terminal_io::SEND_INPUT_ID_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_FOREGROUND_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_AGENT_CAPABILITY,
         cmd_terminal_io::SEND_TYPED_SUBMIT_CAPABILITY,

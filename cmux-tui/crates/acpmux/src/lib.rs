@@ -471,6 +471,8 @@ pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
 pub mod peer_verbs;
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds (`remote_circuit.rs`).
+pub mod remote_circuit;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;

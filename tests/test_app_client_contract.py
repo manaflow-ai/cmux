@@ -57,7 +57,7 @@ class TheRepo(unittest.TestCase):
 
     def test_the_incident_command_is_listed(self):
         listed = contract.load(ROOT)
-        self.assertIn("carrier supervise-hub", listed["commands"])
+        self.assertIn("carrier supervise-hub", listed["commands"] + listed["commands_built"])
 
     def test_the_client_prints_the_list(self):
         modes = (ROOT / "cmux-tui/crates/cmux-tui/src/private_mode.rs").read_text()

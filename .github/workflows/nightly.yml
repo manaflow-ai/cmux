@@ -6780,18 +6780,6 @@ jobs:
         timeout-minutes: 3
         env: *signed-checkpoint-env
         run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" save
-      - name: Retain the encrypted Nightly checkpoint
-        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 3
-        env: *artifact-upload-concurrency
-        uses: *a-upload
-        with:
-          name: *signed-checkpoint-name
-          path: *signed-checkpoint-dir
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3  # retention-class: report
       - name: Start the nearest deltas and the notes fetch (no key, no token)
         if: *same-if-36
         env: *bases-start-env
@@ -6840,7 +6828,6 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-mdmg
-      # Record the app's manifest while the DMG verifies (signer-shadow-compare).
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
         if: *same-if-40
@@ -6968,6 +6955,18 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
+      - name: Retain the encrypted Nightly checkpoint
+        if: "!cancelled() && steps.checkpoint-seal.outputs.sealed == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true' && !env.LEFT_SLOT"
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *artifact-upload-concurrency
+        uses: *a-upload
+        with:
+          name: *signed-checkpoint-name
+          path: *signed-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant

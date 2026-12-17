@@ -3657,7 +3657,7 @@ pub struct SendRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub flow: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub key: Optional<String>,
+    pub input_id: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub paste: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -3673,6 +3673,8 @@ pub struct SendRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SendResult {
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub queued: Option<bool>,
 }
@@ -6172,8 +6174,8 @@ impl CmuxClient {
         if !request.expect_foreground.is_missing() {
             self.require_capability_field("send", "send-expect-foreground-v1")?;
         }
-        if !request.key.is_missing() {
-            self.require_capability_field("send", "send-key-v1")?;
+        if !request.input_id.is_missing() {
+            self.require_capability_field("send", "send-input-id-v1")?;
         }
         if request.paste.is_some() {
             self.require_protocol_field("send", 7)?;
