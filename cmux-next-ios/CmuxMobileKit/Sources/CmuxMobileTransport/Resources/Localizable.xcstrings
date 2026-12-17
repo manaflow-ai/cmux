@@ -65,60 +65,15 @@
       "comment": "Link error: the Mac has not allowed this iPhone.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dein Mac hat dieses iPhone nicht erlaubt. Erlaube es auf deinem Mac und versuche es dann erneut."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Votre Mac n’a pas autorisé cet iPhone. Autorisez-le sur votre Mac, puis réessayez."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tu Mac no permitió este iPhone. Permítelo en tu Mac e inténtalo de nuevo."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يسمح جهاز Mac بهذا الـ iPhone. اسمح به على جهاز Mac، ثم حاول مرة أخرى."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MacがこのiPhoneを許可していません。Macで許可してから、もう一度お試しください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac에서 이 iPhone을 허용하지 않았습니다. Mac에서 허용한 후 다시 시도하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你的 Mac 未允许此 iPhone。请在 Mac 上允许后重试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你的 Mac 未允許此 iPhone。請在 Mac 上允許後再試一次。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Your Mac didn't allow this iPad. Allow it on your Mac, then try again."}}, "other": {"stringUnit": {"state": "translated", "value": "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPad nicht erlaubt. Erlaube es auf deinem Mac und versuche es dann erneut."}}, "other": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPhone nicht erlaubt. Erlaube es auf deinem Mac und versuche es dann erneut."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Votre Mac n’a pas autorisé cet iPad. Autorisez-le sur votre Mac, puis réessayez."}}, "other": {"stringUnit": {"state": "translated", "value": "Votre Mac n’a pas autorisé cet iPhone. Autorisez-le sur votre Mac, puis réessayez."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tu Mac no permitió este iPad. Permítelo en tu Mac e inténtalo de nuevo."}}, "other": {"stringUnit": {"state": "translated", "value": "Tu Mac no permitió este iPhone. Permítelo en tu Mac e inténtalo de nuevo."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "لم يسمح جهاز Mac بهذا الـ iPad. اسمح به على جهاز Mac، ثم حاول مرة أخرى."}}, "other": {"stringUnit": {"state": "translated", "value": "لم يسمح جهاز Mac بهذا الـ iPhone. اسمح به على جهاز Mac، ثم حاول مرة أخرى."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "MacがこのiPadを許可していません。Macで許可してから、もう一度お試しください。"}}, "other": {"stringUnit": {"state": "translated", "value": "MacがこのiPhoneを許可していません。Macで許可してから、もう一度お試しください。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac에서 이 iPad를 허용하지 않았습니다. Mac에서 허용한 후 다시 시도하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "Mac에서 이 iPhone을 허용하지 않았습니다. Mac에서 허용한 후 다시 시도하세요."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 未允许此 iPad。请在 Mac 上允许后重试。"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 未允许此 iPhone。请在 Mac 上允许后重试。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 未允許此 iPad。請在 Mac 上允許後再試一次。"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 未允許此 iPhone。請在 Mac 上允許後再試一次。"}}}}}
       }
     },
     "mobile.link.offline": {
@@ -305,60 +260,15 @@
       "comment": "Link error. Tailscale and Tailscale Only are product names and a setting; Settings → Transport is the phone's settings page.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tailscale ist auf diesem iPhone nicht verbunden. Öffne die Tailscale-App und verbinde dich, oder schalte „Tailscale Only“ unter Einstellungen → Transport aus."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tailscale n’est pas connecté sur cet iPhone. Ouvrez l’app Tailscale et connectez-vous, ou désactivez Tailscale Only dans Réglages → Transport."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tailscale no está conectado en este iPhone. Abre la app Tailscale y conéctate, o desactiva Tailscale Only en Ajustes → Transporte."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tailscale غير متصل على هذا الـ iPhone. افتح تطبيق Tailscale واتصل، أو أوقف Tailscale Only من الإعدادات ← النقل."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneでTailscaleが接続されていません。Tailscaleアプリを開いて接続するか、「設定」→「転送」でTailscale Onlyをオフにしてください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone에서 Tailscale이 연결되어 있지 않습니다. Tailscale 앱을 열어 연결하거나 설정 → 전송에서 Tailscale Only를 끄세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 上的 Tailscale 未连接。请打开 Tailscale App 并连接，或在“设置”→“传输”中关闭 Tailscale Only。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 上的 Tailscale 未連線。請打開 Tailscale App 並連線，或在「設定」→「傳輸」中關閉 Tailscale Only。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale isn't connected on this iPad. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport."}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPad nicht verbunden. Öffne die Tailscale-App und verbinde dich, oder schalte „Tailscale Only“ unter Einstellungen → Transport aus."}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPhone nicht verbunden. Öffne die Tailscale-App und verbinde dich, oder schalte „Tailscale Only“ unter Einstellungen → Transport aus."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale n’est pas connecté sur cet iPad. Ouvrez l’app Tailscale et connectez-vous, ou désactivez Tailscale Only dans Réglages → Transport."}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale n’est pas connecté sur cet iPhone. Ouvrez l’app Tailscale et connectez-vous, ou désactivez Tailscale Only dans Réglages → Transport."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale no está conectado en este iPad. Abre la app Tailscale y conéctate, o desactiva Tailscale Only en Ajustes → Transporte."}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale no está conectado en este iPhone. Abre la app Tailscale y conéctate, o desactiva Tailscale Only en Ajustes → Transporte."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale غير متصل على هذا الـ iPad. افتح تطبيق Tailscale واتصل، أو أوقف Tailscale Only من الإعدادات ← النقل."}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale غير متصل على هذا الـ iPhone. افتح تطبيق Tailscale واتصل، أو أوقف Tailscale Only من الإعدادات ← النقل."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadでTailscaleが接続されていません。Tailscaleアプリを開いて接続するか、「設定」→「転送」でTailscale Onlyをオフにしてください。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneでTailscaleが接続されていません。Tailscaleアプリを開いて接続するか、「設定」→「転送」でTailscale Onlyをオフにしてください。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 Tailscale이 연결되어 있지 않습니다. Tailscale 앱을 열어 연결하거나 설정 → 전송에서 Tailscale Only를 끄세요."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale이 연결되어 있지 않습니다. Tailscale 앱을 열어 연결하거나 설정 → 전송에서 Tailscale Only를 끄세요."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 上的 Tailscale 未连接。请打开 Tailscale App 并连接，或在“设置”→“传输”中关闭 Tailscale Only。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 上的 Tailscale 未连接。请打开 Tailscale App 并连接，或在“设置”→“传输”中关闭 Tailscale Only。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 上的 Tailscale 未連線。請打開 Tailscale App 並連線，或在「設定」→「傳輸」中關閉 Tailscale Only。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 上的 Tailscale 未連線。請打開 Tailscale App 並連線，或在「設定」→「傳輸」中關閉 Tailscale Only。"}}}}}
       }
     },
     "mobile.link.tailscaleUnreachable": {

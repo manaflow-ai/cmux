@@ -2405,60 +2405,15 @@
       "comment": "An older Mac can't stream this page.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update cmux on your Mac to open this page on your iPhone."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktualisiere cmux auf deinem Mac, um diese Seite auf deinem iPhone zu öffnen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mettez à jour cmux sur votre Mac pour ouvrir cette page sur votre iPhone."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actualiza cmux en tu Mac para abrir esta página en tu iPhone."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "حدّث cmux على جهاز Mac لفتح هذه الصفحة على iPhone."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このページをiPhoneで開くには、Macのcmuxをアップデートしてください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone에서 이 페이지를 열려면 Mac의 cmux를 업데이트하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Mac 上更新 cmux，即可在 iPhone 上打开此页面。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Mac 上更新 cmux，即可在 iPhone 上開啟此頁面。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Update cmux on your Mac to open this page on your iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Update cmux on your Mac to open this page on your iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Aktualisiere cmux auf deinem Mac, um diese Seite auf deinem iPad zu öffnen."}}, "other": {"stringUnit": {"state": "translated", "value": "Aktualisiere cmux auf deinem Mac, um diese Seite auf deinem iPhone zu öffnen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mettez à jour cmux sur votre Mac pour ouvrir cette page sur votre iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Mettez à jour cmux sur votre Mac pour ouvrir cette page sur votre iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Actualiza cmux en tu Mac para abrir esta página en tu iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Actualiza cmux en tu Mac para abrir esta página en tu iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "حدّث cmux على جهاز Mac لفتح هذه الصفحة على iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "حدّث cmux على جهاز Mac لفتح هذه الصفحة على iPhone."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このページをiPadで開くには、Macのcmuxをアップデートしてください。"}}, "other": {"stringUnit": {"state": "translated", "value": "このページをiPhoneで開くには、Macのcmuxをアップデートしてください。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad에서 이 페이지를 열려면 Mac의 cmux를 업데이트하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone에서 이 페이지를 열려면 Mac의 cmux를 업데이트하세요."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在 Mac 上更新 cmux，即可在 iPad 上打开此页面。"}}, "other": {"stringUnit": {"state": "translated", "value": "在 Mac 上更新 cmux，即可在 iPhone 上打开此页面。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在 Mac 上更新 cmux，即可在 iPad 上開啟此頁面。"}}, "other": {"stringUnit": {"state": "translated", "value": "在 Mac 上更新 cmux，即可在 iPhone 上開啟此頁面。"}}}}}
       }
     }
   },

@@ -845,60 +845,15 @@
       "comment" : "Files and Artifacts browser and previews.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذر التحقق من المساحة الفارغة على هذا iPhone."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der freie Speicher auf diesem iPhone konnte nicht geprüft werden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't check free space on this iPhone."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo comprobar el espacio libre en este iPhone."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de vérifier l’espace libre sur cet iPhone."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このiPhoneの空き容量を確認できませんでした。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 iPhone의 여유 공간을 확인할 수 없음."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法检查此iPhone上的可用空间。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法檢查此iPhone上的可用空間。"
-          }
-        }
+        "ar" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "تعذر التحقق من المساحة الفارغة على هذا iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "تعذر التحقق من المساحة الفارغة على هذا iPhone."}}}}},
+        "de" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Der freie Speicher auf diesem iPad konnte nicht geprüft werden."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Der freie Speicher auf diesem iPhone konnte nicht geprüft werden."}}}}},
+        "en" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Couldn't check free space on this iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Couldn't check free space on this iPhone."}}}}},
+        "es" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "No se pudo comprobar el espacio libre en este iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "No se pudo comprobar el espacio libre en este iPhone."}}}}},
+        "fr" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Impossible de vérifier l’espace libre sur cet iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Impossible de vérifier l’espace libre sur cet iPhone."}}}}},
+        "ja" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "このiPadの空き容量を確認できませんでした。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "このiPhoneの空き容量を確認できませんでした。"}}}}},
+        "ko" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "이 iPad의 여유 공간을 확인할 수 없음."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "이 iPhone의 여유 공간을 확인할 수 없음."}}}}},
+        "zh-Hans" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "无法检查此iPad上的可用空间。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "无法检查此iPhone上的可用空间。"}}}}},
+        "zh-Hant" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "無法檢查此iPad上的可用空間。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "無法檢查此iPhone上的可用空間。"}}}}}
       }
     },
     "Documents" : {
@@ -3245,60 +3200,15 @@
       "comment" : "Files and Artifacts browser and previews.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لا توجد مساحة كافية على هذا iPhone لمعاينة %1$@ (%2$@)"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nicht genug freier Speicher auf diesem iPhone für die Vorschau von %1$@ (%2$@)"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not enough free space on this iPhone to preview %1$@ (%2$@)"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No hay suficiente espacio libre en este iPhone para previsualizar %1$@ (%2$@)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pas assez d’espace libre sur cet iPhone pour prévisualiser %1$@ (%2$@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このiPhoneに%1$@（%2$@）をプレビューする空き容量がありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 iPhone에 %1$@(%2$@)을(를) 미리 볼 여유 공간이 부족함"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此iPhone上没有足够空间预览%1$@（%2$@）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此iPhone上沒有足夠空間預覽%1$@（%2$@）"
-          }
-        }
+        "ar" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "لا توجد مساحة كافية على هذا iPad لمعاينة %1$@ (%2$@)"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "لا توجد مساحة كافية على هذا iPhone لمعاينة %1$@ (%2$@)"}}}}},
+        "de" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Nicht genug freier Speicher auf diesem iPad für die Vorschau von %1$@ (%2$@)"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Nicht genug freier Speicher auf diesem iPhone für die Vorschau von %1$@ (%2$@)"}}}}},
+        "en" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Not enough free space on this iPad to preview %1$@ (%2$@)"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Not enough free space on this iPhone to preview %1$@ (%2$@)"}}}}},
+        "es" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "No hay suficiente espacio libre en este iPad para previsualizar %1$@ (%2$@)"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "No hay suficiente espacio libre en este iPhone para previsualizar %1$@ (%2$@)"}}}}},
+        "fr" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Pas assez d’espace libre sur cet iPad pour prévisualiser %1$@ (%2$@)"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Pas assez d’espace libre sur cet iPhone pour prévisualiser %1$@ (%2$@)"}}}}},
+        "ja" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "このiPadに%1$@（%2$@）をプレビューする空き容量がありません"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "このiPhoneに%1$@（%2$@）をプレビューする空き容量がありません"}}}}},
+        "ko" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "이 iPad에 %1$@(%2$@)을(를) 미리 볼 여유 공간이 부족함"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "이 iPhone에 %1$@(%2$@)을(를) 미리 볼 여유 공간이 부족함"}}}}},
+        "zh-Hans" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "此iPad上没有足够空间预览%1$@（%2$@）"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "此iPhone上没有足够空间预览%1$@（%2$@）"}}}}},
+        "zh-Hant" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "此iPad上沒有足夠空間預覽%1$@（%2$@）"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "此iPhone上沒有足夠空間預覽%1$@（%2$@）"}}}}}
       }
     },
     "mobile.artifacts.notRegular" : {
@@ -3425,60 +3335,15 @@
       "comment" : "Files and Artifacts browser and previews.",
       "extractionState" : "manual",
       "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تعذر حفظ %@ على هذا iPhone."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ konnte nicht auf diesem iPhone gesichert werden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't save %@ on this iPhone."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo guardar %@ en este iPhone."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’enregistrer %@ sur cet iPhone."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@をこのiPhoneに保存できませんでした。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) 이 iPhone에 저장할 수 없음."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法在此iPhone上存储%@。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法在此iPhone上儲存%@。"
-          }
-        }
+        "ar" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "تعذر حفظ %@ على هذا iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "تعذر حفظ %@ على هذا iPhone."}}}}},
+        "de" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "%@ konnte nicht auf diesem iPad gesichert werden."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "%@ konnte nicht auf diesem iPhone gesichert werden."}}}}},
+        "en" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Couldn't save %@ on this iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Couldn't save %@ on this iPhone."}}}}},
+        "es" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "No se pudo guardar %@ en este iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "No se pudo guardar %@ en este iPhone."}}}}},
+        "fr" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "Impossible d’enregistrer %@ sur cet iPad."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "Impossible d’enregistrer %@ sur cet iPhone."}}}}},
+        "ja" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "%@をこのiPadに保存できませんでした。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "%@をこのiPhoneに保存できませんでした。"}}}}},
+        "ko" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "%@을(를) 이 iPad에 저장할 수 없음."}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "%@을(를) 이 iPhone에 저장할 수 없음."}}}}},
+        "zh-Hans" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "无法在此iPad上存储%@。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "无法在此iPhone上存储%@。"}}}}},
+        "zh-Hant" : {"variations" : {"device" : {"ipad" : {"stringUnit" : {"state" : "translated", "value" : "無法在此iPad上儲存%@。"}}, "other" : {"stringUnit" : {"state" : "translated", "value" : "無法在此iPhone上儲存%@。"}}}}}
       }
     },
     "mobile.artifacts.sizeUnreadable" : {

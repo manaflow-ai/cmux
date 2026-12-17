@@ -11273,60 +11273,15 @@
       "comment": "Privacy & Security page: section header for settings on this device.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cet iPhone"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "جهاز iPhone هذا"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhone"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "This iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieses iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Dieses iPhone"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Cet iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Cet iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Este iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "جهاز iPad هذا"}}, "other": {"stringUnit": {"state": "translated", "value": "جهاز iPhone هذا"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPad"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhone"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone"}}}}}
       }
     },
     "Community": {
@@ -11513,60 +11468,15 @@
       "comment": "Privacy & Security page: detail under Require Face ID.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID or your passcode opens cmux on this iPhone."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID oder dein Code öffnet cmux auf diesem iPhone."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID ou votre code ouvre cmux sur cet iPhone."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID o tu código abre cmux en este iPhone."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يفتح Face ID أو رمز الدخول cmux على جهاز iPhone هذا."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face IDまたはパスコードでこのiPhoneのcmuxを開きます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Face ID 또는 암호로 이 iPhone에서 cmux를 엽니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 Face ID 或密码在此 iPhone 上打开 cmux。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用 Face ID 或密碼在此 iPhone 上打開 cmux。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face ID or your passcode opens cmux on this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Face ID or your passcode opens cmux on this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face ID oder dein Code öffnet cmux auf diesem iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Face ID oder dein Code öffnet cmux auf diesem iPhone."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face ID ou votre code ouvre cmux sur cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Face ID ou votre code ouvre cmux sur cet iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face ID o tu código abre cmux en este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Face ID o tu código abre cmux en este iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "يفتح Face ID أو رمز الدخول cmux على جهاز iPad هذا."}}, "other": {"stringUnit": {"state": "translated", "value": "يفتح Face ID أو رمز الدخول cmux على جهاز iPhone هذا."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face IDまたはパスコードでこのiPadのcmuxを開きます。"}}, "other": {"stringUnit": {"state": "translated", "value": "Face IDまたはパスコードでこのiPhoneのcmuxを開きます。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Face ID 또는 암호로 이 iPad에서 cmux를 엽니다."}}, "other": {"stringUnit": {"state": "translated", "value": "Face ID 또는 암호로 이 iPhone에서 cmux를 엽니다."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "使用 Face ID 或密码在此 iPad 上打开 cmux。"}}, "other": {"stringUnit": {"state": "translated", "value": "使用 Face ID 或密码在此 iPhone 上打开 cmux。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "使用 Face ID 或密碼在此 iPad 上打開 cmux。"}}, "other": {"stringUnit": {"state": "translated", "value": "使用 Face ID 或密碼在此 iPhone 上打開 cmux。"}}}}}
       }
     },
     "Transparent": {

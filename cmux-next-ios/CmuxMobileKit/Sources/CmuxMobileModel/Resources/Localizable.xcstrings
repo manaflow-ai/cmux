@@ -6407,60 +6407,15 @@
       "comment": "Settings > Browser: where a page opens.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Always on iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Immer auf dem iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toujours sur l’iPhone"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Siempre en el iPhone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "دائمًا على iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常にiPhone上"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "항상 iPhone에서"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "始终在 iPhone 上"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一律在 iPhone 上"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Always on iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Always on iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Immer auf dem iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Immer auf dem iPhone"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Toujours sur l’iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Toujours sur l’iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Siempre en el iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Siempre en el iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "دائمًا على iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "دائمًا على iPhone"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "常にiPad上"}}, "other": {"stringUnit": {"state": "translated", "value": "常にiPhone上"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "항상 iPad에서"}}, "other": {"stringUnit": {"state": "translated", "value": "항상 iPhone에서"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "始终在 iPad 上"}}, "other": {"stringUnit": {"state": "translated", "value": "始终在 iPhone 上"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "一律在 iPad 上"}}, "other": {"stringUnit": {"state": "translated", "value": "一律在 iPhone 上"}}}}}
       }
     },
     "Always Stream from Mac": {
@@ -6527,60 +6482,15 @@
       "comment": "Settings > Browser: where a page opens. Short form for the Settings root.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On iPhone"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auf dem iPhone"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sur l’iPhone"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En el iPhone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "على iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone上"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone에서"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 iPhone 上"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 iPhone 上"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "On iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "On iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Auf dem iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Auf dem iPhone"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Sur l’iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Sur l’iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "En el iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "En el iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "على iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "على iPhone"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad上"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone上"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad에서"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone에서"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在 iPad 上"}}, "other": {"stringUnit": {"state": "translated", "value": "在 iPhone 上"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "在 iPad 上"}}, "other": {"stringUnit": {"state": "translated", "value": "在 iPhone 上"}}}}}
       }
     },
     "Stream": {
@@ -11771,60 +11681,15 @@
       "comment": "Refusal when an older Mac can't open a terminal for the phone.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac can't open a terminal from iPhone."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieser Mac kann kein Terminal vom iPhone aus öffnen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ce Mac ne peut pas ouvrir de terminal depuis l’iPhone."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este Mac no puede abrir un terminal desde el iPhone."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا يمكن لهذا الـMac فتح طرفية من iPhone."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacはiPhoneからターミナルを開けません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 Mac은 iPhone에서 터미널을 열 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 Mac 无法从 iPhone 打开终端。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這台 Mac 無法從 iPhone 開啟終端機。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This Mac can't open a terminal from iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "This Mac can't open a terminal from iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieser Mac kann kein Terminal vom iPad aus öffnen."}}, "other": {"stringUnit": {"state": "translated", "value": "Dieser Mac kann kein Terminal vom iPhone aus öffnen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Ce Mac ne peut pas ouvrir de terminal depuis l’iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Ce Mac ne peut pas ouvrir de terminal depuis l’iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este Mac no puede abrir un terminal desde el iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Este Mac no puede abrir un terminal desde el iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "لا يمكن لهذا الـMac فتح طرفية من iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "لا يمكن لهذا الـMac فتح طرفية من iPhone."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このMacはiPadからターミナルを開けません。"}}, "other": {"stringUnit": {"state": "translated", "value": "このMacはiPhoneからターミナルを開けません。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 Mac은 iPad에서 터미널을 열 수 없습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 Mac은 iPhone에서 터미널을 열 수 없습니다."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这台 Mac 无法从 iPad 打开终端。"}}, "other": {"stringUnit": {"state": "translated", "value": "这台 Mac 无法从 iPhone 打开终端。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這台 Mac 無法從 iPad 開啟終端機。"}}, "other": {"stringUnit": {"state": "translated", "value": "這台 Mac 無法從 iPhone 開啟終端機。"}}}}}
       }
     },
     "Launch Claude Teams": {
@@ -12371,120 +12236,30 @@
       "comment": "Folder browsing needs a newer Mac app; %@ is the Mac.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update cmux on %@ to browse its folders from this iPhone."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktualisiere cmux auf %@, um seine Ordner von diesem iPhone aus zu durchsuchen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mettez à jour cmux sur %@ pour parcourir ses dossiers depuis cet iPhone."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actualiza cmux en %@ para explorar sus carpetas desde este iPhone."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "حدّث cmux على %@ لتتصفح مجلداته من هذا الـiPhone."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneからフォルダを参照するには、%@のcmuxをアップデートしてください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone에서 폴더를 탐색하려면 %@의 cmux를 업데이트하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请更新 %@ 上的 cmux，以便从这部 iPhone 浏览其文件夹。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請更新 %@ 上的 cmux，以便從這部 iPhone 瀏覽其檔案夾。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Update cmux on %@ to browse its folders from this iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Update cmux on %@ to browse its folders from this iPhone."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Aktualisiere cmux auf %@, um seine Ordner von diesem iPad aus zu durchsuchen."}}, "other": {"stringUnit": {"state": "translated", "value": "Aktualisiere cmux auf %@, um seine Ordner von diesem iPhone aus zu durchsuchen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mettez à jour cmux sur %@ pour parcourir ses dossiers depuis cet iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Mettez à jour cmux sur %@ pour parcourir ses dossiers depuis cet iPhone."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Actualiza cmux en %@ para explorar sus carpetas desde este iPad."}}, "other": {"stringUnit": {"state": "translated", "value": "Actualiza cmux en %@ para explorar sus carpetas desde este iPhone."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "حدّث cmux على %@ لتتصفح مجلداته من هذا الـiPad."}}, "other": {"stringUnit": {"state": "translated", "value": "حدّث cmux على %@ لتتصفح مجلداته من هذا الـiPhone."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadからフォルダを参照するには、%@のcmuxをアップデートしてください。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneからフォルダを参照するには、%@のcmuxをアップデートしてください。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 폴더를 탐색하려면 %@의 cmux를 업데이트하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 폴더를 탐색하려면 %@의 cmux를 업데이트하세요."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "请更新 %@ 上的 cmux，以便从这部 iPad 浏览其文件夹。"}}, "other": {"stringUnit": {"state": "translated", "value": "请更新 %@ 上的 cmux，以便从这部 iPhone 浏览其文件夹。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "請更新 %@ 上的 cmux，以便從這部 iPad 瀏覽其檔案夾。"}}, "other": {"stringUnit": {"state": "translated", "value": "請更新 %@ 上的 cmux，以便從這部 iPhone 瀏覽其檔案夾。"}}}}}
       }
     },
     "%@ hasn't allowed this iPhone to see its folders yet.": {
       "comment": "Folder browsing not granted yet; %@ is the Mac.",
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ hasn't allowed this iPhone to see its folders yet."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ hat diesem iPhone noch nicht erlaubt, seine Ordner zu sehen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ n’a pas encore autorisé cet iPhone à voir ses dossiers."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ aún no ha permitido que este iPhone vea sus carpetas."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يسمح %@ بعد لهذا الـiPhone برؤية مجلداته."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@はまだこのiPhoneにフォルダの表示を許可していません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@에서 아직 이 iPhone이 폴더를 볼 수 있도록 허용하지 않았습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 尚未允许这部 iPhone 查看其文件夹。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 尚未允許這部 iPhone 查看其檔案夾。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ hasn't allowed this iPad to see its folders yet."}}, "other": {"stringUnit": {"state": "translated", "value": "%@ hasn't allowed this iPhone to see its folders yet."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ hat diesem iPad noch nicht erlaubt, seine Ordner zu sehen."}}, "other": {"stringUnit": {"state": "translated", "value": "%@ hat diesem iPhone noch nicht erlaubt, seine Ordner zu sehen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ n’a pas encore autorisé cet iPad à voir ses dossiers."}}, "other": {"stringUnit": {"state": "translated", "value": "%@ n’a pas encore autorisé cet iPhone à voir ses dossiers."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ aún no ha permitido que este iPad vea sus carpetas."}}, "other": {"stringUnit": {"state": "translated", "value": "%@ aún no ha permitido que este iPhone vea sus carpetas."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "لم يسمح %@ بعد لهذا الـiPad برؤية مجلداته."}}, "other": {"stringUnit": {"state": "translated", "value": "لم يسمح %@ بعد لهذا الـiPhone برؤية مجلداته."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@はまだこのiPadにフォルダの表示を許可していません。"}}, "other": {"stringUnit": {"state": "translated", "value": "%@はまだこのiPhoneにフォルダの表示を許可していません。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@에서 아직 이 iPad가 폴더를 볼 수 있도록 허용하지 않았습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "%@에서 아직 이 iPhone이 폴더를 볼 수 있도록 허용하지 않았습니다."}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ 尚未允许这部 iPad 查看其文件夹。"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ 尚未允许这部 iPhone 查看其文件夹。"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ 尚未允許這部 iPad 查看其檔案夾。"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ 尚未允許這部 iPhone 查看其檔案夾。"}}}}}
       }
     },
     "macOS protects this folder. To see it, give cmux Full Disk Access on %@ (System Settings > Privacy & Security).": {
