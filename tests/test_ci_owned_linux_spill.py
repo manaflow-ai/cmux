@@ -57,7 +57,7 @@ STAYS_OWNED = {
     "cmux-next.yml:request-cmux-next-dev-publish", "cmux-vm.yml:journey-production", "cmux-vm-secrets-seal.yml:keys",
     "cmux-vm-secrets-seal.yml:collect", "signing-keychain-macos.yml:real-import-plan",
     # attempt 1 only already: a re-run takes cmux-need-build-l, its build VM (owned), by design
-    "cmux-next.yml:push-head-preflight", "cmux-next.yml:macos-placement", "cmux-next.yml:app-compile-placement",
+    "cmux-next.yml:macos-placement", "cmux-next.yml:app-compile-placement",
     "cmux-next.yml:dev-landing-place",
     # routed by RUNNER_POOLS.linux_4 and the LINUX_RUNNER outage switch (tests/test_ci_linux_compile_runners.py)
     "cmux-next.yml:web-bundles",
@@ -72,6 +72,14 @@ STAYS_OWNED = {
 # (tests/test_secret_jobs_owned_only_overflow.py, same detector), and the CI coordinator ruled 2026-12-12 that
 # "secret-holding and pull_request_target jobs never spill". Every other job still must spill, by rung or switch.
 SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z0-9_]+|\bsecrets:\s*inherit\b")
+
+
+# Jobs on cmux-need-secret whose only credential is a write-scoped job token, kept owned on every attempt as their
+# main twins are (tests/test_ci_owned_pool_sources.py twin rule: one workflow, one runner); this list only shrinks.
+WRITE_TOKEN_OWNED = {
+    "sync-reviewed-release-producers.yml:sync-allowlist-pr": "contents: write push to a main PR branch (cmux#85689)",
+    "triage-radar.yml:refresh": "issues: write; main's twin names cmux-need-secret bare (cmux#82955)",
+}
 
 
 def holds_secret(job: dict, events: set) -> bool:
@@ -134,9 +142,17 @@ class OwnedLinuxSpill(unittest.TestCase):
             for job_id, job in (document.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
                 if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
-                        and not protected_environment(job) and not holds_secret(job, events_of(document))):
+                        and not protected_environment(job) and not holds_secret(job, events_of(document))
+                        and f"{path.name}:{job_id}" not in WRITE_TOKEN_OWNED):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
+
+    def test_write_token_owned_names_real_jobs(self) -> None:
+        for pair in WRITE_TOKEN_OWNED:
+            name, job_id = pair.split(":")
+            jobs = yaml.safe_load((WORKFLOWS / name).read_text()).get("jobs") or {}
+            self.assertIn(job_id, jobs, f"{pair} is gone; drop it from WRITE_TOKEN_OWNED")
+            self.assertIn("cmux-need-secret", jobs[job_id]["runs-on"], f"{pair} left cmux-need-secret; drop it")
 
     def test_release_jobs_keep_their_key_label(self) -> None:
         spilled = [f"{name} {job_id}" for name, job_id, job, _ in pull_request_jobs()

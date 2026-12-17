@@ -9,10 +9,12 @@ import {
   parseDock,
   saveDock,
   shownSize,
+  type DockMode,
 } from "./dockState";
 
 const pane = { width: 800, height: 600 };
 const base = { x: 100, y: 100, width: 300, height: 200, mode: "open" as const };
+const modeEvent = (mode: DockMode, bounds = pane) => ({ type: "mode" as const, mode, pane: bounds });
 
 test("move stays inside the pane", () => {
   expect(dockReducer(base, { type: "move", dx: 50, dy: -20, pane })).toMatchObject({ x: 150, y: 80 });
@@ -29,11 +31,29 @@ test("resize clamps to the minimum and the pane edge", () => {
 });
 
 test("mode changes keep the box, a pill is drawn small", () => {
-  const pill = dockReducer(base, { type: "mode", mode: "pill" });
+  const pill = dockReducer(base, modeEvent("pill"));
   expect(pill.width).toBe(300);
   expect(shownSize(pill).width).toBeLessThan(300);
-  expect(dockReducer(pill, { type: "mode", mode: "open" })).toEqual(base);
-  expect(dockReducer(base, { type: "mode", mode: "hidden" }).mode).toBe("hidden");
+  expect(dockReducer(pill, modeEvent("open"))).toEqual(base);
+  expect(dockReducer(base, modeEvent("hidden")).mode).toBe("hidden");
+});
+
+test("expanding an edge-docked pill keeps the restored window visible", () => {
+  const pill = dockReducer(base, modeEvent("pill"));
+  const moved = dockReducer(pill, { type: "move", dx: 9999, dy: 9999, pane });
+  expect(moved).toMatchObject({ x: pane.width - shownSize(pill).width, y: pane.height - shownSize(pill).height });
+  expect(dockReducer(moved, modeEvent("open"))).toEqual({ ...base, x: 500, y: 400 });
+});
+
+test("restoring the full preview to a smaller pane fits its saved box", () => {
+  const full = dockReducer(base, modeEvent("full"));
+  expect(dockReducer(full, modeEvent("open", { width: 250, height: 180 }))).toEqual({
+    ...base,
+    x: 0,
+    y: 0,
+    width: 250,
+    height: 180,
+  });
 });
 
 test("fit pulls the window back into a smaller pane", () => {

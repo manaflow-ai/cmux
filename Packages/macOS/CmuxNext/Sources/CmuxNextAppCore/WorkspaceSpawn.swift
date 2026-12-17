@@ -36,6 +36,9 @@ public struct WorkspaceSpawn: Sendable {
     public var placesFromCurrent = true
     public var onListed: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)?
     public var opensNewTabPage = false
+    /// A person's own New Workspace that opens with a terminal, not the New Tab page (Settings > General > Work
+    /// style: Terminals). It starts the close relation and opens a folded group as the New Tab page's create does.
+    public var personsTerminalWorkspace = false
     public var firstChat: AgentPaneSeed?
     public var firstSession: String?
     public var inputToken: String?
@@ -64,6 +67,21 @@ public struct WorkspaceSpawn: Sendable {
         self.env = env
         self.keep = keep
         self.profile = profile
+    }
+
+    /// Settings > General > Work style: with Terminals (`terminals`), a person's Cmd-N opens a terminal, not the New Tab
+    /// page. Re-pin bridge: the pinned app FFI predates `NewWorkspaceFacts.terminal_first`, so the spawn asks for no page
+    /// here too, which every version of the rule reads the same way. Delete the bridge once the FFI re-pin lands.
+    public mutating func workStyle(terminals: Bool) -> Bool {
+        if terminals { opensNewTabPage = false }
+        return terminals
+    }
+
+    /// Takes Rust's answer (`NewWorkspaceDecision`): only the person's own run opens the New Tab page and its key hold;
+    /// with Terminals, the person's own run with no command is ``personsTerminalWorkspace``.
+    public mutating func settle(newTabPage: Bool, byPerson: Bool, terminals: Bool) {
+        opensNewTabPage = newTabPage
+        personsTerminalWorkspace = terminals && byPerson && command == nil
     }
 
     public init(opening directory: String?) {
@@ -115,11 +133,13 @@ public struct WorkspaceSpawn: Sendable {
     /// The close-selection relation this create into a window starts (plans/cmux-next/close-focus.md, "One
     /// close-selection rule"). Rust decides (`WindowCloseSelection.relation`) from the facts given here: the
     /// create opens the New Tab page (a duplicate, a template, a move, a session transfer, an import and a
-    /// command workspace never do), its run is the person's and may change the view, and the `setting` puts the
-    /// new row after the current one. Only a person's own New Workspace gets one: `.task` after the current row
-    /// (it lasts as a link tab's relation does), `.quick` at the top or the end (the quick look-up).
+    /// command workspace never do; a person's Cmd-N with Terminals counts as it), its run is the person's and may
+    /// change the view, and the `setting` puts the new row after the current one. Only a person's own New Workspace
+    /// gets one: `.task` after the current row (it lasts as a link tab's relation does), `.quick` at the top or the
+    /// end (the quick look-up).
     public func closeRelation(setting: NewWorkspaceDefaultSlot) -> WindowCloseSelection.Relation {
-        WindowCloseSelection.relation(opensNewTabPage: opensNewTabPage, personsAction: ActionRunScope.isPersonsAction(),
+        WindowCloseSelection.relation(opensNewTabPage: opensNewTabPage || personsTerminalWorkspace,
+                                      personsAction: ActionRunScope.isPersonsAction(),
                                       mayChangeView: ActionRunScope.viewChangeAllowed(), afterCurrent: setting.placesAfterCurrent)
     }
 

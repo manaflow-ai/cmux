@@ -144,7 +144,7 @@ impl UltraUnderlay {
     pub(super) fn end_pass(&mut self) {
         let bulk = self.group.as_ref().is_some_and(|group| group.priority == Some(Priority::Bulk));
         if !(self.holding && bulk) {
-            self.close_group();
+            self.close_group_at(true);
         }
     }
 

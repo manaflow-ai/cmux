@@ -7,6 +7,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -47,7 +48,32 @@ def parse_ps(output, pids):
     return rows
 
 
+def parse_linux_stat(text, pid, ticks_per_second, page_size):
+    # The process name is parenthesized and may itself contain spaces or
+    # parentheses. Fields after its final closing parenthesis are numeric
+    # except for the state. Read only the selected worker's accounting fields.
+    prefix, separator, tail = text.rpartition(") ")
+    fields = tail.split()
+    if (not separator or not prefix.startswith(f"{pid} (") or len(fields) < 22
+            or fields[0] in ("Z", "X", "x")):
+        raise ValueError("invalid or exited worker stat")
+    user, system = int(fields[11]), int(fields[12])
+    start, rss = int(fields[19]), int(fields[21])
+    if min(user, system, start, rss) < 0 or ticks_per_second <= 0 or page_size <= 0:
+        raise ValueError("invalid worker accounting counters")
+    return {"start": f"linux:{start}", "cpu_seconds": (user + system) / ticks_per_second,
+            "rss_bytes": rss * page_size}
+
+
 def read_snapshot(pids):
+    if sys.platform.startswith("linux"):
+        ticks_per_second = os.sysconf("SC_CLK_TCK")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return {
+            pid: parse_linux_stat(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace"),
+                                  pid, ticks_per_second, page_size)
+            for pid in pids
+        }
     result = subprocess.run(
         ["ps", "-p", ",".join(map(str, sorted(pids))),
          "-o", "pid=", "-o", "lstart=", "-o", "time=", "-o", "rss="],
@@ -57,32 +83,65 @@ def read_snapshot(pids):
     return parse_ps(result.stdout, pids)
 
 
-def summarize(samples):
-    if len(samples) < 2 or samples[-1][0] <= samples[0][0]:
-        raise ValueError("need two distinct sampling times")
-    first, last = samples[0][1], samples[-1][1]
-    elapsed = samples[-1][0] - samples[0][0]
-    per_process = []
-    for pid, original in sorted(first.items()):
-        previous = original["cpu_seconds"]
-        for _, snapshot in samples:
-            if set(snapshot) != set(first):
+class _Accounting:
+    """One-pass accounting: keep counters and peaks, never sample history."""
+
+    def __init__(self):
+        self.count = 0
+        self.first_time = self.last_time = None
+        self.processes = {}
+        self.peak_sum = 0
+
+    def add(self, timestamp, snapshot):
+        if self.count == 0:
+            self.first_time = timestamp
+            self.processes = {
+                pid: (p["start"], p["cpu_seconds"], p["cpu_seconds"], p["rss_bytes"])
+                for pid, p in snapshot.items()
+            }
+        else:
+            if snapshot.keys() != self.processes.keys():
                 raise ValueError("worker set changed during benchmark")
-            current = snapshot[pid]
-            if current["start"] != original["start"] or current["cpu_seconds"] < previous:
-                raise ValueError("worker identity or CPU counter changed during benchmark")
-            previous = current["cpu_seconds"]
-        per_process.append({"pid": pid, "cpu_seconds": last[pid]["cpu_seconds"] - original["cpu_seconds"],
-                            "peak_sampled_rss_bytes": max(s[pid]["rss_bytes"] for _, s in samples)})
-    cpu = sum(p["cpu_seconds"] for p in per_process)
-    return {"elapsed_seconds": elapsed, "samples": len(samples), "cpu_seconds": cpu,
-            "mean_cpu_percent_one_core": 100 * cpu / elapsed,
-            "peak_sampled_sum_rss_bytes": max(sum(p["rss_bytes"] for p in s.values()) for _, s in samples),
-            "gpu_utilization_percent": None, "processes": per_process}
+            if timestamp < self.last_time:
+                raise ValueError("sampling time moved backwards")
+            # Validate every identity and counter before updating any peak.
+            for pid, (start, _, previous, _) in self.processes.items():
+                current = snapshot[pid]
+                if current["start"] != start or current["cpu_seconds"] < previous:
+                    raise ValueError("worker identity or CPU counter changed during benchmark")
+            for pid, (start, first, _, peak) in self.processes.items():
+                current = snapshot[pid]
+                self.processes[pid] = (start, first, current["cpu_seconds"],
+                                       max(peak, current["rss_bytes"]))
+        self.last_time = timestamp
+        self.count += 1
+        self.peak_sum = max(self.peak_sum, sum(p["rss_bytes"] for p in snapshot.values()))
+
+    def summary(self):
+        if self.count < 2 or self.last_time <= self.first_time:
+            raise ValueError("need two distinct sampling times")
+        elapsed = self.last_time - self.first_time
+        per_process = [
+            {"pid": pid, "cpu_seconds": previous - first, "peak_sampled_rss_bytes": peak}
+            for pid, (_, first, previous, peak) in sorted(self.processes.items())
+        ]
+        cpu = sum(p["cpu_seconds"] for p in per_process)
+        return {"elapsed_seconds": elapsed, "samples": self.count, "cpu_seconds": cpu,
+                "mean_cpu_percent_one_core": 100 * cpu / elapsed,
+                "peak_sampled_sum_rss_bytes": self.peak_sum,
+                "gpu_utilization_percent": None, "processes": per_process}
+
+
+def summarize(samples):
+    accounting = _Accounting()
+    for timestamp, snapshot in samples:
+        accounting.add(timestamp, snapshot)
+    return accounting.summary()
 
 
 def measure(pids, command, interval, max_seconds):
-    samples = [(time.monotonic(), read_snapshot(pids))]
+    accounting = _Accounting()
+    accounting.add(time.monotonic(), read_snapshot(pids))
     started = time.monotonic()
     process = subprocess.Popen(command)
     errors = []
@@ -98,8 +157,10 @@ def measure(pids, command, interval, max_seconds):
             except subprocess.TimeoutExpired:
                 pass
             try:
-                samples.append((time.monotonic(), read_snapshot(pids)))
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                accounting.add(time.monotonic(), read_snapshot(pids))
+            except ValueError as exc:
+                errors.append(str(exc))
+            except (OSError, subprocess.SubprocessError) as exc:
                 errors.append(type(exc).__name__)
             if process.returncode is not None:
                 break
@@ -117,7 +178,7 @@ def measure(pids, command, interval, max_seconds):
               "sample_errors": errors, "metrics": None}
     if not errors and not timed_out:
         try:
-            report["metrics"] = summarize(samples)
+            report["metrics"] = accounting.summary()
             report["accounting_valid"] = True
         except ValueError as exc:
             report["sample_errors"].append(str(exc))

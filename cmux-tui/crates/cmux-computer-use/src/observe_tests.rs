@@ -719,6 +719,99 @@ fn an_element_read_anew_with_a_new_id_is_said_once_not_as_removed_and_added() {
     assert_eq!(diff::render(&a, &b, &c, &opts).unwrap(), "~ [9] close button (new id; was [8])");
 }
 
+#[test]
+fn renumbered_diff_keeps_first_match_and_unmatched_order() {
+    // All old and new ids are distinct so compute enters the renumbering
+    // path. Vary the exact key, including duplicates and parent/depth.
+    let line = |id: u32, key: u32| outline::Line {
+        id,
+        depth: (key % 3) as usize,
+        parent: (!key.is_multiple_of(2)).then_some(1 + key % 4),
+        tree_parent: None,
+        role: format!("role-{}", key % 3),
+        label: format!("label-{}", key % 5),
+        value: format!("value-{}", key % 7),
+        identifier: format!("ident-{}", key % 2),
+        shortcut: String::new(),
+        focused: false,
+        disabled: false,
+        checked: false,
+        selected: false,
+        actions: Vec::new(),
+        frame: None,
+        menu_bar: false,
+        out_of_view: [0; 4],
+    };
+    let reference = |old: &outline::Outline, new: &outline::Outline| {
+        let mut result =
+            diff::Changes { added: (0..new.lines.len()).collect(), ..diff::Changes::default() };
+        for (j, o) in old.lines.iter().enumerate() {
+            let twin = result.added.iter().position(|&i| {
+                let n = &new.lines[i];
+                n.role == o.role
+                    && n.label == o.label
+                    && n.value == o.value
+                    && n.identifier == o.identifier
+                    && n.depth == o.depth
+                    && n.parent == o.parent
+            });
+            if let Some(k) = twin {
+                result.renumbered.push((result.added.remove(k), j));
+            } else {
+                result.removed.push(j);
+            }
+        }
+        result
+    };
+    let mut seed = 0x9f21_614a_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    let opts = Options::default();
+    for trial in 0..512 {
+        let old_count = next() % 35;
+        let new_count = next() % 35;
+        let old = outline::Outline {
+            lines: (0..old_count).map(|i| line(i + 1, next() % 12)).collect(),
+            ..outline::Outline::default()
+        };
+        let new = outline::Outline {
+            lines: (0..new_count).map(|i| line(i + 100, next() % 12)).collect(),
+            ..outline::Outline::default()
+        };
+        assert_eq!(diff::compute(&old, &new, &opts), reference(&old, &new), "trial {trial}");
+    }
+
+    let old = outline::Outline {
+        lines: (0..5000)
+            .map(|i| {
+                let mut row = line(i + 1, 0);
+                row.label = format!("row-{i}");
+                row
+            })
+            .collect(),
+        ..outline::Outline::default()
+    };
+    let new = outline::Outline {
+        lines: old
+            .lines
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut row = row.clone();
+                row.id = 10000 + i as u32;
+                row
+            })
+            .collect(),
+        ..outline::Outline::default()
+    };
+    let result = diff::compute(&old, &new, &opts);
+    assert!(result.added.is_empty() && result.removed.is_empty());
+    assert_eq!(result.renumbered, (0..5000).map(|j| (4999 - j, j)).collect::<Vec<_>>());
+}
+
 /// The ids two walks give the elements named `name` (first match each).
 fn twice(a: Element, b: Element) -> (UiTree, UiTree) {
     let mut w = WindowIds::default();

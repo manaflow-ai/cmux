@@ -41,7 +41,7 @@ struct ChiefCallsPage: View {
             } header: {
                 Text("OpenAI API key")
             } footer: {
-                Text("Calls go from this iPhone straight to OpenAI with your key, and OpenAI bills your account. The key stays in this iPhone’s Keychain, for this cmux account only.")
+                Text("Calls go from this \(CmuxMobileDevice.name) straight to OpenAI with your key, and OpenAI bills your account. The key stays in this \(CmuxMobileDevice.name)’s Keychain, for this cmux account only.")
             }
 
             if keys.hasKey, !replacing, let callChief {
@@ -71,7 +71,7 @@ struct ChiefCallsPage: View {
                         .tag(model.id)
                     }
                 } label: {
-                    SettingsLabel("Model", symbol: "cpu")
+                    SettingsLabel("Model")
                 }
                 .pickerStyle(.navigationLink)
                 .accessibilityIdentifier("settings.chiefCalls.model")
@@ -80,7 +80,7 @@ struct ChiefCallsPage: View {
                         Text(voice.title).tag(voice.id)
                     }
                 } label: {
-                    SettingsLabel("Voice", symbol: "waveform")
+                    SettingsLabel("Voice")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.chiefCalls.voice")
@@ -100,7 +100,7 @@ struct ChiefCallsPage: View {
             Button("Remove Key", role: .destructive) { keys.remove() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Chief calls stop working on this iPhone until you add a key again.")
+            Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.")
         }
         .accessibilityIdentifier("settings.chiefCalls")
     }
@@ -155,7 +155,7 @@ struct ChiefCallsPage: View {
 
     @ViewBuilder private var storedKeyRows: some View {
         HStack {
-            SettingsLabel("API key", symbol: "key.fill")
+            SettingsLabel("API key")
             Spacer()
             Text(keys.maskedKey ?? "")
                 .font(.body.monospaced())
@@ -166,7 +166,7 @@ struct ChiefCallsPage: View {
             Task { await keys.recheck(model: preferences.modelID) }
         } label: {
             HStack {
-                SettingsLabel("Check Key", symbol: "checkmark.shield")
+                SettingsLabel("Check Key", action: "checkmark.shield")
                 if keys.isChecking {
                     Spacer()
                     CmuxSpinner()
@@ -179,7 +179,7 @@ struct ChiefCallsPage: View {
             replacing = true
             fieldFocused = true
         } label: {
-            SettingsLabel("Replace Key", symbol: "arrow.triangle.2.circlepath")
+            SettingsLabel("Replace Key", action: "arrow.triangle.2.circlepath")
         }
         .accessibilityIdentifier("settings.chiefCalls.replace")
         Button(role: .destructive) {

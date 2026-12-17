@@ -582,7 +582,9 @@ test("the enabled minimap reads rows only while it can be drawn", async () => {
       expect(canvas()).toBeNull();
       expect(reads).toBe(0);
     }
-    await act(async () => setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }));
+    await act(async () =>
+      setChatDisplay({ "agentPane.display.vscodeMinimap": true, "agentPane.display.fullWidth": true }),
+    );
     reads = 0;
     await render();
     expect(canvas()).toBeNull();

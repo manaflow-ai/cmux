@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from runs_on_labels import resolve_labels
+from runs_on_labels import OVERFLOW_LINUX_VALUES, resolve_labels
 from test_ci_same_repo_linux_owned_first import same_repository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,8 +83,14 @@ class BenchRunsAfterARedStep(unittest.TestCase):
         self.assertIn('test "$LINT_RESULT" = success', lint["run"])
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         linux = jobs["connection-notices"]
-        # The unprivileged lint runs on owned Linux for same-repository PRs.
-        self.assertEqual(resolve_labels(same_repository(linux["runs-on"], "pull_request")), {"cmux-linux"})
+        # Same-repository lint defaults to the owned pool. The resolver
+        # includes the unset case when given the configured overflow values.
+        route = same_repository(linux["runs-on"], "pull_request")
+        self.assertEqual(resolve_labels(route, variables={"CI_OVERFLOW_LINUX": [""]}), {"cmux-linux"})
+        self.assertEqual(
+            resolve_labels(route, variables={"CI_OVERFLOW_LINUX": OVERFLOW_LINUX_VALUES}),
+            {"cmux-linux", *OVERFLOW_LINUX_VALUES},
+        )
         self.assertEqual(linux["needs"], "runner")
         self.assertIn(linux["if"].removeprefix("${{ ").removesuffix(" }}"), jobs["kit-tests"]["if"])
         check = next(step for step in linux["steps"] if step.get("name") == "Connection notices")
