@@ -2578,7 +2578,15 @@ test("duplicate-email CLI login and subscription collapse into one row, keep sin
       family: "codex",
       active: "chatgpt-2",
       scope: "family",
-      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      // As acpmux writes them (account_merge.rs).
+      builtins: {
+        codex: {
+          email: "lucas@cmux.dev",
+          signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 20608,
+        },
+      },
       accounts: [
         {
           id: "chatgpt-2",
@@ -2586,6 +2594,8 @@ test("duplicate-email CLI login and subscription collapse into one row, keep sin
           kind: "direct-subscription",
           email: "lucas@cmux.dev",
           signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 22528,
         },
       ],
     },
@@ -2609,7 +2619,14 @@ test("merged email row picks the healthiest working method while API keys with t
       family: "codex",
       active: "work-sub",
       scope: "chat",
-      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      builtins: {
+        codex: {
+          email: "lucas@cmux.dev",
+          signedIn: true,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 20608,
+        },
+      },
       accounts: [
         {
           id: "work-sub",
@@ -2617,6 +2634,8 @@ test("merged email row picks the healthiest working method while API keys with t
           kind: "direct-subscription",
           email: "work@acme.com",
           signedIn: true,
+          mergeKey: "work@acme.com\u0000personal",
+          mergeRank: 22528,
         },
         {
           id: "chatgpt-broken",
@@ -2624,6 +2643,8 @@ test("merged email row picks the healthiest working method while API keys with t
           kind: "direct-subscription",
           email: "lucas@cmux.dev",
           signedIn: false,
+          mergeKey: "lucas@cmux.dev\u0000personal",
+          mergeRank: 4096,
         },
         {
           id: "api-key",

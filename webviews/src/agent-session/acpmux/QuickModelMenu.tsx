@@ -592,13 +592,12 @@ export function QuickModelMenu({
         ? mergePickerAccounts({
             list: accounts.list,
             scope: effectiveAccountFamily ?? shown?.id,
-            accountEmails,
             builtinEmail,
             builtinSignedIn: builtinMeta?.signedIn ?? true,
             includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
           })
         : [],
-    [accounts.list, effectiveAccountFamily, shown?.id, accountEmails, builtinEmail, builtinMeta?.signedIn],
+    [accounts.list, effectiveAccountFamily, shown?.id, builtinEmail, builtinMeta?.signedIn],
   );
   const groupDisplayName = (group: MergedPickerAccountGroup): string => {
     const custom = group.members

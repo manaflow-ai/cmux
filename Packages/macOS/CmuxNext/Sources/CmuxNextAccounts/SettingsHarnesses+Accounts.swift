@@ -24,6 +24,10 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
     /// A Claude login's Keychain item (acpmux names it as Claude Code does): Settings reads it for
     /// the login's plan usage, since acpmux never asks the keychain on its own (cx-hh0vu).
     let keychainService: String?
+    /// Which rows are one account (acpmux `account_merge`): the page groups by the key, nothing more.
+    let mergeKey: JSONValue
+    let mergeRank: JSONValue
+    let planRank: JSONValue
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let family = value["family"]?.stringValue else { return nil }
@@ -40,6 +44,9 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
         isDefault = value["default"]?.boolValue ?? false
         key = value["key"]?.boolValue ?? false
         keychainService = value["keychainService"]?.stringValue
+        mergeKey = value["mergeKey"] ?? .null
+        mergeRank = value["mergeRank"] ?? .null
+        planRank = value["planRank"] ?? .null
     }
 
     /// The accounts of an `_acpmux/accounts` reply; nil when it carries no list.
@@ -84,6 +91,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
             "email": email.map(JSONValue.string) ?? .null,
             "enabled": .bool(enabled), "builtin": .bool(builtin), "usage": usage,
             "default": .bool(isDefault), "key": .bool(key),
+            "mergeKey": mergeKey, "mergeRank": mergeRank, "planRank": planRank,
         ]
     }
 }

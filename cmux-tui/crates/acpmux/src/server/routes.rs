@@ -284,6 +284,8 @@ pub(super) async fn handle(
                     // Do not infer another signed-in CLI account from that route's health.
                     builtins.entry("antigravity").or_insert_with(|| json!({"signedIn": false}));
                 }
+                // Which rows are one account, the CLI logins with the routes (`account_merge`).
+                super::account_merge::annotate_route_list(&state, &mut reply);
                 reply
             })
             .await

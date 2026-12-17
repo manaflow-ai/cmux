@@ -67,6 +67,7 @@ pub(super) async fn handle(
             };
             let filter = family.clone();
             let config = hub.config.read().await.clone();
+            let state_dir = state.clone();
             let listed = tokio::task::spawn_blocking(move || {
                 with_native(&config, dir.as_deref(), &state)
                     .into_iter()
@@ -80,6 +81,13 @@ pub(super) async fn handle(
             let (listed, github) = tokio::join!(listed, github);
             let mut list = listed.map_err(|e| RpcError::internal(e.to_string()))?;
             list.extend(github);
+            // Which rows are one account (`account_merge`).
+            let list = tokio::task::spawn_blocking(move || {
+                super::account_merge::annotate_accounts(&state_dir, &mut list);
+                list
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
             Ok(json!({"accounts": list}))
         }
         _ => {

@@ -1303,6 +1303,7 @@ async fn include_native_sign_ins(hub: &Arc<Hub>, mut state: Value) -> Value {
         return state;
     };
     let config = hub.config.read().await.clone();
+    let state_dir = routes::places(&config).1;
     if let Ok((rows, claude_available, grok)) = blocking(move || {
         let bindings = routes::bindings(&routes::places(&config).1);
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
@@ -1327,6 +1328,20 @@ async fn include_native_sign_ins(hub: &Arc<Hub>, mut state: Value) -> Value {
             }
         }
         state["claude_code_available"] = json!(claude_available);
+    }
+    // Which rows are one account, and the emails a later list may no longer read (`account_merge`).
+    if let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) {
+        let mut rows = std::mem::take(connections);
+        let rows = blocking(move || {
+            super::account_merge::annotate_connections(&state_dir, &mut rows);
+            rows
+        })
+        .await;
+        if let (Ok(rows), Some(connections)) =
+            (rows, state.get_mut("connections").and_then(Value::as_array_mut))
+        {
+            *connections = rows;
+        }
     }
     state
 }

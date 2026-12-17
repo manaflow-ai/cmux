@@ -98,3 +98,19 @@ fn a_team_key_kind_follows_its_shape() {
     assert_eq!(facts["providerKnown"], false);
     assert!(op("models.secret", &json!({})).is_err());
 }
+
+/// acpmux's account merge (`account_merge.rs`) reaches the page: the key, rank and plan size pass
+/// through under their camelCase names, and a row without them gets none.
+#[test]
+fn connection_passes_the_account_merge_through() {
+    let row = connection(
+        &json!({"id": "codex-login", "kind": "codex-login", "merge_key": "a@x.com\u{0}personal",
+        "merge_rank": 22944, "plan_rank": 2}),
+    )
+    .unwrap();
+    assert_eq!(row["mergeKey"], "a@x.com\u{0}personal");
+    assert_eq!(row["mergeRank"], 22944);
+    assert_eq!(row["planRank"], 2);
+    let row = connection(&json!({"id": "k", "kind": "api-key", "merge_key": null})).unwrap();
+    assert!(row.get("mergeKey").is_none());
+}

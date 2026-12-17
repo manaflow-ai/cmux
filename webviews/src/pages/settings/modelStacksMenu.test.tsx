@@ -398,10 +398,14 @@ test("Connect providers label, hidden usage bars, and Remove on signed-out built
 });
 
 test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 Codex credentials without stealing harnessAccounts or merging keys/tokens", () => {
+  // Keys and ranks as acpmux writes them (account_merge.rs).
   const connections: ModelConnection[] = [
     // chatgpt-plan appears BEFORE codex-login with the same email: must NOT steal codex-login's harnessAccount.
     {
       id: "chatgpt",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20768,
+      planRank: 2,
       credentialInstance: "inst-chatgpt",
       kind: "chatgpt-plan",
       provider: "openai",
@@ -416,6 +420,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "codex-login",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       kind: "codex-login",
       provider: "openai",
       families: ["codex"],
@@ -429,6 +436,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "claude-login",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       kind: "claude-login",
       provider: "anthropic",
       families: ["claude"],
@@ -442,6 +452,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "claude-2",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20832,
+      planRank: 6,
       credentialInstance: "inst-claude-2",
       kind: "subscription",
       provider: "anthropic",
@@ -456,6 +469,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "claude-token",
+      mergeKey: null,
+      mergeRank: 20736,
+      planRank: 0,
       credentialInstance: "inst-claude-token",
       kind: "claude-token",
       provider: "anthropic",
@@ -470,6 +486,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "anthropic-key",
+      mergeKey: null,
+      mergeRank: 20736,
+      planRank: 0,
       credentialInstance: "inst-ant-key",
       kind: "api-key",
       provider: "anthropic",
@@ -486,6 +505,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
   const harnessAccounts: ProviderAccount[] = [
     {
       id: "codex-login",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       family: "codex",
       name: "ChatGPT",
       home: null,
@@ -499,6 +521,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "codex-3",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20512,
+      planRank: 2,
       family: "codex",
       name: "ChatGPT 3",
       home: "~/.cmux/accounts/codex-3",
@@ -511,6 +536,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "claude-3",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20560,
+      planRank: 5,
       family: "claude",
       name: "Claude 3",
       home: "~/.cmux/accounts/claude-3",
@@ -523,6 +551,9 @@ test("buildProviderStacks merges duplicate email accounts across 3 Claude and 3 
     },
     {
       id: "claude-4",
+      mergeKey: null,
+      mergeRank: 4096,
+      planRank: 0,
       family: "claude",
       name: "Claude 4",
       home: "~/.cmux/accounts/claude-4",
@@ -564,6 +595,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
   models.personal.connections.push(
     {
       id: "claude-login",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       kind: "claude-login",
       provider: "anthropic",
       families: ["claude"],
@@ -577,6 +611,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "claude-2",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20832,
+      planRank: 6,
       credentialInstance: "inst-claude-2",
       kind: "subscription",
       provider: "anthropic",
@@ -591,6 +628,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "codex-login",
+      mergeKey: "codex@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       kind: "codex-login",
       provider: "openai",
       families: ["codex"],
@@ -604,6 +644,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "chatgpt",
+      mergeKey: "codex@example.com\u0000personal",
+      mergeRank: 20768,
+      planRank: 2,
       credentialInstance: "inst-chatgpt",
       kind: "chatgpt-plan",
       provider: "openai",
@@ -620,6 +663,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
   const harnessAccounts: ProviderAccount[] = [
     {
       id: "claude-2",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20832,
+      planRank: 6,
       family: "claude",
       name: "Claude 2",
       home: "~/.cmux/accounts/claude-2",
@@ -632,6 +678,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "claude-3",
+      mergeKey: "lucas@example.com\u0000personal",
+      mergeRank: 20560,
+      planRank: 5,
       family: "claude",
       name: "Claude 3",
       home: "~/.cmux/accounts/claude-3",
@@ -644,6 +693,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "claude-other",
+      mergeKey: "work@example.com\u0000personal",
+      mergeRank: 20512,
+      planRank: 2,
       family: "claude",
       name: "Work Claude",
       home: "~/.cmux/accounts/claude-other",
@@ -656,6 +708,9 @@ test("anti-hydra merged actions: Rename and Disconnect act across all underlying
     },
     {
       id: "codex-login",
+      mergeKey: "codex@example.com\u0000personal",
+      mergeRank: 22944,
+      planRank: 2,
       family: "codex",
       name: "ChatGPT",
       home: null,

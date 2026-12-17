@@ -1679,7 +1679,6 @@ function Columns({
       ? mergePickerAccounts({
           list: accounts.list,
           scope: addFamily ?? owner?.id,
-          accountEmails,
           builtinEmail,
           builtinSignedIn,
           includeBuiltin,
