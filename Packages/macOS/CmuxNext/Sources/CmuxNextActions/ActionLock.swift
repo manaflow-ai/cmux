@@ -1,7 +1,8 @@
 /// The action lock the first-launch onboarding walk sets (`ActionRegistry.onboardingActionAllowed`,
 /// `setActionLock`), and the reason its refusal carries: a socket caller reads `data.reason`
 /// `onboarding_open`, not a bare "disabled" it takes for a broken app.
-public enum ActionLock {
+public struct ActionLock {
+    public init() {}
     /// The reason of a run the lock refuses while the onboarding walk is open.
     public nonisolated static let onboardingOpen = "onboarding_open"
 
