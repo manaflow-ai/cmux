@@ -359,8 +359,7 @@ public final class RemoteLayerPaneSession {
                 endedByCmux = report.message
                 forceQuit()
             }
-        default:
-            break
+        default: break
         }
     }
 
