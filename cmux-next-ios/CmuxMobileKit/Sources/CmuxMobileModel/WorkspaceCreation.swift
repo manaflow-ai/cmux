@@ -70,11 +70,11 @@ public enum NewWorkspacePlacement: Hashable, Sendable {
     /// The Mac's menu title.
     public var title: String {
         switch self {
-        case .above: "New Workspace Above"
-        case .below: "New Workspace Below"
-        case .top: "New Workspace at Top"
-        case .bottom: "New Workspace at Bottom"
-        case .inGroup: "New Workspace in Group"
+        case .above: String(localized: "mobile.workspaces.menu.newAbove", defaultValue: "New Workspace Above", bundle: .module)
+        case .below: String(localized: "mobile.workspaces.menu.newBelow", defaultValue: "New Workspace Below", bundle: .module)
+        case .top: String(localized: "mobile.workspaces.menu.newAtTop", defaultValue: "New Workspace at Top", bundle: .module)
+        case .bottom: String(localized: "mobile.workspaces.menu.newAtBottom", defaultValue: "New Workspace at Bottom", bundle: .module)
+        case .inGroup: String(localized: "mobile.workspaces.menu.newInGroup", defaultValue: "New Workspace in Group", bundle: .module)
         }
     }
 
@@ -969,9 +969,9 @@ public final class WorkspaceCreator {
     }
 
     /// The Mac's title for Duplicate Workspace (`action.workspace.duplicate`).
-    public static let duplicateTitle = "Duplicate Workspace"
+    public static var duplicateTitle: String { String(localized: "mobile.workspaces.menu.duplicate", defaultValue: "Duplicate Workspace", bundle: .module) }
     /// The Mac's `action.workspace.duplicateTerminalsOnly`.
-    public static let duplicateTerminalsOnlyTitle = "Duplicate Workspace Without Browser Tabs"
+    public static var duplicateTerminalsOnlyTitle: String { String(localized: "mobile.workspaces.menu.duplicateTerminalsOnly", defaultValue: "Duplicate Workspace Without Browser Tabs", bundle: .module) }
 
     /// Duplicate Workspace: the Mac makes the copy; the list shows it when the Mac lists it.
     /// `browsers` false is Duplicate Workspace Without Browser Tabs. Home has no duplicate

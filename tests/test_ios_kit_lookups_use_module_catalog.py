@@ -41,6 +41,9 @@ BARE = (
     # An error's fallback sentence (`UserFacingError.message(error, fallback: "Couldn't send. Try again.")`): a
     # String shown as it is, so every failure without a sentence of its own read English.
     re.compile(r'\bfallback: "[A-Z](?:[^"\\]|\\.)*"'),
+    # A UIKit menu's title (`UIMenu(title: "Options")`, `UIAction(title: "Copy")`, the menus' `action("Rename", …)`
+    # helper): a String shown as it is, so the Workspaces row menu read English on every phone.
+    re.compile(r'(?<![A-Za-z.])(?:UIMenu\(title: |UIAction\(title: |action\()"[A-Z](?:[^"\\]|\\.)*"'),
 )
 
 # Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
@@ -152,6 +155,12 @@ def test_patterns() -> None:
     assert bare_lookups('screen.show("x")') == []
     assert bare_lookups('UserFacingError.message(error, fallback: "Couldn\'t send. Try again.")') != []
     assert bare_lookups('UserFacingError.message(error, fallback: String(localized: "a", defaultValue: "A", bundle: .module))') == []
+    assert bare_lookups('UIMenu(title: "Options", image: nil, children: items)') != []
+    assert bare_lookups('UIAction(title: "Copy") { _ in }') != []
+    assert bare_lookups('manage.append(action("Rename", "pencil") { startRename(ws) })') != []
+    assert bare_lookups('UIMenu(title: WorkspaceMenuText.options, children: items)') == []
+    assert bare_lookups('UIAction(title: target.title) { _ in }') == []
+    assert bare_lookups('let item = action(title, tab.systemImage)') == []
     assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
     assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
     assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []

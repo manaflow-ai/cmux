@@ -19,14 +19,14 @@ extension WorkspacesList {
         guard let ws = inbox.workspace(workspaceID) else { return nil }
         let status = inbox.status(ws)
         let canManage = status != .offline && creator.canManage(ws)
-        let macName = mac(ws.macID).map(displayName) ?? "Unknown Mac"
+        let macName = mac(ws.macID).map(displayName) ?? WorkspaceMenuText.unknownMac
         // Settings → Long-Press Menus: the items the person hid stay out.
         let shown = CmuxMobileMenuCustomization.hidden()
         func offered(_ item: String) -> Bool { !shown.contains("workspaceRow.\(item)") }
         var header: [UIMenuElement] = []
         if status == .offline {
             if scope == .all {
-                header.append(action("Show \(macName)", "line.3.horizontal.decrease") { select(.mac(ws.macID)) })
+                header.append(action(WorkspaceMenuText.showMac(macName), "line.3.horizontal.decrease") { select(.mac(ws.macID)) })
             }
         } else if offered("tabs") {
             for tab in ws.tabs {
@@ -49,9 +49,9 @@ extension WorkspacesList {
         // Ref), each only when the Mac sent the workspace's public id.
         if status != .offline {
             let rows: [(title: String, symbol: String, text: String?)] = [
-                ("Copy Workspace Link", "link", ws.copyLinkText),
-                ("Copy Workspace ID", "number", ws.copyIDText),
-                ("Copy Workspace ID and Ref", "number.square", ws.copyIDAndRefText),
+                (WorkspaceMenuText.copyLink, "link", ws.copyLinkText),
+                (WorkspaceMenuText.copyID, "number", ws.copyIDText),
+                (WorkspaceMenuText.copyIDAndRef, "number.square", ws.copyIDAndRefText),
             ]
             var copies: [UIMenuElement] = []
             for row in rows {
@@ -59,14 +59,14 @@ extension WorkspacesList {
                 copies.append(action(row.title, row.symbol) { UIPasteboard.general.string = text })
             }
             if !copies.isEmpty {
-                children.append(UIMenu(title: "Copy", image: UIImage(systemName: "doc.on.doc"), children: copies))
+                children.append(UIMenu(title: WorkspaceMenuText.copy, image: UIImage(systemName: "doc.on.doc"), children: copies))
             }
         }
         if canManage {
             if creator.canArrange(ws), offered("arrange") { children.append(arrangeMenu(ws, inbox: inbox)) }
             var manage: [UIMenuElement] = []
             if let new = newWorkspaceMenu(ws) { manage.append(new) }
-            if offered("rename") { manage.append(action("Rename", "pencil") { startRename(ws) }) }
+            if offered("rename") { manage.append(action(WorkspaceMenuText.rename, "pencil") { startRename(ws) }) }
             if creator.canDuplicate(ws), offered("duplicate") {
                 manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
@@ -77,7 +77,7 @@ extension WorkspacesList {
                 }
             }
             // Close Workspace is never hidden: the row's swipe has it too, but a menu keeps one way out.
-            manage.append(action("Close Workspace", "xmark", destructive: true) { confirmClose(ws) })
+            manage.append(action(WorkspaceMenuText.closeWorkspace, "xmark", destructive: true) { confirmClose(ws) })
             if offered("bulkClose"), let bulk = bulkCloseMenu(ws, inbox: inbox) { manage.append(bulk) }
             children.append(UIMenu(options: .displayInline, children: manage))
         }
@@ -101,30 +101,30 @@ extension WorkspacesList {
                 ? action(color.title, "checkmark") { creator.setColor(ws, color) }
                 : UIAction(title: color.title, image: WorkspaceSwatch.uiImage(color)) { _ in creator.setColor(ws, color) }
         }
-        var appearance: [UIMenuElement] = [UIMenu(title: "Set Workspace Color…", image: UIImage(systemName: "paintpalette"), children: colors)]
-        if ws.colorHex != nil { appearance.append(action("Reset Workspace Color", "circle.slash") { creator.setColor(ws, nil) }) }
+        var appearance: [UIMenuElement] = [UIMenu(title: WorkspaceMenuText.setColor, image: UIImage(systemName: "paintpalette"), children: colors)]
+        if ws.colorHex != nil { appearance.append(action(WorkspaceMenuText.resetColor, "circle.slash") { creator.setColor(ws, nil) }) }
         // The Mac's picker: every SF Symbol, searchable, or one emoji.
-        appearance.append(action("Set Icon…", ws.icon.flatMap { UIImage(systemName: $0) == nil ? nil : $0 } ?? "app.badge") { startIconPicker(ws) })
-        if ws.icon != nil { appearance.append(action("Remove Icon", "minus.circle") { creator.setIcon(ws, nil) }) }
+        appearance.append(action(WorkspaceMenuText.setIcon, ws.icon.flatMap { UIImage(systemName: $0) == nil ? nil : $0 } ?? "app.badge") { startIconPicker(ws) })
+        if ws.icon != nil { appearance.append(action(WorkspaceMenuText.removeIcon, "minus.circle") { creator.setIcon(ws, nil) }) }
         if let removeAll = removeAllColorsAction(ws.macID) { appearance.append(removeAll) }
-        items.append(UIMenu(title: "Appearance", image: UIImage(systemName: "paintbrush"), children: appearance))
+        items.append(UIMenu(title: WorkspaceMenuText.appearance, image: UIImage(systemName: "paintbrush"), children: appearance))
         var options: [UIMenuElement] = [
             ws.hasUnread
-                ? action("Mark Workspace as Read", "envelope.open") { creator.setUnread(ws, false) }
-                : action("Mark Workspace as Unread", "envelope.badge") { creator.setUnread(ws, true) },
+                ? action(WorkspaceMenuText.markRead, "envelope.open") { creator.setUnread(ws, false) }
+                : action(WorkspaceMenuText.markUnread, "envelope.badge") { creator.setUnread(ws, true) },
         ]
-        if ws.hasCustomTitle { options.append(action("Clear Workspace Name", "textformat") { creator.clearName(ws) }) }
-        items.append(UIMenu(title: "Options", image: UIImage(systemName: "ellipsis.circle"), children: options))
+        if ws.hasCustomTitle { options.append(action(WorkspaceMenuText.clearName, "textformat") { creator.clearName(ws) }) }
+        items.append(UIMenu(title: WorkspaceMenuText.options, image: UIImage(systemName: "ellipsis.circle"), children: options))
         if let group = groupFolder(ws) { items.append(group) }
         let container = creator.container(of: ws)
         let sortable = creator.containers(on: ws.macID).contains { $0.count > 1 }
         var move: [UIMenuElement] = []
         if order.count > 1 {
-            let up = action("Move Workspace Up", "arrow.up") {
+            let up = action(WorkspaceMenuText.moveUp, "arrow.up") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.move(ws, by: -1, among: order) }
             }
             if order.first?.id == ws.id { up.attributes.insert(.disabled) }
-            let down = action("Move Workspace Down", "arrow.down") {
+            let down = action(WorkspaceMenuText.moveDown, "arrow.down") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.move(ws, by: 1, among: order) }
             }
             if order.last?.id == ws.id { down.attributes.insert(.disabled) }
@@ -158,7 +158,7 @@ extension WorkspacesList {
                 item.accessibilityLabel = key.title
                 return item
             }
-            move.append(UIMenu(title: "Sort Workspaces", image: UIImage(systemName: "arrow.up.arrow.down.square"), children: keys))
+            move.append(UIMenu(title: WorkspaceMenuText.sort, image: UIImage(systemName: "arrow.up.arrow.down.square"), children: keys))
         }
         let targets = creator.mergeTargets(for: ws)
         if !targets.isEmpty {
@@ -169,10 +169,10 @@ extension WorkspacesList {
                     creator.merge(ws, into: target)
                 }
             }
-            move.append(UIMenu(title: "Merge Workspace Into…", image: UIImage(systemName: "arrow.triangle.merge"), children: into))
+            move.append(UIMenu(title: WorkspaceMenuText.mergeInto, image: UIImage(systemName: "arrow.triangle.merge"), children: into))
         }
         if !move.isEmpty {
-            items.append(UIMenu(title: "Move", image: UIImage(systemName: "arrow.up.arrow.down"), children: move))
+            items.append(UIMenu(title: WorkspaceMenuText.move, image: UIImage(systemName: "arrow.up.arrow.down"), children: move))
         }
         return UIMenu(options: .displayInline, children: items)
     }
@@ -186,7 +186,7 @@ extension WorkspacesList {
             action(placement.title, placement.systemImage) { create(.terminal, directory: nil, on: ws.macID, placement: placement) }
         }
         // The Mac's row folder title ("New", `MenuFolder.new`).
-        return UIMenu(title: "New", image: UIImage(systemName: "plus.square"), children: items)
+        return UIMenu(title: WorkspaceMenuText.new, image: UIImage(systemName: "plus.square"), children: items)
     }
 
     /// Group: Move Workspace to Group… (its groups, then Move Workspace to New
@@ -199,15 +199,15 @@ extension WorkspacesList {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: group) }
             }
         }
-        let newGroup = action("Move Workspace to New Group", "folder.badge.plus") { startNewGroup(ws) }
+        let newGroup = action(WorkspaceMenuText.moveToNewGroup, "folder.badge.plus") { startNewGroup(ws) }
         move.append(choices.isEmpty ? newGroup : UIMenu(options: .displayInline, children: [newGroup]))
-        var items: [UIMenuElement] = [UIMenu(title: "Move Workspace to Group…", image: UIImage(systemName: "folder.badge.questionmark"), children: move)]
+        var items: [UIMenuElement] = [UIMenu(title: WorkspaceMenuText.moveToGroup, image: UIImage(systemName: "folder.badge.questionmark"), children: move)]
         if ws.group != nil {
-            items.append(action("Remove Workspace from Group", "folder.badge.minus") {
+            items.append(action(WorkspaceMenuText.removeFromGroup, "folder.badge.minus") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: nil) }
             })
         }
-        return UIMenu(title: "Group", image: UIImage(systemName: "folder"), children: items)
+        return UIMenu(title: WorkspaceMenuText.group, image: UIImage(systemName: "folder"), children: items)
     }
 
     /// Close Other Workspaces / Above / Below, over the Mac's sidebar order of
@@ -222,7 +222,7 @@ extension WorkspacesList {
                 confirmBulkClose(BulkClose(kind: kind, workspace: ws, targets: kind.targets(of: ws, in: order)))
             }
         }
-        return UIMenu(title: "Close", image: UIImage(systemName: "xmark.square"), children: items)
+        return UIMenu(title: WorkspaceMenuText.close, image: UIImage(systemName: "xmark.square"), children: items)
     }
 
     /// A group header's menu: Rename Group…, Set Workspace Group Color…,
@@ -239,7 +239,7 @@ extension WorkspacesList {
             return UIMenu(children: [
                 UIMenu(title: group.displayName, options: .displayInline, children: [newInGroup]),
                 UIMenu(options: .displayInline, children: [
-                    action("Delete Group", "trash", destructive: true) {
+                    action(WorkspaceMenuText.deleteGroup, "trash", destructive: true) {
                         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteEmptyGroup(group, on: macID) }
                     },
                 ]),
@@ -251,8 +251,8 @@ extension WorkspacesList {
                 : UIAction(title: color.title, image: WorkspaceSwatch.uiImage(color)) { _ in creator.setGroupColor(group, on: macID, color) }
         }
         var editItems: [UIMenuElement] = [
-            action("Rename Group…", "pencil.line") { startRenameGroup(group, macID: macID) },
-            UIMenu(title: "Set Workspace Group Color…", image: UIImage(systemName: "paintpalette"), children: colors),
+            action(WorkspaceMenuText.renameGroup, "pencil.line") { startRenameGroup(group, macID: macID) },
+            UIMenu(title: WorkspaceMenuText.setGroupColor, image: UIImage(systemName: "paintpalette"), children: colors),
             action(group.isCollapsed ? String(localized: "Expand Workspace Group", bundle: .module) : String(localized: "Collapse Workspace Group", bundle: .module),
                    group.isCollapsed ? "chevron.down" : "chevron.right") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
@@ -261,19 +261,19 @@ extension WorkspacesList {
         if let options = groupOptions(group, macID: macID) { editItems.append(options) }
         editItems.insert(newInGroup, at: 0)
         if creator.members(of: [group], on: macID).allSatisfy({ creator.canDuplicate($0) }) {
-            editItems.append(action("Duplicate Workspace Group", "plus.square.on.square") {
+            editItems.append(action(WorkspaceMenuText.duplicateGroup, "plus.square.on.square") {
                 theme.haptics.selection()
                 creator.duplicateGroup(group, on: macID)
             })
         }
         let edit = UIMenu(title: group.displayName, options: .displayInline, children: editItems)
         var removeItems: [UIMenuElement] = [
-            action("Ungroup Workspaces", "rectangle.stack.badge.minus") {
+            action(WorkspaceMenuText.ungroup, "rectangle.stack.badge.minus") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteGroup(group, on: macID) }
             },
         ]
         removeItems += groupCloses(group, macID: macID)
-        removeItems.append(action("Delete Group", "trash", destructive: true) { confirmDeleteGroup(GroupTarget(group: group, macID: macID)) })
+        removeItems.append(action(WorkspaceMenuText.deleteGroup, "trash", destructive: true) { confirmDeleteGroup(GroupTarget(group: group, macID: macID)) })
         let remove = UIMenu(options: .displayInline, children: removeItems)
         return UIMenu(children: [edit, remove])
     }
@@ -285,29 +285,29 @@ extension WorkspacesList {
         let groups = creator.foldableGroups(on: macID)
         var items: [UIMenuElement] = []
         if groups.count > 1, creator.canCollapseOthers(keeping: group, on: macID) {
-            items.append(action("Collapse Others", "arrow.down.forward.and.arrow.up.backward") {
+            items.append(action(WorkspaceMenuText.collapseOthers, "arrow.down.forward.and.arrow.up.backward") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.collapseOtherGroups(keeping: group, on: macID) }
             })
         }
         if groups.contains(where: { !$0.isCollapsed }) {
-            items.append(action("Collapse All Groups", "rectangle.compress.vertical") {
+            items.append(action(WorkspaceMenuText.collapseAll, "rectangle.compress.vertical") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setAllGroupsCollapsed(on: macID, true) }
             })
         }
         if groups.contains(where: \.isCollapsed) {
-            items.append(action("Expand All Groups", "rectangle.expand.vertical") {
+            items.append(action(WorkspaceMenuText.expandAll, "rectangle.expand.vertical") {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setAllGroupsCollapsed(on: macID, false) }
             })
         }
         if let removeAll = removeAllColorsAction(macID) { items.append(removeAll) }
         guard !items.isEmpty else { return nil }
-        return UIMenu(title: "Options", image: UIImage(systemName: "ellipsis.circle"), children: items)
+        return UIMenu(title: WorkspaceMenuText.options, image: UIImage(systemName: "ellipsis.circle"), children: items)
     }
 
     /// Remove All Workspace Colors: every workspace and group of the Mac, as the Mac's own.
     private func removeAllColorsAction(_ macID: String) -> UIAction? {
         guard creator.hasColors(on: macID) else { return nil }
-        return action("Remove All Workspace Colors", "circle.slash") {
+        return action(WorkspaceMenuText.removeAllColors, "circle.slash") {
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.removeAllColors(on: macID) }
         }
     }
@@ -318,14 +318,14 @@ extension WorkspacesList {
         var items: [UIMenuElement] = []
         let members = creator.members(of: [group], on: macID)
         if let first = members.first {
-            items.append(action("Close All in Group", "xmark.square", destructive: true) {
+            items.append(action(WorkspaceMenuText.closeAllInGroup, "xmark.square", destructive: true) {
                 confirmBulkClose(BulkClose(kind: .all, workspace: first, targets: members, groups: [group]))
             })
         }
         let others = creator.shownGroups(on: macID).filter { $0.id != group.id }
         let closing = creator.members(of: others, on: macID)
         if let first = closing.first {
-            items.append(action("Close Other Groups", "xmark.circle", destructive: true) {
+            items.append(action(WorkspaceMenuText.closeOtherGroups, "xmark.circle", destructive: true) {
                 confirmBulkClose(BulkClose(kind: .others, workspace: first, targets: closing, groups: others))
             })
         }

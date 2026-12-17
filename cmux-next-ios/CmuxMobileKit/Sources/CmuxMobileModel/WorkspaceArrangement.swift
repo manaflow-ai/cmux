@@ -414,10 +414,10 @@ public enum WorkspaceEdge: String, CaseIterable, Hashable, Sendable {
     /// a grouped row's menu says "of Group", `WorkspaceVerbStrings.moveToTopOfGroup`).
     public func title(grouped: Bool) -> String {
         switch (self, grouped) {
-        case (.top, false): "Move Workspace to Top"
-        case (.bottom, false): "Move Workspace to Bottom"
-        case (.top, true): "Move to Top of Group"
-        case (.bottom, true): "Move to Bottom of Group"
+        case (.top, false): String(localized: "mobile.workspaces.menu.moveToTop", defaultValue: "Move Workspace to Top", bundle: .module)
+        case (.bottom, false): String(localized: "mobile.workspaces.menu.moveToBottom", defaultValue: "Move Workspace to Bottom", bundle: .module)
+        case (.top, true): String(localized: "mobile.workspaces.menu.moveToTopOfGroup", defaultValue: "Move to Top of Group", bundle: .module)
+        case (.bottom, true): String(localized: "mobile.workspaces.menu.moveToBottomOfGroup", defaultValue: "Move to Bottom of Group", bundle: .module)
         }
     }
 
@@ -444,8 +444,8 @@ public enum WorkspaceNeighborMove: String, CaseIterable, Hashable, Sendable {
     /// The Mac's titles.
     public var title: String {
         switch self {
-        case .above: "Move Workspace Above…"
-        case .below: "Move Workspace Below…"
+        case .above: String(localized: "mobile.workspaces.menu.moveAbove", defaultValue: "Move Workspace Above…", bundle: .module)
+        case .below: String(localized: "mobile.workspaces.menu.moveBelow", defaultValue: "Move Workspace Below…", bundle: .module)
         }
     }
 
@@ -487,18 +487,18 @@ public enum WorkspaceSortKey: String, CaseIterable, Hashable, Sendable {
     /// The Mac's titles (`action.workspace.sortBy…`).
     public var title: String {
         switch self {
-        case .name: "Sort Workspaces by Name"
-        case .lastUsed: "Sort Workspaces by Last Used"
-        case .directory: "Sort Workspaces by Directory"
+        case .name: String(localized: "mobile.workspaces.menu.sortByName", defaultValue: "Sort Workspaces by Name", bundle: .module)
+        case .lastUsed: String(localized: "mobile.workspaces.menu.sortByLastUsed", defaultValue: "Sort Workspaces by Last Used", bundle: .module)
+        case .directory: String(localized: "mobile.workspaces.menu.sortByDirectory", defaultValue: "Sort Workspaces by Directory", bundle: .module)
         }
     }
 
     /// The short row title inside the phone's Sort folder.
     public var shortTitle: String {
         switch self {
-        case .name: "By Name"
-        case .lastUsed: "By Last Used"
-        case .directory: "By Directory"
+        case .name: String(localized: "mobile.workspaces.menu.byName", defaultValue: "By Name", bundle: .module)
+        case .lastUsed: String(localized: "mobile.workspaces.menu.byLastUsed", defaultValue: "By Last Used", bundle: .module)
+        case .directory: String(localized: "mobile.workspaces.menu.byDirectory", defaultValue: "By Directory", bundle: .module)
         }
     }
 
@@ -859,6 +859,9 @@ extension WorkspaceCreator {
 /// Close Other Workspaces / Above / Below, as the Mac's palette names them,
 /// over the Mac's sidebar order of one Mac's workspaces.
 public enum WorkspaceBulkClose: String, CaseIterable, Hashable, Sendable {
+    /// The catalog its titles come from (tests read its tables).
+    public static var catalogBundle: Bundle { .module }
+
     case others, above, below
     /// Close Other Workspaces in Group: the row's group's other workspaces.
     case othersInGroup
@@ -868,11 +871,11 @@ public enum WorkspaceBulkClose: String, CaseIterable, Hashable, Sendable {
     /// The Mac's titles.
     public var title: String {
         switch self {
-        case .others: "Close Other Workspaces"
-        case .above: "Close Workspaces Above"
-        case .below: "Close Workspaces Below"
-        case .othersInGroup: "Close Other Workspaces in Group"
-        case .all: "Close All Workspaces"
+        case .others: String(localized: "mobile.workspaces.menu.closeOthers", defaultValue: "Close Other Workspaces", bundle: .module)
+        case .above: String(localized: "mobile.workspaces.menu.closeAbove", defaultValue: "Close Workspaces Above", bundle: .module)
+        case .below: String(localized: "mobile.workspaces.menu.closeBelow", defaultValue: "Close Workspaces Below", bundle: .module)
+        case .othersInGroup: String(localized: "mobile.workspaces.menu.closeOthersInGroup", defaultValue: "Close Other Workspaces in Group", bundle: .module)
+        case .all: String(localized: "mobile.workspaces.menu.closeAll", defaultValue: "Close All Workspaces", bundle: .module)
         }
     }
 
