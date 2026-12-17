@@ -54,7 +54,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         shot(app, "\(a)-\(reason)-reconnecting")
         record("reason=\(reason) appearance=\(a) toast=\(Self.reconnecting)")
         XCTAssertTrue(waitGone(toast, timeout: 15), "the terminal attached again by itself (the toast went)")
-        XCTAssertNotNil(waitAttached(app, timeout: 5))
+        XCTAssertNotNil(waitLive(app, timeout: 5), "no connecting cover after the reattach\n\(app.debugDescription)")
         pause(0.8)
         shot(app, "\(a)-\(reason)-reattached")
     }
@@ -76,7 +76,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         record("reason=\(name) appearance=\(a) toast=\(line) heldAfter5s=true")
         retry.tap()
         XCTAssertTrue(waitGone(toast, timeout: 10), "Retry took the view back")
-        XCTAssertNotNil(waitAttached(app, timeout: 5))
+        XCTAssertNotNil(waitLive(app, timeout: 5), "no connecting cover after Retry\n\(app.debugDescription)")
         pause(0.8)
         shot(app, "\(a)-\(name)-retried")
     }
@@ -122,7 +122,9 @@ final class TerminalDetachReattachUITests: XCTestCase {
         dismissKeyboard(app)
         shot(app, "\(a)-draft-typed-while-detached")
         // Leave the tab and come back while still detached.
-        XCTAssertTrue(page(app, to: "t-strip-solo"), "left the tab")
+        let away = neighbor(app, of: "t-strip-zsh")
+        XCTAssertNotNil(away, "a tab beside zsh\n\(app.debugDescription)")
+        XCTAssertTrue(page(app, to: away ?? ""), "left the tab for \(away ?? "-")\n\(app.debugDescription)")
         pause(1.0)
         shot(app, "\(a)-draft-left")
         XCTAssertTrue(page(app, to: "t-strip-zsh"), "came back")
@@ -200,6 +202,10 @@ final class TerminalDetachReattachUITests: XCTestCase {
             pause(0.9)
             tries += 1
         }
+        if activeID(app) != tab {
+            let chip = app.buttons["tabs.strip.chip.\(tab)"].firstMatch
+            if chip.exists, chip.isHittable { chip.tap(); pause(0.9) }
+        }
         return activeID(app) == tab
     }
 
@@ -252,6 +258,25 @@ final class TerminalDetachReattachUITests: XCTestCase {
             pause(0.1)
         }
         return Date().timeIntervalSince(start)
+    }
+
+    /// The page shows a terminal and no connecting cover (after a reattach the phone may own
+    /// the grid, so the Mac's grid note is not shown).
+    private func waitLive(_ app: XCUIApplication, timeout: TimeInterval) -> TimeInterval? {
+        let cover = app.descendants(matching: .any)["terminal.connecting"].firstMatch
+        let start = Date()
+        while cover.exists {
+            if Date().timeIntervalSince(start) > timeout { return nil }
+            pause(0.1)
+        }
+        return Date().timeIntervalSince(start)
+    }
+
+    /// The chip next to `tab` in the strip's order.
+    private func neighbor(_ app: XCUIApplication, of tab: String) -> String? {
+        let order = chipIDs(app)
+        guard let at = order.firstIndex(of: tab) else { return nil }
+        return at + 1 < order.count ? order[at + 1] : (at > 0 ? order[at - 1] : nil)
     }
 
     private func chipIDs(_ app: XCUIApplication) -> [String] {
