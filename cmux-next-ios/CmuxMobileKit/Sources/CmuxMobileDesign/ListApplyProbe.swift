@@ -109,6 +109,10 @@ public final class ListApplyProbe {
     /// Set by the volatility bench: a structure change (rows came, went or moved) the list showed,
     /// whether it animated, and whether rows came or went (`membership`) or only moved.
     public var onStructure: (@MainActor (_ list: String, _ animated: Bool, _ membership: Bool) -> Void)?
+    /// While `onStructure` is called: the change is a move of the pages the list holds (rows far
+    /// above or below the screen came or went). It applies with no animation by design, and the
+    /// bench counts it apart: what it may not do is move a row on screen, which the motion audit judges.
+    public var structureIsPageMove = false
     /// Set by the volatility bench: a reorder held back while the list moves (shown later, at rest).
     public var onHeld: (@MainActor (_ list: String) -> Void)?
     /// Set by the volatility bench: rows on screen redrawn in place with a new value, and whether

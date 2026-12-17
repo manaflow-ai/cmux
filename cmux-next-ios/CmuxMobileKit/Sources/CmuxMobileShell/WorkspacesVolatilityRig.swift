@@ -412,6 +412,7 @@ final class WorkspacesVolatilityRig: NSObject {
         var structureAnimated = 0
         var structureUnanimated = 0
         var structureUnanimatedMoving = 0
+        var structurePageMoves = 0
         var structureReduceMotion = 0
         var held = 0
         var valueRedraws = 0
@@ -508,6 +509,7 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onStructure = { [weak self] list, animated, _ in
             guard list == "workspaces", let self else { return }
             let moving = self.isMoving
+            let pageMove = ListApplyProbe.shared.structureIsPageMove
             if animated {
                 self.lastAnimatedStructure = CACurrentMediaTime()
                 // Not the live structure's own applies: those draw a leaving row out with a copy
@@ -520,6 +522,8 @@ final class WorkspacesVolatilityRig: NSObject {
                     ledger.structureAnimated += 1
                 } else if UIAccessibility.isReduceMotionEnabled {
                     ledger.structureReduceMotion += 1
+                } else if pageMove {
+                    ledger.structurePageMoves += 1
                 } else {
                     ledger.structureUnanimated += 1
                     if moving { ledger.structureUnanimatedMoving += 1 }
@@ -1390,6 +1394,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.structureAnimated += l.structureAnimated
             total.structureUnanimated += l.structureUnanimated
             total.structureUnanimatedMoving += l.structureUnanimatedMoving
+            total.structurePageMoves += l.structurePageMoves
             total.structureReduceMotion += l.structureReduceMotion
             total.held += l.held
             total.valueRedraws += l.valueRedraws
@@ -1452,6 +1457,7 @@ final class WorkspacesVolatilityRig: NSObject {
                 latency.n > 0 ? latency.p99 <= frameMs * 2 + 0.5 : nil),
             row("structure changes shown without animation", "0 (Reduce Motion apart)", t.structureUnanimated, t.structureUnanimated == 0),
             row("structure changes under Reduce Motion (unanimated by design)", "report", t.structureReduceMotion, nil),
+            row("page moves (rows far off screen came or went; unanimated by design)", "report", t.structurePageMoves, nil),
             row("value changes animated", "0", valueAnimated, valueAnimated == 0),
             row("hitches scrolling and flinging ms/s", "0", round1(flingHitch), moving.isEmpty ? nil : flingHitch == 0),
             row("hitches, every measured phase (frames over 1.5 frames)", "0", all?.hitches ?? 0, all.map { $0.hitches == 0 }),
@@ -1494,6 +1500,7 @@ final class WorkspacesVolatilityRig: NSObject {
             "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json, "examples": l.driftExamples],
             "structure": ["shown": l.structure, "animated": l.structureAnimated, "unanimated": l.structureUnanimated,
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
+                          "pageMoves": l.structurePageMoves,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
             "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "unbegun": l.motionUnbegunRows, "crossfades": l.crossfades, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],

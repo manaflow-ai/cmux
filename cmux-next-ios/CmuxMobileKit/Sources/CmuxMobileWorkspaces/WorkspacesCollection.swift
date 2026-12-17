@@ -1360,7 +1360,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             }
             applyCount += 1
             #if DEBUG
-            if !shownSections.isEmpty { ListApplyProbe.shared.onStructure?("workspaces", animated, plan.membershipChanged) }
+            if !shownSections.isEmpty {
+                ListApplyProbe.shared.structureIsPageMove = pagesChanging
+                ListApplyProbe.shared.onStructure?("workspaces", animated, plan.membershipChanged)
+                ListApplyProbe.shared.structureIsPageMove = false
+            }
             #endif
             if !resting, isScrolling(now: CACurrentMediaTime()), !plan.membershipChanged { movedWhileScrollingCount += 1 }
             // After the counts, as before the switch: the restore's own offset change is not a scroll.
