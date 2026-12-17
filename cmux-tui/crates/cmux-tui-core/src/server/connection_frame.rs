@@ -376,8 +376,15 @@ fn handle_request_uncounted(
     let (mut reason, mut retryable, mut details) = (None, None, None);
     let result = if matches!(
         cmd,
-        Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
-    ) && writer.row_shape() == super::tree_json::RowShape::Full
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+            have: None
+        }
+    ) && writer.row_shape() == tree_json::RowShape::Full
         && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or

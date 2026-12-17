@@ -151,6 +151,26 @@ fn chief_turns(h: &Harness, sid: &str) -> usize {
     inner.prompt_sessions.iter().filter(|s| *s != sid).count()
 }
 
+/// Steps the brain until the Chief's turns reach `n`, then drains. A turn's
+/// prompt is recorded on its own thread after the brain's last input, and the
+/// subagent's report is read on another first: under load both outlast
+/// `drain`'s quiet window, and the count read right after it came up short
+/// (fast-checks run 49257888333 attempt 2, 2026-12-14: lines 195 and 224).
+/// A count that stays the same is still read after `drain` alone.
+fn until_chief_turns(h: &mut Harness, sid: &str, n: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while chief_turns(h, sid) < n {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the Chief's turns stayed at {} of {n}: {:?}",
+            chief_turns(h, sid),
+            h.log()
+        );
+        h.poll_step();
+    }
+    drain(h);
+}
+
 /// Reports of a1 the Chief's log holds.
 fn reports(h: &Harness) -> Vec<String> {
     h.log()
@@ -192,6 +212,7 @@ fn a_run_that_ends_to_wait_on_its_own_background_work_wakes_no_chief_turn() {
     );
     changed(&mut h, &sid, "running");
     changed(&mut h, &sid, "idle");
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -221,6 +242,7 @@ fn a_report_that_asks_or_landed_wakes_the_chief_even_with_work_in_the_background
         let sid = spawn(&mut h);
         let before = chief_turns(&h, &sid);
         changed(&mut h, &sid, "idle");
+        until_chief_turns(&mut h, &sid, before + 1);
         assert_eq!(
             chief_turns(&h, &sid),
             before + 1,
@@ -247,6 +269,7 @@ fn a_report_with_no_background_work_left_wakes_the_chief() {
     let sid = spawn(&mut h);
     let before = chief_turns(&h, &sid);
     changed(&mut h, &sid, "idle");
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -290,6 +313,7 @@ fn a_daemon_background_task_counts_until_its_notice() {
     );
     changed(&mut h, &sid, "running");
     changed(&mut h, &sid, "idle");
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(chief_turns(&h, &sid), before + 1, "{:?}", h.log());
 }
 
@@ -314,6 +338,7 @@ fn a_held_subagent_whose_work_ended_without_waking_it_reaches_the_chief() {
     *clock.lock().unwrap() += 11 * MIN;
     h.brain.step(Input::SubTick);
     drain(&mut h);
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -354,6 +379,7 @@ fn a_subagent_waiting_past_the_limit_reaches_the_chief_once() {
         h.brain.step(Input::SubTick);
         drain(&mut h);
     }
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -447,6 +473,7 @@ fn a_task_end_held_in_the_inbox_wakes_the_subagent_once_and_the_tick_waits_for_i
     *clock.lock().unwrap() = start + 30 * MIN;
     h.brain.step(Input::SubTick);
     drain(&mut h);
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -491,6 +518,7 @@ fn a_held_task_end_whose_wake_never_comes_reaches_the_chief_once() {
         h.brain.step(Input::SubTick);
         drain(&mut h);
     }
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -537,6 +565,7 @@ fn a_daemon_task_end_that_came_through_the_inbox_is_no_longer_pending() {
     );
     changed(&mut h, &sid, "running");
     changed(&mut h, &sid, "idle");
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,
@@ -564,6 +593,7 @@ fn a_held_task_end_its_running_turn_already_took_is_not_pending() {
     let sid = spawn(&mut h);
     let before = chief_turns(&h, &sid);
     changed(&mut h, &sid, "idle");
+    until_chief_turns(&mut h, &sid, before + 1);
     assert_eq!(
         chief_turns(&h, &sid),
         before + 1,

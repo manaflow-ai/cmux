@@ -73,7 +73,9 @@ pub(super) async fn serve_stream_from(
     let (in_tx, in_rx) = mpsc::channel::<String>(INBOUND_LINES);
     let (out_tx, out_rx) = mpsc::channel::<String>(4096);
     // A restored connection's replies to the replay never reach the client (`conn_capture.rs`).
-    let out_tx = match restored.as_ref().and_then(super::conn_capture::replay) {
+    let replay = restored.as_ref().and_then(super::conn_capture::replay);
+    let filtered = replay.is_some();
+    let out_tx = match replay {
         Some(replay) => {
             for line in replay.lines {
                 // The replay's `initialize` makes the connection no longer plain, so the next
@@ -114,6 +116,8 @@ pub(super) async fn serve_stream_from(
         tokio::spawn(
             async move { write_lines_fenced(wr, out_rx, last_rx, fence.as_deref()).await },
         );
+    // Who the socket's other end is, which a phone's lane served as the socket keeps.
+    let caller = phone_lane::Caller { peer, socket_peer };
     serve_connection_from(
         hub,
         in_rx,
@@ -121,7 +125,7 @@ pub(super) async fn serve_stream_from(
         Origin::Local,
         ConnAuth::LocalSocket,
         peer,
-        super::Transport::LocalStream { provisioner, movable: movable_for_loop },
+        super::Transport::LocalStream { provisioner, movable: movable_for_loop, filtered },
         socket_peer,
         None,
         None,
@@ -146,7 +150,12 @@ pub(super) async fn serve_stream_from(
         }
         Ok(Some(Taken::Pipe(pipe))) => {
             if let Ok(wr) = writer.await {
-                pipe.serve(wr, v1).await;
+                pipe.serve(wr, v1, hand_pipe).await;
+            }
+        }
+        Ok(Some(Taken::PhoneLane(lane))) => {
+            if let Ok(wr) = writer.await {
+                phone_lane::serve(v1, caller, lane.id, lane.params, lane.reader, wr).await;
             }
         }
         _ => {}
@@ -159,6 +168,15 @@ enum Taken<R> {
     V2(Upgrade<R>),
     /// A pipe to a machine's cmux-tui remote daemon (`_acpmux/remote.pipe`).
     Pipe(Pipe<R>),
+    /// A paired phone's daemon lane (`_acpmux/phone_lane`, `phone_lane.rs`).
+    PhoneLane(Lane<R>),
+}
+
+/// A `_acpmux/phone_lane` request and the rest of the connection.
+struct Lane<R> {
+    reader: tokio::io::Chain<std::io::Cursor<Vec<u8>>, R>,
+    id: Value,
+    params: Value,
 }
 
 /// A `_acpmux/remote.pipe` request and the rest of the connection.
@@ -168,14 +186,23 @@ struct Pipe<R> {
     params: Value,
 }
 
+/// The bytes read past a pipe's request line and the rest of its connection.
+type PipeReader<R> = tokio::io::Chain<std::io::Cursor<Vec<u8>>, R>;
+
 impl<R: AsyncRead + Unpin + Send> Pipe<R> {
-    async fn serve<W: AsyncWrite + Unpin + Send>(self, writer: W, hub: Arc<Hub>) {
+    /// `hand`: take the connection whole, for a pipe the pipe host holds.
+    async fn serve<W, H>(self, writer: W, hub: Arc<Hub>, hand: H)
+    where
+        W: AsyncWrite + Unpin + Send,
+        H: FnOnce(PipeReader<R>, W) -> Option<(crate::local_stream::HandedStream, Vec<u8>)>,
+    {
         #[cfg(feature = "hub-carrier")]
-        crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer).await;
+        crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer, hand)
+            .await;
         #[cfg(not(feature = "hub-carrier"))]
         {
             let mut writer = writer;
-            let _ = (hub, self.params, self.reader);
+            let _ = (hub, self.params, self.reader, hand);
             let error = RpcError::new(-32000, "this acpmux was built without the hub carrier")
                 .with_data(json!({"reason": "carrier.off"}));
             let _ = writer.write_all(Message::err(self.id, error).to_line().as_bytes()).await;
@@ -183,11 +210,43 @@ impl<R: AsyncRead + Unpin + Send> Pipe<R> {
     }
 }
 
+/// A pipe's connection taken whole from this daemon: its socket, both halves back together and
+/// never shut down here, and the bytes read past the request line and not yet carried. None: it
+/// could not be put back together (and is closed).
+#[cfg(unix)]
+fn hand_pipe(
+    reader: PipeReader<crate::local_stream::ReadHalf>,
+    writer: super::conn_handover::KeepOpen<crate::local_stream::WriteHalf>,
+) -> Option<(crate::local_stream::HandedStream, Vec<u8>)> {
+    let (cursor, read) = reader.into_inner();
+    let at = usize::try_from(cursor.position()).unwrap_or(usize::MAX);
+    let pending = cursor.into_inner().get(at..).unwrap_or_default().to_vec();
+    let write = writer.into_inner()?;
+    let stream = read.reunite(write).ok()?.into_std().ok()?;
+    Some((stream, pending))
+}
+
+/// No connection is taken whole off unix.
+#[cfg(not(unix))]
+fn hand_pipe<R, W>(_: R, _: W) -> Option<(crate::local_stream::HandedStream, Vec<u8>)> {
+    None
+}
+
+/// A `remote.pipe` request, or a `remote.circuit` one (a pipe this daemon does not hold, marked
+/// `circuit` in its params).
 fn pipe_request(line: &str) -> Option<(Value, Value)> {
     let Message::Request { id, method, params } = Message::parse(line).ok()? else {
         return None;
     };
-    (method == crate::rpc::method::MUX_REMOTE_PIPE).then(|| (id, params.unwrap_or(Value::Null)))
+    let circuit = method == crate::remote_circuit::METHOD;
+    if method != crate::rpc::method::MUX_REMOTE_PIPE && !circuit {
+        return None;
+    }
+    let mut params = params.unwrap_or(Value::Null);
+    if circuit && let Some(fields) = params.as_object_mut() {
+        fields.insert("circuit".into(), Value::Bool(true));
+    }
+    Some((id, params))
 }
 
 /// Each upgraded connection's number, as chat actors tell its subscriptions apart.
@@ -311,6 +370,22 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
     piped: &std::sync::atomic::AtomicBool,
     movable: Option<&super::conn_handover::Movable>,
 ) -> Option<Taken<R>> {
+    read_lines_inner(rd, in_tx, last, limits, v2, piped, movable, true).await
+}
+
+/// [`read_lines_movable`]; `takes`: its first line may take the connection from JSON-RPC (a v2
+/// upgrade, a pipe, a phone's lane). A phone's lane reads with none (`phone_lane.rs`).
+#[allow(clippy::too_many_arguments)]
+async fn read_lines_inner<R: AsyncRead + Unpin>(
+    rd: R,
+    in_tx: mpsc::Sender<String>,
+    last: oneshot::Sender<String>,
+    limits: Limits,
+    v2: Option<&acpmux_core::life::V2>,
+    piped: &std::sync::atomic::AtomicBool,
+    movable: Option<&super::conn_handover::Movable>,
+    takes: bool,
+) -> Option<Taken<R>> {
     let max = limits.line;
     // The codec counts a line's `\r` with it and strips it after, so it holds one byte more.
     let mut lines = FramedRead::new(rd, LinesCodec::new_with_max_length(max.saturating_add(1)));
@@ -347,6 +422,7 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
         // An HTTP request (a WebSocket upgrade, perhaps with the Cloud carrier's header) is for
         // the carrier socket, never this one (`carrier.rs`): no header here names anyone.
         let is_first = std::mem::take(&mut first);
+        let takes_first = is_first && takes;
         if is_first
             && let Ok(line) = &line
             && http_request_line(line)
@@ -381,7 +457,8 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
         // Only the first request of a fresh local socket can upgrade. Trigger
         // admission is itself a v1 request, so an admitted trigger cannot reach
         // this branch; later upgrades use the normal v1 method-not-found path.
-        if is_first && let Some((id, surfaces, protocol)) = v2.and_then(|v2| v2_upgrade(&line, v2))
+        if takes_first
+            && let Some((id, surfaces, protocol)) = v2.and_then(|v2| v2_upgrade(&line, v2))
         {
             let parts = lines.into_parts();
             return Some(Taken::V2(Upgrade {
@@ -392,10 +469,20 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
             }));
         }
         // A pipe is asked for on the first line too, and only there: the reply is its last line.
-        if is_first && let Some((id, params)) = pipe_request(&line) {
+        if takes_first && let Some((id, params)) = pipe_request(&line) {
             let parts = lines.into_parts();
             piped.store(true, std::sync::atomic::Ordering::SeqCst);
             return Some(Taken::Pipe(Pipe {
+                reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
+                id,
+                params,
+            }));
+        }
+        // So is a phone's lane: the rest of the connection is served by the phone's record.
+        if takes_first && let Some((id, params)) = phone_lane::request(&line) {
+            let parts = lines.into_parts();
+            piped.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Some(Taken::PhoneLane(Lane {
                 reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
                 id,
                 params,
@@ -495,6 +582,9 @@ async fn write_lines_fenced<W: AsyncWrite + Unpin>(
     }
     wr
 }
+
+#[path = "phone_lane.rs"]
+mod phone_lane;
 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "stream_tests.rs"]

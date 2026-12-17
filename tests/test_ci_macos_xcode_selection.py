@@ -41,6 +41,9 @@ EXEMPT = {
     ("release.yml", "build-ghostty-cli-helper"):
         "Zig-only Ghostty CLI helper, built against the macOS 15 image's SDK 15 "
         "default like the helper in ci-macos.yml",
+    ("nightly.yml", "nightly-next-deltas"):
+        "RFD 0217, the signer only signs: it signs the deltas nightly-next-deltas-prebuild built with "
+        "Sparkle's prebuilt tools; compiles nothing, no Xcode",
     ("nightly.yml", "build-nightly-ghostty-cli-helper"):
         "Zig-only Ghostty CLI helper, built with the submodule's Zig against "
         "the macOS 26 runner's default SDK; its cache key names that SDK",
@@ -48,8 +51,6 @@ EXEMPT = {
         "runs the relay TLS verifier under Xcode 16.2 / Swift 6, below the "
         "floor on purpose",
     ("remote-daemon.yml", "remote-daemon-macos-tests"): "Go only; no Xcode",
-    ("auto-journey.yml", "nightly-journal-recovery"):
-        "unpacks a published NIGHTLY and drives it with Bun, Node and the Claude CLI; builds nothing, no Xcode",
     ("acpmux-harness-parity-nightly.yml", "parity-fleet"):
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
@@ -63,6 +64,14 @@ EXEMPT = {
     ("stable-next-update-e2e.yml", "update"):
         "installs the published cmux NEXT Stable and has Sparkle update it with Python (#64600); builds nothing, no Xcode",
     ("cmux-tui.yml", "lint"): "Rust only; no Xcode",
+    ("cmux-next-base-autofix.yml", "objc-probe"):
+        "asks the ObjC runtime which selectors respond (check-objc-selectors.py --probe, ctypes, python3 -I); "
+        "compiles nothing, no Xcode",
+    ("cmux-next-objc-probe-heal.yml", "probe"):
+        "the same ctypes selector probe as cmux-next-base-autofix.yml objc-probe; compiles nothing, no Xcode",
+    ("nightly.yml", "macos-matrix-vm-fallback"):
+        "runs macos-matrix-vm's steps (*macos-matrix-leg-steps) again on a retry host: gates the handed-over "
+        "published DMG on each macOS major, builds nothing, no Xcode",
     ("cmux-rd-windows.yml", "live-macos-viewer"):
         "Rust only (the cmux-rd bench, VideoToolbox through the image's SDK); no Swift or xcodebuild",
     ("machine-vault-e2e.yml", "e2e"): "runs the published cmux CLI and a disposable user's join; builds nothing, no Xcode",
@@ -80,9 +89,6 @@ EXEMPT = {
         "as the nightly and release callers always have; pinning it would "
         "change published artifacts",
     ("relay-publish-npm.yml", "smoke"): "npm package smoke test; no Xcode",
-    ("stable-next.yml", "perf-budgets-fleet"):
-        "only submits the perf budgets to the build fleet (cmux-ci run, exclusive measure step); "
-        "builds nothing here",
     ("stable-next.yml", "smoke-27"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
     ("stable-next.yml", "smoke-26"): "launches the signed cmux NEXT Stable DMG; builds nothing, no Xcode",
     ("cmux-tui-team-signed.yml", "sign"):
@@ -237,6 +243,7 @@ def is_macos(job: str) -> bool:
     if "matrix." in target:
         matrix = re.search(r"^    strategy:\n((?:      .*\n?|\s*\n)+)", job, re.M)
         target += matrix.group(1) if matrix else ""
+    target = re.sub(r"fromJSON\(vars\.CI_LINUX_SPLIT[^)]*\)\[[^\]]+\]", "", target)
     return "macos" in target.lower()
 
 

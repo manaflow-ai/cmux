@@ -57,25 +57,49 @@ export function artifactForIdentity(
   };
 }
 
+type VersionGroup = { versions: Artifact[]; seen: Set<string> };
+const finishedDocumentLists = new WeakSet<readonly Artifact[]>();
+const versionGroups = new WeakMap<readonly Artifact[], Map<string, VersionGroup>>();
+const VERSION_GROUP_LIMIT = 8;
+
+/// Cache only the immutable finished-document lists owned by our prefix selector, and only titles
+/// actually requested by the preview. A streamed token that leaves the list unchanged need not
+/// rescan every finished document. Weak keys let a discarded list and its groups go together.
+function versionGroup(documents: readonly Artifact[], kind: Artifact["kind"], name: string): VersionGroup {
+  let groups: Map<string, VersionGroup> | undefined;
+  if (finishedDocumentLists.has(documents)) {
+    groups = versionGroups.get(documents);
+    if (!groups) versionGroups.set(documents, (groups = new Map()));
+  }
+  const key = `${kind}:${name}`;
+  const cached = groups?.get(key);
+  if (cached) return cached;
+  const versions: Artifact[] = [];
+  const seen = new Set<string>();
+  for (const document of documents) {
+    if (document.kind !== kind || seen.has(document.code) || documentName(document) !== name) continue;
+    seen.add(document.code);
+    versions.push(document);
+  }
+  const group = { versions, seen };
+  if (groups) {
+    if (groups.size >= VERSION_GROUP_LIMIT) groups.delete(groups.keys().next().value!);
+    groups.set(key, group);
+  }
+  return group;
+}
+
 /// The chat's documents of `artifact`'s kind and title, oldest first, each text once. One with no
 /// title, or that the replies do not hold, is its only version. `documents`: the replies' documents in
 /// reading order (`finishedReplyDocuments`, `replyDocuments`).
 export function artifactVersions(documents: readonly Artifact[], artifact: Artifact): Artifact[] {
   const name = documentName(artifact);
   if (!name) return [artifact];
-  const versions: Artifact[] = [];
-  const seen = new Set<string>();
-  for (const document of documents) {
-    if (document.kind !== artifact.kind || seen.has(document.code) || documentName(document) !== name) continue;
-    seen.add(document.code);
-    versions.push(document);
-  }
-  if (!seen.has(artifact.code)) {
-    // A live rewrite is not finished yet, but it is still the newest version of this document.
-    if (!artifact.identity || versions.length === 0) return [artifact];
-    versions.push(artifact);
-  }
-  return versions;
+  const { versions, seen } = versionGroup(documents, artifact.kind, name);
+  if (seen.has(artifact.code)) return versions.slice();
+  // A live rewrite is not finished yet, but it is still the newest version of this document.
+  if (!artifact.identity || versions.length === 0) return [artifact];
+  return [...versions, artifact];
 }
 
 /// A reply the document scans read: a transcript row, kept by its object.
@@ -104,7 +128,9 @@ const finishedDocuments = new PrefixFlatCache<ArtifactSourceRow, Artifact>(
   6,
 );
 export function finishedReplyDocuments(rows: readonly ArtifactSourceRow[]): readonly Artifact[] {
-  return finishedDocuments.read(rows).items;
+  const items = finishedDocuments.read(rows).items;
+  finishedDocumentLists.add(items);
+  return items;
 }
 
 /// The fences in `blocks` the panel can draw, in reading order (quotes and list items hold fences too).

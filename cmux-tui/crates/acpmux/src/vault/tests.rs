@@ -181,15 +181,15 @@ fn settle_stores_values_and_the_state_file_is_private_and_holds_no_value() {
     assert_eq!(saved["lastResult"], "ok");
     assert_eq!(saved["env"]["OPENAI_API_KEY"]["revision"], 2);
 
-    let json = crate::cli::host_vault::outcome_json(&outcome).to_string();
+    let json = crate::host_vault::outcome_json(&outcome).to_string();
     assert_no_value(&json);
     let state = pull::read_state(home.path());
-    let status = crate::cli::host_vault::status_json(
+    let status = crate::host_vault::status_json(
         true,
         &state,
         "memory",
-        crate::cli::host_vault::SignedIn::No,
-        crate::cli::host_vault::SignedIn::Yes,
+        crate::host_vault::SignedIn::No,
+        crate::host_vault::SignedIn::Yes,
     );
     assert_no_value(&status.to_string());
     assert_eq!(status["harnesses"][0]["signedIn"], "no");
@@ -231,7 +231,7 @@ fn no_secret_store_refuses_env_storage_and_writes_no_file_value() {
     let text = std::fs::read_to_string(pull::state_path(home.path())).unwrap();
     assert_no_value(&text);
     assert!(pull::read_state(home.path()).env.is_empty());
-    let shown = format!("{:#}", crate::cli::host_vault::failure_for_test(error));
+    let shown = format!("{:#}", crate::host_vault::failure_for_test(error));
     assert_no_value(&shown);
 }
 
@@ -479,7 +479,7 @@ fn a_failed_write_fails_the_pull_and_keeps_the_rest() {
     assert_eq!(outcome.stored, ["GOOD"]);
     assert_eq!(outcome.env, ["GOOD"]);
     assert_eq!(outcome.failed, [("BROKEN".to_owned(), "vault.secret_store_write_failed")]);
-    let json = crate::cli::host_vault::outcome_json(&outcome);
+    let json = crate::host_vault::outcome_json(&outcome);
     assert_eq!(json["state"], "partial");
     assert_eq!(json["failed"][0]["name"], "BROKEN");
     assert_no_value(&json.to_string());
@@ -1019,6 +1019,22 @@ fn the_store_probe_needs_a_write_a_read_and_a_delete() {
     assert_ne!(probe_name(), probe_name());
 }
 
+/// Detector: the once-per-process store check asks the UI-free check before the
+/// `/usr/bin/security` probe write, which may draw a SecurityAgent panel on a Mac
+/// with no default keychain (an unattended CI Mac, 2026-12-16).
+#[test]
+fn the_os_store_check_runs_the_ui_free_check_before_the_security_probe() {
+    let source = include_str!("store.rs");
+    let body = source.split("pub fn os_usable() -> bool {").nth(1).unwrap();
+    let body = &body[..body.find('}').unwrap()];
+    let gate = body.find("os_takes_a_write_without_ui()").expect("the UI-free check");
+    let write = body.find("probe(&OsStore)").expect("the security probe");
+    assert!(
+        gate < write && body[gate..write].contains("&&"),
+        "the probe runs only after the check"
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn the_daemon_memory_store_keeps_and_drops_values_like_the_os_store() {
@@ -1258,7 +1274,7 @@ fn a_store_command_that_exits_gives_its_whole_output() {
 
 #[test]
 fn an_older_daemon_is_told_apart_and_the_refusal_says_to_restart_it() {
-    use crate::cli::host_vault::{DAEMON_OUTDATED, method_not_found};
+    use crate::host_vault::{DAEMON_OUTDATED, method_not_found};
     let old: anyhow::Error =
         crate::client::DaemonError(crate::rpc::RpcError::method_not_found("_acpmux/vault_pull"))
             .into();
@@ -1269,7 +1285,7 @@ fn an_older_daemon_is_told_apart_and_the_refusal_says_to_restart_it() {
     assert!(!method_not_found(&anyhow::anyhow!("connection closed")));
     let shown = format!(
         "{:#}",
-        crate::cli::host_vault::failure_for_test(pull::Failure {
+        crate::host_vault::failure_for_test(pull::Failure {
             code: DAEMON_OUTDATED.into(),
             deleted: Vec::new(),
             outcome: None,

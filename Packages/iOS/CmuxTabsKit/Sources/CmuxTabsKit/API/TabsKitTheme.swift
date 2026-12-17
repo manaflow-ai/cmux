@@ -88,8 +88,26 @@ public struct TabsKitTheme: Sendable {
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
+        /// The host's own navigation bar shows over the kit, and Back and Tabs are its items: UIKit
+        /// then morphs them into the items of the screen before and after on a push or pop, as Mail's
+        /// and Conductor's bars do (Aziz, 2026-12-06). The kit draws neither circle on the page,
+        /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
+        /// only what sits between them: the paged strip or the address. Top bar only.
+        public var hostBar: Bool = false
+        /// The host hides every bar under the kit while it shows (the root tab bar of a stack the kit
+        /// is pushed on), so the kit's bottom inset is the window's own (the home indicator's) from the
+        /// first frame. Without it a pushed page's first layout passes still counted the tab bar the
+        /// push was hiding: the accessory sat 49 pt high for a frame, and a page that centers on the
+        /// room above it (the new-chat prompt) glided 25 pt down through the push.
+        public var ownsBottomEdge: Bool = false
+        /// The host keeps the native row but delegates the two buttons to the
+        /// strip so all three pieces of glass share the page's appearance.
+        public var stripButtonIDs: (exit: String, tabs: String)?
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
+        /// A full-screen bar reserves at least 20 pt. A bar inside a split column can start
+        /// directly below the system tab bar, which already cleared the status bar.
+        public var minimumTopInset: CGFloat = 20
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
         public var topSideInset: CGFloat = 20
         /// Toolbar side inset (34).

@@ -16,6 +16,7 @@ import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-s
 import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
 import { liveTurnWork } from "../src/agent-session/acpmux/conversation/liveTurnWork.experiment";
+import { turnFoldSteered } from "../src/agent-session/acpmux/conversation/turnFoldSteered.experiment";
 import { experimentArm } from "../src/experiments/experiment";
 
 const armsBefore = globalThis.cmuxExperiments;
@@ -23,7 +24,10 @@ afterEach(() => {
   globalThis.cmuxExperiments = armsBefore;
 });
 const pin = (arm: "open" | "runs") => {
-  globalThis.cmuxExperiments = { ...armsBefore, "live-turn-work": arm };
+  // This file compares the live-turn-work arms. The current default steered-turn arm intentionally
+  // folds the pre-steer stretch into Worked for (steeredLiveTurn.test.ts), which would hide the
+  // activity rows this comparison is about. Keep the comparison on the historical split layout.
+  globalThis.cmuxExperiments = { ...armsBefore, "live-turn-work": arm, [turnFoldSteered.id]: "split" };
 };
 
 const START = Date.UTC(2026, 10, 21, 5, 40, 0);
@@ -108,14 +112,18 @@ test("a running turn folds no run, before a steer, after it and after more calls
     for (const entry of runsOf(shaped)) expect(drawn(entry)).not.toMatch(/Ran \d+ commands, read/);
   }
   const text = drawn(runsOf(live(going)).find((entry) => entry.id === "t-1")!);
+  // ToolRows uses the catalog keys in this server-rendered fixture. Keep checking the rendered
+  // calls and locations without coupling this test to a particular locale's prose.
   for (const step of [
-    "Searched for “foldRun”",
-    "Read git history",
-    "Read turns.ts",
-    "Searched for “codexRuns”",
-    "Checked git status",
-  ])
+    "command.searched",
+    "command.git.log",
+    "src/turns.ts",
+    "command.read",
+    "src/toolGroups.ts",
+    "command.git.status",
+  ]) {
     expect(text).toContain(step);
+  }
 });
 
 test("a steer changes nothing drawn above it", () => {

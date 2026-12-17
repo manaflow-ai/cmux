@@ -45,7 +45,7 @@ extension HomeChiefOnboardingCard {
         for sent in history.map(\.answer) + retries.map(\.sent) {
             sent.applyColors(gradient: colors.sent, stops: colors.sentStops, text: colors.sentText)
         }
-        notice.applyInk(ink)
+        setupView.applyInk(ink)
         surface.layer?.backgroundColor = ink.card.cgColor
         surface.layer?.borderColor = ink.separatorStrong.cgColor
         surface.layer?.borderWidth = hairline

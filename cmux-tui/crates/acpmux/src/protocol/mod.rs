@@ -24,6 +24,12 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
+/// The `_meta.acpmux` field of `session/new` that asks for a mode that asks the person
+/// (`hub/require_asking.rs`).
+pub const REQUIRE_ASKING_FIELD: &str = "requireAsking";
+/// The `_meta.acpmux` field of `session/new` that keys a create (`hub/create_key.rs`).
+pub const CREATE_KEY_FIELD: &str = "createKey";
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
@@ -221,6 +227,8 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_V2, Request),
         // First-request pipe to another machine's cmux-tui remote daemon (cmux_tui_service.rs).
         untyped(method::MUX_REMOTE_PIPE, Request),
+        // The pipe host's redial of a pipe it holds: a pipe this daemon does not hold.
+        untyped(crate::remote_circuit::METHOD, Request),
         // Embedded tailnet controls (also report not_built in unsupported builds).
         untyped(method::MUX_TAILNET_JOIN, Request),
         untyped(method::MUX_TAILNET_LOGIN, Request),
@@ -368,6 +376,12 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GOAL_SET, Request),
         untyped(method::MUX_GOAL_UPDATE, Request),
         untyped(method::MUX_GOAL_GET, Request),
+        untyped(method::ARTIFACT_CREATE, Request),
+        untyped(method::ARTIFACT_UPDATE, Request),
+        untyped(method::ARTIFACT_LIST, Request),
+        untyped(method::ARTIFACT_GET, Request),
+        untyped(method::ARTIFACT_DELETE, Request),
+        untyped(method::ARTIFACT_EXPORT, Request),
         untyped(method::MUX_HISTORY_READ, Request),
         untyped(method::MUX_SURGERY, Request),
         untyped(method::MUX_PLAN_BUILD, Request),
@@ -484,6 +498,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TASKS, Request),
         keyed::<params::ResolveParams>(method::MUX_RESOLVE, Request),
         untyped(method::MUX_WHO_ELSE, Request),
+        untyped(method::MUX_WORKSPACE_ROSTER, Request),
         untyped(method::MUX_SEND_FANOUT, Request),
         untyped(method::MUX_MEDIA_OPEN, Request),
         untyped(method::MUX_MEDIA_RANGE, Request),
@@ -633,6 +648,9 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::AccountIdParams>(method::MUX_ACCOUNT_REMOVE, Request),
         keyed::<params::AccountIdParams>(method::MUX_ACCOUNT_SIGN_OUT, Request),
         untyped(method::MUX_ACCOUNT_READINESS, Request),
+        untyped(method::MUX_ACCOUNTS_STATE, Request),
+        untyped(method::MUX_ACCOUNTS_MODELS, Request),
+        untyped(method::MUX_CHAT_SELECT, Request),
         untyped(method::MUX_CONNECTIONS, Request),
         untyped(method::MUX_CONNECTIONS_ORDER_SET, Request),
         untyped(method::MUX_CONNECTIONS_SPREAD_SET, Request),
@@ -760,6 +778,7 @@ pub fn registry() -> Vec<MethodDecl> {
         notification::<presence::RoomNote>(method::MUX_ROOM),
         notification::<peer_state::PeerStateChanged>(method::MUX_PEER_STATE_CHANGED),
         untyped(method::MUX_HARNESSES_CHANGED, Notification),
+        untyped(method::MUX_ACCOUNTS_CHANGED, Notification),
         untyped(method::MUX_CONNECTIONS_CHANGED, Notification),
         untyped(method::MUX_CONTROL, Notification),
         untyped(method::MUX_HARNESS_INVENTORY, Notification),
@@ -773,7 +792,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
-        untyped(crate::hub::AdoptShown::METHOD, Notification),
+        untyped(method::MUX_ADOPT_SHOWN, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
     ]
 }

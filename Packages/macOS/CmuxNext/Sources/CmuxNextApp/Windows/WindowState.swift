@@ -1,3 +1,4 @@
+import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -38,6 +39,13 @@ final class WindowState: CloseSelectionWindow {
     /// The window frame's docked workspaces (Debug Settings `window.dockedWorkspaces`,
     /// plans/cmux-next/docked-workspace-DESIGN.md). Persisted in the record; empty while the prototype is off.
     var docks = WindowDocks()
+    /// Keep panel workspaces in the window for layout and restore, even when the Dock is hidden.
+    func sidebarMembers(_ registry: WindowRegistryStore) -> [String] {
+        let members = registry.members(of: id)
+        guard LayoutTunables.dockedWorkspaces.value, docks.all.contains(where: \.isSidebarPanel) else { return members }
+        return members.filter { id in !docks.all.contains { $0.isSidebarPanel && $0.workspace == id } }
+    }
+
     /// The workspace the frame's stage shows (W5): `workspaceID` unless that one is docked. Persisted.
     var stageWorkspaceID: String?
     /// The Chief panel (`WindowController+ChiefPanel`): the Chief chat floating or docked over the workspaces this

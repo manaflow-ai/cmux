@@ -1,7 +1,7 @@
 // What the anchored list's shell reads besides the engine's frame: the scroller's box, how far the
 // bottom stack reaches over it, and the chat's Retry target.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
 import { type DockMotionView, watchDockMotion } from "./listDockMotion";
@@ -76,9 +76,19 @@ export type ListDock = {
   card: number;
   queued: string;
   chat?: string;
+  freeze: () => void;
 };
 
-const NO_DOCK: ListDock = { space: 0, height: 0, holes: "", tray: 0, notice: 0, card: 0, queued: "" };
+const NO_DOCK: ListDock = {
+  space: 0,
+  height: 0,
+  holes: "",
+  tray: 0,
+  notice: 0,
+  card: 0,
+  queued: "",
+  freeze: () => {},
+};
 
 const sameDock = (a: ListDock, b: ListDock) =>
   a.space === b.space &&
@@ -166,6 +176,8 @@ export function useListDock(
   list?: DockMotionView,
 ): ListDock {
   const [measured, setMeasured] = useState(NO_DOCK);
+  const freezeRef = useRef<() => void>(() => {});
+  const freeze = useCallback(() => freezeRef.current(), []);
   /// The chat drawn, and the mounted stack's queue read (set by the effect below).
   const drawnRef = useRef<{ chat: string | undefined; queue?: () => void }>({ chat });
   useLayoutEffect(() => {
@@ -180,6 +192,7 @@ export function useListDock(
         ? (view?.closest(".acpmux-main")?.querySelector<HTMLElement>(":scope > .acpmux-dock") ?? null)
         : (dock ?? null);
     if (!targetDock || !view) {
+      freezeRef.current = () => {};
       setMeasured(NO_DOCK);
       return;
     }
@@ -196,7 +209,17 @@ export function useListDock(
       const tray = drawn > 0 ? dockTrayHeight(targetDock) : 0;
       const notice = drawn > 0 ? dockNoticeHeight(targetDock) : 0;
       const card = drawn > 0 ? dockCardHeight(targetDock) + toGrow : 0;
-      const now = { space, height, holes, tray, notice, card, queued: dockQueued(targetDock), chat: shown.chat };
+      const now = {
+        space,
+        height,
+        holes,
+        tray,
+        notice,
+        card,
+        queued: dockQueued(targetDock),
+        chat: shown.chat,
+        freeze,
+      };
       const changed = !sameDock(last, now);
       if (changed) last = now;
       const next = last;
@@ -204,28 +227,38 @@ export function useListDock(
     };
     measure(false);
     let toGrow = () => 0;
+    let settle = () => {};
     // Two queries and no layout while the queue is as read.
     shown.queue = () => {
-      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) measure(false, toGrow());
+      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
+        settle();
+        measure(false, toGrow());
+      }
     };
     const unmounted = () => {
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
     const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
+    freezeRef.current = motion.freeze;
     toGrow = motion.toGrow;
+    settle = motion.settle;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
+    const viewObserver = new ResizeObserver(() => {
+      motion.settle();
+      measure(true, motion.toGrow());
+    });
     viewObserver.observe(view);
     return () => {
       stackObserver.disconnect();
       viewObserver.disconnect();
       motion.stop();
+      freezeRef.current = () => {};
       unmounted();
     };
-  }, [dock, ref, list]);
+  }, [dock, freeze, ref, list]);
   useLayoutEffect(() => {
     drawnRef.current.chat = chat;
     drawnRef.current.queue?.();

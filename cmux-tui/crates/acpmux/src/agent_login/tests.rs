@@ -583,6 +583,53 @@ fn grok_link_and_code_in_plausible_shapes() {
     assert_eq!(offer(Agent::Gemini, GROK_SHAPES[0].0), None);
 }
 
+/// `grok login --device-auth` from the unified Grok CLI (2.0.15, `[unified]`), as it printed on
+/// stderr with no terminal, its challenge and uuid replaced. It shows no code: before this offer
+/// was read, Settings > Models > SuperGrok waited out `URL_WAIT` and said "That did not finish".
+const GROK_UNIFIED: &str = "Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3DCHALLENGE%26uuid%3D00000000-0000-0000-0000-000000000000%26mode%3Dlogin%26redirectTarget%3Dcli%26surface%3Dgrok-build%26signInStarted%3D1&force_authkit=1\n\nWaiting for the sign-in to finish...\n";
+
+#[test]
+fn unified_grok_offers_its_cursor_page_with_no_code() {
+    let got = offer(Agent::Grok, GROK_UNIFIED).expect("the unified Grok CLI's page is an offer");
+    assert!(got.url.starts_with("https://cursor.com/api/auth/login?"), "{}", got.url);
+    assert!(got.url.ends_with("&force_authkit=1"), "{}", got.url);
+    assert_eq!(got.user_code, None);
+    assert_eq!(
+        super::parse::page_hosts(Agent::Grok, &got.url),
+        ["cursor.com", "accounts.x.ai", "auth.x.ai"]
+    );
+    // Still only Grok's and Cursor's own: Claude, Codex never take a cursor.com link.
+    assert_eq!(offer(Agent::Claude, GROK_UNIFIED), None);
+    assert_eq!(offer(Agent::Codex, GROK_UNIFIED), None);
+    assert_eq!(offer(Agent::Grok, "open https://cursor.com.evil.example/login \n"), None);
+    assert_eq!(offer(Agent::Grok, "open https://www.cursor.sh/login \n"), None);
+    // The link still arriving is no offer.
+    assert_eq!(
+        offer(Agent::Grok, &GROK_UNIFIED[..GROK_UNIFIED.find("force_authkit").unwrap()]),
+        None
+    );
+}
+
+#[test]
+fn unified_grok_cursor_session_is_a_sign_in() {
+    let store = dir("grok-unified-store");
+    for signed_out in [
+        r#"{"cursor::session":{"refresh_token":""}}"#,
+        r#"{"cursor::session":{"key":"k"}}"#,
+        r#"{"cursor::other":{"refresh_token":"r"}}"#,
+    ] {
+        std::fs::write(store.join("auth.json"), signed_out).unwrap();
+        assert!(!signed_in_at(Agent::Grok, &store), "{signed_out}");
+    }
+    std::fs::write(
+        store.join("auth.json"),
+        r#"{"cursor::session":{"auth_mode":"m","refresh_token":"r","key":"k"}}"#,
+    )
+    .unwrap();
+    assert!(signed_in_at(Agent::Grok, &store));
+    let _ = std::fs::remove_dir_all(&store);
+}
+
 #[test]
 fn x_ai_sign_in_hosts_are_allowed() {
     assert!(allowed_url("https://accounts.x.ai/device").is_some());
@@ -765,9 +812,9 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     // An owner machine saves the Gemini key with no CLI run.
     save_api_key(&m, &cli, Agent::Gemini, "AIzaOwner1").await.unwrap();
     assert!(signed_in_at(Agent::Gemini, &root.join("home/.gemini")));
-    // Whitespace is stripped from a paste (`key_check::without_whitespace`), so a bad key
-    // needs a character no Gemini key has.
-    let e = save_api_key(&m, &cli, Agent::Gemini, "not/a key").await.unwrap_err();
+    // A paste's spaces are dropped (`key_check::without_whitespace`), so a bad key is one with
+    // a character no Gemini key has.
+    let e = save_api_key(&m, &cli, Agent::Gemini, "not#a#key").await.unwrap_err();
     assert_eq!(e.reason, reason::BAD_CODE);
     // A team machine: refused before anything runs or is written.
     std::fs::create_dir_all(root.join("etc/cmux")).unwrap();
@@ -977,7 +1024,8 @@ async fn opencode_signs_in_with_a_key_only() {
     let e = start(&m, &cli, Agent::OpenCode, None).await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED, "{e:?}");
     assert!(Agent::OpenCode.takes_api_key() && !Agent::OpenCode.signs_in_by_link());
-    let e = save_api_key(&m, &cli, Agent::OpenCode, "two wörds").await.unwrap_err();
+    // A paste's spaces are dropped; a character no key holds is refused.
+    let e = save_api_key(&m, &cli, Agent::OpenCode, "sk-oc-k\u{e9}y").await.unwrap_err();
     assert_eq!(e.reason, reason::BAD_CODE, "{e:?}");
     save_api_key(&m, &cli, Agent::OpenCode, "  sk-oc-0123456789 \n").await.expect("saved");
     let store = home.join(".local/share/opencode");
@@ -1524,4 +1572,34 @@ async fn codex_device_flow_endings_are_named() {
         assert!(!running(&started.login_id));
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// An unsubmitted Claude sign-in (no code sent yet) can be superseded cleanly via
+/// `cancel_unsubmitted_claude` so starting a fresh sign-in in the same store succeeds.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_unsubmitted_claude_allows_starting_a_new_attempt() {
+    let root = dir("claude-supersede");
+    let home = root.join("home");
+    let store = home.join(".claude");
+    std::fs::create_dir_all(&store).unwrap();
+    let program = stub(
+        &root,
+        "claude",
+        "echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s1 '\nread code\nexit 1\n",
+    );
+    let m = Machine { root: root.clone(), home: home.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), home.display().to_string());
+    cli.env.insert("CLAUDE_CONFIG_DIR".into(), store.display().to_string());
+
+    let first = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("first");
+    assert!(running(&first.login_id));
+    assert_eq!(cancel_unsubmitted_claude(&store).await.as_deref(), Some(first.login_id.as_str()));
+    assert!(!running(&first.login_id));
+
+    let second = start_in(&m, &cli, Agent::Claude, Some(&store), None).await.expect("second");
+    assert!(running(&second.login_id));
+    assert!(cancel(&second.login_id));
+    let _ = std::fs::remove_dir_all(&root);
 }

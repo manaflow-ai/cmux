@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -32,6 +33,13 @@ _spec.loader.exec_module(soak)
 
 PROMPT = "cmux nightly canary ping"
 
+# The CLI's ordinary waiting action timeout is 45s (cli/app.rs), and
+# not-run refusals are retried inside its own budget (cli/app/run.rs).
+# Keep the existing 30s user-journey acceptance limit; give a failing
+# call enough time to return its structured refusal before killing it.
+NEW_PAGE_BUDGET_SECONDS = 30
+NEW_PAGE_DIAGNOSTIC_TIMEOUT = 55
+
 
 class Failed(Exception):
     pass
@@ -46,8 +54,8 @@ def wait(condition, seconds, step=0.5):
         time.sleep(step)
 
 
-def snapshot(socket_path):
-    reply = Client(socket_path, timeout=10).call("snapshot.get")
+def snapshot(socket_path, *, timeout=10):
+    reply = Client(socket_path, timeout=timeout).call("snapshot.get")
     if "error" in reply:
         raise Failed(f"snapshot.get: {reply['error']}")
     return reply.get("result") or {}
@@ -89,9 +97,13 @@ def agent_turn(acpmux_home, harness, cwd, timeout):
         raise Failed(f"session/new: {str(created)[:400]}")
     print(f"ok: agent session {session} started")
     answered = acp.call("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": PROMPT}]},
-                        timeout=timeout) or {}
-    if "error" in answered:
+                        timeout=timeout)
+    if not isinstance(answered, dict) or "error" in answered:
         raise Failed(f"session/prompt: {str(answered)[:400]}")
+    # A partial echo can survive a cancelled turn or a lost JSON-RPC reply.
+    # The deterministic agent's normal prompt must finish with end_turn.
+    if answered.get("stopReason") != "end_turn":
+        raise Failed(f"session/prompt did not finish normally (stopReason {answered.get('stopReason')!r})")
 
     def reply():
         page = acp.call("_acpmux/events", {"sessionId": session}) or {}
@@ -106,6 +118,72 @@ def agent_turn(acpmux_home, harness, cwd, timeout):
         raise Failed("the agent's reply is not in the session's events")
     print(f"ok: the agent answered the prompt (stopReason {answered.get('stopReason')})")
     return session
+
+
+def new_page(cli, socket_path):
+    # Match smoke-signed-app-cli.sh's cli() isolation. This direct Python
+    # invocation otherwise inherits terminal context from the runner's shell.
+    env = dict(os.environ)
+    for key in ("CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "CMUX_TAB_ID", "CMUX_PANEL_ID",
+                "CMUX_SOCKET_PASSWORD", "CMUX_TUI_SOCKET", "CMUX_TAG", "CMUX_BUNDLE_ID"):
+        env.pop(key, None)
+    env["CMUX_SOCKET_PATH"] = socket_path
+    started = time.monotonic()
+    made = subprocess.run([cli, "--app-socket", socket_path, "--json", "tab", "new-page"],
+                          env=env, capture_output=True, text=True, timeout=NEW_PAGE_DIAGNOSTIC_TIMEOUT)
+    elapsed = time.monotonic() - started
+    if made.returncode != 0:
+        detail = " | ".join(part.strip()[-400:] for part in (made.stdout, made.stderr) if part.strip())
+        raise Failed(f"cmux tab new-page exited {made.returncode} after {elapsed:.1f}s: {detail}")
+    if elapsed > NEW_PAGE_BUDGET_SECONDS:
+        raise Failed(f"cmux tab new-page answered after {elapsed:.1f}s (budget {NEW_PAGE_BUDGET_SECONDS}s)")
+
+
+def ensure_code(failure):
+    # DaemonLauncher.parseEnsure wraps the command's stderr as "exit N: ...".
+    # Only the CLI's known local_owner::EnsureError codes may leave the snapshot.
+    status, _, detail = failure.partition(": exit ")
+    if status != "cmux-tui server ensure failed":
+        return "other"
+    _, _, stderr = detail.partition(": ")
+    line = next((s for s in reversed(stderr.splitlines()) if s.lstrip().startswith("{")), "")
+    try:
+        reply = json.loads(line)
+    except (ValueError, RecursionError):
+        return "other"
+    code = reply.get("code") if isinstance(reply, dict) else None
+    if code in ("server.spawn_failed", "server.unavailable", "server.restore_timeout",
+                "server.busy", "server.wrong_owner", "server.different_session",
+                "server.different_state", "server.invalid_identity", "server.unsupported_protocol"):
+        return code
+    return "other"
+
+
+def daemon_status(snap):
+    # ControlTopology+JSON.swift and DaemonError.description. A snapshot contains
+    # user data and a startup error can include paths or subprocess output.
+    topology = snap.get("topology") if isinstance(snap, dict) else None
+    if not isinstance(topology, dict):
+        return "daemon_state=unknown daemon_failure=unknown"
+    state = topology.get("daemon_state")
+    if state not in ("connecting", "connected", "disconnected", "failed"):
+        state = "unknown"
+    failure = topology.get("daemon_failure")
+    reason = "unspecified" if failure else "none"
+    for prefix, kind in (("cmux-tui server ensure failed:", "ensure_failed"),
+                         ("cmux-tui session restore timed out:", "restore_timeout"),
+                         ("timed out:", "timeout"), ("connect ", "connect_failed"),
+                         ("cmux-tui connection closed:", "connection_closed"),
+                         ("cmux-tui binary not found", "binary_missing"),
+                         ("socket path exceeds sun_path:", "socket_too_long"),
+                         ("socket is served by ", "wrong_server")):
+        if isinstance(failure, str) and failure.startswith(prefix):
+            reason = kind
+            break
+    status = f"daemon_state={state} daemon_failure={reason}"
+    if reason == "ensure_failed":
+        status += f" ensure_code={ensure_code(failure)}"
+    return status
 
 
 def main(argv=None):
@@ -123,11 +201,20 @@ def main(argv=None):
             raise Failed(f"no visible window within {args.timeout:.0f}s")
         print(f"ok: window {window.get('id')} is visible")
 
-        before = tabs(snapshot(args.socket))
-        made = subprocess.run([args.cli, "--app-socket", args.socket, "tab", "new-page"],
-                              capture_output=True, text=True, timeout=30)
-        if made.returncode != 0:
-            raise Failed(f"cmux tab new-page exited {made.returncode}: {made.stderr.strip()[-400:]}")
+        initial = snapshot(args.socket)
+        before = tabs(initial)
+        try:
+            new_page(args.cli, args.socket)
+        except (Failed, OSError, ValueError, subprocess.TimeoutExpired):
+            # Ping and identify can pass before the daemon is ready (#22648).
+            # Never retry the mutation or replace its refusal with a probe error.
+            print(f"before New Tab: {daemon_status(initial)}", file=sys.stderr)
+            try:
+                status = daemon_status(snapshot(args.socket, timeout=1))
+            except (Failed, OSError, ValueError, AttributeError, TypeError):
+                status = "snapshot unavailable"
+            print(f"after New Tab failure: {status}", file=sys.stderr)
+            raise
         new = wait(lambda: {k: v for k, v in tabs(snapshot(args.socket)).items() if k not in before}, 20)
         if not new:
             raise Failed("cmux tab new-page answered but no new tab is in snapshot.get")

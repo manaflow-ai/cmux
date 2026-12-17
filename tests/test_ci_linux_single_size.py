@@ -64,7 +64,6 @@ SINGLE_SIZE: dict[str, int] = {
     "ci-compile-attribution.yml": 0,
     "ci-guards.yml": 0,
     "ci-health-report.yml": 0,
-    "ci-queue-janitor.yml": 0,
     "ci-web.yml": 0,
     "ci.yml": 0,
     "cloud-capture-provision.yml": 0,
@@ -104,7 +103,6 @@ SINGLE_SIZE: dict[str, int] = {
     "cmux-tui-tree-request.yml": 0,
     "cmux-tui.yml": 0,
     "cmux-vm.yml": 0,
-    "docs-deploy-reusable.yml": 0,
     "feature-flag-review-drift.yml": 0,
     "fleet-artifact-cdn.yml": 0,
     "fleet-test-compile.yml": 0,
@@ -291,8 +289,8 @@ class WorkflowTests(unittest.TestCase):
         runs_on = cells[0]
         self.assertFalse(single_size(runs_on))
         self.assertNotRegex(runs_on, r"vars\.LINUX_RUNNER(?!\w)")
-        # #70563 moved this Python-only job to the owned lane-host pool; either persistent pool is fine.
-        self.assertRegex(runs_on.rstrip(), r"\|\| '(cmux-linux|cmux-lane-host-linux)' }}$", runs_on)
+        # #70563 moved this Python-only job to the owned agent-host pool; either persistent pool is fine.
+        self.assertRegex(runs_on.rstrip(), r"\|\| 'cmux-linux' }}$", runs_on)
 
     def test_no_workflow_adds_a_single_size_linux_job(self) -> None:
         found = counts()

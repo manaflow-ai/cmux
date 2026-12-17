@@ -60,18 +60,23 @@ TOOLS = Path(os.environ.get("CMUX_LINT_TOOLS_DIR", TOOLS))
 
 def load_gate_tools():
     """scripts/cmux-next/prepush-gate.py as a module, from this checkout."""
-    spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_module", SOURCE / "scripts/cmux-next/prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gate
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     return gate
 
 
 def _pinned_swiftformat() -> Path:
     """The pinned SwiftFormat the gate downloads into TOOLS (scripts/cmux-next/lint-tools.lock, this platform)."""
-    spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_tools", SOURCE / "scripts/cmux-next/prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     row = gate.read_lock(SOURCE / "scripts/cmux-next/lint-tools.lock").get("swiftformat")
     if row is None:
         return TOOLS / "swiftformat-unpinned-on-this-platform" / "swiftformat"
@@ -183,6 +188,43 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
 
 # copy_sources -> the TemporaryDirectory holding its base fixture (PrePushGateTests.setUp).
 _BASE_FIXTURES = {}
+_refresh_checks_spec = importlib.util.spec_from_file_location("refresh_checks_for_gate_tests",
+                                                              SOURCE / "scripts/git-hooks/refresh_checks.py")
+refresh_checks = importlib.util.module_from_spec(_refresh_checks_spec)
+_refresh_checks_spec.loader.exec_module(refresh_checks)
+
+
+def clone_copy(source, destination):
+    """shutil.copytree's copy_function: each fixture shares its files' blocks with the base (an APFS clone or a
+    reflink) instead of writing them again; every test copied the repository, its origin and the checks (2026-12-11)."""
+    refresh_checks.clone_file(Path(source), Path(destination))
+    return destination
+
+
+class CheckoutCopyClonesTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "APFS clones: the CI Macs' file system")
+    def test_the_installed_checks_share_the_checkouts_blocks(self):
+        # 2026-12-11: every install wrote the checks (1,274 files, 23 MB) again, and the gate tests install one per
+        # test, so a run filled a Mac's disk. The install clones each file; a plain copy is the fallback only.
+        with tempfile.TemporaryDirectory(prefix="cmux-clone-copy-") as root:
+            source, destination = Path(root) / "source.py", Path(root) / "copy.py"
+            source.write_text("VALUE = 1\n")
+            os.chmod(source, 0o755)
+            with unittest.mock.patch.object(refresh_checks.shutil, "copy2", side_effect=AssertionError("copied")):
+                refresh_checks.clone_file(source, destination)
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o755)
+            source.write_text("VALUE = 2\n")  # copy-on-write: the trusted copy never follows the checkout
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
+
+    def test_a_file_system_without_clones_still_gets_a_copy(self):
+        with tempfile.TemporaryDirectory(prefix="cmux-clone-copy-") as root:
+            source, destination = Path(root) / "source.py", Path(root) / "copy.py"
+            source.write_text("VALUE = 1\n")
+            with unittest.mock.patch.object(refresh_checks, "_CLONEFILE", False), \
+                    unittest.mock.patch.object(refresh_checks.fcntl, "ioctl", side_effect=OSError("no reflinks")):
+                refresh_checks.clone_file(source, destination)
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
 
 
 class PrePushGateTests(unittest.TestCase):
@@ -200,8 +242,8 @@ class PrePushGateTests(unittest.TestCase):
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(TOOLS),
-                        # An idle host for the hook: on a loaded one it leaves the CI layers to CI (--defer-ci-layers).
-                        CMUX_PREPUSH_LOAD_FOR_TEST="0")
+                        # An idle host for the hook: on a busy one it leaves the CI layers to CI (--defer-ci-layers).
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
         # The base (repository and origin, before the hook installs) is the same for every test of a class's
@@ -221,11 +263,11 @@ class PrePushGateTests(unittest.TestCase):
             self.git("fetch", "--quiet", "origin")
             base = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-base-")
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True)
+                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True, copy_function=clone_copy)
             _BASE_FIXTURES[type(self).copy_sources] = base
         else:
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True)
+                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True, copy_function=clone_copy)
             self.git("remote", "set-url", "origin", str(self.origin))
             self.git("fetch", "--quiet", "origin")
         installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
@@ -280,10 +322,9 @@ class PrePushGateTests(unittest.TestCase):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if source.is_dir():
-                shutil.copytree(source, target)
+                shutil.copytree(source, target, copy_function=clone_copy)
             else:
-                shutil.copyfile(source, target)
-                shutil.copymode(source, target)
+                clone_copy(source, target)
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env,
@@ -454,6 +495,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(advised.returncode, 0, output)
         self.assertEqual(advised.returncode, plain.returncode, plain.stdout + plain.stderr)
         self.assertNotIn("::warning", plain.stdout, "without --advisory CI shows nothing new")
+        self.assertNotIn("prepush-advisory-receipt:", plain.stdout)
         kit = f"{PKG}/Sources/CmuxNextKit"
         self.assertRegex(advised.stdout, rf"::warning file={kit}/Cache\.swift,line=3,title=prepush advisory \(arch "
                                          r"ratchet\) \[stateful_singletons\]::", output)
@@ -1535,9 +1577,12 @@ let package = Package(
     def test_an_annotated_or_set_baseline_is_read_so_a_dropped_line_is_still_seen(self):
         # Review of c9beb1af: `IMPORT_BASELINE: frozenset[str] = ...` read as None, which dropped_baseline_pairs took
         # as "nothing dropped", so a push that rewrote the line that way and dropped a pair passed the gate.
-        spec = importlib.util.spec_from_file_location("prepush_gate_baseline", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         for source in (b'IMPORT_BASELINE: frozenset[str] = frozenset(("A: B",))\n',
                        b'IMPORT_BASELINE = frozenset({"A: B"})\n'):
             self.assertEqual(gate.import_baseline(source), frozenset({"A: B"}), source)
@@ -1546,9 +1591,12 @@ let package = Package(
     def test_a_head_without_the_checker_reads_no_baseline_instead_of_aborting(self):
         # Review of 3f01de17: `git()` raises SystemExit on a failed `git show`, which the CalledProcessError handler
         # never caught, so a pushed head without the checker aborted the whole push.
-        spec = importlib.util.spec_from_file_location("prepush_gate_no_checker", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         (self.repo / gate.DEPS_CHECKER).unlink()
         self.commit("a head without the dependency checker")
         head = self.git("rev-parse", "HEAD").stdout.strip()
@@ -2768,9 +2816,12 @@ pub fn reset(snapshot: &Snapshot) {
     def test_a_classic_ids_row_added_for_an_untouched_script_puts_the_script_in_the_trees(self):
         # #62254: the state-roots scanner reads scripts/cmux-next too, but ratchet_row_files kept only CHANGED_SCOPES
         # rows, so a row added for an untouched script left it out of both trees and read as "no longer has".
-        spec = importlib.util.spec_from_file_location("prepush_gate_row_scopes", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         script = "scripts/cmux-next/harness/daemon.py"
         self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
         self.commit("base: a harness naming a Classic folder, no row")
@@ -2782,9 +2833,12 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn(script, files)
 
     def test_each_ratchet_baseline_shape_takes_only_lower_rows(self):
-        spec = importlib.util.spec_from_file_location("prepush_gate_ratchet_rows", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         name = "swift-type-scale-baseline.tsv"
         self.write(f"scripts/cmux-next/{name}", "# path\tkind\tcount\nA.swift\tsize\t1\nA.swift\tweight\t5\nC.swift\tsize\t4\n")
         self.commit("pushed type-scale rows: one lower, one higher, one deleted, one new")
@@ -2800,15 +2854,42 @@ pub fn reset(snapshot: &Snapshot) {
             "process-scan-baseline.tsv", "state-roots-baseline.tsv", "raw-spawn-baseline.tsv",
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
-            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "display-writes-baseline.tsv"})
+            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "display-writes-baseline.tsv",
+            "native-scroll-edges-baseline.tsv"})
+
+    def test_a_native_scroll_edges_row_the_push_lowers_is_taken(self):
+        # check-native-scroll-edges.py's baseline (path, rule, hits, why): a push that removes a listed hand-drawn
+        # edge and lowers or deletes its row must read its own lower row, not the installed one ("lower the row").
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
+        name = "native-scroll-edges-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.commit("pushed: A.swift's row lowered, B.swift's deleted")
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("# path\trule\thits\twhy\nA.swift\tfade-type\t2\ttab strip\n"
+                                      "B.swift\tscroll-gradient\t1\tkey row\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.assertEqual(sorted(taken), [f"{name}: A.swift fade-type 2 -> 1",
+                                         f"{name}: B.swift scroll-gradient 1 -> 0 (row deleted)"])
 
     def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
         # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
         # into its baseline file before the lowering, and REV's entry files are REV's rows: a row moved from the frozen
         # file into its entry file is the same row, and a deleted entry file deletes its rows.
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entries", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         name = "classic-ids-baseline.tsv"
         self.write(f"scripts/cmux-next/{name}", "# header\n")
         self.write("scripts/cmux-next/classic-ids-baseline.d/a.rs.tsv", "a.rs\t.config/cmux\t1\tmove\tx\n")
@@ -2825,9 +2906,12 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(taken, [f'{name}: b.rs join("cmux") 1 -> 0 (row deleted)'])
 
     def test_a_classic_ids_entry_file_added_for_an_untouched_script_puts_it_in_the_trees(self):
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entry_scopes", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         script = "scripts/cmux-next/harness/daemon.py"
         self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
         self.commit("base: a harness naming a Classic folder, no row")
@@ -2848,9 +2932,12 @@ pub fn reset(snapshot: &Snapshot) {
     def test_classic_ids_baseline_takes_a_deleted_row(self):
         # A push that moves a Classic cache root and deletes its classic-ids row was refused as "no longer has ...:
         # delete its row" (the installed copy kept the row): now each tree reads its own lower row.
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_ids", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         name = "classic-ids-baseline.tsv"
         self.write(f"scripts/cmux-next/{name}", "a.rs\t.config/cmux/\t1\tmove\tx\n")
         self.commit("pushed classic ids: b.rs moved off Classic's cache, a.rs kept")
@@ -2868,9 +2955,12 @@ pub fn reset(snapshot: &Snapshot) {
         # `.config/cmux`, `join("cmux",` -> `join("cmux")`): the hook's installed old-form rows read the trimmed push
         # as every row deleted and every hit new (~60 refused). Both forms now key the same; two old rows that trim
         # to one share its count.
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_ids_trim", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         name = "classic-ids-baseline.tsv"
         self.write(f"scripts/cmux-next/{name}", "a.swift\tcom.cmuxterm.app\t2\tmove\tx\n"
                    "b.swift\t.config/cmux\t1\tmove\tx\n"
@@ -2900,9 +2990,12 @@ pub fn reset(snapshot: &Snapshot) {
             self.assertEqual(gate.classic_ids_text(text), text)
 
     def test_a_line_baseline_takes_only_the_lines_the_push_removed(self):
-        spec = importlib.util.spec_from_file_location("prepush_gate_line_baselines", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         name = "concentric-containers-baseline.txt"
         self.write(f"scripts/cmux-next/{name}", "# only shrinks\nA.swift: kept\nC.swift: added\n")
         self.commit("pushed concentric baseline: one line fixed and removed, one added")
@@ -2919,9 +3012,12 @@ pub fn reset(snapshot: &Snapshot) {
     def test_a_renamed_file_carries_its_baseline_rows_and_lines(self):
         # baseline_renames.py: a moved file's installed row and line follow it, capped at the old row and at the
         # pushed copy's own row; a row the pushed copy did not move stays out.
-        spec = importlib.util.spec_from_file_location("prepush_gate_renamed_baselines", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         scan, lines = "process-scan-baseline.tsv", "concentric-containers-baseline.txt"
         self.write(f"scripts/cmux-next/{scan}", "# path\tcount\nnew/a.rs\t2\tremove\tx\nnew/b.rs\t5\tremove\tx\n")
         self.write(f"scripts/cmux-next/{lines}", "# only shrinks\nnew/C.swift: kept\n")
@@ -3156,7 +3252,7 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn("What's New highlights", output)
         self.assertIn(f"{self.HIGHLIGHTS}/continue-retry.md: entries[0] (continue-retry): "
                       "needs a tryIt action/deeplink or a docs link", output)
-        self.assertIn("add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
+        self.assertIn("add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
         # The rule stays out of CI and the merge-time gates (the 2026-10-23 no-new-CI rule, since lifted): they run --base/--head
         # (pull requests, fast gates, car guards) or --commits (pushes).
         for args in (["--base", "HEAD~1", "--head", "HEAD"], ["--commits", "HEAD~1..HEAD"]):
@@ -3844,9 +3940,12 @@ class SwiftFormatCacheTests(unittest.TestCase):
     to read and rewrite on every call, even for one file). The lint must keep no cache file and still report."""
 
     def test_linting_a_throwaway_tree_keeps_no_cache_and_still_reports(self):
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate_sf", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         with tempfile.TemporaryDirectory() as tmp:
             tools, tree = Path(tmp) / "tools", Path(tmp) / "head"
             tools.mkdir()
@@ -4157,6 +4256,51 @@ class AdvisoryGuardrailsDiagnosticsTests(unittest.TestCase):
         self.assertEqual(diagnostics, ["rule app-type failed (KeyError: x)"])
 
 
+class AdvisoryReceiptTests(unittest.TestCase):
+    """CI-only contributors read the actual advisory result without a local checkout."""
+
+    def receipt(self, output):
+        lines = [line for line in output.splitlines() if line.startswith("prepush-advisory-receipt: ")]
+        self.assertEqual(len(lines), 1, output)
+        return json.loads(lines[0].split(": ", 1)[1])
+
+    def test_receipt_names_the_evaluated_range_and_each_layers_state_without_a_summary_file(self):
+        gate = load_gate_tools()
+        own = unittest.mock.Mock(base="b" * 40, head="a" * 40, before=(("c" * 40, "d" * 40),))
+        finding = gate.AdvisoryFinding(gate.ADVISORY_GUARDRAILS, None, None, "fixture", "fixture finding")
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_arch", return_value=([], [])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_guardrails", return_value=([finding], [])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_swiftformat",
+                                                           return_value=([], [], "binary unavailable")))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_pictures", return_value=([], ["no verdict"])))
+            stack.enter_context(unittest.mock.patch.object(gate, "advisory_port_drift", side_effect=RuntimeError("fixture")))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            gate.advisory_run(Path("."), [own], None)
+        receipt = self.receipt(output.getvalue())
+        self.assertEqual(receipt["schema"], 1)
+        self.assertEqual(receipt["ranges"], [{"base": own.base, "head": own.head,
+                                               "excluded": [[own.before[0][0], own.before[0][1]]]}])
+        self.assertEqual({row["check"]: row["state"] for row in receipt["checks"]},
+                         dict(zip(gate.ADVISORY_LAYERS, ["clean", "findings", "skipped", "incomplete", "incomplete"])))
+
+    def test_child_start_failure_or_nonzero_exit_reports_every_layer_incomplete(self):
+        gate = load_gate_tools()
+        own = unittest.mock.Mock(base="b" * 40, head="a" * 40, before=())
+        for child, reason in ((None, "did not start"),
+                              ((unittest.mock.Mock(wait=unittest.mock.Mock(return_value=7)), time.monotonic()), "exited 7")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary.md"
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    gate.advisory_finish(child, str(summary), 5, [own])
+                receipt = self.receipt(output.getvalue())
+                self.assertEqual(receipt["ranges"][0]["head"], own.head)
+                self.assertEqual([row["check"] for row in receipt["checks"]], list(gate.ADVISORY_LAYERS))
+                self.assertTrue(all(row["state"] == "incomplete" and reason in row["detail"]
+                                    for row in receipt["checks"]))
+                self.assertEqual(summary.read_text().count("| incomplete:"), len(gate.ADVISORY_LAYERS))
+
+
 class MergeUpstreamRunTests(unittest.TestCase):
     """2026-11-21: a merge push's gate took 798 s on a Linux workstation (the hook's 600 s limit): gate_own's run over the range
     the merge does not own ran every check again, whole-package dependency and surface material trees among them
@@ -4225,9 +4369,12 @@ class MergeUpstreamRunTests(unittest.TestCase):
 
 
 def _cargo_gate():
-    spec = importlib.util.spec_from_file_location("prepush_gate_cargo", SOURCE / "scripts/cmux-next/prepush-gate.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = module
+        spec.loader.exec_module(module)
     return module
 
 

@@ -12,7 +12,8 @@
 //! 1. [`park`] asks each plain connection's reader to stop. It stops only between lines (nothing
 //!    read and not yet parsed) and reads no more: what the client sends from then on waits in the
 //!    socket for the next daemon.
-//! 2. [`hand`] waits, within [`SETTLE_WITHIN`], for the answers to what each parked connection
+//! 2. [`hand`] waits, within [`SETTLE_WITHIN`] ([`CAPTURE_WITHIN`] while a connection's state
+//!    is being captured), for the answers to what each parked connection
 //!    already read to be written, and sends each such socket to the next daemon by descriptor.
 //!    From then on this daemon writes nothing to it and never shuts it down ([`KeepOpen`]), so
 //!    the client reads no end of file. This runs before the stop's drain (`shutdown_drain.rs`),
@@ -37,6 +38,15 @@ use tokio::io::AsyncWrite;
 /// How long [`hand`] waits for the parked connections' readers to stop and answers to leave.
 // timeout: a connection not settled then ends as before (its client redials); the stop goes on.
 pub(crate) const SETTLE_WITHIN: Duration = Duration::from_millis(100);
+/// How long [`hand`] waits for a connection whose state is being captured: as long as the
+/// capture itself may take (its loop takes it up, its requests are answered, its writer reaches
+/// the fence). A capture that ended after a shorter wait left its socket with no daemon: not
+/// sent, never written to and never shut down, so its client's request went unanswered until it
+/// gave up (one failed request and a 2 s gap per 100 take-overs under load).
+// timeout: past it the capture is given up and its connection ends as before (`Movable::fenced`).
+pub(crate) const CAPTURE_WITHIN: Duration = BEGIN_WITHIN
+    .saturating_add(super::conn_capture::IDLE_WITHIN)
+    .saturating_add(super::conn_capture::FENCE_WITHIN);
 /// How often that wait looks again: it reads atomics.
 const LOOK: Duration = Duration::from_millis(2);
 
@@ -49,6 +59,8 @@ const CAPTURING: u8 = 3;
 const CAPTURED: u8 = 4;
 /// Its connection loop took the capture up: the reader waits for the end of it.
 const BEGUN: u8 = 5;
+/// The stop gave its capture up ([`hand`]'s bound passed): it never moves.
+const LEFT: u8 = 6;
 /// How long a reader of an initialized connection waits for its loop to take the capture up
 /// (a loop busy in a request may not for long): then it reads on, as it did before captures.
 const BEGIN_WITHIN: Duration = Duration::from_millis(100);
@@ -265,9 +277,32 @@ impl Movable {
     }
 
     /// The writer reached the fence: nothing of this connection is written from here.
+    /// When the stop gave the capture up first, the connection is not moved: its write half
+    /// shuts the socket down as at any end, so its client reads the end and redials at once
+    /// instead of waiting on a socket no daemon serves.
     pub(crate) fn fenced(&self) {
+        // Before the state: [`hand`] sends a CAPTURED connection, whose socket this daemon must
+        // never shut down.
         self.moved.store(true, Ordering::SeqCst);
-        self.state.store(CAPTURED, Ordering::SeqCst);
+        if self.state.compare_exchange(BEGUN, CAPTURED, Ordering::SeqCst, Ordering::SeqCst).is_err()
+        {
+            self.moved.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn capturing(&self) -> bool {
+        matches!(self.state.load(Ordering::SeqCst), CAPTURING | BEGUN)
+    }
+
+    /// [`hand`] stops waiting for this connection's capture: one its loop has not taken up reads
+    /// on (as [`Movable::resumed`] does past its bound); one under way never moves.
+    fn give_up(&self) {
+        if self.state.compare_exchange(CAPTURING, KEPT, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        {
+            self.resume.notify_one();
+            return;
+        }
+        let _ = self.state.compare_exchange(BEGUN, LEFT, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     fn settled(&self) -> bool {
@@ -322,9 +357,18 @@ pub(crate) async fn hand(
     parked: Parked,
     mut send: impl FnMut(std::os::fd::BorrowedFd<'_>, Option<serde_json::Value>) -> std::io::Result<()>,
 ) -> usize {
-    let until = tokio::time::Instant::now() + SETTLE_WITHIN;
-    while !parked.0.iter().all(|m| m.settled()) && tokio::time::Instant::now() < until {
+    let start = tokio::time::Instant::now();
+    while !parked.0.iter().all(|m| m.settled()) {
+        let bound =
+            if parked.0.iter().any(|m| m.capturing()) { CAPTURE_WITHIN } else { SETTLE_WITHIN };
+        if tokio::time::Instant::now() >= start + bound {
+            break;
+        }
         tokio::time::sleep(LOOK).await;
+    }
+    // A capture that ends after this never moves: its connection ends as before.
+    for movable in &parked.0 {
+        movable.give_up();
     }
     let mut sent = 0;
     for movable in parked.0.iter().filter(|m| m.movable()) {
@@ -359,6 +403,15 @@ impl<W> KeepOpen<W> {
 
     fn moved(&self) -> bool {
         self.movable.as_ref().is_some_and(|m| m.moved.load(Ordering::SeqCst))
+    }
+
+    /// The write half itself, which this wrapper then neither writes nor shuts down: a held
+    /// pipe's connection taken whole to the pipe host (`server/stream.rs`). None once it moved.
+    pub(crate) fn into_inner(mut self) -> Option<W> {
+        if self.moved() {
+            return None;
+        }
+        self.inner.take()
     }
 }
 
@@ -428,6 +481,55 @@ mod tests {
         assert!(!plain_request(
             r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"t":"_acpmux/status"}}"#
         ));
+    }
+
+    /// An initialized connection whose loop took its capture up (`conn_capture::capture`).
+    fn capturing(server: &tokio::net::UnixStream) -> Watched {
+        let watched = watch(server).unwrap();
+        watched.movable.saw(Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
+        watched.movable.note_hello(serde_json::json!({"protocolVersion": 1}));
+        watched.movable.capture_ok.store(true, Ordering::SeqCst);
+        assert!(watched.movable.settle(true), "the reader parks for the capture");
+        assert!(watched.movable.begin(), "the loop takes the capture up");
+        watched
+    }
+
+    /// A capture whose writer reaches the fence after the plain connections' bound (a loaded
+    /// host) still moves: the stop waits as long as a capture may take.
+    #[tokio::test]
+    async fn a_capture_slower_than_the_plain_bound_still_moves() {
+        let (server, _client) = tokio::net::UnixStream::pair().unwrap();
+        let watched = capturing(&server);
+        let movable = watched.movable.clone();
+        let late = tokio::spawn(async move {
+            tokio::time::sleep(SETTLE_WITHIN + Duration::from_millis(60)).await;
+            movable.fenced();
+        });
+        let sent = hand(Parked(vec![watched.movable.clone()]), |_, _| Ok(())).await;
+        late.await.unwrap();
+        assert_eq!(sent, 1, "a capture fenced within its own bound goes to the next daemon");
+    }
+
+    /// A capture the stop gave up on, whose writer reaches the fence after, ends its connection:
+    /// the client reads the end at once and redials, never waits on a socket no daemon serves.
+    #[tokio::test]
+    async fn a_capture_the_stop_gave_up_ends_its_connection() {
+        use tokio::io::AsyncReadExt as _;
+        let (server, mut client) = tokio::net::UnixStream::pair().unwrap();
+        let watched = capturing(&server);
+        let (rd, wr) = server.into_split();
+        let wr = KeepOpen::new(wr, Some(watched.movable.clone()));
+        let sent = hand(Parked(vec![watched.movable.clone()]), |_, _| Ok(())).await;
+        assert_eq!(sent, 0, "nothing reached the fence");
+        // The writer reaches the fence late, then ends.
+        watched.movable.fenced();
+        drop(wr);
+        let mut got = [0u8; 8];
+        let end = tokio::time::timeout(Duration::from_millis(200), client.read(&mut got))
+            .await
+            .expect("the client reads the end of the connection, not silence");
+        assert_eq!(end.unwrap(), 0);
+        drop(rd);
     }
 
     /// A moved connection's write half writes nothing more and leaves the socket open; one that

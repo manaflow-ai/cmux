@@ -204,7 +204,9 @@ class App:
         self.bundle_id, self.executable = smoke.bundle_info(__import__("pathlib").Path(bundle))
         self.aside = None
         self.process = None
-        self.acpmux_home = None
+        self.acpmux_home = os.path.join(root, "acpmux")
+        self.acpmux_socket = acpmux_socket_for(self.acpmux_home)
+        self.acpmux_cli = None
 
     def launch(self):
         from pathlib import Path
@@ -228,8 +230,8 @@ class App:
         env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # the window is in front on the worker's display: the capture reads it
         env.update({"CMUX_NEXT_SKIP_ONBOARDING": "1", "CMUX_NEXT_TEST_WINDOW_FRAME": WINDOW_FRAME,
                     "CMUX_NEXT_DOWNLOADS_DIR": os.path.join(self.root, "downloads")})
-        if self.acpmux_home:
-            env["ACPMUX_HOME"] = self.acpmux_home
+        env.update(ACPMUX_HOME=self.acpmux_home, ACPMUX_SOCKET=self.acpmux_socket)
+        self.acpmux_env = env
         os.makedirs(env["CMUX_NEXT_DOWNLOADS_DIR"], exist_ok=True)
         binary = os.path.join(self.bundle, "Contents/MacOS", self.executable)
         self.log = open(os.path.join(self.root, "app.log"), "a")
@@ -255,6 +257,15 @@ class App:
                 self.process.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 pass
+        if self.acpmux_cli and os.path.exists(self.acpmux_socket):
+            try:
+                stopped = subprocess.run([self.acpmux_cli, "daemon", "shutdown", "--end-agents"],
+                                         capture_output=True, text=True, timeout=60, env=self.acpmux_env)
+                if stopped.returncode and os.path.exists(self.acpmux_socket):
+                    say(f"acpmux shutdown: {stopped.stderr.strip()[-400:]}")
+            except (OSError, subprocess.TimeoutExpired) as error:
+                say(f"acpmux shutdown: {error}")
+        if self.process is not None:
             mac_helpers()[0].end_bundle(self.bundle)  # this run's copy: every process of it is this run's
         if self.aside is not None:
             self.aside.__exit__(None, None, None)
@@ -390,57 +401,6 @@ def fnv1a64(text):
     return digest
 
 
-def daemon_home_for(socket_path, user_home, uid=None):
-    """The acpmux home of the app's daemon that listens on `socket_path`, among the homes a build under `user_home` picks
-    (NIGHTLY `~/.acpmux`, any other build `~/.acpmux/builds/<key>`), each as given and resolved (/tmp is /private/tmp);
-    None when none matches."""
-    if not socket_path:
-        return None
-    roots = []
-    for base in (user_home, os.path.realpath(user_home)):
-        root = os.path.join(base, ".acpmux")
-        if root in roots:
-            continue
-        roots.append(root)
-    for root in roots:
-        candidates = [root]
-        try:
-            candidates += [os.path.join(root, "builds", name) for name in sorted(os.listdir(os.path.join(root, "builds")))]
-        except OSError:
-            pass
-        for home in candidates:
-            if acpmux_socket_for(home, uid) == socket_path:
-                return home
-    return None
-
-
-def daemon_home_from_lock(socket_path, rows, open_files=None):
-    """The home of the acpmux daemon listening on `socket_path`, from the files it holds open: a daemon keeps its
-    `<home>/daemon.lock` open (and flocked) for its whole life (acpmux daemon/lock.rs), whatever its environment shows.
-    None when no daemon process has both. `rows` is bench_memory.process_table(); `open_files(pid) -> [path]` stands
-    in for lsof in tests."""
-    if not socket_path:
-        return None
-    want = {socket_path, os.path.realpath(socket_path)}
-    if open_files is None:
-        def open_files(pid):
-            listed = subprocess.run(["lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True, timeout=30).stdout
-            return [line[1:] for line in listed.splitlines() if line.startswith("n/")]
-    for pid, _ppid, cmd in rows:
-        if " daemon run" not in cmd:
-            continue
-        try:
-            names = open_files(pid)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if not any(name in want or os.path.realpath(name) in want for name in names):
-            continue
-        for name in names:
-            if os.path.basename(name) == "daemon.lock":
-                return os.path.dirname(name)
-    return None
-
-
 def seed_long_chat(seeder, home, rows, cwd):
     harness, script = TURNS_AGENT
     try:
@@ -466,41 +426,37 @@ class Agents:
 
     def __init__(self, app, bundle):
         self.app, self.bundle = app, bundle
-        bm, icl = mac_helpers()
-        self.cli = icl.bundled_acpmux(bundle)
-        for agent_id, script in (TURNS_AGENT, STREAM_AGENT):
-            for _ in range(6):
-                added = app.control.action("agent.harness.add", focus=False, id=agent_id, name=agent_id,
-                                           command=sys.executable, args=shlex.quote(script), protocol="acp",
-                                           replace="true")
-                if "timeout" not in json.dumps(added):
-                    break
-                time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        seeded_home = getattr(app, "acpmux_home", None)
-        socket_path = (bm.FakeChats.acpmux_socket(bundle, home=seeded_home) if seeded_home
-                       else bm.FakeChats.acpmux_socket(bundle))
-        self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
-        # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
-        # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
-        # and socket share one home") and the chat rows were unmeasurable on cmux9s and cmux19, 2026-11-28.
-        # The daemon's own environment first (bench_memory.acpmux_daemon_home), then the daemon.lock it holds open, then
-        # the homes a build picks. Step 74766dab (cmux10, 2026-11-29) had the first and last both None, so acpmux refused
-        # with a bare home mismatch; a refusal now names the socket and each lookup (self.home_lookup, in new()).
-        read_home = getattr(bm, "acpmux_daemon_home", None)
-        tried = {"daemon env": read_home(socket_path) if read_home else None}
-        home = tried["daemon env"]
-        if not home and hasattr(bm, "process_table"):
-            tried["daemon.lock"] = home = daemon_home_from_lock(socket_path, bm.process_table())
-        if not home and getattr(app, "root", None):
-            tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
-        self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
-        say(f"acpmux {self.home_lookup}")
-        if seeded_home and (not home or os.path.realpath(home) != os.path.realpath(seeded_home)):
-            raise Unmeasurable(f"expected the seeded acpmux home {seeded_home}: {self.home_lookup}")
-        if home:
-            self.env["ACPMUX_HOME"] = home
+        self.cli = app.acpmux_cli = mac_helpers()[1].bundled_acpmux(bundle)
+        self.env = app.acpmux_env
+        self.daemon_location = f"socket {app.acpmux_socket}, home {app.acpmux_home}"
+        say(f"acpmux {self.daemon_location}")
+        # The app's harness action needs a running daemon. Start the same private daemon the app
+        # will use if it has yet to open a chat.
+        self.daemon_command("start")
+        fixtures = (TURNS_AGENT, STREAM_AGENT)
+        for agent_id, script in fixtures:
+            added = app.control.action("agent.harness.add", focus=False, id=agent_id, name=agent_id,
+                                       command=sys.executable, args=shlex.quote(script), protocol="acp",
+                                       replace="true")
+            if added.get("error") or added.get("code") or added.get("ok") is False:
+                raise Unmeasurable(f"registering {agent_id} ({self.daemon_location}): {json.dumps(added)}")
+        catalog = json.loads(self.daemon_command("harnesses", "--json"))["harnesses"]
+        for agent_id, _ in fixtures:
+            if agent_id not in catalog:
+                raise Unmeasurable(f"{agent_id} is absent from the acpmux catalog ({self.daemon_location})")
+            if reason := catalog[agent_id].get("unavailable"):
+                raise Unmeasurable(f"{agent_id} is unavailable ({self.daemon_location}): {reason}")
+        say(f"verified acpmux fixtures: {', '.join(agent_id for agent_id, _ in fixtures)}")
         self.streaming = []
         self.new_argvs = new_session_argvs(self.help_text())
+
+    def daemon_command(self, *args):
+        result = subprocess.run([self.cli, "daemon", *args], capture_output=True, text=True,
+                                timeout=90, env=self.env)
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip()[-600:]
+            raise Unmeasurable(f"acpmux daemon {args[0]} ({self.daemon_location}): {detail}")
+        return result.stdout
 
     def help_text(self):
         try:
@@ -520,7 +476,7 @@ class Agents:
             if made.returncode == 0 and session:
                 return session
             tried.append(f"`acpmux {' '.join(argv)}`: {(made.stdout + made.stderr).strip()[-300:]}")
-        raise Unmeasurable(f"new session on {agent_id} ({getattr(self, 'home_lookup', 'no home lookup')}): "
+        raise Unmeasurable(f"new session on {agent_id} ({self.daemon_location}): "
                            + " | ".join(tried))
 
     def long_chat(self, turns):
@@ -588,6 +544,8 @@ class Harness:
         self.index = {}
         self.ids = {}  # tab name -> its tab id (tab.focus by id: a pane with more than nine tabs, the tabs-N load)
         self.chat_note = None  # why the chat scenario is unmeasured, when it is
+        self.chat_required = False  # the primary long-chat scenario must have a rendered transcript
+        self.chat_session_aliases = {}
         self.sidebar = None
         self.sidebar_scroll = {}
         self.watch = None  # the foreign-window watch (tab_switch_foreign.Watch), once the capture is up
@@ -695,20 +653,49 @@ class Harness:
                     return workspace.get("id")
         return None
 
-    def open_chat_tab(self, session):
+    def open_chat_tab(self, session, marker=None):
         if not self.pane_id:
             raise Unmeasurable("the measured pane has no id")
-        reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
+        last_error = None
+        for attempt in range(3):
+            reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
+            containers = [reply]
+            if isinstance(reply, dict) and isinstance(reply.get("result"), dict):
+                containers.append(reply["result"])
+            resolved = next((item.get("session") for item in containers
+                             if isinstance(item, dict) and item.get("session")), session)
+            reply_tab = next((item.get("tab") for item in containers
+                              if isinstance(item, dict) and item.get("tab")), None)
+            candidates = {session, resolved}
 
-        def session_tab():
-            return next((tab["id"] for tab in self.pane_tabs()[0]
-                         if tab.get("agent_session") == session and tab.get("id")
-                         and not tab["id"].startswith("pending_tab_")), None)
+            def session_tab():
+                tabs = self.pane_tabs()[0]
+                if reply_tab:
+                    found = next((tab["id"] for tab in tabs if tab.get("id") == reply_tab
+                                  and not tab["id"].startswith("pending_tab_")), None)
+                    if found:
+                        return found
+                return next((tab["id"] for tab in tabs
+                             if tab.get("agent_session") in candidates and tab.get("id")
+                             and not tab["id"].startswith("pending_tab_")), None)
 
-        tab = wait_until(session_tab, f"chat {session} in the measured pane", timeout=30, raise_on_timeout=False)
-        if not tab:
-            raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
-        return tab
+            tab = wait_until(session_tab, f"chat {resolved} in the measured pane", timeout=30,
+                             raise_on_timeout=False)
+            if not tab:
+                raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
+            self.chat_session_aliases[session] = resolved
+            if not marker:
+                return tab
+            ready = wait_until(lambda: self.chat_tail_rendered(marker),
+                               f"the {resolved} transcript rendered", timeout=45, interval=2,
+                               raise_on_timeout=False)
+            if ready:
+                return tab
+            last_error = f"the {resolved} transcript did not render"
+            self.c.action("closeTab", focus=False, target=f"tab:{tab}")
+            self.wait_tabs_gone([tab], "the failed chat tab closed")
+            time.sleep(1)  # test script: allow the lane watch to publish its live session mapping
+        raise Unmeasurable(f"{last_error} after 3 open attempts ({session})")
 
     def chat_tail_rendered(self, marker):
         """Check the seeded transcript in the measured app's window before starting the load."""
@@ -774,19 +761,23 @@ class Harness:
         self.workspace_id = made[0] if made else self.focused_workspace()
         _tabs, pane = self.c.focused_tabs()
         self.pane_id = (pane or {}).get("id")
-        # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
+        # The primary chat is required for chat-long-return; a second chat remains optional for chat-chat-return.
+        self.chat_required = bool(chat_session)
         base_tabs = ["terminal"]
         chat_names = {}
         chat_tabs = {}
         for name, session, settle_seconds in (("chat", chat_session, 4), ("chat2", second_session, 3)):
             if not session:
                 continue
-            chat_names[session] = name
             try:
-                chat_tabs[name] = self.open_chat_tab(session)
+                marker = "the anchor is the first row in view" if name == "chat" else None
+                chat_tabs[name] = self.open_chat_tab(session, marker=marker)
             except Unmeasurable as error:
+                if name == "chat":
+                    raise
                 setattr(self, f"{name}_note", str(error))
             else:
+                chat_names[self.chat_session_aliases.get(session, session)] = name
                 time.sleep(settle_seconds)  # test script: the transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
@@ -834,9 +825,23 @@ class Harness:
         from them the content, strip and sidebar rects. Again after a load changes the measured pane's size."""
         self.rec.begin()
         for name in self.index:
-            self.select(name)
+            reply = self.select(name)
             time.sleep(1.5)  # test script: the tab settles
             self.rec.flip(f"ref-{name}")
+            if name in ("terminal", "chat", "chromium"):
+                selected = self.selected_tab()
+                readback = {
+                    "tab": name,
+                    "expected": self.ids.get(name),
+                    "selected": "unknown" if selected is UNKNOWN else selected,
+                    "action_error": reply.get("error"),
+                }
+                if name == "chat":
+                    try:
+                        readback["fixture_visible"] = self.chat_tail_rendered("the anchor is the first row in view")
+                    except (Unmeasurable, capture.CaptureError, OSError, subprocess.SubprocessError) as error:
+                        readback["readback_error"] = str(error)
+                say(f"reference selection {json.dumps(readback)}")
         time.sleep(0.3)  # sleep-ok: recorded span after the last ref flip, so its tab's frame is in the video
         frames, flips = self.rec.end()
         shown = {name: self.at(frames, flips[f"ref-{name}"]) for name in self.index}
@@ -854,7 +859,15 @@ class Harness:
         if "chat" in self.index:
             chat = shown["chat"]
             cterm, cchat = (judge.crop(f, self.rec.w, self.content) for f in (terminal, chat))
-            if judge.diff_share(cterm, cchat) <= self.args.tolerance:
+            difference = judge.diff_share(cterm, cchat)
+            comparison = {"difference": difference, "tolerance": self.args.tolerance,
+                          "rect": self.content, "frames": len(frames), "marks": flips}
+            say(f"chat reference comparison {json.dumps(comparison)}")
+            if difference <= self.args.tolerance:
+                if self.chat_required:
+                    raise Unmeasurable("the required chat reference shows the same pixels as the terminal")
+                for name in ("terminal", "chromium", "chat"):
+                    self.write_png(judge.png_gray(self.rec.w, self.rec.h, shown[name]), f"reference-{name}")
                 # Its tab stays in the pane (the indexes hold); its scenario is reported unmeasured.
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
@@ -1064,9 +1077,10 @@ class Harness:
 
     # -- scenarios ---------------------------------------------------------------------------------------------
 
-    def judge(self, frames, mark, reference=None, strip=None):
+    def judge(self, frames, mark, reference=None, strip=None, *, lossy_content=False):
         return judge.judge_switch(frames, mark, self.rec.w, self.content, self.rec.frame_ms, reference=reference,
-                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
+                                  strip=strip, px_per_point=self.rec.scale, tolerance=self.args.tolerance,
+                                  lossy_content=lossy_content)
 
     def write_png(self, png, label):
         folder = os.path.join(self.args.out, "sheets")
@@ -1352,7 +1366,7 @@ class Harness:
                     switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
                                                     min_px=max(4, int(4 * self.rec.scale))))
             else:
-                switch = self.judge(window, mark, reference=reference, strip=strip)
+                switch = self.judge(window, mark, reference=reference, strip=strip, lossy_content=kind == "return")
             if kind == "close":
                 switch["neighbor"] = item.get("neighbor")
             if item.get("strip") == "sidebar" and getattr(self, "sidebar", None):
@@ -1580,6 +1594,31 @@ def build_stress(control, measured, workspaces, terminals):
     return made
 
 
+def keep_logs(root, dest, cap=2 << 20):
+    """Copies the app's and acpmux's logs out of the scratch root before it is removed, so a run whose chat
+    never rendered says why in report.tgz. Each file keeps its last `cap` bytes."""
+    kept = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.endswith(".app") and d != "capture"]
+        for name in files:
+            if not (name.endswith(".log") or ".log." in name):
+                continue
+            source = os.path.join(folder, name)
+            relative = os.path.relpath(source, root)
+            target = os.path.join(dest, relative)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(source, "rb") as reader:
+                    reader.seek(max(0, os.path.getsize(source) - cap))
+                    data = reader.read()
+                with open(target, "wb") as writer:
+                    writer.write(data)
+                kept.append(relative)
+            except OSError as error:
+                say(f"  note: kept log {relative}: {error}")
+    return kept
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", help="an app bundle to launch (a copy of it is not made)")
@@ -1665,10 +1704,7 @@ def main(argv=None):
                                                  capture_output=True, text=True).stdout.strip()
         app = App(bundle, root, smoke)
         scale_ids = []
-        if scale or needs_long_chat:
-            # An explicit home outside ~/.acpmux works for NIGHTLY and tagged apps alike.
-            app.acpmux_home = os.path.join(root, "acpmux")
-            os.makedirs(app.acpmux_home)
+        os.makedirs(app.acpmux_home, mode=0o700)
         if scale:
             scale_ids = matrix.seed_home(args.seeder, app.acpmux_home, scale[0], say)
             if len(scale_ids) != scale[0]:
@@ -1742,18 +1778,24 @@ def main(argv=None):
         traceback.print_exc()
         extra["error"] = f"{type(error).__name__}: {error}"
     finally:
+        timing = {"run_started_unix_s": started, "cleanup_started_unix_s": time.time()}
         if watch is not None:
             watch.close()
         if recorder is not None:
             recorder.close()
             extra.setdefault("capture", {})["retained"] = recorder.retained
         if app is not None:
+            timing["app_quit_started_unix_s"] = time.time()
             app.end()
+            timing["app_quit_ended_unix_s"] = time.time()
         dialog.__exit__(None, None, None)
+        # Every run, not only one that could not measure: a chat skipped as unrendered still exits 0.
+        extra["kept_logs"] = keep_logs(root, os.path.join(args.out, "logs"))
         shutil.rmtree(root, ignore_errors=True)
     # Which process crashed during the run, if one did (the dialog is off, the report is on disk).
     reports = foreign.crash_reports(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/Logs/DiagnosticReports"), started)
     extra["crash_reports"] = reports
+    extra["crash_report_timing"] = timing
     for report in reports:
         say(f"crash report during the run: {json.dumps(report)}")
     lost, total, share = foreign.excluded_share(rows)

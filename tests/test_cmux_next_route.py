@@ -25,6 +25,9 @@ from cmux_next_push_attribution import (MAX_COMMENTED_PRS, failed_jobs, bisect_h
                                          never_passed, should_comment)  # noqa: E402
 import cmux_next_route  # noqa: E402
 from cmux_next_route import MAX_PRIORITY_SUITES, outputs, route  # noqa: E402
+# The router's dependent-suite shard (cmux-infra cmux/scripts/ci/swift_dependent_suites.py), laid from ci-stable once
+# cmux-infra#8667 lands; until then the route keeps the changed suites alone and DependentSuites skips.
+DEPENDENT_SHARD = importlib.util.find_spec("swift_dependent_suites") is not None
 from cmux_next_route import matches as route_matches  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -461,23 +464,38 @@ class PullRequestTiers(unittest.TestCase):
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
         result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/LaunchCleanup.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(LaunchCleanupTests)\.")
+        # The changed suite runs; the suites that use LaunchCleanup's declarations run beside it (DependentSuites).
+        suites = re.fullmatch(r"\.\*\((.*)\)\\\.", result["swift_priority_filter"]).group(1).split("|")
+        self.assertIn("LaunchCleanupTests", suites)
 
     def test_nested_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(WebAuthCallbackTests)\.")
+        # The changed suite runs; the suites that use WebAuthCallback's types run beside it (DependentSuites).
+        self.assertIn("WebAuthCallbackTests",
+                      priority_suite_names([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"]))
 
     def test_isolated_suites_are_left_to_their_dedicated_steps(self):
         result = tiers([f"{PACKAGE}/Tests/CmuxNextControlTests/CLISurfaceParityTests.swift"])
         self.assertEqual(result["swift_priority_filter"], "")
 
-    def test_a_diff_past_the_cap_gets_no_priority_shard(self):
+    def test_a_diff_past_the_cap_keeps_a_capped_shard(self):
+        # On a pull request into feat-cmux-next this shard is every Swift suite the pull request runs, so a diff
+        # past the cap keeps the first MAX_PRIORITY_SUITES suites, within the fleet's env bound, and names the rest;
+        # before, it ran none at all.
         suites = sorted(path.stem for path in (ROOT / PACKAGE / "Tests/CmuxNextAppTests").glob("*Tests.swift"))
         changed = [f"{PACKAGE}/Tests/CmuxNextAppTests/{name}.swift" for name in suites]
         self.assertGreater(len(changed), MAX_PRIORITY_SUITES)
-        self.assertEqual(tiers(changed)["swift_priority_filter"], "")
-        at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
-        self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
+        result = route(ROOT, "pull_request", changed, set())
+        capped = outputs(result)["swift_priority_filter"]
+        if not DEPENDENT_SHARD:  # the router before swift_dependent_suites.py: no shard past the cap
+            self.assertEqual(capped, "")
+            return
+        self.assertTrue(capped)
+        self.assertLessEqual(capped.count("|") + 1, MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(capped.encode()), 1024)
+        self.assertTrue(any("left out" in reason for reason in result.reasons), result.reasons)
+        # The changed suites come first, so a shorter diff keeps every one that fits the bounds.
+        at_cap = priority_suite_names(changed[:10])
+        self.assertLessEqual({name for name in suites[:10]} - cmux_next_route.ISOLATED_PRIORITY_SUITES, at_cap)
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -944,6 +962,85 @@ class PullRequestTiers(unittest.TestCase):
             self.assertEqual(tiers([f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift"])["generated"], "true")
 
 
+# cmux#77305 (2026-12-08, focus the front window on a nightly update relaunch): its own Swift files.
+PR_77305 = [f"{PACKAGE}/{name}" for name in (
+    "Sources/CmuxNextApp/AppDelegate.swift",
+    "Sources/CmuxNextApp/AppEnvironment.swift",
+    "Sources/CmuxNextApp/AppServices.swift",
+    "Sources/CmuxNextApp/CmuxApplication.swift",
+    "Sources/CmuxNextApp/CmuxNextApp.swift",
+    "Sources/CmuxNextApp/UpdaterService+App.swift",
+    "Sources/CmuxNextApp/Windows/WindowController.swift",
+    "Sources/CmuxNextApp/Windows/WindowManager.swift",
+    "Sources/CmuxNextApp/Windows/WindowRecordSaver.swift",
+    "Sources/CmuxNextControl/AppLaunchRecord.swift",
+    "Sources/CmuxNextDesign/Launch/LaunchShell.swift",
+    "Sources/CmuxNextDesign/Launch/LayoutCache.swift",
+    "Sources/CmuxNextDesign/WindowActivation.swift",
+    "Sources/CmuxNextDesign/Windows/LaunchDisplay.swift",
+    "Sources/CmuxNextDesign/Windows/WindowPlacementFallback.swift",
+    "Sources/CmuxNextLaunchImages/WindowLaunchImages.swift",
+    "Sources/CmuxNextPalette/RestartToUpdatePaletteRows.swift",
+    "Sources/CmuxNextUpdater/UpdateRelaunchFocus.swift",
+    "Sources/CmuxNextUpdater/UpdateWindowHandoff.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+ActionDelegate.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Flow.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+IdleInstall.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstallStatus.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstalledBuild.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Relaunch.swift",
+    "Tests/CmuxNextAppTests/UpdatePaletteRowsTests.swift",
+    "Tests/CmuxNextAppTests/UpdateRelaunchFocusTests.swift",
+    "Tests/CmuxNextDesignTests/LaunchShellTests.swift",
+    "Tests/CmuxNextDesignTests/RestoredWindowPlacementTests.swift",
+    "Tests/CmuxNextDesignTests/WindowActivationStartsBehindTests.swift",
+)]
+
+
+def priority_suite_names(changed: list[str]) -> set[str]:
+    """The suite names in a route's swift_priority_filter (`.*(A|B)\\.`)."""
+    match = re.fullmatch(r"\.\*\((.*)\)\\\.", tiers(changed)["swift_priority_filter"])
+    return set(match.group(1).split("|")) if match else set()
+
+
+@unittest.skipUnless(DEPENDENT_SHARD, "swift_dependent_suites.py is laid from ci-stable once cmux-infra#8667 lands")
+class DependentSuites(unittest.TestCase):
+    """A pull request into feat-cmux-next runs the suites that use what it changed, not only those named after its
+    files. Its Swift shard was the suites named like its changed files (`FooTests` for `Foo.swift`), so a product
+    change that broke a suite named otherwise merged green and the tip found it: cmux#77305 changed the updater,
+    and the UpdateClick suites, which reach `UpdaterService` only through UpdateStagedYieldsToNewerTests' Harness,
+    were first red on the tip (12-08, with about 130 other tests). Leo, 2026-12-14: "we canT ALWAYS BE ENCOUNTERING
+    REDS IN THE FIRST PLACE"."""
+
+    def test_cmux_77305_an_updater_change_runs_the_update_click_suites(self):
+        # 52 test files name UpdaterService, past the cap; the UpdateClick suites call `installClicked` and
+        # `prefetchForInstallClick`, which this file declares and few suites call, so they rank first.
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/UpdaterService+Flow.swift"])
+        for suite in ("UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"):
+            self.assertIn(suite, suites)
+
+    def test_a_changed_test_harness_runs_the_suites_built_on_it(self):
+        suites = priority_suite_names([f"{PACKAGE}/Tests/CmuxNextAppTests/UpdateStagedYieldsToNewerTests.swift"])
+        self.assertLessEqual({"UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"}, suites)
+
+    def test_cmux_77305_whole_diff_keeps_its_own_suites_within_the_fleet_bounds(self):
+        changed = [path for path in PR_77305 if (ROOT / path).is_file()]
+        pattern = tiers(changed)["swift_priority_filter"]
+        suites = priority_suite_names(changed)
+        self.assertLessEqual(len(suites), MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(pattern.encode()), 1024)
+        # Its own changed suites come first, so a cut never drops them for a dependent.
+        self.assertLessEqual({"LaunchShellTests", "UpdateRelaunchFocusTests", "UpdatePaletteRowsTests"}, suites)
+        self.assertGreater(len(suites), 6, "only the suites named like its files")
+
+    def test_a_product_file_no_suite_is_named_after_still_runs_its_users(self):
+        # StagedUpdateRefresh.swift has no StagedUpdateRefreshTests; UpdateClickReadAheadTests reads
+        # StagedUpdateRefresh.clickReadFreshness.
+        self.assertFalse((ROOT / PACKAGE / "Tests/CmuxNextAppTests/StagedUpdateRefreshTests.swift").exists())
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/StagedUpdateRefresh.swift"])
+        self.assertIn("UpdateClickReadAheadTests", suites)
+
+
 class EveryTier(unittest.TestCase):
     def assert_everything(self, result: dict[str, str]) -> None:
         for key in ("native", "macos", "scheme", "generated", "swift", "daemon", "full"):
@@ -1237,6 +1334,12 @@ class BundleInputs(unittest.TestCase):
                 self.assertEqual(result["swift_targets"], "")
                 self.assertEqual(result["fast_tier"], "false")
 
+    def test_onboarding_cloud_and_usage_billing_pages_are_in_the_bundle_builder(self):
+        """The first-run, Cloud, Cloud Pricing and Usage & Billing surfaces ship as page bundles."""
+        script = (ROOT / "scripts/cmux-next/build-pages-web.sh").read_text(encoding="utf-8")
+        pages = set(re.search(r'PAGES="\n(.*?)\n"', script, re.DOTALL).group(1).split())
+        self.assertTrue({"onboarding", "cloud", "cloud-pricing", "chief-usage"} <= pages)
+
     def test_what_still_runs_swift_test(self):
         """A file a test names, a Swift bridge source and a shared fixture keep their suites."""
         cases = {
@@ -1247,6 +1350,10 @@ class BundleInputs(unittest.TestCase):
             "webviews/test/fixtures/new-tab-intents.json": "CmuxNextAppTests",
             # The dev server's entries (PageDevServerTests): a page's main.tsx.
             "webviews/src/pages/settings/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/onboarding/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud-pricing/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/chief-usage/main.tsx": "CmuxNextPagesTests",
             # Read by CmuxNextSettingsTests as well as built into the bundles.
             "schemas/settings/settings-schema.json": "CmuxNextSettingsTests",
         }
@@ -1483,7 +1590,8 @@ class WorkflowRoute(unittest.TestCase):
     def test_a_job_no_pull_request_runs_adds_no_tier(self):
         """#26896 changed only the DEV landing compile, which runs on feat-cmux-next pushes: its pull request
         ran every tier and still never ran that job. The base push runs it."""
-        for job in ("dev-landing-compile", "dev-landing-place", "release-compile-fast", "request-nightly-next"):
+        # The DEV landing jobs now run in their own push-only file (cmux-next-dev-landing.yml), outside the route.
+        for job in ("release-compile-fast", "request-nightly-next"):
             with self.subTest(job=job):
                 result = self.route_with_base(self.base_with_job_edited(job) if job != "request-nightly-next"
                                               else self.base_without("  request-nightly-next:\n", "  request-nightly-next:\n    continue-on-error: false\n"))
@@ -1564,7 +1672,7 @@ class WorkflowRoute(unittest.TestCase):
     def test_never_on_pull_request(self):
         from cmux_next_route import never_on_pull_request
         jobs = yaml_jobs(self.HEAD)
-        for job in ("dev-landing-place", "dev-landing-compile", "release-compile-fast", "request-nightly-next",
+        for job in ("release-compile-fast", "request-nightly-next",
                     "request-cmux-next-dev-publish", "dev-daily-tree-wait", "dev-daily-place",
                     # pr-pipeline.yml's `mac` job runs a pull request's fast tier (note-556).
                     "fast-tier"):
@@ -1630,7 +1738,7 @@ class RunnerAndScriptRoutes(unittest.TestCase):
             self.assertEqual(result[tier], "false", tier)
 
     def test_a_python_only_script_runs_no_swift_test_or_daemon(self):
-        for script in ("scripts/ci/owned_pool_rescue.py", "scripts/cmux-next/gen-layout-grid.py"):
+        for script in ("scripts/ci/triage-radar.py", "scripts/cmux-next/gen-layout-grid.py"):
             with self.subTest(script=script):
                 result = tiers([script])
                 self.assertEqual((result["swift"], result["daemon"], result["full"]), ("false", "false", "false"))
@@ -2240,6 +2348,18 @@ class HotOnlyRoute(unittest.TestCase):
         # The daemon embeds the built bundle (webviews/ is a daemon-test input, #48817): its tier stays.
         self.assertEqual(result["daemon"], "true")
         self.assertEqual(result["macos"], "true")
+
+    def test_onboarding_cloud_and_usage_billing_page_sources_stay_hot(self):
+        for path in (
+            "webviews/src/pages/onboarding/AgentsStep.tsx",
+            "webviews/src/pages/cloud/CloudPage.tsx",
+            "webviews/src/pages/cloud-pricing/CloudPricingSheetPage.tsx",
+            "webviews/src/pages/chief-usage/UsageBillingPage.tsx",
+        ):
+            with self.subTest(path=path):
+                result = self.assert_hot([path], "web")
+                self.assertEqual(result["daemon"], "true")
+                self.assertEqual(result["macos"], "true")
 
     def test_daemon_rust_only_keeps_the_daemon_tier(self):
         for changed in (["cmux-tui/crates/acpmux/src/lib.rs"],

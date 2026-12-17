@@ -5,6 +5,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxMobileTerminal
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -16,8 +17,8 @@ struct SidebarToolbarItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button("Teams", systemImage: "line.3.horizontal") { sidebar.open() }
-                .accessibilityLabel("Teams")
+            Button(MobileNavigationText.teams, systemImage: "line.3.horizontal") { sidebar.open() }
+                .accessibilityLabel(MobileNavigationText.teams)
         }
     }
 }
@@ -64,7 +65,7 @@ struct ChiefScreen: View {
 /// - `phone` layout (every iPhone screen, iPhone Duo's cover display, a half of its inner display
 ///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
 ///   screen, the tab bar hidden.
-/// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
+/// - `wide` layout (regular width and height on iPad or iPhone Duo’s inner display): a split view, the list
 ///   in a sidebar beside the open workspace as on the Mac. The tab bar (Chief,
 ///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
 ///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
@@ -94,6 +95,9 @@ struct WorkspacesScreen: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.screen.body")
+        #endif
         container
             // The close notice's time counts from when it can be read (a close in the background waits).
             .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
@@ -120,11 +124,14 @@ struct WorkspacesScreen: View {
 
     @ViewBuilder private var container: some View {
         if layoutClass == .wide {
-            split
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // Keep the list beside the detail in portrait as well as landscape.
+                split.navigationSplitViewStyle(.balanced)
+            } else {
+                split
+            }
         } else {
             stack
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                               started: { shell.startedTask($0) })
         }
     }
 
@@ -180,6 +187,7 @@ struct WorkspacesScreen: View {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -197,9 +205,7 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
-                // The list is always the split's root: New Task stays with it.
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
-                               started: { shell.startedTask($0) })
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         } detail: {
             if let open {
                 NavigationStack {
@@ -211,6 +217,12 @@ struct WorkspacesScreen: View {
                 // Another workspace is a new page (its own source), as a push is; so is the same one
                 // shown again by code (`navigate`, `.workspaces`).
                 .id("\(open.id)#\(page)")
+            } else if UIDevice.current.userInterfaceIdiom == .pad && !shell.store.hasActiveWorkspaces {
+                // The list owns connection, loading and retry. Wait for a selectable
+                // row before asking someone to choose a workspace.
+                EmptyState(symbol: "square.stack.3d.up", title: "Workspaces",
+                           message: "Workspace tabs will appear here.")
+                    .background(theme.colors.bg.color.ignoresSafeArea())
             } else {
                 EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
                            message: "Choose a workspace in the list.")
@@ -224,9 +236,13 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
-        // A workspace that closes leaves no page, and so no toggle: the list shows.
-        .onChange(of: open == nil) { _, empty in
+        // A workspace can also close in a narrow iPad stack while this split is unmounted.
+        .onChange(of: open == nil, initial: UIDevice.current.userInterfaceIdiom == .pad) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
+        }
+        // The bar's Search tab opens the list's search: a hidden list shows for it.
+        .onChange(of: shell.workspacesSearchRequest) { _, _ in
+            if columns == .detailOnly { columns = .all }
         }
     }
 
@@ -236,6 +252,12 @@ struct WorkspacesScreen: View {
     /// read again.
     private var banner: ConnectionBannerState? {
         closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
+    /// The Workspaces toast on the session timeline: `banner_shown` with which one (a fixed word, never its
+    /// text) and why, `banner_hidden` with how long it was up.
+    static func bannerOnTimeline(_ kind: String?) {
+        SessionTimeline.shared.setShown("banner", state: kind.map(TimelineWord.id))
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
@@ -257,6 +279,7 @@ struct WorkspacesScreen: View {
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
             updating: $listUpdating,
+            searchRequest: shell.workspacesSearchRequest,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())

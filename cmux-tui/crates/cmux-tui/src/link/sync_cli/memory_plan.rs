@@ -286,7 +286,7 @@ pub(super) fn plan(home: &Path, sources: &Sources, caps: Caps) -> anyhow::Result
     let mapped = map_slugs(home, &slugs, sources)?;
     for path in found {
         let refuse = |plan: &mut Plan, reason: String| {
-            plan.refused.push(Refused { path: path.clone(), reason })
+            plan.refused.push(Refused { path: path.clone(), reason });
         };
         if path.len() > caps.path_bytes {
             refuse(&mut plan, "path form".into());

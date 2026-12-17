@@ -87,6 +87,11 @@ if "--suite=power-user" in sys.argv:
 if "--suite=memory-agents" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-agents-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-agents"])
+# `--suite=memory-day`: the app's memory growth per simulated hour over a typical day replayed in minutes, per
+# process kind, as perf-cron rows (scripts/cmux-next/memory-day-replay.py on bench_memory.py and the acpmux test agent).
+if "--suite=memory-day" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-day-replay.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-day"])
 # `--suite=cef-resize`: late frames and commit time while panes and the window resize beside a Chromium page, as
 # perf-cron rows (scripts/cmux-next/cef-resize-cron.py, cef-resize-sync-bench.py's light bench).
 if "--suite=cef-resize" in sys.argv:
@@ -124,6 +129,11 @@ if "--suite=graceful-swap" in sys.argv:
 if "--suite=infinite-tabs" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measure", "infinite-tabs-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=infinite-tabs"])
+# `--suite=renderer-count`: Chromium renderer processes counted with the app empty, at N tabs, parked, and after every
+# tab closed, at N = 20 and 200: fails when closed tabs leave renderers behind (scripts/cmux-next/renderer-count.py).
+if "--suite=renderer-count" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "renderer-count.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=renderer-count"])
 # `--suite=renderer-rest`: each Chromium renderer's footprint, pages and V8 heap every 5 s while the empty app rests,
 # then after a GC and a memory-pressure purge (scripts/cmux-next/renderer-rest.py, CMUX-571 ram-baseline).
 if "--suite=renderer-rest" in sys.argv:
@@ -133,6 +143,11 @@ if "--suite=renderer-rest" in sys.argv:
 if "--suite=bench-smoke" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench-launch-smoke.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=bench-smoke"])
+# `--suite=kitty-frame-memory`: Kitty graphics frames (one replaced id, new ids with deletes, new ids without) in a NEXT
+# terminal, memory per process over the frames and frames/s (scripts/cmux-next/kitty-frame-memory.py).
+if "--suite=kitty-frame-memory" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kitty-frame-memory.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=kitty-frame-memory"])
 # `--suite=terminal-throughput`: one large output burst through a NEXT terminal and through standalone Ghostty, MB/s
 # each and their ratio (scripts/cmux-next/terminal-throughput-bench.py; the perf cron's throughput part).
 if "--suite=terminal-throughput" in sys.argv:

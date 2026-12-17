@@ -241,7 +241,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://grok.com/plans",
     mark: { agent: "grok" },
     families: ["grok"],
-    cloud: true,
+    cloud: false,
   },
   {
     id: "copilot",
@@ -369,7 +369,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
     id: "minimax-coding-plan",
     dialog: dialog("minimax-coding-plan", "MiniMax", "key", ["region", "key"]),
     regions: minimaxRegions(true),
-    name: "MiniMax",
+    // "Coding Plan" tells it from the MiniMax API key in the same picker.
+    name: "MiniMax Coding Plan",
     group: "codingPlans",
     mark: { agent: "minimax" },
     baseUrl: "https://api.minimax.io/anthropic",
@@ -452,7 +453,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://docs.x.ai/developers/rest-api-reference/inference",
     mark: { agent: "grok" },
     families: ["grok"],
-    aliases: ["grok", "grok-cli", "grok-build"],
+    aliases: ["grok", "supergrok", "grok-cli", "grok-build", "x-ai"],
     cloud: true,
   },
   endpoint({
@@ -788,7 +789,7 @@ export function cloudProviderForFamily(family: string): string | undefined {
   if (family === "codex") return "chatgpt";
   if (family === "antigravity") return "antigravity";
   if (family === "gemini") return "gemini";
-  if (["grok", "grok-cli", "grok-build"].includes(family)) return "xai";
+  if (["grok", "supergrok", "grok-cli", "grok-build", "xai", "x-ai"].includes(family)) return "xai";
   const provider = providerForFamily(family);
   return provider?.cloud ? provider.id : undefined;
 }
@@ -809,7 +810,7 @@ const LAB_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   "gemini-login": ["google"],
   "antigravity-login": ["google", "gemini", "agy"],
   grok: ["xai"],
-  xai: ["grok", "supergrok"],
+  xai: ["grok", "supergrok", "x-ai"],
   copilot: ["github", "microsoft"],
   azure: ["microsoft"],
   bedrock: ["amazon", "aws"],

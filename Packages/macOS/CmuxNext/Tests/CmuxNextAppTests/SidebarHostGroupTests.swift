@@ -53,6 +53,15 @@ import Testing
         let plain = SidebarIntent.renameGroup(GroupID("g-a"), "x")
         #expect(plain.resolvingHostGroup(end: end) == plain)
     }
+
+    @Test func aRejectedRemoteGroupIntentDoesNotMarkUserIntent() {
+        let model = SidebarModel(sections: [section()])
+        model.onIntent = { _ in }
+
+        model.send(.ungroup(host))
+
+        #expect(!model.followsUserIntent, "a rejected remote-group intent widened the user-intent window")
+    }
 }
 
 /// A right-click on a remote group shows its machine's menu, never the group menu (rename, color, ungroup).

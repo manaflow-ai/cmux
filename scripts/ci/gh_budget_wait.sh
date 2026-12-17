@@ -116,7 +116,7 @@ waited_so_far() {
 # the repository's GITHUB_TOKENs count as one actor), so back off: 60 s on the first try,
 # then 120, 240 and 300 s per wait. $1 is the try number.
 seconds_to_reset() {
-  local now reset left try="${1:-1}"
+  local now reset left try="${1:-1}" base="${2:-60}" cap="${3:-300}"
   now="$(date +%s)"
   reset="$("$REAL_GH" api rate_limit --jq \
     '[.resources.core, .resources.graphql, .resources.search] | map(select(.remaining == 0) | .reset) | max // 0' \
@@ -125,8 +125,8 @@ seconds_to_reset() {
   if [ "$reset" -gt "$now" ]; then
     left=$((reset - now + 5))
   else
-    left=$((60 << (try - 1)))
-    [ "$left" -le 300 ] || left=300
+    left=$((base << (try - 1)))
+    [ "$left" -le "$cap" ] || left="$cap"
   fi
   echo "$left"
 }
@@ -161,7 +161,7 @@ log_wait() {
 # this copy is inlined because --install runs a copy of this file from the runner's temp directory).
 job_deadline() {
   local best="" at
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in ('' | *[!0-9]*) ;; (*) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$best" ] || [ "$at" -lt "$best" ]; then best="$at"; fi
   done
@@ -225,6 +225,11 @@ if [ "${1:-}" = "--install" ]; then
   sed "s|^REAL_GH=gh |REAL_GH='$real' |" "$0" >"$ledger_dir/bin/gh"
   chmod +x "$ledger_dir/bin/gh"
   echo "$ledger_dir/bin" >>"$GITHUB_PATH"
+  # BASH_ENV prepends the API log shim again in the next step. If this wrapper calls
+  # back through it, let the shim hand off to the retry loop before checking the reserve.
+  if [ -n "${GITHUB_ENV:-}" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$real" -ef "$API_CALL_LOG_DIR/bin/gh" ]; then
+    echo "API_CALL_LOG_GH_BUDGET_WRAPPER=$ledger_dir/bin/gh" >>"$GITHUB_ENV"
+  fi
   echo "gh calls in this job wait through a rate limit (real gh: $real)"
   # --job-minutes N: the job's timeout-minutes, counted from now (install runs in the job's first
   # steps, so this errs late by their seconds; the leave margin covers them).
@@ -303,8 +308,18 @@ if [ "${1:-}" = "--backoff-probe" ]; then
   probe="${3:-}"
   what="${4:-a GitHub API call}"
   case "$try" in '' | *[!0-9]* | 0) try=1 ;; esac
-  if [ -z "$probe" ] || ! want="$(probe_refusal_wait "$probe" "$try")"; then
+  if [ -z "$probe" ]; then
     wait_for_budget "$(seconds_to_reset "$try")" "$what failed (try $try), likely the API rate limit" || true
+    exit 0
+  fi
+  if ! want="$(probe_refusal_wait "$probe" "$try")"; then
+    # GitHub answers PROBE, so the refusal was not its rate limit on this token: most often an outage of a
+    # service the call writes through, which lasts minutes, not a reset. Sigstore's transparency log answered
+    # 500 to tries 2-4 of run 48736278181 (2026-12-11 08:03-08:10Z) while 60/120/240 s backoffs ran out in
+    # 7 min. GH_BUDGET_OUTAGE_BACKOFF_SECONDS (180) doubles per try up to 900 s: 180, 360, 720 (21 min),
+    # inside the job total. A spent budget the probe does not share still waits for its reset.
+    wait_for_budget "$(seconds_to_reset "$try" "${GH_BUDGET_OUTAGE_BACKOFF_SECONDS:-180}" 900)" \
+      "$what failed (try $try) and GitHub answers $probe: not the rate limit, likely an outage (such as the transparency log's 500)" || true
     exit 0
   fi
   round="$try"
@@ -326,6 +341,12 @@ if [ "${1:-}" = "--reserve" ]; then
     wait_for_budget "$(seconds_to_reset_core)" "the core budget has $left calls left, under $want" || true
   fi
   exit 0
+fi
+
+# A logger called by the installed retry wrapper must resolve the next gh past
+# this wrapper. This also covers callers that invoke the wrapper by path.
+if [ -n "${API_CALL_LOG_GH_BUDGET_WRAPPER:-}" ] && [ "$0" -ef "$API_CALL_LOG_GH_BUDGET_WRAPPER" ]; then
+  export API_CALL_LOG_GH_BUDGET_ACTIVE="$API_CALL_LOG_GH_BUDGET_WRAPPER"
 fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/gh-budget-wait.XXXXXX")" || exec "$REAL_GH" "$@"

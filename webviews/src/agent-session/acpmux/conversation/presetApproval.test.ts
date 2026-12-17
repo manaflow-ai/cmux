@@ -103,3 +103,146 @@ test("a refused answer keeps the card open with acpmux's message; the next answe
   expect(failed).toEqual({ ask: ask(), error: "preset lane changed" });
   expect(presetApprovalSending(failed, "declined")).toEqual({ ask: ask(), busy: "declined" });
 });
+
+test("two-pointer reconcile and binary-search insert match reference quadratic fold across edge cases and fuzz", () => {
+  class ReferenceFold {
+    private readonly requests = new Map<string, { seq: number; at: number; ask: ReturnType<typeof ask> }[]>();
+    private readonly decisions = new Map<string, { seq: number; outcome: "approved" | "declined" }[]>();
+    private readonly shown = new Map<string, string[]>();
+    private readonly cards = new Map<string, PresetApprovalChange["cards"][number]>();
+
+    private keyOf(x: { preset: string; digest: string }) {
+      return JSON.stringify([x.preset, x.digest]);
+    }
+
+    forgetFrom(seq: number): void {
+      for (const [key, held] of this.requests)
+        this.requests.set(
+          key,
+          held.filter((each) => each.seq < seq),
+        );
+      for (const [key, held] of this.decisions)
+        this.decisions.set(
+          key,
+          held.filter((each) => each.seq < seq),
+        );
+    }
+
+    request(seq: number, at: number, a: ReturnType<typeof ask>): PresetApprovalChange {
+      const key = this.keyOf(a);
+      const held = this.requests.get(key) ?? [];
+      const kept = held.filter((each) => each.seq !== seq);
+      this.requests.set(
+        key,
+        [...kept, { seq, at, ask: a }].sort((x, y) => x.seq - y.seq),
+      );
+      return this.reconcile(key);
+    }
+
+    decide(seq: number, d: { preset: string; digest: string; outcome: "approved" | "declined" }): PresetApprovalChange {
+      const key = this.keyOf(d);
+      const held = this.decisions.get(key) ?? [];
+      if (held.some((each) => each.seq === seq))
+        return { removed: [], cards: (this.shown.get(key) ?? []).flatMap((id) => this.cards.get(id) ?? []) };
+      this.decisions.set(
+        key,
+        [...held, { seq, outcome: d.outcome }].sort((x, y) => x.seq - y.seq),
+      );
+      return this.reconcile(key);
+    }
+
+    outcome(rowId: string) {
+      return this.cards.get(rowId)?.outcome;
+    }
+
+    private reconcile(key: string): PresetApprovalChange {
+      const requests = this.requests.get(key) ?? [];
+      const decided = this.decisions.get(key) ?? [];
+      const groups: (typeof requests)[] = [];
+      for (const req of requests) {
+        const group = groups.at(-1);
+        const last = group?.at(-1);
+        if (group && last && !decided.some((dec) => dec.seq > last.seq && dec.seq < req.seq)) group.push(req);
+        else groups.push([req]);
+      }
+      const cards = groups.map((group) => {
+        const last = group.at(-1)!;
+        const outcome = decided.find((dec) => dec.seq > last.seq)?.outcome;
+        return {
+          rowId: `preset-approval-${group[0]!.seq}`,
+          ask: last.ask,
+          seq: group[0]!.seq,
+          at: group[0]!.at,
+          ...(outcome ? { outcome } : {}),
+        };
+      });
+      const ids = new Set(cards.map((card) => card.rowId));
+      const removed = (this.shown.get(key) ?? []).filter((id) => !ids.has(id));
+      for (const id of removed) this.cards.delete(id);
+      for (const card of cards) this.cards.set(card.rowId, card);
+      this.shown.set(key, [...ids]);
+      return { removed, cards };
+    }
+  }
+
+  const fast = new PresetApprovalFold();
+  const ref = new ReferenceFold();
+
+  // Edge cases: duplicate seq overwrite on request, duplicate seq ignore on decision,
+  // boundary seq equality between request and decision, multiple decisions between two requests, forgetFrom.
+  const ops: (() => [PresetApprovalChange, PresetApprovalChange])[] = [
+    () => [
+      fast.decide(10, { preset: "lane", digest: "d1", outcome: "approved" }),
+      ref.decide(10, { preset: "lane", digest: "d1", outcome: "approved" }),
+    ],
+    () => [fast.request(10, 100, ask({ description: "v1" })), ref.request(10, 100, ask({ description: "v1" }))],
+    () => [fast.request(10, 101, ask({ description: "v2" })), ref.request(10, 101, ask({ description: "v2" }))],
+    () => [
+      fast.decide(10, { preset: "lane", digest: "d1", outcome: "declined" }),
+      ref.decide(10, { preset: "lane", digest: "d1", outcome: "declined" }),
+    ],
+    () => [
+      fast.decide(15, { preset: "lane", digest: "d1", outcome: "declined" }),
+      ref.decide(15, { preset: "lane", digest: "d1", outcome: "declined" }),
+    ],
+    () => [
+      fast.decide(16, { preset: "lane", digest: "d1", outcome: "approved" }),
+      ref.decide(16, { preset: "lane", digest: "d1", outcome: "approved" }),
+    ],
+    () => [fast.request(20, 200, ask()), ref.request(20, 200, ask())],
+  ];
+  for (const op of ops) {
+    const [a, b] = op();
+    expect(a).toEqual(b);
+  }
+
+  // Deterministic pseudo-random fuzz across out-of-order requests, decisions, duplicates, and forgetFrom.
+  let seed = 0x12345678;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const keys = [
+    { preset: "lane", digest: "d1" },
+    { preset: "lane", digest: "d2" },
+  ];
+  for (let step = 0; step < 400; step += 1) {
+    const k = keys[next() % keys.length]!;
+    const kind = next() % 12;
+    const seq = (next() % 120) + 1;
+    if (kind === 0) {
+      fast.forgetFrom(seq);
+      ref.forgetFrom(seq);
+    } else if (kind < 7) {
+      const a = ask({ ...k, description: `step-${step}` });
+      expect(fast.request(seq, seq * 10, a)).toEqual(ref.request(seq, seq * 10, a));
+    } else {
+      const outcome = (next() & 1) === 0 ? "approved" : "declined";
+      expect(fast.decide(seq, { ...k, outcome })).toEqual(ref.decide(seq, { ...k, outcome }));
+    }
+    for (let checkSeq = 1; checkSeq <= 20; checkSeq += 1) {
+      const rowId = `preset-approval-${checkSeq}`;
+      expect(fast.outcome(rowId)).toBe(ref.outcome(rowId));
+    }
+  }
+});

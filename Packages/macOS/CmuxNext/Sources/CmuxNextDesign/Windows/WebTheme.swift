@@ -180,6 +180,10 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             // find pill): the popup surface, mostly opaque, at the least alpha that keeps primary
             // and secondary text 4.5:1 over any backdrop, and its rim.
             "--cmux-card-tint": Self.css(cardMaterial.tint),
+            // A light theme over a picture: how much of the theme background a settled card lays under
+            // its rows (``WindowBackdrop/cardLift(_:)``), 0 elsewhere. The Settings page mixes its card
+            // fill by it, so the picture's colours stay behind the cards (Leo, 2026-12-11).
+            "--cmux-picture-card-lift": String(format: "%.3f", WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).cardLift(tokens)),
             "--cmux-card-rim": Borders.drawsLines ? Self.css(cardMaterial.rim) : "transparent",
             // A menu's veil (``GlassMenuMaterial/webClear(for:)``) as the share a web menu's own glass lets through:
             // glass.css lays the menu tint at 100% - (100% - its level tint) × this, so a web menu is as much denser
@@ -230,7 +234,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             "--cmux-scrim": Self.css(tokens.scrim),
         ].merging((app ?? ThemeScope.app.store.appTheme ?? tokens.app).cssVariables) { own, _ in own }
             // The sidebar cards' sizes at `sidebar.density` (the Updated card's page, 2026-11-01).
-            .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
+            .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale, cache: Metrics.memo.core)) { own, _ in own }
             // The sidebar's workspace row (height, corner, inset): Settings rows match it.
             .merging(SidebarRowTokens.current.rowCSSVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
             // Control corner radii and Shell / Connected Tab Sheet in-card chat header clearance (`WebTheme+ShellChrome.swift`).
@@ -256,7 +260,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         slots = DesignSettings.shared.themeSlots
         fontSmoothing = Self.pageSmoothing(DesignSettings.shared.fontSmoothing, native: .chrome)
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
-        experiments = DesignSettings.shared.experiments
+        experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
     }
 

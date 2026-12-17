@@ -48,6 +48,8 @@ mod apps_place;
 #[cfg(unix)]
 mod apps_run;
 #[cfg(unix)]
+mod artifact;
+#[cfg(unix)]
 mod attention;
 #[cfg(unix)]
 mod auth_handoff;
@@ -74,6 +76,8 @@ mod engine_verbs;
 mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
@@ -374,6 +378,7 @@ mod remote_host_grants;
 mod resolve;
 mod root_help;
 mod scope_help;
+use scope_help::unknown_scope;
 mod screen_help;
 #[cfg(unix)]
 mod script;
@@ -418,6 +423,7 @@ mod usage_insights;
 mod video;
 #[cfg(unix)]
 mod wallpaper;
+mod welcome;
 mod wire;
 #[cfg(unix)]
 mod workflow;
@@ -612,6 +618,8 @@ pub(super) struct GlobalArgs {
     pub machine: Option<String>,
     /// The cmux app's control socket, for the scopes the app owns.
     pub app_socket: Option<PathBuf>,
+    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
+    pub paired_daemon_socket: Option<PathBuf>,
     /// `--idempotency-key`: the key a failed mutation printed, reused so a
     /// retry cannot apply the change twice.
     pub idempotency_key: Option<String>,
@@ -702,61 +710,9 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "care",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "env",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-    "usage",
-    "feedback",
-];
-
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope> --help`; `cmux device help`,
-/// the one spelling `device` answers) for a scope in [`OWN_HELP_SCOPES`] the parser's help does not
-/// take. Global options change no help text and are dropped wherever they stood, so the scope is
-/// the first word every early dispatch reads (`raw_args.first()` for `chats` and `harness`). No-op
-/// elsewhere.
-pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
-    rewrite_help_word_on(args, Surface::current());
-}
-
-fn rewrite_help_word_on(args: &mut Vec<String>, surface: Surface) {
-    let Ok((_, command_args)) = parse_globals(args) else {
-        return;
-    };
-    let [help, scope] = command_args.as_slice() else {
-        return;
-    };
-    if help != "help" || !OWN_HELP_SCOPES.contains(&scope.as_str()) || surface.accepts(scope) {
-        return;
-    }
-    let own_help = if scope == "device" { "help" } else { "--help" };
-    *args = vec![scope.clone(), own_help.to_string()];
-}
+pub(crate) use extra_help::rewrite_help_word;
+#[cfg(test)]
+use extra_help::{OWN_HELP_SCOPES, rewrite_help_word_on};
 
 /// A scope's usage error when the scope prints its usage block as the
 /// refusal: the `--json` envelope (the usage in `details.usage`) under
@@ -1021,6 +977,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
         return code;
     }
+    // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
+    if let Some(code) = welcome::run_if_requested(args) {
+        return code;
+    }
     #[cfg(unix)]
     if let Some(code) = dev::run_if_requested(args, surface) {
         return code;
@@ -1136,6 +1096,16 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
                 None => args,
             }
         }
+    };
+    #[cfg(unix)]
+    let cloud_open_args;
+    #[cfg(unix)]
+    let args = match vm::cloud_open_alias(args) {
+        Some(rewritten) => {
+            cloud_open_args = rewritten;
+            cloud_open_args.as_slice()
+        }
+        None => args,
     };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]
@@ -1270,6 +1240,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| community::run_if_requested(args))
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
+        .or_else(|| artifact::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
         .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
@@ -1518,10 +1489,14 @@ fn parse_command(
                 Ok(ParsedCommand::Help(Some(scope.clone())))
             }
             Some(scope) if surface.accepts(shorthand::scope(scope)) => {
-                Ok(ParsedCommand::Help(Some(shorthand::scope(scope).to_string())))
+                let words = std::iter::once(shorthand::scope(scope).to_owned())
+                    .chain(command_args.iter().skip(2).cloned())
+                    .collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) if app_action_help::has_section(scope) => {
-                Ok(ParsedCommand::Help(Some(scope.clone())))
+                let words = command_args.iter().skip(1).cloned().collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) => Err(unknown_scope(scope, surface)),
         };
@@ -1533,39 +1508,7 @@ fn parse_command(
         return Ok(command);
     }
     if has_help_option(&command_args) {
-        let words = command_args
-            .iter()
-            .take_while(|value| value.as_str() != "--")
-            .filter(|value| !value.starts_with('-'))
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let topic = match words.as_slice() {
-            ["server", action, ..]
-                if matches!(
-                    *action,
-                    "start" | "ensure" | "status" | "stats" | "stop" | "restart" | "reload-config"
-                ) =>
-            {
-                Some(format!("server {action}"))
-            }
-            [scope @ ("workspace" | "screen" | "pane" | "tab"), .., "rename"] => {
-                Some(format!("{scope} rename"))
-            }
-            ["machine", "ls" | "list"] => Some("machine ls".to_owned()),
-            // `cmux machine reconnect --help`: an app verb the grammar does not run gets its own
-            // help, not the scope's (the Cloud and remote command matrix).
-            [scope, verb]
-                if app_action_help::has_section(scope)
-                    && app_action_help::verb_help(scope, verb).is_some()
-                    && !grammar_runs(&command_args, surface) =>
-            {
-                Some(format!("{scope} {verb}{APP_ACTION_TOPIC}"))
-            }
-            [scope, ..] if surface.accepts(scope) || app_action_help::has_section(scope) => {
-                Some((*scope).to_string())
-            }
-            _ => None,
-        };
+        let topic = scope_help::resource_topic(&command_args, surface);
         return Ok(ParsedCommand::Help(topic));
     }
     if command_args.first().map(String::as_str) == Some("server")
@@ -1585,22 +1528,6 @@ fn parse_command(
         }
     }
     Ok(ParsedCommand::Command { global, plan })
-}
-
-fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
-    // A scope the root help lists whose own dispatcher did not take these
-    // words (`cmux identify zzz`, `cmux device zzz`): the scope is real, the
-    // words are not; name its help (docs/cli-conventions.md in cmuxterm-hq).
-    if surface == Surface::Cmux
-        && listed_scope(crate::localization::catalog().local_server.cmux_root_help, scope)
-    {
-        return UsageError::new(format!(
-            "unknown or incomplete {scope} command; run `cmux {scope} --help` for its commands"
-        ));
-    }
-    let suggestion = internal::classic_verbs::resource_command(scope)
-        .or_else(|| suggestion(scope, surface.scopes()));
-    UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
 }
 
 /// Whether `help` (a root help text) lists `scope` as a scope row: two

@@ -177,12 +177,29 @@ impl SubscriptionItems {
 
     #[cfg(not(test))]
     pub(crate) fn usable(&self) -> bool {
+        self.takes_a_write_without_ui()
+    }
+
+    /// A probe item written, found and removed with user interaction off: a
+    /// locked or missing keychain is `false` at once, never a SecurityAgent panel.
+    pub(crate) fn takes_a_write_without_ui(&self) -> bool {
         without_ui(|| self.probe()).unwrap_or(false)
     }
 
     #[cfg(test)]
     pub(crate) fn in_keychain(keychain: SecKeychain) -> Self {
         Self { keychain, isolate_search: true }
+    }
+}
+
+/// Whether the default keychain exists, is unlocked and takes an item, all
+/// asked with user interaction off ([`super::os_takes_a_write_without_ui`]).
+pub(crate) fn default_keychain_takes_a_write() -> bool {
+    match without_ui(SecKeychain::default) {
+        Ok(Ok(keychain)) => {
+            SubscriptionItems { keychain, isolate_search: false }.takes_a_write_without_ui()
+        }
+        _ => false,
     }
 }
 

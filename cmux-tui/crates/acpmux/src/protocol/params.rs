@@ -121,6 +121,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "ifNameTaken",
     "inlineParts",
     "interrupt",
+    "linkWaitMs",
     "localAppToken",
     // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
     "machine",
@@ -289,7 +290,10 @@ keyed! {
     /// `_acpmux/process/kill`.
     ProcessKillParams: ["sessionId", "processId", "signal"];
     /// `_acpmux/process/list`.
-    ProcessListParams: ["sessionId", "cursor", "limit", "recent", "endedWithin", "calls"];
+    ProcessListParams: [
+        "sessionId", "cursor", "limit", "recent", "endedWithin", "calls", "order", "state",
+        "summary",
+    ];
     /// `_acpmux/process/tail`.
     ProcessTailParams: ["sessionId", "processId", "fromByte", "maxBytes"];
     /// `_acpmux/prompts_delete`.
@@ -347,7 +351,7 @@ keyed! {
     /// `_acpmux/subagent_stop`.
     SubagentStopParams: ["sessionId", "subagentSessionId"];
     /// `_acpmux/subagent_transcript`.
-    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "before", "after", "limit"];
+    SubagentTranscriptParams: ["sessionId", "runId", "agentId", "toolUseId", "before", "after", "limit"];
     /// `_acpmux/subagents`.
     SubagentListParams: ["sessionId", "ended"];
     /// `_acpmux/subsession/limits`.
@@ -360,7 +364,7 @@ keyed! {
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.
-    WatchTakeOverParams: ["sessionId", "ifLive"];
+    WatchTakeOverParams: ["sessionId", "ifLive", "waitWhileLive", "endsTerminal", "endsOwner", "stopsWork"];
     /// `_acpmux/release_to_watch`.
     ReleaseToWatchParams: ["sessionId"];
 }

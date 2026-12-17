@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Install the current signing keychain controls",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate unsigned nightly resume provenance and routing"
+}

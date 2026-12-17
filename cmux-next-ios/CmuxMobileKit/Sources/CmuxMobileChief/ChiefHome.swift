@@ -64,7 +64,7 @@ public struct ChiefHome: View {
     private var session: ChiefSession { sources.primary }
 
     /// The listed Macs (every cmux build as its own Mac: ``MacRoster``).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    private var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
 
     private var labels: HomeMacLabels {
         HomeMacLabels(macs: macs, scope: macFilter.scope(in: store.activeTeam), accountMacs: MacRoster.accountMacs(store.teams))
@@ -79,6 +79,9 @@ public struct ChiefHome: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("home body")
+        #endif
         let session = session
         ChiefConversationScreen(session: session, compose: composer(session),
                                 root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))

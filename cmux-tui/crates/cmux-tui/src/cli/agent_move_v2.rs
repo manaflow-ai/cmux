@@ -37,6 +37,8 @@ const DROPPED_ENV: &[&str] = &[
     "OPENAI_API_KEY",
     "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
     "CMUX_CLOUD_V2_TOKEN",
+    // Only the seed this cmux minted for its own bridge, never one it inherited.
+    "CMUX_CLOUD_V2_TOKEN_SEED",
 ];
 
 /// Where Cloud v2 puts a chat for `--to TARGET`: `cloud` for `--to cloud`, `local` for `--to here`
@@ -122,7 +124,17 @@ pub(super) fn read_answer(code: Option<i32>, on: &str, stdout: &str, stderr: &st
         };
     }
     let code = error.get("code").and_then(Value::as_str).unwrap_or("move.cloud_v2_failed");
-    Answer::Failed(json!({"code": code, "message": message, "details": {}, "retryable": false}))
+    // The server's own details (a Cloud refusal's route facts) go along; timings are the bridge's.
+    let mut details = match error.get("details") {
+        Some(Value::Object(server)) => Value::Object(server.clone()),
+        _ => json!({}),
+    };
+    if let Some(steps) = value.get("steps") {
+        details.set("timings", json!({"steps": steps, "bridge_ms": value.get("totalMs")}));
+    }
+    Answer::Failed(
+        json!({"code": code, "message": message, "details": details, "retryable": false}),
+    )
 }
 
 /// One line for a person.
@@ -173,23 +185,54 @@ fn app_origin(
 }
 
 /// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
+///
+/// The bridge's first call to Cloud waited on its own mint (the token command: a process, the app,
+/// cmux Cloud). The mint now runs here while the app names its daemon, and goes to the bridge as
+/// `CMUX_CLOUD_V2_TOKEN_SEED` (cloud-ts `auth.ts`), which takes it as its first token.
 fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
+    let (answer, socket) = std::thread::scope(|scope| {
+        let mint = scope.spawn(|| super::auth_token::app_token_answer(None).ok());
+        let socket =
+            super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path);
+        (mint.join().ok().flatten(), socket)
+    });
+    let seed = answer.as_ref().and_then(token_seed);
     if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
         // The bundle's own selection answers with no app round trip; the app's token answer is
         // only for a cmux outside a NEXT bundle.
-        let origin = match super::cloud_environment::bundle_api_origin() {
-            Ok(origin) => origin,
-            Err(_) => app_origin(super::auth_token::app_token_in, std::thread::sleep)?,
+        let minted_origin = seed
+            .as_ref()
+            .and(answer.as_ref())
+            .and_then(|answer| answer.get("api_origin"))
+            .and_then(Value::as_str);
+        let origin = match (super::cloud_environment::bundle_api_origin(), minted_origin) {
+            (Ok(origin), _) => origin,
+            (Err(_), Some(origin)) => origin.to_owned(),
+            (Err(_), None) => app_origin(super::auth_token::app_token_in, std::thread::sleep)?,
         };
         env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
     }
     let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
     env.push(("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), token));
-    let socket =
-        super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path);
+    if let Some(seed) = seed {
+        env.push(("CMUX_CLOUD_V2_TOKEN_SEED".into(), seed));
+    }
     env.push(("ACPMUX_SOCKET".into(), socket.to_string_lossy().into_owned()));
     Ok(env)
+}
+
+/// The seed for the bridge from an `auth.token` answer: the token, its life, team and API, as the
+/// token command prints them; nothing else of the answer. None without a token.
+fn token_seed(answer: &Value) -> Option<String> {
+    answer.get("access_token")?.as_str().filter(|token| !token.trim().is_empty())?;
+    let mut seed = serde_json::Map::new();
+    for key in ["access_token", "expires_in", "team", "api_origin"] {
+        if let Some(value) = answer.get(key) {
+            seed.insert(key.to_owned(), value.clone());
+        }
+    }
+    Some(Value::Object(seed).to_string())
 }
 
 /// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
@@ -211,6 +254,8 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         Ok(env) => env,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
     };
+    // What cmux spent before the first bridge started: the app's daemon, the API, the seed mint.
+    let env_ms = began.elapsed().as_millis() as u64;
     let mut moves = Vec::new();
     for session in ask.sessions {
         let started = Instant::now();
@@ -249,7 +294,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
                     let bridge_ms = answer.get("totalMs").cloned().unwrap_or(Value::Null);
                     row.set(
                         "timings",
-                        json!({"move_ms": started.elapsed().as_millis() as u64,
+                        json!({"env_ms": env_ms, "move_ms": started.elapsed().as_millis() as u64,
                                "bridge_ms": bridge_ms, "steps": steps}),
                     );
                 }

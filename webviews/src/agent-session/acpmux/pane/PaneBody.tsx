@@ -19,7 +19,7 @@ import { BrowserSidebar } from "../browser/BrowserSidebar";
 import { Activity } from "react";
 import { ChatViewParked } from "../pickerOpeners";
 import { LivePresenceStack, LiveTypingLine } from "../multiplayer/LivePresence";
-import { ShareDialogHost } from "../share/ShareControl";
+import { CloudStartView, ShareDialogHost } from "../lazyScreens";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
@@ -47,7 +47,6 @@ import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
 import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
-import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
@@ -84,7 +83,6 @@ import { ThreadTitle } from "../header/ThreadTitle";
 import { setHeaderState } from "../header/headerState";
 import { tabRowStyle, type TabRow } from "../header/tabRow";
 import { cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
-import { CloudStartView } from "../CloudStartView";
 import { configureQuickActions, quickActions, type QuickActionMode } from "../header/quickActions";
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
@@ -143,7 +141,6 @@ import type { ComposerWake } from "../Composer";
 import type { Handoff } from "../handoff/protocol";
 import type { HandoffStrings } from "../handoff/strings";
 import type { PastTurn } from "../pastChatModel";
-import type { TourOfferActions } from "../repoTour/TourOffer";
 import type { TourTask } from "../repoTour/tourModel";
 import type { PerfSend } from "../perfReporter";
 import type { NoticeQueue } from "../../../ui/NoticeStack";
@@ -223,14 +220,13 @@ export type PaneBodyDeps = NewTabShown &
     setPaneMain: (element: HTMLDivElement | null) => void;
     setToastTop: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
     harnessesOpen: boolean;
+    postOnboardingAgentsNode?: React.ReactNode;
     newTabApp: string | undefined;
     setNewTab: React.Dispatch<React.SetStateAction<NewTabHost | undefined>>;
     folderAskView: React.JSX.Element | null;
     newTabGeneration: number;
     setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
     newTabAdoptions: number;
-    setupContinuation: React.RefObject<((harness: string) => void) | undefined>;
-    setHarnessesOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleCmuxCommand: (
       command: CmuxCommand,
       typedArgs?: string,
@@ -426,7 +422,6 @@ export type PaneBodyDeps = NewTabShown &
     githubRepository: string | undefined;
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
-    tourOffer: TourOfferActions | undefined;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
     chatAgentOpen: { views: ReadonlyMap<string, string>; open: (id: string) => undefined };
@@ -464,6 +459,10 @@ export type PaneBodyDeps = NewTabShown &
     backgroundList: BackgroundGroup[];
     /// acpmux's list of the chat's subagents has not answered yet (backgroundTasks/useListedSubagents.ts).
     backgroundListing: boolean;
+    backgroundOmittedFinished: number;
+    backgroundHasMoreFinished: boolean;
+    backgroundLoadingMoreFinished: boolean;
+    onLoadMoreBackgroundFinished?: () => void;
     clientEpoch: number;
     backgroundFocus: BackgroundFocus | undefined;
     stopSubagent: ((id: string) => Promise<unknown>) | undefined;
@@ -572,6 +571,7 @@ export function drawPaneBody({
   setPaneMain,
   setToastTop,
   harnessesOpen,
+  postOnboardingAgentsNode,
   newTab,
   newTabApp,
   setNewTab,
@@ -579,8 +579,6 @@ export function drawPaneBody({
   newTabGeneration,
   setNewTabAppGone,
   newTabAdoptions,
-  setupContinuation,
-  setHarnessesOpen,
   handleCmuxCommand,
   importFile,
   importError,
@@ -741,7 +739,6 @@ export function drawPaneBody({
   cloudStartShown,
   sandboxView,
   sandboxHoldsChat,
-  tourOffer,
   chatTones,
   chatAgentNames,
   chatAgentOpen,
@@ -773,6 +770,10 @@ export function drawPaneBody({
   backgroundPanel,
   backgroundList,
   backgroundListing,
+  backgroundOmittedFinished,
+  backgroundHasMoreFinished,
+  backgroundLoadingMoreFinished,
+  onLoadMoreBackgroundFinished,
   clientEpoch,
   backgroundFocus,
   stopSubagent,
@@ -972,10 +973,6 @@ export function drawPaneBody({
                         )
                       }
                       {...(newTabAbove ? { above: newTabAbove } : {})}
-                      onSetup={(resume) => {
-                        setupContinuation.current = resume;
-                        setHarnessesOpen(true);
-                      }}
                       onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
                       onImportFile={importFile}
                       importError={importError}
@@ -1155,6 +1152,7 @@ export function drawPaneBody({
                         <>
                           <DictationNotice dictation={dictation} />
                           {sandboxUncheckedNotice && sandboxUnchecked}
+                          {postOnboardingAgentsNode}
                         </>
                       }
                       startNotice={trustQuestion}
@@ -1202,7 +1200,12 @@ export function drawPaneBody({
                       // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
                       // host's sandbox check still out included (newTabProjectPick); a home or root answer
                       // asks nothing here (the local start still asks on Return).
-                      {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
+                      {...newTabProjectPick(
+                        callNative,
+                        cloudOfferable,
+                        cloudFolderGrant.granting,
+                        !quick && !remoteChat && !newTab.startsRemote && !snapshot.sessionId,
+                      )}
                       {...(!handshaken ? { startPending: true } : {})}
                       {...(newTabChatsPending ? { chatsPending: true } : {})}
                       {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}
@@ -1243,10 +1246,10 @@ export function drawPaneBody({
                               (allowReconnect || directClient.current === client);
                           },
                           // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                          leave: () => {
+                          leave: (sent) => {
                             holdComposerPlace();
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
-                            leaveNewTabForStart();
+                            leaveNewTabForStart(sent);
                           },
                           selectSession,
                           showAllChats,
@@ -1759,7 +1762,6 @@ export function drawPaneBody({
                   />
                 ) : freshView && !premountsChatView ? (
                   <EmptyState
-                    {...(projectName(composerSnapshot.summary?.cwd) && tourOffer ? { tour: tourOffer } : {})}
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
                     entranceKey={snapshot.sessionId ?? "new-chat"}
                   />
@@ -1862,6 +1864,10 @@ export function drawPaneBody({
               <BackgroundTasksPanel
                 groups={backgroundList}
                 loading={backgroundListing}
+                omittedFinished={backgroundOmittedFinished}
+                hasMoreFinished={backgroundHasMoreFinished}
+                loadingMoreFinished={backgroundLoadingMoreFinished}
+                onLoadMoreFinished={onLoadMoreBackgroundFinished}
                 readsOutput={
                   chatProcessesHere(snapshot.summary) &&
                   clientEpoch > 0 &&

@@ -40,6 +40,7 @@ fn ticket(authority: &TicketAuthority, slot: &str) -> String {
             expires_at_unix: now + 300,
             grant: None,
             region: None,
+            home: None,
         })
         .unwrap()
 }

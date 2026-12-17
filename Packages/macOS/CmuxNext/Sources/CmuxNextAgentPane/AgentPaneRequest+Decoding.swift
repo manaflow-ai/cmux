@@ -88,6 +88,10 @@ extension AgentPaneRequest {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudHybridKeepCountRequest.methods.contains(method) {
+            self = AgentPaneCloudHybridKeepCountRequest(method: method, params: params).map(Self.cloudHybridKeepCount) ?? .unsupported(method)
+            return
+        }
         if AgentPaneGitHubRequest.methods.contains(method) {
             self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
             return
@@ -212,7 +216,7 @@ extension AgentPaneRequest {
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
                                             inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
-                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                                            beside: AgentPaneOpenTab.opensBeside(kind, params: params))
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -281,6 +285,11 @@ extension AgentPaneRequest {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.dismissesHarnessHint = true
+                self = .rememberNewTab(pick)
+            } else if params?["postOnboardingAgents"] as? String == "dismissed" {
+                // Post-onboarding one-time agent list consumed or dismissed on New Tab.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesPostOnboardingAgents = true
                 self = .rememberNewTab(pick)
             } else {
                 self = .unsupported(method)

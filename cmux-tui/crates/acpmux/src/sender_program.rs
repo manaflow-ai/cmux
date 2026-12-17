@@ -158,6 +158,9 @@ fn program_of(argv: &[String]) -> Step {
             "-c" | "-" => return Step::Up,
             // `bash -lc CODE`, `sh -ec CODE`: a cluster of a shell's short options with `c` in it.
             cluster if shell && short_cluster(cluster, 'c') => return Step::Up,
+            // `bash -s ARG`, `sh -es`: the shell reads its code from stdin; what follows is its
+            // positional parameters, never a script.
+            cluster if shell && short_cluster(cluster, 's') => return Step::Up,
             // `perl -E CODE`, `perl -le CODE`, `node -pe CODE`.
             cluster if !shell && (short_cluster(cluster, 'e') || short_cluster(cluster, 'E')) => {
                 return Step::Up;
@@ -345,6 +348,12 @@ pub fn on_unverified(mut provenance: Value, params: &Value) -> Value {
         fields.insert(PROVENANCE_KEY.into(), program);
     }
     provenance
+}
+
+/// The name of the program that ran `pid`'s chain ([`find`]): a script's file or an executable.
+/// What `hub/created_by.rs` records as a `script` creator's `by`.
+pub(crate) fn program_name(pid: u32) -> Option<String> {
+    find(lookup, pid)?.get("name")?.as_str().map(str::to_owned)
 }
 
 /// One process and its argv, read for its pid alone with the readers acpmux already has: its

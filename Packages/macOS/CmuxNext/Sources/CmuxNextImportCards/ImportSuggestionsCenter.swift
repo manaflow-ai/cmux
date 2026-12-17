@@ -183,8 +183,14 @@ public final class ImportSuggestionsCenter {
     static let agentApps = [
         "agents.claudeCode": "com.anthropic.claudefordesktop", "agents.codex": "com.openai.codex",
         "terminal.iterm2": "com.googlecode.iterm2", "terminal.ghostty": "com.mitchellh.ghostty", "cmux.classic": "com.cmuxterm.app",
-        "agents.conductor": "com.conductor.app",
     ]
+
+    /// Classic cmux left workspaces that are not here yet and its card is not dismissed: Home's first-run panel
+    /// offers Import Workspaces from Classic cmux while this holds (an upgrade never shows an empty list without it).
+    public var offersClassicWorkspaces: Bool {
+        list().cards.contains { $0.id == "cmux.classic" && !$0.dismissed }
+            && findings.contains { $0.id == "cmux.classic" && $0.count != 0 }
+    }
 
     /// The cards Settings › Import lists now; empty while the cards are off.
     public func list() -> ImportCardList {
@@ -231,10 +237,8 @@ public final class ImportSuggestionsCenter {
                 // Runs the import again; the migration ledger skips what already came over.
                 put(job)
                 runClassic(id)
-            case .conductor:
-                put(job)
-                runConductor(id)
             case .claudeCode, .codex, .ghostty: finish(job)
+            case .conductor: ledger.remove(id)
             }
         case .dismiss:
             if state.requests.contains(where: { $0.id == id }) {
@@ -362,13 +366,13 @@ public final class ImportSuggestionsCenter {
             // The action's own import, tracked: its preview asks before anything opens.
             put(ImportJob(finding: finding, now: now()))
             runClassic(id)
-        case .conductor:
-            put(ImportJob(finding: finding, now: now()))
-            runConductor(id)
         case .iterm2:
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
             open(id, caller: caller)
+        case .conductor:
+            ledger.remove(id)
+            saveLedger()
         }
     }
 

@@ -97,6 +97,8 @@ mod transfer_authority;
 mod translator_panic;
 #[path = "durable_agents/unread_store.rs"]
 mod unread_store;
+#[path = "durable_agents/unrecorded_token_restart.rs"]
+mod unrecorded_token_restart;
 #[path = "durable_agents/update_tool_call.rs"]
 mod update_tool_call;
 // This process runs stand-in agents (the fake agents under tests/). The restart harness's sizes
@@ -956,7 +958,7 @@ async fn a_claude_chat_saved_without_steering_steers_once_adopted() {
     daemon.sigterm();
     drop(client);
     // The chat as the older build saved it: Claude Code's adapter, no `steering`.
-    let path = daemon.home.join("sessions").join(&session).join("session.json");
+    let path = daemon.saved_meta_path(&session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta.as_object_mut().unwrap().remove("steering");
     meta["agentInfo"] = json!({"name": "claude-stdio", "title": "Claude Code"});
@@ -1008,7 +1010,7 @@ async fn an_adopted_claude_chat_still_moves_its_work_after_an_update_restart() {
 
     daemon.sigterm();
     drop(client);
-    let path = daemon.home.join("sessions").join(&session).join("session.json");
+    let path = daemon.saved_meta_path(&session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta.as_object_mut().unwrap().remove("agentInfo");
     std::fs::write(&path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
@@ -1104,7 +1106,7 @@ async fn until_backgrounds_work(daemon: &Daemon, session: &str, what: &str) {
 /// and the `cmux` profile now of `kind`. A `kind` other than Claude Code's, with no saved agent,
 /// leaves only the host's own answer to say the chat moves its work.
 fn forget_agent_and_set_router_kind(daemon: &Daemon, session: &str, kind: &str) {
-    let path = daemon.home.join("sessions").join(session).join("session.json");
+    let path = daemon.saved_meta_path(session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     meta.as_object_mut().unwrap().remove("agentInfo");
     std::fs::write(&path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
@@ -1586,50 +1588,6 @@ async fn an_unproven_caller_token_is_refused_with_how_to_get_a_new_one() {
     assert_ne!(restarted, harness, "the agent process did not restart");
     let listed = list_as(&daemon, &session, &token).await;
     assert!(listed.get("error").is_none(), "the restarted agent's token: {listed}");
-}
-
-/// A host of an older build records no caller token, so after an update
-/// restart its agent cannot prove its session and loses its sub-session
-/// tools. The daemon restarts that agent (same conversation) once its turn
-/// ends, never during it; an agent whose host kept its token runs on.
-#[tokio::test]
-async fn an_adopted_agent_without_a_recorded_token_restarts_after_its_turn() {
-    let mut daemon = Daemon::new("callerold", "approve-all");
-    let kept = new_session(&daemon).await;
-    let kept_token = agent_env(&daemon, &kept, "ACPMUX_SESSION_TOKEN").await;
-    let kept_harness = daemon.host_record(&kept)["harness_pid"].as_i64().unwrap();
-    let (session, host, client) = gated_turn(&daemon).await;
-    let token = recorded_token(&daemon, &session);
-    let harness = host["harness_pid"].as_i64().unwrap();
-
-    daemon.sigterm();
-    drop(client);
-    // What an older host's record looks like: no caller token. An older daemon kept no
-    // registry of the tokens it gave out either (`caller_registry.rs`).
-    let mut record = host.clone();
-    assert!(record.as_object_mut().unwrap().remove("caller_token").is_some());
-    let path = daemon.home.join("hosts").join(format!("{session}.json"));
-    std::fs::write(&path, record.to_string()).unwrap();
-    std::fs::remove_file(daemon.home.join("caller-tokens.json")).unwrap();
-    daemon.start();
-    daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
-    daemon.wait_event(&kept, "host_adopted", |e| e["kind"] == "host_adopted");
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(alive(harness), "the agent was restarted mid-turn");
-
-    std::fs::write(daemon.home.join(format!("gate-{session}")), b"go").unwrap();
-    daemon.wait_event(&session, "after-gate chunk", |e| chunk(e, "after-gate"));
-    assert!(
-        gone_within(harness, Duration::from_secs(10)),
-        "the agent without a known caller token was not restarted after its turn"
-    );
-    let fresh = agent_env(&daemon, &session, "ACPMUX_SESSION_TOKEN").await;
-    assert_ne!(Some(fresh.as_str()), token.as_deref(), "it kept the earlier run's token");
-    let listed = list_as(&daemon, &session, &fresh).await;
-    assert!(listed.get("error").is_none(), "the restarted agent's token: {listed}");
-    assert!(alive(kept_harness), "an agent with a known token was restarted");
-    let listed = list_as(&daemon, &kept, &kept_token).await;
-    assert!(listed.get("error").is_none(), "the kept agent's token: {listed}");
 }
 
 /// The caller token a host recorded for its agent, if any.
@@ -2386,10 +2344,8 @@ async fn a_narrower_policy_reaches_an_agent_whose_host_is_not_adopted_yet() {
     daemon.sigterm();
     drop(rpc);
     assert!(alive(harness), "the agent did not outlive the daemon");
-    let meta: Value = serde_json::from_slice(
-        &std::fs::read(daemon.home.join("sessions").join(&session).join("session.json")).unwrap(),
-    )
-    .unwrap();
+    let meta: Value =
+        serde_json::from_slice(&std::fs::read(daemon.saved_meta_path(&session)).unwrap()).unwrap();
     assert_eq!(meta["modes"]["currentModeId"], "bypassPermissions", "{meta:#}");
     let _ = std::fs::remove_file(&control_log);
     // The host is adopted only after the chat logs load: the policy comes before that.
@@ -3195,7 +3151,7 @@ async fn a_left_host_ends_under_mdm_off_by_the_modes_it_reported_not_the_saved_o
         drop(rpc);
         assert!(alive(harness_pid), "{tag}: SIGTERM ended the agent");
         // The saved chat as a daemon that died before it saved the report would leave it: asking.
-        let saved = daemon.home.join("sessions").join(&session).join("session.json");
+        let saved = daemon.saved_meta_path(&session);
         let mut meta: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
         if let Some(modes) = meta.get_mut("modes").filter(|m| m["currentModeId"] == "full-access") {
             modes["currentModeId"] = json!("normal");
@@ -3332,7 +3288,7 @@ async fn a_forks_answer_does_not_hide_its_parents_full_access_under_mdm_off() {
     drop(rpc);
     assert!(alive(harness_pid), "SIGTERM ended the agent");
     // The saved chat as a daemon that died before it saved the report would leave it: asking.
-    let saved = daemon.home.join("sessions").join(&session).join("session.json");
+    let saved = daemon.saved_meta_path(&session);
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
     for o in meta.get_mut("configOptions").and_then(Value::as_array_mut).into_iter().flatten() {
         if o["currentValue"] == "full-access" {
@@ -3354,6 +3310,8 @@ async fn a_forks_answer_does_not_hide_its_parents_full_access_under_mdm_off() {
 #[tokio::test]
 async fn a_left_host_whose_log_ends_in_a_torn_record_ends_under_mdm_off() {
     let (mut daemon, session, harness_pid) = left_in_bypass("mdmtail", None).await;
+    // The journal's lines go to the files first, so the tear below is the log's last word.
+    let saved = daemon.saved_meta_path(&session);
     let dir = daemon.home.join("sessions").join(&session).join("events");
     let mut files: Vec<PathBuf> =
         std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -3379,7 +3337,6 @@ async fn a_left_host_whose_log_ends_in_a_torn_record_ends_under_mdm_off() {
     for later in files.iter().filter(|f| *f > file) {
         std::fs::remove_file(later).unwrap();
     }
-    let saved = daemon.home.join("sessions").join(&session).join("session.json");
     let mut meta: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
     meta["lastSeq"] = json!(seq - 1);
     std::fs::write(&saved, meta.to_string()).unwrap();
@@ -3618,11 +3575,11 @@ async fn a_null_options_answer_is_saved_as_before() {
     let set = json!({"sessionId": session, "configId": "mode", "value": "normal"});
     let r = rpc.reply("session/set_config_option", set).await;
     assert!(r.get("error").is_none(), "{r}");
-    // What the next daemon reads: the shutdown's seal writes every saved change into
-    // `session.json` (the event journal holds it until a checkpoint).
+    // What the next daemon reads: the event journal holds every saved change until a
+    // checkpoint (the shutdown's seal leaves it to the next daemon's replay).
     daemon.sigterm();
     drop(rpc);
-    let saved = daemon.home.join("sessions").join(&session).join("session.json");
+    let saved = daemon.saved_meta_path(&session);
     let meta: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
     let kept = meta["configOptions"].as_array().into_iter().flatten();
     assert!(

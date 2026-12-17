@@ -16,6 +16,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub(crate) mod blob_offload;
+pub use blob_offload::{
+    BlobRef, DEFAULT_MIN_BYTES as BLOB_OFFLOAD_DEFAULT_MIN_BYTES, has_blob_refs, list_blob_hashes,
+    parse_blob_ref,
+};
+mod local_io;
+use local_io::{held_file_bytes, is_zero, sync_directory};
 mod compact;
 pub use compact::{CompactMode, Compaction, Staged};
 mod deferred;
@@ -27,10 +34,12 @@ pub(crate) mod cold_segments;
 pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
+mod write_if_changed;
 pub use superseded::{Superseded, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
 mod segment_kinds;
 mod segment_starts;
@@ -250,6 +259,34 @@ pub trait Store: Send + Sync {
     }
     /// Events with `seq > after`, at most `limit`.
     fn events(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>>;
+    /// Lazy preview scan: visits records with `seq > after` without decompressing offloaded
+    /// `$acpmuxBlob` payloads (keeps bounded inline head/tail previews and BLAKE3 references).
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan(id, after, visit)
+    }
+    /// Lazy preview read of up to `limit` records with `seq > after` (no blob decompression).
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        let mut out = Vec::new();
+        self.scan_preview(id, after, &mut |rec| {
+            out.push(rec);
+            out.len() < limit
+        })?;
+        Ok(out)
+    }
+    /// Lossless on-demand read of a single offloaded blob by its 64-char hex BLAKE3 digest.
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        anyhow::bail!("blob {blake3_hex} not available in this store for session {id}")
+    }
+    /// Lossless on-demand hydration of all `$acpmuxBlob` references inside `record.msg`.
+    /// Returns the number of blob references hydrated.
+    fn hydrate_record(&self, _id: &str, _record: &mut EventRecord) -> Result<usize> {
+        Ok(0)
+    }
     /// Visit records with `seq > after` in order until `visit` returns false.
     fn scan(&self, id: &str, after: u64, visit: &mut dyn FnMut(EventRecord) -> bool) -> Result<()> {
         for rec in self.events(id, after, usize::MAX)? {
@@ -371,6 +408,18 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<TurnOffset>> {
         turn_index::default_turn_offsets_before(self, id, before, max_turns)
     }
+    /// [`Self::turn_offsets_before`] from turn indexes already built only: `None` when a segment
+    /// it would walk has more than a few KB of log no index covers yet (the newest segment after
+    /// a restart, whose `.tidx` only a full segment or a read writes). The caller then reads back
+    /// some other way instead of indexing the segment whole (`Hub::turn_opener_before`).
+    fn warm_turn_offsets_before(
+        &self,
+        _id: &str,
+        _before: u64,
+        _max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        Ok(None)
+    }
     /// Newest turn-opening prompt with `turn.seq <= seq` (`store/turn_index.rs`).
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
@@ -431,6 +480,28 @@ pub trait Store: Send + Sync {
             true
         })?;
         Ok((count, last))
+    }
+    /// [`Self::tail_after`] that stops when a caller's shutdown fence is raised. `None` means
+    /// the scan was cancelled before it could publish a count.
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let mut count = 0;
+        let mut last = after;
+        let mut stopped = false;
+        self.scan(id, after, &mut |rec| {
+            if cancelled() {
+                stopped = true;
+                return false;
+            }
+            count += 1;
+            last = last.max(rec.seq);
+            true
+        })?;
+        Ok((!stopped).then_some((count, last)))
     }
     /// Where the newest `n` records before seq `before` start ([`NewestWindow`]): a replay that
     /// may send only `n` records sends the newest ones (`session/load`), not the oldest. A file
@@ -885,7 +956,7 @@ pub struct LinePos {
 }
 
 #[cfg(test)]
-pub(crate) use log_line::{HEADS_READ, PARSED_LINES};
+pub(crate) use log_line::{HEADS_READ, PARSED_BYTES, PARSED_LINES};
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
@@ -925,7 +996,7 @@ mod journal_store;
 #[cfg(test)]
 pub(crate) use journal_store::open_with_journal;
 #[cfg(test)]
-pub(crate) use journal_store::{DISK_RESERVE, set_test_free};
+pub(crate) use journal_store::{CHECKPOINT_BYTES, DISK_RESERVE, set_test_free};
 mod log_sync;
 mod segment_writer;
 pub use segment_writer::GROWN_EVERY;
@@ -952,17 +1023,10 @@ const INBOX_POINT: &str = "inbox-point.json";
 /// A chat's adoption checkpoint, beside its `session.json` (`hub/hosts/checkpoint.rs`).
 const ADOPTION_CHECKPOINT: &str = "adoption-checkpoint.json";
 
-/// `path`'s bytes, read in the held home (`None` when it is missing or unreadable).
-fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    crate::home_fs::private_state_file(path).ok()?.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
-}
-
 pub struct LocalStore {
     root: PathBuf,
     segment_bytes: u64,
-    writers: Mutex<Writers>,
+    writers: std::sync::RwLock<Writers>,
     /// The most logs held open ([`open_logs`]).
     open_logs: usize,
     /// Read-held by every write, true once `seal` ran: a write either lands before the seal
@@ -997,6 +1061,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
     /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
     turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
@@ -1004,6 +1070,8 @@ pub struct LocalStore {
     /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
     segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
+    /// Minimum string byte length to offload to `<session>/blobs/` (`0` disables).
+    blob_offload_min_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -1013,8 +1081,9 @@ pub struct LocalStore {
 #[derive(Default)]
 struct Writers {
     open: HashMap<String, SegmentWriter>,
-    /// Counts appends; a writer's `used` is the count at its last one.
-    clock: u64,
+    /// Counts appends; a writer's `used` is the count at its last one. Atomic, so an append to
+    /// an open segment counts under the map's read lock (`LocalStore::segment_for`).
+    clock: std::sync::atomic::AtomicU64,
     /// Each chat's count of changes to lines already written, once read (`store/log_bytes.rs`):
     /// read and bumped only under this lock.
     stamps: HashMap<String, u64>,
@@ -1026,13 +1095,20 @@ const PARKED: &str = "parked.json";
 const HELD: &str = "held";
 
 impl LocalStore {
+    /// The writers' map to change it (open, evict, rotate, close, cut, stamp) or to hold every
+    /// append off: all but an append to an open segment with room, which reads it
+    /// (`LocalStore::segment_for`).
+    fn lock_writers(&self) -> std::sync::RwLockWriteGuard<'_, Writers> {
+        self.writers.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn new(root: PathBuf, segment_bytes: u64) -> Result<Self> {
         crate::config::private_state_dir(&root)
             .with_context(|| format!("create private store {}", root.display()))?;
         Ok(Self {
             root,
             segment_bytes: segment_bytes.max(64 * 1024),
-            writers: Mutex::new(Writers::default()),
+            writers: std::sync::RwLock::new(Writers::default()),
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
@@ -1046,10 +1122,14 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
             turn_index: Default::default(),
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
             segment_table: Default::default(),
+            blob_offload_min_bytes: std::sync::atomic::AtomicUsize::new(
+                blob_offload::default_min_bytes(),
+            ),
             #[cfg(test)]
             meta_saves: Default::default(),
         })
@@ -1358,7 +1438,7 @@ impl Store for LocalStore {
     }
 
     fn flush_session(&self, id: &str) -> Result<()> {
-        let writers = self.writers.lock_or_recover();
+        let writers = self.lock_writers();
         if let Some(writer) = writers.open.get(id) {
             log_sync::sync_segment(writer.file(), true).map_err(SyncFailed)?;
         }
@@ -1370,8 +1450,7 @@ impl Store for LocalStore {
     }
 
     fn append(&self, id: &str, record: &EventRecord) -> Result<()> {
-        let mut line = serde_json::to_string(record)?;
-        line.push('\n');
+        let line = self.encode_record_line(id, record)?;
         note_write_budget(record, line.len());
         self.append_line(id, line.as_bytes())
     }
@@ -1450,7 +1529,34 @@ impl Store for LocalStore {
     }
 
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
-        self.log_lines(id, after, false, &mut |line, _| Ok(visit(line)))
+        let session_dir = self.dir(id);
+        let mut cache = blob_offload::BlobReadCache::default();
+        self.log_lines(id, after, false, &mut |line, _| {
+            if let Some(hydrated) =
+                blob_offload::hydrate_line_bytes(&session_dir, line, Some(&mut cache))?
+            {
+                Ok(visit(&hydrated))
+            } else {
+                Ok(visit(line))
+            }
+        })
+    }
+
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_preview_lines(id, after, visit)
+    }
+
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        blob_offload::read_blob_str(&self.dir(id), blake3_hex, None)
+    }
+
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        blob_offload::hydrate_record_with_cache(&self.dir(id), record, None)
     }
 
     fn scan_strict(
@@ -1523,14 +1629,18 @@ impl Store for LocalStore {
                 {
                     true
                 } else {
-                    match RecordHead::read(&line) {
+                    let session_dir = self.dir(id);
+                    match RecordHead::read_in(&line, Some(&session_dir)) {
                         Some(head) => visit(&head, Some(at)),
-                        None => match parse_record(&line) {
-                            Ok(rec) if rec.seq >= from => {
-                                visit(&RecordHead::parsed(&rec), Some(at))
+                        None => {
+                            match blob_offload::parse_record_hydrated(&session_dir, &line, None) {
+                                blob_offload::ParsedLine::Ok(rec) if rec.seq >= from => {
+                                    visit(&RecordHead::parsed(&rec), Some(at))
+                                }
+                                blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
+                                _ => true,
                             }
-                            _ => true,
-                        },
+                        }
                     }
                 };
                 line.clear();
@@ -1555,7 +1665,8 @@ impl Store for LocalStore {
     /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
     /// first line is the digest of the compaction marker it was saved under.
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
-        let mut bytes = held_file_bytes(&self.dir(id).join(ADOPTION_CHECKPOINT))?;
+        let path = self.dir(id).join(ADOPTION_CHECKPOINT);
+        let mut bytes = write_if_changed::read_noted(&path, held_file_bytes)?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
         if bytes[..nl] != *self.compaction_digest(id).as_bytes() {
             return None;
@@ -1576,7 +1687,7 @@ impl Store for LocalStore {
         let mut head = self.compaction_digest(id).into_bytes();
         head.push(b'\n');
         bytes.splice(..0, head);
-        write_atomic(&dir.join(ADOPTION_CHECKPOINT), &bytes)
+        write_if_changed::write_atomic_if_changed(&dir.join(ADOPTION_CHECKPOINT), &bytes)
     }
 
     /// Reads each line's head (`RecordHead::read`) and parses only the lines the reader asks
@@ -1596,12 +1707,14 @@ impl Store for LocalStore {
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                let more = match RecordHead::read(&line) {
+                let session_dir = self.dir(id);
+                let more = match RecordHead::read_in(&line, Some(&session_dir)) {
                     Some(head) => visit(&head),
-                    None => {
-                        let Ok(rec) = parse_record(&line) else { continue };
-                        visit(&RecordHead::parsed(&rec))
-                    }
+                    None => match blob_offload::parse_record_hydrated(&session_dir, &line, None) {
+                        blob_offload::ParsedLine::Ok(rec) => visit(&RecordHead::parsed(&rec)),
+                        blob_offload::ParsedLine::MalformedJson(_) => continue,
+                        blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
+                    },
                 };
                 if !more {
                     return Ok(());
@@ -1631,6 +1744,38 @@ impl Store for LocalStore {
             }
         }
         Ok((count, last))
+    }
+
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let mut count = 0;
+        let mut last = after;
+        let mut done = false;
+        let mut stopped = false;
+        for (_, path) in self.segments(id)?.into_iter().rev() {
+            for_each_line_rev(&path, &mut |line| {
+                if cancelled() {
+                    stopped = true;
+                    return false;
+                }
+                let Ok(rec) = serde_json::from_slice::<EventRecord>(line) else { return true };
+                if rec.seq <= after {
+                    done = true;
+                    return false;
+                }
+                count += 1;
+                last = last.max(rec.seq);
+                true
+            })?;
+            if stopped || done {
+                break;
+            }
+        }
+        Ok((!stopped).then_some((count, last)))
     }
 
     fn scan_kinds(
@@ -1722,30 +1867,21 @@ impl Store for LocalStore {
     }
 
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(RESTORE_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(RESTORE_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
-        let dir = self.dir(id);
-        // A chat whose folder went away (a delete) gets no file of its own again. Read in the
-        // held home, never by path (#41721 review F1).
-        let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
-        anyhow::ensure!(folder, "no folder for {id}");
-        write_atomic(&dir.join(RESTORE_POINT), bytes)
+        write_if_changed::save_in_chat_folder(&self.dir(id), id, RESTORE_POINT, bytes)
     }
 
     fn inbox_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(INBOX_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(INBOX_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
-        let dir = self.dir(id);
-        // As the restore point's: a deleted chat's folder is not made again (#41721 review F1).
-        let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
-        anyhow::ensure!(folder, "no folder for {id}");
-        write_atomic(&dir.join(INBOX_POINT), bytes)
+        write_if_changed::save_in_chat_folder(&self.dir(id), id, INBOX_POINT, bytes)
     }
 
     fn text_entries(
@@ -1784,6 +1920,15 @@ impl Store for LocalStore {
         max_turns: usize,
     ) -> Result<Vec<TurnOffset>> {
         self.turn_offsets_before_in(id, before, max_turns)
+    }
+
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_in(id, before, max_turns)
     }
 
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
@@ -1852,7 +1997,7 @@ impl Store for LocalStore {
     }
 
     fn flush(&self) -> Result<()> {
-        for w in self.writers.lock_or_recover().open.values() {
+        for w in self.lock_writers().open.values() {
             log_sync::sync_segment(w.file(), false)?;
         }
         Ok(())
@@ -1868,7 +2013,7 @@ impl Store for LocalStore {
     }
 
     fn close_log(&self, id: &str) {
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.close_writer_locked(id, &mut writers);
     }
 
@@ -2054,11 +2199,12 @@ impl Store for LocalStore {
 
     fn delete(&self, id: &str) -> Result<()> {
         let _open = self.writable()?;
-        if let Some(w) = self.writers.lock_or_recover().open.remove(id) {
+        if let Some(w) = self.lock_writers().open.remove(id) {
             w.retire();
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
         self.segment_starts.forget(id);
         self.segment_kinds.forget(id);
@@ -2109,29 +2255,6 @@ impl Store for LocalStore {
     }
 }
 
-/// Sync a directory entry after a file or subdirectory was created or replaced.
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<()> {
-    #[cfg(test)]
-    if log_sync::fail_dir_sync(path) {
-        return Err(SyncFailed(std::io::Error::other("a failed folder sync (a test)")).into());
-    }
-    // The folder the held home has at `path` (`home_fs`), the one a rename through it changed.
-    let dir = crate::home_fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(path)?;
-    log_sync::sync_full(&dir).map_err(SyncFailed)?;
-    #[cfg(test)]
-    sync_model::folder_synced(path);
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<()> {
-    Ok(())
-}
-
 /// Open one event segment for append, owner-only from creation and after an
 /// older build left it with wider permissions.
 #[cfg(unix)]
@@ -2174,10 +2297,6 @@ mod line_rev_tests;
 #[cfg(test)]
 mod agent_session_history_tests;
 
-fn is_zero(v: &u64) -> bool {
-    *v == 0
-}
-
 #[cfg(test)]
 mod head_tests;
 #[cfg(test)]
@@ -2212,75 +2331,9 @@ thread_local! {
 #[path = "store/startup_tests.rs"]
 mod startup_tests;
 
-/// Tests only: the chat whose next commit (`compact.rs` `commit_compaction`) fails once its
-/// segments are in place, before its record says it is complete, as a failed write of that
-/// record does: the log is the shorter one already, and the call fails (review of #37284 at
-/// fd33a65b, F2).
 #[cfg(test)]
-static FAIL_BEFORE_MARKER: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: arms [`FAIL_BEFORE_MARKER`] for chat `id`, once.
+use test_write_fault::{between_segments, fails_before_marker, fails_kept_read};
 #[cfg(test)]
-pub(crate) fn fail_before_marker_once(id: &str) {
-    FAIL_BEFORE_MARKER.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());
-}
-
-/// Tests only: what runs once a commit of chat `id`'s staged log (`compact.rs`
-/// `commit_compaction`) replaced its first segment, before its second: a crash there, as a test
-/// copies what the disk holds then (review of #37284 at b7496c3f, F2).
-#[cfg(test)]
-type Crash = Box<dyn FnOnce() + Send>;
-
-// test-hook-allow: armed per chat id, and only that chat's run takes it
-#[cfg(test)]
-static BETWEEN_SEGMENTS: std::sync::Mutex<Vec<(String, Crash)>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: arms [`BETWEEN_SEGMENTS`] for chat `id`, once. The hook is process-wide and tests
-/// run in parallel: `id` is a chat no other test uses, or another test's commit takes the crash.
-#[cfg(test)]
-pub(crate) fn between_segments_once(id: &str, crash: Crash) {
-    BETWEEN_SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).push((id.to_owned(), crash));
-}
-
-/// Runs [`between_segments_once`]'s crash of chat `id`, on the committing thread.
-#[cfg(test)]
-fn between_segments(id: &str) {
-    let crash = {
-        let mut armed = BETWEEN_SEGMENTS.lock().unwrap_or_else(|e| e.into_inner());
-        let at = armed.iter().position(|(at, _)| at == id);
-        at.map(|at| armed.swap_remove(at).1)
-    };
-    if let Some(crash) = crash {
-        crash();
-    }
-}
-
-/// Tests only: the chats whose reads of their kept records (`parked.json`, `Store::kept_parked`)
-/// fail, as a transient read error does, until [`kept_reads_again`] (review of #37284 at
-/// 23e76b07, F2). Per chat: tests run at once.
-#[cfg(test)]
-static FAIL_KEPT_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: every read of chat `id`'s kept records fails from now ([`FAIL_KEPT_READ`]).
-#[cfg(test)]
-pub(crate) fn fail_kept_reads(id: &str) {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());
-}
-
-/// Tests only: chat `id`'s kept records read again.
-#[cfg(test)]
-pub(crate) fn kept_reads_again(id: &str) {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a != id);
-}
-
-#[cfg(test)]
-fn fails_kept_read(id: &str) -> bool {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|a| a == id)
-}
-
-#[cfg(test)]
-fn fails_before_marker(id: &str) -> bool {
-    let mut armed = FAIL_BEFORE_MARKER.lock().unwrap_or_else(|e| e.into_inner());
-    let at = armed.iter().position(|a| a == id);
-    at.map(|at| armed.swap_remove(at)).is_some()
-}
+pub(crate) use test_write_fault::{
+    between_segments_once, fail_before_marker_once, fail_kept_reads, kept_reads_again,
+};

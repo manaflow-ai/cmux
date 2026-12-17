@@ -109,6 +109,7 @@ import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".
 /// - `where-machine`: Project | Where (This Mac, Cloud, Other devices). Other devices lists the person's
@@ -203,7 +204,6 @@ export function ComposerContext({
   onConnect,
   connectOnlyWhenEmpty = false,
   onOffload,
-  placeControl,
   offloads = NO_OFFLOADS,
   offloadReasons,
   moveTargets,
@@ -296,8 +296,6 @@ export function ComposerContext({
   /// A started chat's one move in the environment picker: Move to Cloud (chat on this Mac) or Bring Back Local
   /// (chat a move put on Cloud), as `offloads` lists. None when the host passes none (floating chat).
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the Move rows, which stay. None while the app reports no place.
-  placeControl?: React.ReactNode;
   /// The moves the app offers this chat now (`pane.tabState` `moves`): the picker offers only these, whatever the machine's kind.
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (`pane.tabState` `moveReasons`, e.g. no first message): the row is disabled and says so.
@@ -375,6 +373,7 @@ export function ComposerContext({
   const github = githubSeam ?? pageGitHub;
   const shownMachines = cloudMachines ?? accountMachines;
   // The kept list's age (cloudMachines.ts lastSeenAt): only the app's list has one, not a seam's.
+  const cloudOn = useReleaseFlag("cloudRelease");
   const accountLastSeenAt = useCloudLastSeenAt();
   const cloudLastSeenAt = cloudMachines ? undefined : accountLastSeenAt;
   // The page's own acpmux by name: this Mac, or the machine a remote route reaches (chatMachine.ts).
@@ -399,6 +398,9 @@ export function ComposerContext({
       shownMachines,
       newChat,
     );
+    // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
+    if (!cloudOn)
+      return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
@@ -418,6 +420,7 @@ export function ComposerContext({
     newChat,
     shownMachines,
     t,
+    cloudOn,
   ]);
   // On open, and every few seconds while open: re-read acpmux's peers and, for a new chat, the app's Cloud
   // machines. A menu with connect rows also reads the Cloud account, so Sign in goes away once signed in
@@ -1403,7 +1406,8 @@ export function ComposerContext({
               selected={selectedComputer}
               disabled={computerDisabled}
               {...(onRefreshMachines ? { onOpen: onRefreshMachines } : {})}
-              extras={
+              extras={withoutCloudExtras(
+                cloudOn,
                 onboardingConnect
                   ? [
                       {
@@ -1448,13 +1452,12 @@ export function ComposerContext({
                           onSelect: () => onConnect(cloudSignedIn === true ? "cloud" : "cloudSignIn"),
                         },
                       ]
-                    : undefined
-              }
+                    : undefined,
+              )}
               closeOnTrustAsk={closeOnTrustAsk}
               onPick={pickComputer}
             />
           )}
-          {started && placeControl}
           {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
               answers, and again after a team change or a refused read, which hid this button at random:
               https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
@@ -2032,4 +2035,9 @@ function LocationPicker({
       </Popover>
     </span>
   );
+}
+
+/// The Computer menu's setup rows without New Cloud Machine and Sign in for Cloud while cmux Cloud is off by release flag.
+function withoutCloudExtras<E extends { id: string }>(cloudOn: boolean, extras: E[] | undefined): E[] | undefined {
+  return cloudOn || !extras ? extras : extras.filter((extra) => extra.id !== "cloud" && extra.id !== "cloudSignIn");
 }

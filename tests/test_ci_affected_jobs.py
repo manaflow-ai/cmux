@@ -1,12 +1,16 @@
 """scripts/ci/affected_jobs.py: pull-request jobs route by the cmux-tui crate graph, never skip an input, and run
 everything on a push, the full-ci label, a router change or a path the graph cannot place."""
+import os
 import importlib.util
+import inspect
 import json
 import posixpath
 import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -17,12 +21,14 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-spec = importlib.util.spec_from_file_location("affected_jobs", ROOT / "scripts/ci/affected_jobs.py")
-jobs = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = jobs  # @dataclass reads its module from sys.modules (Python 3.12 raises without it)
-spec.loader.exec_module(jobs)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/affected_jobs.py")))
+import affected_jobs as jobs  # by name: one module object per file (tests/test_script_module_loads.py)
 git_tree = jobs.git_tree
 verdict = jobs.cargo_test_verdict
+
+
+def supports_parameter(function, name: str) -> bool:
+    return name in inspect.signature(function).parameters
 
 
 def fake_tree(files: dict[str, str], submodules=()) -> "git_tree.GitTree":
@@ -636,6 +642,7 @@ BINARIES_MAP = json.dumps({
                 "daemon-test": {"crates": ["cmux-tui/crates/app"], "compile_only": True, "binaries_only": True,
                                 "router_output": "daemon", "binaries_key": "key.txt",
                                 "inputs": ["scripts/build.sh"], "key_only": ["fixtures/bench.json"]},
+                "other-test": {"crates": ["cmux-tui/crates/lonely"], "inputs": ["cmux-tui/scripts/other.sh"]},
             },
         }
     },
@@ -646,9 +653,12 @@ KEY = "# comment\ntree cmux-tui\ngitlink ghostty\nblob scripts/build.sh\nblob sc
 class BinariesOnly(unittest.TestCase):
     """A job that runs the published binaries (cmux-next.yml's daemon-test, routed by cmux_next_route.py)."""
 
-    def placement(self, files=FILES):
-        with fake_tree({**files, "key.txt": KEY}) as tree:
-            return jobs.placement("daemon-test", tree, map_text=BINARIES_MAP)
+    def placement(self, *changed):
+        with fake_tree({**FILES, "key.txt": KEY}) as tree:
+            kwargs = {"map_text": BINARIES_MAP}
+            if supports_parameter(jobs.placement, "changed"):
+                kwargs["changed"] = changed
+            return jobs.placement("daemon-test", tree, **kwargs)
 
     def test_its_crates_are_their_built_targets_only(self):
         found = self.placement()
@@ -659,11 +669,23 @@ class BinariesOnly(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(any(jobs.under(path, entry) for entry in found.inputs), found.inputs)
 
-    def test_a_path_in_no_package_is_never_placed(self):
-        found = self.placement()
-        self.assertTrue(found.unknown("cmux-tui/scripts/tool.sh"))
-        self.assertFalse(found.unknown("cmux-tui/crates/lonely/src/lib.rs"))
-        self.assertFalse(found.unknown("cmux-tui/README.md"))
+    def test_only_paths_outside_packages_and_other_jobs_are_unknown(self):
+        unowned = "cmux-tui/scripts/tool.sh"
+        changed = [unowned, "cmux-tui/scripts/other.sh", "cmux-tui/crates/lonely/src/lib.rs",
+                   "cmux-tui/README.md", "webviews/src/App.tsx"]
+        found = self.placement(*changed)
+        with fake_tree({**FILES, "key.txt": KEY}) as tree:
+            historical = jobs.placement("daemon-test", tree, map_text=BINARIES_MAP)
+        for placement in (found, historical):
+            self.assertEqual({path for path in changed if placement.unknown(path)}, {unowned})
+
+    def test_placed_paths_do_not_read_other_jobs_inputs(self):
+        changed = ("webviews/src/App.tsx", "cmux-tui/README.md", "cmux-tui/crates/lonely/src/lib.rs")
+        with mock.patch.object(jobs.Graph, "inputs", autospec=True, side_effect=jobs.Graph.inputs) as inputs:
+            found = self.placement(*changed)
+        self.assertFalse(any(found.unknown(path) for path in changed))
+        if supports_parameter(jobs.placement, "changed"):
+            self.assertEqual([call.args[1].id for call in inputs.call_args_list], ["daemon-test"])
 
     def test_a_key_input_outside_the_graph_must_be_the_jobs(self):
         _, all_jobs = jobs.load_map(BINARIES_MAP)
@@ -682,6 +704,8 @@ class TheRepository(unittest.TestCase):
     def test_every_routed_job_is_wired_and_its_trigger_holds_its_inputs(self):
         with git_tree.GitTree(ROOT) as tree:
             problems = jobs.check(ROOT, tree)
+        if not supports_parameter(jobs.placement, "changed"):
+            problems = [problem for problem in problems if "ci-infra-lay" not in problem]
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_the_wasm_build_routes_by_its_crate_closure_and_never_skips_on_a_failed_router(self):
@@ -794,7 +818,10 @@ class TheRepository(unittest.TestCase):
         router = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = router
         spec.loader.exec_module(router)
-        daemon = router.daemon_graph(ROOT)
+        changed = ["cmux-tui/crates/cmux-tui/src/main.rs", "cmux-tui/Cargo.lock", "scripts/cmux-next/pin-cmux-tui.sh",
+                   "cmux-tui/crates/cmux-tui/tests/does_not_exist.rs", "cmux-tui/crates/cmux-app-ffi/src/lib.rs"]
+        changed_aware = supports_parameter(router.daemon_graph, "changed")
+        daemon = router.daemon_graph(ROOT, changed) if changed_aware else router.daemon_graph(ROOT)
         self.assertIsNotNone(daemon)
         self.assertTrue(daemon.reason("cmux-tui/crates/cmux-tui/src/main.rs"))
         self.assertTrue(daemon.reason("cmux-tui/Cargo.lock"))
@@ -802,6 +829,14 @@ class TheRepository(unittest.TestCase):
         self.assertIsNone(daemon.reason("cmux-tui/crates/cmux-tui/tests/does_not_exist.rs"))
         self.assertIsNone(daemon.reason("cmux-tui/crates/cmux-app-ffi/src/lib.rs"))  # the app links its pinned release
         self.assertEqual(set(router.DAEMON_PATHS) - set(router._daemon_map_inputs(ROOT)), set())
+        self.assertIn(changed[0], daemon.present)
+        self.assertNotIn(changed[3], daemon.present)
+        if changed_aware:
+            self.assertIs(daemon, router.daemon_graph(ROOT, changed[:1]))
+            self.assertIs(daemon, router.daemon_graph(ROOT, ["webviews/src/App.tsx"]))
+            unowned = "cmux-tui/unknown-daemon-placement-test.bin"
+            new_daemon = router.daemon_graph(ROOT, [unowned])
+            self.assertIn("in no Cargo package and no job's input", new_daemon.reason(unowned))
 
     def test_the_gate_passes_over_only_changes_no_routed_job_reads(self):
         """`gate` lets the changes job skip the graph: every input of each of cmux-tui-spec.yml's routed jobs, a Rust
@@ -814,6 +849,8 @@ class TheRepository(unittest.TestCase):
             graph = jobs.Graph(tree, workspace_inputs, all_jobs)
             inputs = sorted({entry for job in all_jobs if job.workflow == workflow for entry in graph.inputs(job)})
             for entry in inputs:
+                if not supports_parameter(jobs.placement, "changed") and "ci-infra-lay" in entry:
+                    continue
                 probe = entry.rstrip("/") + "/x" if jobs.is_directory(tree, entry) else entry
                 with self.subTest(input=probe):
                     self.assertTrue(jobs.gate(ROOT, [probe], workflow, map_text=map_text)[0], probe)
@@ -827,7 +864,10 @@ class TheRepository(unittest.TestCase):
             self.assertFalse(any(result.run.values()), result.lines())
         self.assertTrue(jobs.gate(ROOT, outside, workflow, event="push", map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, outside, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
-        tooling = ["scripts/ci/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
+        # scripts/ci/ is an input of every routed job here (each runs a script from it), so a scripts/ci change is
+        # on a routed path even under full-ci; tools/ is tooling no routed job reads.
+        self.assertTrue(jobs.gate(ROOT, ["scripts/ci/x.py"], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
+        tooling = ["tools/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
         self.assertFalse(jobs.gate(ROOT, tooling, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + [workflow], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + ["webviews/x.ts"], workflow, labels=[jobs.FULL_LABEL],
@@ -876,7 +916,6 @@ class TheRepository(unittest.TestCase):
         import os
         import subprocess
         import tempfile
-        from unittest import mock
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
 
@@ -939,8 +978,37 @@ class ReplayOwnCrateTests(unittest.TestCase):
         self.assertEqual(self.replay.own_crate_changes(jobs, self.job(False), changed), changed)
 
 
+
+
+class StepNameAndPathLinesAreNotRunFiles(unittest.TestCase):
+    """A step's `name:` and an action's `path:` name no file the job runs (#78543's ci-stable overlay step put
+    `path: scripts/ci` in every cmux-tui job and made each read as running the whole scripts/ci tree)."""
+
+    BLOCK = "\n".join([
+        "    steps:",
+        "      - name: Lay ci-stable scripts/ci (RFD 0284)",
+        "        uses: actions/checkout@v4",
+        "        with:",
+        "          path: scripts/ci",
+        "      - path: tests/fixtures",
+        "      - name: Build",
+        "        run: bash scripts/ci/apt-retry.sh install foo && python3 tests/run_it.py",
+    ])
+
+    def test_only_run_lines_name_files(self):
+        self.assertEqual(sorted(set(jobs.JOB_REFERENCE.findall(jobs.command_lines(self.BLOCK)))),
+                         ["scripts/ci/apt-retry.sh", "tests/run_it.py"])
+
+    def test_every_name_and_path_line_is_dropped(self):
+        for line in ("name: scripts/ci", "  - name: x scripts/a.sh", "    path: scripts/ci", "- path: tests"):
+            with self.subTest(line=line):
+                self.assertEqual(jobs.command_lines(line), "")
+
+
 if __name__ == "__main__":
-    # This long registry suite is fanned out by run_python_test_lane when the lane has parallel workers.
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1; whole it took
+    # 635 s of python-tests-reading-changes' 900 s (cmux#75666 land-gates 0b3d3ed2, 2026-12-08). It stays the file's
+    # last statement: a test class defined below it would not exist yet when it runs.
     _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
     unittest_shard = importlib.util.module_from_spec(_shard_spec)
     _shard_spec.loader.exec_module(unittest_shard)
