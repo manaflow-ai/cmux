@@ -291,17 +291,17 @@ struct RemoteLayerOverlayTests {
     @Test("the overlay with the pane's keyboard reads as key, no other window does, and it is freed as any window")
     func keying() {
         #expect(RemoteLayerOverlayKeying.install())
-        var panel: NSPanel? = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
-        panel?.isReleasedWhenClosed = false
+        var held: NSPanel? = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        held?.isReleasedWhenClosed = false
         let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         other.isReleasedWhenClosed = false
         defer {
             // Freed here: AppKit removes its own observers of the window, which a changed class once broke.
             RemoteLayerOverlayKeying.key = nil
             RemoteLayerOverlayKeying.hostKey = false
-            panel = nil
+            held = nil
         }
-        guard let panel else { return }
+        guard let panel = held else { return }
         #expect(panel.className == "NSPanel")
         #expect(!panel.isKeyWindow)
         RemoteLayerOverlayKeying.key = panel

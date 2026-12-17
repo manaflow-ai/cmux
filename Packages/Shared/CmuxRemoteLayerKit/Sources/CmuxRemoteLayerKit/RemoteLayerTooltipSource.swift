@@ -146,8 +146,10 @@ final class RemoteLayerTooltipRects {
         guard let entries = table.object(forKey: view) else { return nil }
         for entry in entries.list.reversed() where entry.rect.contains(point) {
             guard let owner = entry.owner, !(owner is NSString) else { continue }
-            let text = (owner as? any NSViewToolTipOwner)?.view(view, stringForToolTip: entry.tag, point: point, userData: entry.userData)
-                ?? (owner as? NSObject)?.description ?? ""
+            // Asked by the method, not by a cast to `NSViewToolTipOwner`: the protocol was informal for years, and an
+            // owner that implements the method without declaring it (AppKit's own views) would be read as its description.
+            let asked: String? = owner.view?(view, stringForToolTip: entry.tag, point: point, userData: entry.userData)
+            let text = asked ?? (owner as? NSObject)?.description ?? ""
             if !text.isEmpty { return (text, entry.rect) }
         }
         return nil
