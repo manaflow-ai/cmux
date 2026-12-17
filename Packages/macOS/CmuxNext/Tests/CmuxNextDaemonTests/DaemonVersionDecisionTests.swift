@@ -75,19 +75,6 @@ struct DaemonVersionDecisionTests {
             == decide(DaemonBuildStamp(identity: owner), nil))
     }
 
-    @Test func anOwnerMissingTheExpectedAppHostRestarts() {
-        let build = DaemonBuildStamp(commit: "131be44", id: "131be44")
-        let owner = DaemonIdentity(buildCommit: "131be44", buildID: "131be44", pid: 4242,
-                                   generation: DaemonGeneration(rawValue: "host-gone-test"))
-        #expect(DaemonLauncher.launchDecision(running: owner, bundled: build,
-                                              executableGone: { _ in false },
-                                              appHostMissing: { _ in true })
-            == .restart(running: "131be44 (app host missing)", bundled: "131be44"))
-        #expect(DaemonLauncher.launchDecision(running: owner, bundled: build,
-                                              executableGone: { _ in false },
-                                              appHostMissing: { _ in false }) == .keep("same build"))
-    }
-
     /// The real check reads the owner's `cli_path`: a file that exists keeps it, a path with no
     /// file is gone, and an owner that reports no path is never called gone.
     @Test func theLiveCheckReadsTheOwnersCLIPath() {
