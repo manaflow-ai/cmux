@@ -63,6 +63,30 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         }
     }
 
+    /// A loaded page's text: `evaluate` runs `pageTextScript` (isolated world, no gesture) and answers its string.
+    package static func pageText(_ evaluate: @escaping @Sendable (String) async -> String?) -> TextSource {
+        TextSource(origin: .page) { await evaluate(pageTextScript).map(lines) }
+    }
+
+    /// A file tab's file as its machine has it saved: `read` answers its text.
+    package static func fileText(_ read: @escaping @Sendable () async -> String?) -> TextSource {
+        TextSource(origin: .file) { await read().map(lines) }
+    }
+
+    /// A page's visible text, as classic's index read it (400,000 characters at most).
+    package static let pageTextScript = "(() => { const b = document.body; return b ? String(b.innerText || '').slice(0, 400000) : ''; })()"
+
+    /// `items` with those of `first` (the active window's workspace) at the front, the rest in their order.
+    package static func ordered<T>(_ items: [T], first: String?, id: (T) -> String) -> [T] {
+        guard let first else { return items }
+        return items.filter { id($0) == first } + items.filter { id($0) != first }
+    }
+
+    /// A tab row's symbol: a browser's globe, a chat's bubble, a file tab's page, else a terminal.
+    package static func symbol(browser: Bool, chat: Bool, of source: Source) -> String {
+        browser ? "globe" : chat ? "bubble.left" : source.texts.contains { $0.origin == .file } ? "doc.text" : "terminal"
+    }
+
     /// A page or file read that takes longer is left out (the page is busy, the machine slow).
     package static let textTimeout: Duration = .seconds(2)
     /// Lines kept per page or file: a 50 MB log never becomes the whole search.

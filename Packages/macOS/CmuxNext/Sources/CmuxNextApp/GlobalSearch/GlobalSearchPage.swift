@@ -56,12 +56,7 @@ enum GlobalSearchPage {
         let showChat: RevealChat = revealChat ?? { located, _ in reveal(located, nil) }
         return byTab.mapValues { tab in
             let located = tab.located
-            let symbol = switch located.tab.kind {
-            case .browser: "globe"
-            case .conversation: "bubble.left"
-            case .pty, .remoteTerminal: "terminal"
-            case .other: tab.source.texts.contains { $0.origin == .file } ? "doc.text" : "square.grid.2x2"
-            }
+            let symbol = GlobalSearchCorpus.symbol(browser: located.tab.kind == .browser, chat: located.tab.kind == .conversation, of: tab.source)
             return GlobalSearchChatSource.OpenTab(
                 tabID: tab.source.tabID, title: tab.title, place: tab.place,
                 acpmuxSessionID: tab.acpmuxSessionID, harnessSessionID: tab.harnessSessionID,

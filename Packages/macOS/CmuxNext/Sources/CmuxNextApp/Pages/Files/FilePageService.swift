@@ -8,7 +8,6 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextPages
-import CmuxNextPalette
 import CmuxNextSettings
 import Foundation
 import CmuxNextWakeups
@@ -145,14 +144,6 @@ final class FilePageService: InternalPageProvider {
     func location(_ key: String) -> (file: URL, machine: DaemonService)? {
         guard let file = file(key), let id = tabs[key]?.machine, let machine = services.machines.anyDaemon(machine: id) else { return nil }
         return (file, machine)
-    }
-
-    /// Tab `key`'s file as lines for Search All Windows, read from its machine as it is saved; nil
-    /// for the empty state or a file that cannot be read.
-    func searchLines(_ key: String) async -> [String]? {
-        guard let tab = tabs[key], let file = tab.provider?.file ?? tab.file,
-              let snapshot = try? await tab.files.read(file, inWorkspace: false) else { return nil }
-        return GlobalSearchCorpus.lines(snapshot.text)
     }
 
     /// A file that this Mac's Finder and external apps may open. Remote paths are never local URLs.

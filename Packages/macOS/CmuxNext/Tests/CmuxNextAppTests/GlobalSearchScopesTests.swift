@@ -39,7 +39,7 @@ struct GlobalSearchScopesTests {
         daemon.store.apply(snapshot: DaemonTree(workspaces: snapshots))
         let models = daemon.store.workspaces.map { ($0, daemon) }
         let firstID = first.flatMap { name in daemon.store.workspaces.first { $0.displayName == name }?.id }
-        let tabs = GlobalSearchHandlers.searchable(GlobalSearchHandlers.ordered(models, first: firstID),
+        let tabs = GlobalSearchHandlers.searchable(GlobalSearchCorpus.ordered(models, first: firstID) { $0.0.id },
                                                    titles: TabTitleResolver(), texts: texts)
         return (tabs, Dictionary(tabs.map { ($0.source.tabID, $0) }, uniquingKeysWith: { first, _ in first }))
     }

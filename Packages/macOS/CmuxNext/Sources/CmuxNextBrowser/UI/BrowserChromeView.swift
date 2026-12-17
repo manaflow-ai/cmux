@@ -203,16 +203,8 @@ public final class BrowserChromeView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the find bar with `seed` in its field (Search All Windows' match), finding it at once
-    /// when the bar is already shown and focused.
-    public func showFindBar(seed: String) {
-        let findBar = self.findBar
-        findBar.pill.query = seed
-        showFindBar()
-    }
-
-    public func showFindBar() {
-        let findBar = self.findBar, wasHidden = findBar.isHidden
+    public func showFindBar(seed: String? = nil) { // seed: the field's text (Search All Windows' match)
+        let findBar = self.findBar, wasHidden = findBar.isHidden; if let seed { findBar.pill.query = seed }
         let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
         findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
         if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }

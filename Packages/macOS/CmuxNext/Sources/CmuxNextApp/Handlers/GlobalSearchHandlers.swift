@@ -24,10 +24,8 @@ enum GlobalSearchHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
         registry.bind("globalSearch", invoke: { invocation in
             let query = invocation["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let services = ctx.services
-            let tabs = searchable(ordered(services.machines.allWorkspaces, first: ctx.activeWindow?.state.workspaceID),
-                                  titles: TabTitleResolver(services: services),
-                                  agentTabs: services.agentTabs,
+            let services = ctx.services, workspaces = GlobalSearchCorpus.ordered(services.machines.allWorkspaces, first: ctx.activeWindow?.state.workspaceID) { $0.0.id }
+            let tabs = searchable(workspaces, titles: TabTitleResolver(services: services), agentTabs: services.agentTabs,
                                   texts: { textSources(of: $0, services: services) })
             let hasChatSources = ctx.services.chatsFeed != nil || AgentLaneStore.shared.socketPath != nil
             guard !tabs.isEmpty || hasChatSources else { return ctx.refuse(GlobalSearchStrings.noTabs) }
@@ -107,36 +105,17 @@ enum GlobalSearchHandlers {
         ctx.services.windows.afterNextContent(in: controller, showing: located.workspace.id, find)
     }
 
-    /// `workspaces` with workspace `first` (the active window's) at the front, the rest in their order.
-    static func ordered(_ workspaces: [(WorkspaceModel, DaemonService)], first: String?) -> [(WorkspaceModel, DaemonService)] {
-        guard let first else { return workspaces }
-        return workspaces.filter { $0.0.id == first } + workspaces.filter { $0.0.id != first }
-    }
-
-    /// A tab's text beyond its terminal and transcript: a loaded browser page's text (read in an
-    /// isolated world, no gesture), a markdown or code file tab's file (from its machine).
-    @MainActor
-    static func textSources(of tab: TabModel, services: AppServices) -> [GlobalSearchCorpus.TextSource] {
-        let id = tab.id
-        if tab.kind == .browser {
-            guard services.cache.existingBrowser(id) != nil else { return [] }
-            return [GlobalSearchCorpus.TextSource(origin: .page) { @MainActor [weak services] in
-                guard let page = services?.cache.existingBrowser(id)?.tab,
-                      case .string(let text)? = try? await page.evaluate(pageTextScript, world: .isolated, gesture: .cmux)
-                else { return nil }
-                return GlobalSearchCorpus.lines(text)
-            }]
+    /// A loaded browser page's text, or a markdown or code file tab's file from its machine.
+    private static func textSources(of tab: TabModel, services: AppServices) -> [GlobalSearchCorpus.TextSource] {
+        let id = tab.id, key = FilePageHandlers.providerKey(id, services)
+        if tab.kind == .browser, let page = services.cache.existingBrowser(id)?.tab {
+            return [.pageText { @MainActor script in try? await page.evaluate(script, world: .isolated, gesture: .cmux).stringValue }]
         }
-        let key = FilePageHandlers.providerKey(id, services)
-        guard let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }) else { return [] }
-        return [GlobalSearchCorpus.TextSource(origin: .file) { @MainActor [weak services] in
-            guard let services else { return nil }
-            return await FilePageHandlers.service(kind, services).searchLines(key)
-        }]
+        guard let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }),
+              let (file, machine) = FilePageHandlers.service(kind, services).location(key) else { return [] }
+        let files = FilePageHandlers.service(kind, services).machineFiles(on: machine)
+        return [.fileText { @MainActor in try? await files.read(file, inWorkspace: false).text }]
     }
-
-    /// A page's visible text, as classic's index read it (400,000 characters at most).
-    static let pageTextScript = "(() => { const b = document.body; return b ? String(b.innerText || '').slice(0, 400000) : ''; })()"
 
     static func searchable(_ workspaces: [(WorkspaceModel, DaemonService)], titles: TabTitleResolver,
                            agentTabs: AgentTabStore? = nil,
