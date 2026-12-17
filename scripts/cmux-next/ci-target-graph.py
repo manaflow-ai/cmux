@@ -302,6 +302,18 @@ def missing_declared(graph: dict, manifest: str) -> list[str]:
     return sorted(declared - set(graph["targets"]) - LINUX_ONLY_TARGETS)
 
 
+# A local package the manifest declares by a literal path, matched after SWIFT_COMMENT_OR_STRING blanks the comments.
+DECLARED_PACKAGE = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
+
+
+def missing_packages(graph: dict, manifest: str) -> list[str]:
+    """Local packages the manifest declares by path but the graph lost: a dump whose fileSystem paths are
+    outside this checkout (local_packages drops them) would route no package change to its users."""
+    code = SWIFT_COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", manifest)
+    declared = {Path(path).name for path in DECLARED_PACKAGE.findall(code)}
+    return sorted(declared - set(graph["packages"]))
+
+
 def render(graph: dict) -> str:
     return json.dumps(graph, indent=2, sort_keys=False) + "\n"
 
@@ -638,6 +650,15 @@ def main(argv: list[str]) -> int:
             f"refused: the package dump has no {', '.join(missing)}, which "
             f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares: the dump is incomplete or read another manifest. "
             "Nothing written; dump this checkout's own Package.swift.",
+            file=sys.stderr,
+        )
+        return REFUSED
+    lost = missing_packages(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
+    if lost:
+        print(
+            f"refused: the package dump resolves no local package {', '.join(lost)} inside {ROOT}, though "
+            f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares it by path: the dump read another checkout's "
+            "packages. Nothing written; dump this checkout's own Package.swift.",
             file=sys.stderr,
         )
         return REFUSED

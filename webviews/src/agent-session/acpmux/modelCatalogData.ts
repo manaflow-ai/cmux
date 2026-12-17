@@ -189,6 +189,16 @@ type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configO
 
 const providerHarnesses: CatalogHarness[] = [
   {
+    id: "antigravity",
+    // l10n-allow: a product's name
+    name: "Antigravity",
+    brand: "antigravity",
+    families: ["antigravity"],
+    modelSource: "probe",
+    docsUrl: "https://antigravity.google",
+    models: [],
+  },
+  {
     id: "muse",
     // l10n-allow: a product's name
     name: "Muse Code",
@@ -211,6 +221,33 @@ const providerHarnesses: CatalogHarness[] = [
       { id: "grok-build-0.1", name: "Grok Build", shortName: "Grok Build" },
       { id: "grok-4.7", name: "Grok 4.7", shortName: "4.7" },
     ],
+  },
+  {
+    id: "kimi-code",
+    // l10n-allow: product name
+    name: "Kimi Code",
+    brand: "kimi",
+    families: ["kimi-code"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "qwen-code",
+    // l10n-allow: product name
+    name: "Qwen Code",
+    brand: "qwen",
+    families: ["qwen-code"],
+    modelSource: "probe",
+    models: [],
+  },
+  {
+    id: "factory-droid",
+    // l10n-allow: product name
+    name: "Factory Droid",
+    brand: "factory",
+    families: ["factory-droid"],
+    modelSource: "probe",
+    models: [],
   },
   {
     id: "github-copilot-cli",
@@ -668,6 +705,14 @@ export function buildPickerCatalog({
   // launch id and its own variants, never another provider's default.
   const shared = acpmux.find((row) => row.id === "opencode" && !row.endpoint && !row.unavailable);
   acpmux = acpmux.map((row) => {
+    // Saved registry profiles infer the first word as their family. Discovery reports the
+    // full id. Match both without folding the separate legacy "kimi" CLI into Kimi Code.
+    if (
+      !row.endpoint &&
+      (row.id === "kimi-code" || row.id === "qwen-code" || row.id === "factory-droid") &&
+      (!row.family || row.family === row.id.split("-")[0])
+    )
+      return { ...row, family: row.id };
     if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
     const belongs = (id: string) => id.startsWith(row.id + "/");
     const live =

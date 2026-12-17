@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { releaseFlagOn } from "../../../experiments/releaseFlags";
 import type { ImmersivePayload } from "./ImmersiveOnboarding";
 
 // What the stage chrome shares with the stages. It is a module of its own so the chrome file exports components only.
@@ -7,7 +6,6 @@ import type { ImmersivePayload } from "./ImmersiveOnboarding";
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
-  { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
   { stageIndex: 5, label: "Make Yours" },
@@ -15,18 +13,18 @@ const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }
 ];
 
 export function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageIndex: number; label: string }> {
-  if (state.activeStages && state.activeStages.length > 0) return state.activeStages;
+  if (state.activeStages && state.activeStages.length > 0) {
+    return state.activeStages.filter((step) => step.stageIndex !== 8 && step.label !== "Plans");
+  }
   if (!state.featureFlags) return DEFAULT_ACTIVE_STAGES;
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
     { stageIndex: 1, label: "Live Tour" },
-    { stageIndex: 2, label: "Agents" },
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
   stages.push({ stageIndex: 4, label: "Import" });
   stages.push({ stageIndex: 5, label: "Make Yours" });
-  if (state.featureFlags.pricingWall && releaseFlagOn("pricingRelease")) stages.push({ stageIndex: 8, label: "Plans" });
   stages.push({ stageIndex: 6, label: "Card" });
   return stages;
 }

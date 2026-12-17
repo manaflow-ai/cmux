@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -381,11 +382,11 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            ComposeOptionButton(symbol: "sparkle", title: "New \(Self.agentName(harness)) Workspace",
-                                detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
+            ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
+                                detail: "\(Self.agentName(harness)) in a terminal", agent: harness) { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            ComposeDisclosureRow(symbol: "sparkle", title: "New Agent Workspace",
+            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
@@ -393,7 +394,7 @@ struct WorkspaceComposeButton: View, Equatable {
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: "sparkle", title: Self.agentName(harness), detail: "In a terminal") {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal", agent: harness) {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -601,11 +602,13 @@ private struct ComposeOptionButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): the row draws its brand mark instead of `symbol`.
+    var agent: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil, agent: agent)
         }
         .buttonStyle(ComposeOptionStyle())
     }
@@ -636,9 +639,20 @@ private struct ComposeOptionLabel: View {
     let detail: String
     /// Nil: a plain option. False or true: the row opens in place, and is open.
     let disclosure: Bool?
+    /// A harness whose brand mark the tile draws instead of `symbol`.
+    var agent: String? = nil
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
+    @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
+    /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
+    @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
+
+    /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
+    private var style: ComposeIconStyle {
+        iconSwitch.isEmpty && ComposeGlyphFamily(glyphSwitch) != .symbols ? .soft : ComposeIconStyle(iconSwitch)
+    }
 
     var body: some View {
         Group {
@@ -652,6 +666,13 @@ private struct ComposeOptionLabel: View {
                         chevron
                     }
                     words.lineLimit(4)
+                }
+            } else if style == .baseline {
+                // The glyph sits on the title's line, not centered between title and subtitle.
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    tileView
+                    words.lineLimit(1)
+                    chevron
                 }
             } else {
                 HStack(spacing: 14) {
@@ -667,16 +688,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(theme.colors.label.color)
-            .frame(width: tile, height: tile)
-            .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
-            }
-            .accessibilityHidden(true)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, column: tile)
     }
 
     private var words: some View {
@@ -704,11 +716,105 @@ private struct ComposeOptionLabel: View {
     }
 }
 
+/// The New Workspace panel's row icon treatments (Developer > Switches > New Workspace Icons). Every one
+/// keeps the same column width, so titles, child rows and the Mac header stay aligned.
+enum ComposeIconStyle: String, CaseIterable {
+    /// A filled rounded square with a hairline border (today).
+    case tile
+    /// A: no tile, a regular-weight glyph in the secondary label color, centered in its column.
+    case bare
+    /// B: a borderless, quieter rounded square with a regular-weight glyph.
+    case soft
+    /// C: a borderless circular plate.
+    case circle
+    /// D: no tile, the glyph on the title's baseline, in the title's color.
+    case baseline
+    /// E: no tile, the symbol's fill variant, hierarchical.
+    case filled
+
+    init(_ raw: String) { self = Self(rawValue: raw) ?? .tile }
+}
+
+/// A row's icon in one `ComposeIconStyle`.
+struct ComposeOptionIcon: View {
+    let symbol: String
+    let style: ComposeIconStyle
+    var family: ComposeGlyphFamily = .symbols
+    /// A harness (`claude`, `codex`): its own brand mark, in its colors, instead of `symbol`.
+    var agent: String? = nil
+    let column: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        icon.accessibilityHidden(true)
+    }
+
+    /// The custom glyph family's mark for this row; empty for none. The agent rows keep buddy
+    /// (`CmuxSymbol.agent`) in every family: it is the agent's mark everywhere.
+    private var parts: [ComposeGlyphPart] {
+        guard let role = ComposeGlyphRole(symbol: symbol), role != .agent else { return [] }
+        return family.parts(role)
+    }
+
+    /// The row's mark: its custom glyph, or the SF Symbol in `font` when it has none.
+    @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
+        if let agent, ComposeAgentMark.has(agent) {
+            AgentBrandMark(agent: agent, size: (column * (large ? 0.66 : 0.56)).rounded(), style: .brand)
+        } else if !parts.isEmpty {
+            // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
+            ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
+        } else {
+            Image(symbol: symbol).font(font).imageScale(large ? .large : .medium)
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch style {
+        case .tile:
+            mark(.subheadline.weight(.medium))
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+                }
+        case .bare:
+            mark(.body, large: true)
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: column, height: column)
+        case .soft:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
+        case .circle:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .circle)
+        case .baseline:
+            mark(.callout, large: true)
+                .foregroundStyle(theme.colors.label.color)
+                // On its own line at Accessibility sizes, it takes the column's height like the others.
+                .frame(width: column, height: typeSize.isAccessibilitySize ? column : nil)
+        case .filled:
+            mark(.body)
+                .symbolVariant(.fill)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+        }
+    }
+}
+
 /// A choice under an open row: indented to the titles above, no tile, a check on the chosen one.
 private struct ComposeChildButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): its own brand mark instead of `symbol`.
+    var agent: String? = nil
     var checked = false
     let action: () -> Void
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
@@ -719,11 +825,17 @@ private struct ComposeChildButton: View {
             HStack(spacing: 14) {
                 // The icon only decorates; at Accessibility sizes its column goes to the words.
                 if !typeSize.isAccessibilitySize {
-                    Image(systemName: symbol)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(theme.colors.label2.color)
-                        .frame(width: tile)
-                        .accessibilityHidden(true)
+                    Group {
+                        if let agent, ComposeAgentMark.has(agent) {
+                            AgentBrandMark(agent: agent, size: (tile * 0.53).rounded(), style: .brand)
+                        } else {
+                            Image(symbol: symbol)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.colors.label2.color)
+                        }
+                    }
+                    .frame(width: tile)
+                    .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -815,5 +927,11 @@ struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
     var body: some View { host.composeButton() }
+}
+
+/// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
+/// Code and Codex icons"): a harness with a mark draws it; any other keeps buddy.
+enum ComposeAgentMark {
+    static func has(_ harness: String) -> Bool { AgentBrandCatalog.spec(forAgent: harness, pointSize: 16) != nil }
 }
 #endif

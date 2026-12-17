@@ -282,7 +282,7 @@ class KeyTests(unittest.TestCase):
 class PublicStatusTests(unittest.TestCase):
     PATH = "repos/manaflow-ai/cmux/actions/runs/100/attempts/1"
 
-    def test_public_response_ignores_github_credentials_and_blocks_redirects(self):
+    def test_public_response_sends_the_job_token_only_to_github_and_blocks_redirects(self):
         opener = MagicMock()
         response = opener.open.return_value.__enter__.return_value
         response.read.return_value = b'{"id":100}'
@@ -296,7 +296,7 @@ class PublicStatusTests(unittest.TestCase):
         self.assertIsNone(handler.redirect_request(None, None, 302, "", {}, "https://other.invalid"))
         request = opener.open.call_args.args[0]
         self.assertEqual(request.full_url, f"https://api.github.com/{self.PATH}")
-        self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
         self.assertEqual(opener.open.call_args.kwargs["timeout"], 5)
 
     def test_public_auth_and_rate_limit_failures_do_not_fall_back(self):

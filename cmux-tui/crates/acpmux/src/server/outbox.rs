@@ -604,11 +604,7 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         return reply;
     }
     let (status, settled) = outbox_status(hub, id, params).await?;
-    if settled {
-        Ok(relayed_status(hub, conn, status).await)
-    } else {
-        Ok(status)
-    }
+    if settled { Ok(relayed_status(hub, conn, status).await) } else { Ok(status) }
 }
 
 /// `_acpmux/send_status` of an outbox delivery `id`, waiting up to `waitMs` for it to settle.
@@ -673,10 +669,9 @@ async fn relayed_status(hub: &Arc<Hub>, conn: &Arc<Conn>, own: Value) -> Value {
     match super::mesh_send::status(hub, conn, &mesh, relay).await {
         Ok(mut status) => {
             // What `acpmux send` reads of an acceptance: whether it steered, and the session.
-            if let (Some(accepted), Some(kept)) = (
-                status.get_mut("accepted").and_then(Value::as_object_mut),
-                own.get("accepted"),
-            ) {
+            if let (Some(accepted), Some(kept)) =
+                (status.get_mut("accepted").and_then(Value::as_object_mut), own.get("accepted"))
+            {
                 for key in ["steer", "sessionId"] {
                     if let Some(v) = kept.get(key).filter(|v| !v.is_null()) {
                         accepted.insert(key.into(), v.clone());
