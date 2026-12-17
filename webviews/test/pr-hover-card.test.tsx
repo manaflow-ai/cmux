@@ -203,6 +203,17 @@ test("the card's chrome is quiet: borderless buttons, no divider, no underline, 
   expect(styles).not.toMatch(/\.cv-link-preview[^{}]*\{[^}]*--glass-(tint|backdrop):/);
 });
 
+test("the cmux browser destination is the app icon while keeping its spoken menu name", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const source = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/previewCard/OpenInMenu.tsx"), "utf8");
+  const styles = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/previewCard/previewCard.css"), "utf8");
+  expect(source).toContain('<Icon name="browser" size={16} className="acpmux-open-in__icon" />');
+  expect(source).toContain('<span className="acpmux-open-in__label--sr">{t("preview.cmuxBrowser")}</span>');
+  expect(styles).toContain(".acpmux-open-in__label--sr");
+  expect(styles).toContain("clip-path: inset(50%)");
+});
+
 // Leo 2026-11-22, a GitHub card that read "teamleaderleo/leo-workspace#7909" as its title and again as
 // the link under it: a line under the title that only repeats it is left out; one that says more stays.
 test("a line that repeats the card's title is left out, one that differs stays", async () => {
