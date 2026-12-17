@@ -310,6 +310,8 @@ public final class ConversationViewController: UIViewController {
     /// The docked keyboard's top edge (or the bottom safe-area edge): the
     /// composer's base line hangs from it (see `MobileKeyboardDock`).
     private(set) var keyboardDock: MobileKeyboardDock!
+    /// A pull down on the composer bar takes the keyboard with the finger (`MobileComposerPull`).
+    var composerPull: MobileComposerPull?
     /// Height of the docked keyboard when fully shown, from its notifications.
     var dockedKeyboardHeight: CGFloat = 0
     /// Top edge of the keyboard's latest end frame, in view coordinates.
@@ -623,7 +625,10 @@ public final class ConversationViewController: UIViewController {
         composer.keyboardSideInset = systemMinimumLayoutMargins.leading
         // As in Messages, a transcript drag takes the keyboard once the finger
         // reaches the field's top edge.
-        view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        // A pull on the bar holds its own padding until the finger lets go (`MobileComposerPull`).
+        if composerPull?.isPulling != true {
+            view.keyboardLayoutGuide.keyboardDismissPadding = ConversationKeyboardPinGeometry.dismissPadding(fieldHeight: composer.fieldHeight)
+        }
         followKeyboardProgress()
         let headerHeight = header.heightBelowSafeTop
         if headerBottom.constant != headerHeight {
@@ -785,9 +790,12 @@ public final class ConversationViewController: UIViewController {
 
     /// The finger's location while it drags the transcript over a shown
     /// keyboard (an interactive dismissal moves the keyboard with it).
+    /// A pull on the composer bar counts the same (`MobileComposerPull`).
     private var keyboardDragLocation: CGFloat? {
-        guard collectionView.isTracking, keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
-        return collectionView.panGestureRecognizer.location(in: view).y
+        let pull = composerPull.flatMap { $0.isPulling ? $0.pan : nil }
+        guard pull != nil || collectionView.isTracking,
+              keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
+        return (pull ?? collectionView.panGestureRecognizer).location(in: view).y
     }
 
     /// Applies the keyboard's position to the composer in the same layout
@@ -990,17 +998,9 @@ public final class ConversationViewController: UIViewController {
     /// keyboard left while the field stayed first responder, so tapping the
     /// field showed its edit menu instead of bringing the keyboard back.
     private func layoutRidingKeyboardAnimation() {
-        let remaining = UIView.inheritedAnimationDuration
-        guard remaining > 0 else {
-            view.layoutIfNeeded()
-            return
-        }
-        // Reduce Motion keeps this: it only ever rides the system keyboard's
-        // own animation (remaining > 0), which Reduce Motion doesn't remove;
-        // landing early would part the composer from the keyboard.
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) {
-            self.view.layoutIfNeeded()
-        }
+        // Rides the system keyboard's own animation; a let-go UIKit finishes in a
+        // few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride { self.view.layoutIfNeeded() }
     }
 
     var bottomOffset: CGPoint {
@@ -2155,6 +2155,15 @@ public final class ConversationViewController: UIViewController {
         // A status-bar tap's scroll ends at the top of what is loaded: the page above is read
         // meanwhile, and lands when the scroll is over (`endScrollToTop`).
         if isScrollingToTop { return store.prefetchOlder() }
+        // A page that is in the store but not in the rows yet (measured off the main thread, or held
+        // until the scroll is over) leaves the distance from the top stale: the rows still end where
+        // they ended before it, so the reader reads as at the top and every scroll tick asked for the
+        // page above that one too. Taps on the status bar in quick succession read 29 to 72 pages that
+        // way for one burst, from the phone's history with no wait, past the window's cap, and held the
+        // main thread for seconds (Aziz, 2026-12-16: "i still experience the crash when double jumping
+        // to top in super successive fashion"). The page's own landing asks again from where it put the
+        // reader (`rebuild`).
+        if liveGate.isMeasuring || liveGate.isHoldingPage { return }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
         // A trim that waits has the next frames: the page is asked for after it.

@@ -56,8 +56,10 @@ extension LiveCoordinator {
         let deviceID = identity.link
         let deviceName = deviceName
         let macID = session.macID
+        let pagesRecord = pagesRecord
         session.link.prepare = { link, _ in
-            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName)
+            await Self.prepareLink(link, pairing: pairing, macID: macID, deviceID: deviceID, deviceName: deviceName,
+                                   pagesRecord: pagesRecord)
         }
         session.feed.place = { [weak session] sessionID in session?.place(sessionID: sessionID) }
         session.terminalFeed.request = { [weak session] command, params, connection in
@@ -303,19 +305,19 @@ extension LiveCoordinator {
     }
 
     nonisolated static func prepareLink(_ link: any MacLink, pairing: LinkPairing?, macID: String? = nil, deviceID: String,
-                                        deviceName: String) async -> PreparedLink {
+                                        deviceName: String, pagesRecord: WorkspacePagesRecord = .standard) async -> PreparedLink {
         let auth = await pairing?.open(link: link, macID: macID)
         ConnectTimeline.shared.mark("pairing_opened")
         do {
             let args = WorkspaceSync.channelArgs()
             let channel = try await link.openChannel(service: "daemon", args: args)
             ConnectTimeline.shared.mark("daemon_channel_open")
-            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            let known = macID.map(WorkspaceSync.pagedBefore) ?? false
+            let pages = macID.map { WorkspaceSync.listsFirstPage($0, in: pagesRecord) } ?? false
+            let known = macID.map { WorkspaceSync.pagedBefore($0, in: pagesRecord) } ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known,
                                                                                         since: macID.flatMap(WorkspaceSync.heldCursor),
-                                                                                        snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
+                                                                                        snapshot: macID.map { WorkspaceSync.snapshotsFirstPage($0, in: pagesRecord) } ?? false,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
@@ -389,7 +391,8 @@ extension LiveCoordinator {
         let tree = session.workspaces.tree
         for terminal in session.terminals {
             guard let terminalSession = terminal.session,
-                  DaemonTerminalSession.shouldReattach(surface: terminalSession.surface, terminalID: terminalSession.terminalID, tree: tree)
+                  DaemonTerminalSession.shouldReattach(surface: terminalSession.surface, terminalID: terminalSession.terminalID,
+                                                       tabResourceID: terminalSession.tabResourceID, tree: tree)
             else { continue }
             terminalSession.reconnect()
         }
@@ -1268,14 +1271,15 @@ extension LiveCoordinator {
             let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }
-        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: open, openInput: { [weak self] in
+        let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, tabResourceID: place.tabResourceID,
+                                             programName: program, clientInfo: info, open: open, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
             // can overtake `auth`: it opens only once pairing passed (review m6).
             guard let self, let owner = await self.session(macID: macID) else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             let link = try await self.pairedLink(owner)
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        }, fromKept: place.kept)
+        }, fromKept: place.kept, generation: place.generation)
         if place.kept {
             // The Mac did not confirm it: the next launch does not try it again.
             terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
@@ -1691,6 +1695,12 @@ extension LiveCoordinator {
             macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
+        // The one place a cold load's part becomes the whole list (both marks clear below). The
+        // tree is whole by its read (`WorkspaceSync.bind`'s "whole list" line names which); this
+        // line names the step, so a part ever published as the list is found in one log.
+        if session.showsFirstRows || store.macListPartial.contains(macID) {
+            log.notice("list whole after part: mac=\(macID, privacy: .public) rows=\(tree.workspaces.count, privacy: .public) phase=\(String(describing: self.store.macDataPhase(macID)), privacy: .public) line=\(session.workspaces.daemon != nil, privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) resume_rows=\(session.workspaces.listResume?.count ?? 0, privacy: .public)")
+        }
         session.showsFirstRows = false
         store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
@@ -1771,6 +1781,15 @@ extension LiveCoordinator {
                 store.macConnection[macID] = .connecting
             }
         case .connected:
+            // The link is back under a part of the list: the part is still not the list, and its
+            // read goes on on this link (the bind that follows, or the read the kept link never
+            // stopped). Said here, in the step that takes "Reconnecting…" away, so nothing passes
+            // with the part on screen and no notice (pair G1, 2026-12-15: up to 1.36 s with 128 of
+            // 1,001 rows and no toast, until the bind said it). Only as the link comes back: a
+            // part failed with Retry on a link that stayed up keeps its Retry.
+            if store.macConnection[macID] != .connected, session.showsFirstRows || store.macListPartial.contains(macID) {
+                noteListReading(session, true)
+            }
             store.macConnection[macID] = .connected
             endOfflineHold(macID)
             // Every Mac's, not only the focused one's (`updateBanner`): its redial's grace needs it.
