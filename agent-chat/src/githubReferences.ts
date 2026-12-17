@@ -23,6 +23,15 @@ const SHA_MAX_LENGTH = 12;
 /// GitHub issue numbers stay well inside nine digits.
 const MAX_ISSUE_NUMBER_DIGITS = 9;
 
+/// Short repository names used in agent messages. These are aliases for the
+/// repositories the fleet actually uses. Unknown names stay plain text rather
+/// than being guessed into a GitHub owner or repository.
+const REPOSITORY_ALIASES: Record<string, string> = {
+  hq: "manaflow-ai/cmuxterm-hq",
+  infra: "manaflow-ai/cmux-infra",
+  lw: "teamleaderleo/leo-workspace",
+};
+
 /// A GitHub issue, pull request, or commit that a token names without a URL.
 export interface GitHubReference {
   /// GitHub redirects `/issues/<n>` to the pull request when the number is one,
@@ -54,7 +63,7 @@ export function gitHubReference(token: string, repositorySlug: string | null): G
     const owner = trimmed.slice(0, hashIndex);
     const number = issueNumber(trimmed.slice(hashIndex + 1));
     if (number === null) return null;
-    const slug = owner ? normalizedSlug(owner) : normalizedSlug(repositorySlug);
+    const slug = owner ? repositorySlugForReference(owner) : normalizedSlug(repositorySlug);
     if (!slug) return null;
     return issue(slug, number, trimmed);
   }
@@ -260,6 +269,11 @@ function isCommitSHA(token: string): boolean {
 }
 
 /// The `owner/name` slug a candidate names, dropping a trailing `.git`.
+function repositorySlugForReference(candidate: string): string | null {
+  const alias = REPOSITORY_ALIASES[candidate.toLowerCase()];
+  return alias ?? normalizedSlug(candidate);
+}
+
 function normalizedSlug(candidate: string | null): string | null {
   if (!candidate) return null;
   const components = candidate.split("/");
