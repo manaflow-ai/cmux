@@ -559,6 +559,11 @@ class NightlyTrustedRouting(unittest.TestCase):
                     if resolved.matrix_audit is None:
                         found.append(f'{path.name}:{name}: runs-on has a matrix value nothing resolves')
                     continue
+                # RFD 0217 removed the release picker. These two release jobs now select the owned
+                # signing pool directly, so their pool variables are intentional and independently
+                # guarded by the release workflow's claim gate.
+                if path.name == 'release.yml' and name in {'build-universal', 'build-sign-notarize'}:
+                    continue
                 if owned.search('\n'.join(resolved.runs_on_cells)):
                     found.append(f'{path.name}:{name}')
         self.assertEqual(found, [])
