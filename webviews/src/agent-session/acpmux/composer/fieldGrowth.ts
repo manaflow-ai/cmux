@@ -184,30 +184,31 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
       let editWait = 0;
-      // Backspace can produce several ProseMirror transactions while the field is still moving.
-      // Defer only shrinking retargets until one quiet frame. Inserts stay synchronous because a
-      // growing field must keep the caret and transcript on the current motion immediately.
-      let deletingRetargetWait = 0;
-      let deletingRetargetGeneration = 0;
+      // Several ProseMirror transactions can arrive while the field is still moving. Defer
+      // text-only retargets until the next frame so an active animation never gets replaced twice
+      // before the browser paints. Attachments and outside values stay synchronous because their
+      // first-frame geometry belongs to their own transaction.
+      let movingRetargetWait = 0;
+      let movingRetargetGeneration = 0;
       const endEditWait = () => {
         editWaitingForResize = false;
         if (scroller) markGrowthPending(scroller, false);
         if (editWait) cancelAnimationFrame(editWait);
         editWait = 0;
       };
-      const deferDeletingRetarget = () => {
-        const seen = ++deletingRetargetGeneration;
-        if (deletingRetargetWait || typeof requestAnimationFrame !== "function") return;
-        deletingRetargetWait = requestAnimationFrame(() => {
-          deletingRetargetWait = 0;
-          if (seen !== deletingRetargetGeneration) {
-            deferDeletingRetarget();
+      const deferMovingRetarget = () => {
+        const seen = ++movingRetargetGeneration;
+        if (movingRetargetWait || typeof requestAnimationFrame !== "function") return;
+        movingRetargetWait = requestAnimationFrame(() => {
+          movingRetargetWait = 0;
+          if (seen !== movingRetargetGeneration) {
+            deferMovingRetarget();
             return;
           }
           const field = scroller;
-          // The old move may have landed before this frame. The delete was observed while it was
+          // The old move may have landed before this frame. The edit was observed while it was
           // running, so the rest observer intentionally ignored it. Re-read once even when the
-          // animation has just gone away so the final shrink cannot be lost.
+          // animation has just gone away so the final target cannot be lost.
           if (field) follow(undefined, false);
         });
       };
@@ -543,27 +544,19 @@ export function fieldGrowth(external: () => boolean): Plugin {
           for (const tile of tiles) if (!tileSizes.has(tile)) tileChanged = true;
           tileCount = tiles.length;
           const newTile = tileObserver !== undefined && tileChanged;
-          // Attachment shape transactions can also shrink the ProseMirror document while keeping
-          // the same tile. Use visible text length so those tile changes stay on their synchronous
-          // path and only actual backspace runs are coalesced.
-          const deleting = next.state.doc.textContent.length < previous.doc.textContent.length;
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
           const immediate =
-            newTile ||
-            external() ||
-            (moving.has(scroller!) && !deleting) ||
-            restObserver === undefined ||
-            typeof requestAnimationFrame !== "function";
+            newTile || external() || restObserver === undefined || typeof requestAnimationFrame !== "function";
           if (immediate) {
             endEditWait();
             follow(undefined, newTile);
             observeTiles();
             return;
           }
-          if (deleting && moving.has(scroller!)) {
+          if (moving.has(scroller!)) {
             endEditWait();
-            deferDeletingRetarget();
+            deferMovingRetarget();
             observeTiles();
             return;
           }
@@ -583,9 +576,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
           tileObserver?.disconnect();
           tileMutations?.disconnect();
-          if (deletingRetargetWait) cancelAnimationFrame(deletingRetargetWait);
-          deletingRetargetWait = 0;
-          deletingRetargetGeneration++;
+          if (movingRetargetWait) cancelAnimationFrame(movingRetargetWait);
+          movingRetargetWait = 0;
+          movingRetargetGeneration++;
           endEditWait();
           restObserver?.disconnect();
           dropHold();
