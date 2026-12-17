@@ -86,6 +86,20 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     /// its stream is still open and of the old link's close after. It opens on the new link
     /// then; it waited for a link that had already come, on a frozen frame, until the next
     /// redial (phone rows: link up 10:30:49.875, link down 49.883, stream closed 49.945).
+    @Test func aSecondaryMacReconnectDoesNotWakeAnUnownedPage() async throws {
+        let directory = StreamedBrowserDirectory()
+        let focused = FakeOpener()
+        directory.opener = { focused }
+        let page = try #require(directory.model(tab: "s1", url: nil))
+        await show(page, on: focused)
+
+        await dropLink(focused, ["s1"])
+        directory.linkChanged(macID: "secondary-mac")
+        await settle()
+
+        #expect(focused.tabs == ["s1"], "a Mac-specific reconnect must not reopen an unowned page")
+    }
+
     @Test func aStreamThatClosesAfterTheNewLinkIsUpOpensOnIt() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()
