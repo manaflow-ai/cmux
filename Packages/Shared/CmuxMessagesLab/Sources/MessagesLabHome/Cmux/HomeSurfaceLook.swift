@@ -22,7 +22,7 @@ public enum HomeSurfaceLook: String, Sendable, CaseIterable {
         case .glass: nil
         case .solid: .solidBand
         case .outline: .hairlineBand
-        case .flat: .softMask
+        case .flat: .backgroundTint
         case .elevated: .edgeShadow
         }
     }

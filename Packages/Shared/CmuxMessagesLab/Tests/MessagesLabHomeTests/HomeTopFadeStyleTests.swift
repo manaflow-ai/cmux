@@ -165,4 +165,13 @@ import Testing
         try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: out)
     }
+
+    /// A look without glass covers the rows under the header with a band of its own. The Mac app's
+    /// native transcript has no MessagesLab clip mask, so a mask-only style (softMask, belowPill) drew
+    /// nothing there: Flat's rows ran under the pill and buttons (the real app, 2026-12-17).
+    @Test(arguments: HomeSurfaceLook.allCases.filter { $0 != .glass })
+    func aLookWithoutGlassDrawsItsOwnBand(_ look: HomeSurfaceLook) throws {
+        let band = try #require(look.headerBand)
+        #expect(![.softMask, .belowPill, .glassBand].contains(band), "\(look) needs a band view, not \(band)")
+    }
 }

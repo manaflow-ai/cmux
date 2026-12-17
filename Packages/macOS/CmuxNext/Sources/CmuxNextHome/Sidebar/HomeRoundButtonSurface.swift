@@ -49,8 +49,13 @@ final class HomeRoundButtonSurface {
             let dark = button.themeTokens.isDark
             let base = Palette.windowBackground.withAlphaComponent(1)
             func step(_ amount: CGFloat) -> NSColor { base.blended(withFraction: amount, of: dark ? .white : .black) ?? base }
-            let accent = Palette.accentFill
-            let text = Palette.textPrimary
+            // Resolved here, in the button's theme: a dynamic colour set as the tint resolves again later
+            // against the window's appearance, which is not the theme's (dark Solid's glyphs vanished).
+            func fixed(_ c: NSColor) -> NSColor { NSColor(cgColor: c.cgColor) ?? c }
+            let accent = fixed(Palette.accentFill)
+            // The lit glyph is the accent's own foreground: a monochrome theme's accent is white in dark.
+            let onAccent = fixed(Palette.onAccent)
+            let text = fixed(Palette.textPrimary)
             let pixel = 1 / max(1, button.window?.backingScaleFactor ?? 2)
             layer.shadowOpacity = 0
             layer.borderWidth = 0
@@ -59,7 +64,7 @@ final class HomeRoundButtonSurface {
                 break
             case .solid:
                 layer.backgroundColor = (lit ? accent : step(dark ? 0.14 : 0.08)).cgColor
-                button.contentTintColor = lit ? .white : text
+                button.contentTintColor = lit ? onAccent : text
             case .outline:
                 layer.backgroundColor = nil
                 layer.borderWidth = lit ? 1.5 : pixel * 2
@@ -67,7 +72,7 @@ final class HomeRoundButtonSurface {
                 button.contentTintColor = lit ? accent : text
             case .flat:
                 layer.backgroundColor = nil
-                button.contentTintColor = lit ? accent : Palette.textSecondary
+                button.contentTintColor = lit ? accent : fixed(Palette.textSecondary)
             case .elevated:
                 layer.backgroundColor = (lit ? accent : dark ? step(0.14) : .white).cgColor
                 layer.borderWidth = dark || lit ? 0 : pixel
@@ -77,7 +82,7 @@ final class HomeRoundButtonSurface {
                 layer.shadowRadius = 3
                 layer.shadowOffset = CGSize(width: 0, height: -1)
                 layer.shadowPath = CGPath(ellipseIn: button.bounds, transform: nil)
-                button.contentTintColor = lit ? .white : text
+                button.contentTintColor = lit ? onAccent : text
             }
         }
     }
