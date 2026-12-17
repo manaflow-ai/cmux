@@ -457,6 +457,35 @@ import UIKit
         #expect(vanished == 0, "a removed row was drawn by nothing in \(vanished) frames")
     }
 
+    /// A row pushed past the bottom edge keeps sliding when the list then brings its place back on
+    /// screen: its cell slides with its copy. With the slide only on the copy, the cell showed at
+    /// its place at once, one or two rows from where the copy still slid (7 snaps of 61 to 123 pt
+    /// under flings on the bench, 2026-12-17).
+    @Test func aRowPushedPastAnEdgeStillSlidesWhenTheListBringsItBack() throws {
+        let host = host(live: true, compensation: .screenSpace)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        let lowest = try #require((300..<330).map { "w\($0)" }.last { id in
+            Self.top(host, id).map { $0 < host.view.bounds.height - 10 } ?? false
+        }, "no row is on screen")
+        // Two rows come under the row being read: every row below them goes down two rows.
+        ids.insert(contentsOf: ["n0", "n1"], at: try #require(ids.firstIndex(of: "w302")))
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        pump()
+        host.view.contentOffset.y += 140
+        pump()
+        let back = Self.top(host, lowest)
+        let moving = host.list.isMoving(WorkspacesListModel.rowID(lowest))
+        print(String(format: "P1B-LIVE scene=pushedPastEdgeBroughtBack comp=screenSpace live=on cell=%@ moving=%@ copies=%ld",
+                     back == nil ? "none" : "shown", moving ? "yes" : "no", host.list.leavingCopiesShown))
+        if back != nil {
+            #expect(moving, "the row pushed past the edge came back at its place with no slide")
+        } else {
+            #expect(host.list.leavingCopiesShown >= 1, "the row pushed past the edge is drawn by nothing")
+        }
+    }
+
     /// A removed row's copy stays where it is on screen when a later change above the screen moves
     /// the list's offset to keep the rows on screen in place. Left where it was in the content, the
     /// copy jumped on screen by what came above: on the busiest bench a row's copy went a header's

@@ -1508,6 +1508,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         Self.timed("ws.ls.settle") { settleShownCells() }
         let offsetAfter = collectionView.contentOffset.y
+        #if DEBUG
+        // The row kept in place and the offset's move, for the bench's note of a viewport shift.
+        if let anchor {
+            let kept = anchor.ids.first(where: { !travelled.contains($0.id) && snapshot.indexOfItem($0.id) != nil })
+            ListApplyProbe.shared.applyPath("workspaces", String(
+                format: "kept %@ (%ld of %ld) at %.1f offset %.1f>%.1f of %.1f travelled %ld",
+                kept?.id ?? "none", (kept.flatMap { k in anchor.ids.firstIndex(where: { $0.id == k.id }) } ?? -1) + 1, anchor.ids.count,
+                Double(kept?.delta ?? .nan), Double(offsetBefore), Double(offsetAfter),
+                Double(collectionView.contentSize.height), travelled.count))
+        } else {
+            ListApplyProbe.shared.applyPath("workspaces", "no anchor")
+        }
+        #endif
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
         var grew: [String: CGFloat] = [:]
@@ -1518,8 +1531,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let screen = collectionView.bounds
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
-                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
-                  !cell.isHidden, frame.intersects(screen) else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            guard !cell.isHidden, frame.intersects(screen) else {
+                // Pushed past an edge with its cell kept: the copy draws it out, and the cell
+                // slides to its place with it, under it. A list that moves can bring that place
+                // back on screen before the slide ends (a fling toward the edge the row left by),
+                // and the cell then showed at its place at once, a row's height or two from where
+                // its copy still slid (7 snaps of 61 to 123 pt under flings, 2026-12-17).
+                if !cell.isHidden, !travelled.contains(id), let was = before[id] {
+                    let delta = was - (frame.minY - offsetAfter)
+                    if abs(delta) > 0.5, abs(delta) <= screen.height { slide(cell.layer, from: delta, why: "left") }
+                }
+                continue
+            }
             after.append((id, cell, before[id].map { $0 - (frame.minY - offsetAfter) }))
             if let was = heightBefore[id], abs(was - frame.height) > 0.5 { grew[id] = was - frame.height }
         }

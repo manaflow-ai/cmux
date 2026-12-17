@@ -1169,9 +1169,10 @@ final class WorkspacesVolatilityRig: NSObject {
                 least = min(least ?? .infinity, Double(abs(moved - expected)))
             }
             if let shift = least {
-                let note = shift > 0.5 ? String(format: "%@ %@ %.1fpt expected %.1f offset %.1f of %.1f pan %ld", current?.name ?? "-",
+                let note = shift > 0.5 ? String(format: "%@ %@ %.1fpt expected %.1f offset %.1f of %.1f pan %ld by %@", current?.name ?? "-",
                                                  anchorIDs[readerAt], shift, Double(expected), Double(offset),
-                                                 Double(list.contentSize.height), state.rawValue) : nil
+                                                 Double(list.contentSize.height), state.rawValue,
+                                                 (ListApplyProbe.shared.applyPaths["workspaces"] ?? []).joined(separator: ";")) : nil
                 record { ledger in
                     if scrolling { ledger.scrolling.add(shift) } else { ledger.parked.add(shift) }
                     if let note, ledger.driftExamples.count < 12 { ledger.driftExamples.append(note) }
