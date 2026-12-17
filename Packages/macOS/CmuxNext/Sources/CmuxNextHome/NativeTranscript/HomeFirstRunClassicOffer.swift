@@ -4,7 +4,8 @@ import CmuxNextCompat
 
 /// Home's first-run Import workspaces from cmux Classic row (`HomeFirstRunView.classic`): the host shows it while
 /// classic left workspaces that are not here yet, so an upgrade never lands on an empty Home without the way back.
-public enum HomeFirstRunClassicOffer {
+public struct HomeFirstRunClassicOffer {
+    public init() {}
     /// Follows `offers` (the import scan's answer) onto `view`'s first-run panel, until the returned task is cancelled.
     /// task-owner: the caller (the Home host view, which cancels it in its deinit); event-driven (Observation).
     @MainActor public static func follow(in view: HomeNativeTranscriptView, offers: @escaping @MainActor @Sendable () -> Bool) -> Task<Void, Never> {
