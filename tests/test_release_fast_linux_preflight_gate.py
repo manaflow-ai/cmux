@@ -48,6 +48,81 @@ def _binaries_for(*targets: str, omit: set[str] | None = None) -> dict[str, dict
     return out
 
 
+class ReleaseSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.candidate = "d" * 40
+        self.arm = "aarch64-apple-darwin"
+        self.intel = "x86_64-apple-darwin"
+        self.bins = {k: v["sha256"] for k, v in _binaries_for(self.arm, self.intel).items()}
+        self.manifest = self.root / COMMIT / "manifest.json"
+        self.manifest.parent.mkdir()
+        self.manifest.write_text(json.dumps({"commit": COMMIT, "binaries": self.bins}))
+        # Use the real preflight's JSON and the installer's key=value format.
+        result = subprocess.run(
+            [sys.executable, "-IB", preflight.__file__, "--commit", COMMIT, "--key", KEY,
+             "--variants", "universal", "--base-url", self.root.as_uri(), "--json"],
+            capture_output=True, check=True, env={})
+        (self.root / "preflight.json").write_bytes(result.stdout)
+        self.manifest = self.manifest.rename(self.root / "manifest.json")
+        (self.root / "resolver.env").write_text(
+            f"source_commit={self.candidate}\ncommit={COMMIT}\nkey={KEY}\n")
+        self.version = self.root / "cmux-tui.version"
+        self.version.write_text(
+            f"source=release-manifest\nmode=tree\nkey={KEY}\ncommit={COMMIT}\n"
+            f"url={preflight.DEFAULT_BASE_URL}/{COMMIT}/manifest.json\n"
+            f"sha256={'e' * 64}\nversion=cmux-tui 1.2.3 ({COMMIT})\n"
+            f"producer_arm64={COMMIT}\nproducer_x86_64={UNIVERSAL_COMMIT}\n")
+        self.draft = self.root / "draft.json"
+        self.draft.write_text(json.dumps(dict(id=42, draft=True, tag_name="v1.2.3",
+                                              target_commitish=self.candidate)))
+
+    def snapshot(self, expected, code):
+        output = self.root / "output"
+        result = subprocess.run(
+            [sys.executable, "-IB", ROOT / "scripts/cmux-next/release_tui_snapshot.py",
+             self.root, "--candidate", self.candidate, "--prepare-tag", "v1.2.3",
+             "--draft-id", "42", "--variants", "universal"],
+            capture_output=True, timeout=5,
+            env={"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(output)})
+        self.assertFalse(output.exists())
+        self.assertEqual(result.returncode, code, (result.stdout, result.stderr))
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], expected)
+        return report
+
+    def test_snapshot_shows_distinct_slice_producers_and_all_digests(self):
+        report = self.snapshot("verified", 0)
+        self.assertEqual(report["digests"], self.bins)
+        self.assertEqual(report["tui_producers"], {self.arm: COMMIT, self.intel: UNIVERSAL_COMMIT})
+        self.assertEqual(report["candidate"], self.candidate)
+
+    def test_snapshot_names_missing_companion_and_producer(self):
+        missing = f"cmux-tui-holder-{self.intel}"
+        self.bins.pop(missing)
+        self.manifest.write_text(json.dumps({"commit": COMMIT, "binaries": self.bins}))
+        self.version.write_text(self.version.read_text().split("producer_x86_64")[0])
+        self.assertCountEqual(self.snapshot("missing", 1)["missing"], [missing, "producer_x86_64"])
+
+    def test_snapshot_rejects_stale_draft_and_conflicting_adoption(self):
+        self.draft.write_text(self.draft.read_text().replace(self.candidate, COMMIT))
+        with self.version.open("a") as stream:
+            stream.write(f"adopted_from={COMMIT}\n")
+        self.manifest.write_text(json.dumps(dict(commit=COMMIT, binaries=self.bins,
+                                                adoptedFrom=dict(commit=COMMIT, treeKey=KEY))))
+        self.assertCountEqual(self.snapshot("invalid", 3)["invalid"], ["draft.json", "producer_x86_64"])
+
+    def test_snapshot_bounds_reads_and_distinguishes_io_failure(self):
+        self.draft.unlink()
+        self.draft.symlink_to(self.draft)
+        self.assertEqual(self.snapshot("unavailable", 2)["unavailable"], ["draft.json"])
+        self.draft.unlink()
+        self.draft.write_bytes(b" " * (1024 * 1024 + 1))
+        self.assertEqual(self.snapshot("invalid", 3)["invalid"], ["draft.json"])
+
+
 class ReleaseTuiSlicePreflightTests(unittest.TestCase):
     def test_passes_when_all_7_arm64_and_x86_64_binaries_present(self) -> None:
         docs = {
@@ -541,7 +616,11 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
                 step["env"].get("CMUX_TUI_CLIENT_MANIFEST"),
                 "${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}",
             )
+            steps = jobs[sign_job]["steps"]
+            build = next(s for s in steps if s.get("name") == "Build app (Release)")
+            self.assertLess(steps.index(step), steps.index(build))
             run_script = step["run"]
+            self.assertIn('--release-tree-key "$CMUX_TUI_CLIENT_KEY"', run_script)
             self.assertIn("manifest-universal.json", run_script)
             self.assertIn("https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}", run_script)
 
@@ -605,6 +684,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{fake_bin}:{os.environ['PATH']}",
                 "GITHUB_ENV": str(gh_env),
+                "RUNNER_TEMP": str(root),
                 "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "PREPARE_TAG": "v2.0.0",
                 "RELEASE_VARIANT": "x86_64",

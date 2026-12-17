@@ -1046,7 +1046,13 @@ public struct AgentChatBottomStack: View {
                     let spring = Animation.cmuxMobileSmooth.unlessReduceMotion
                     if reportedHeight == 0 || store.placeBottomStackInstantly || spring == nil {
                         store.placeBottomStackInstantly = false
-                        reportedHeight = frame.height
+                        // Without an animation of its own, whatever the update around it animates:
+                        // a page pushed or shown on an animation (a workspace page slid in again)
+                        // made the reporter spring from its old height, and a chat on its newest
+                        // row rode that spring 32 pt down and back after its rows had stood.
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { reportedHeight = frame.height }
                         // Not animated (the first height, an instant placement, or Reduce
                         // Motion), so `DrawnHeightReporter` gets no frame for it and its onAppear
                         // ran at 0: hand the height over here. Without it a tab's jump-to-bottom
@@ -1065,13 +1071,9 @@ public struct AgentChatBottomStack: View {
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
-            // As in Messages, a downward swipe on the composer takes the
-            // keyboard down (the transcript's interactive dismissal covers
-            // drags that start above it).
-            .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
-                let t = value.translation
-                if composerFocused, t.height > 14, t.height > abs(t.width) * 1.5 { composerFocused = false }
-            })
+            // A pull down on the composer takes the keyboard with the finger: the transcript
+            // controller gives this stack UIKit's interactive dismissal (`MobileComposerPull`).
+            // A drag here used to drop the focus past 14 pt, and the keyboard hid on its own curve.
         }
         .padding(.bottom, bottomPadding)
         // History (the chat opening, a reattach) brings its open ask and queue in place.

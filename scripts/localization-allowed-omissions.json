@@ -8788,5 +8788,32 @@
         ]
       }
     }
+  },
+  "settings.choice.workStyleGUI": {
+    "class": "technical",
+    "source": "GUI",
+    "reason": "GUI (graphical user interface) is the standard technical abbreviation developers use in these languages."
+  },
+  "settings.choice.workStyleTerminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "reason": "Terminals is the standard German plural of Terminal.",
+        "values": [
+          "Terminals"
+        ]
+      }
+    }
+  },
+  "settings.pageGroup.workflow": {
+    "source": "Workflow",
+    "identityLocales": {
+      "de": {
+        "reason": "Workflow is the standard German loanword for a way of working.",
+        "values": [
+          "Workflow"
+        ]
+      }
+    }
   }
 }
