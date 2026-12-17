@@ -554,7 +554,7 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "$branch moved to ${tip:0:12} after ${base:0:12} (attempt $attempt of $attempts); every repaired file waits, so only its held Cargo locks are made again on it."
     fi
     git checkout --quiet --detach "$tip"
-    for path in "${kept[@]}"; do
+    for path in ${kept[@]+"${kept[@]}"}; do
       if [[ "$path" == "$snapshot" ]]; then
         continue
       elif git cat-file -e "$repair:$path" 2>/dev/null; then
