@@ -3,7 +3,6 @@ import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
-import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
 import CmuxNextSidebar
@@ -37,9 +36,6 @@ extension AppOnboardingServices {
             return services.environment.launch.bundleID.map(shipping.contains) ?? false
         }
     }
-
-    /// The one-time offer to import from another cmux install (`cmux import offer`), gated as the migration is.
-    func offerInstallImportAtLaunch() async { await ImportSuggestionsCenter.shared.offerInstallImportAtLaunch(byDefault: classicMigrationRunsAtLaunch) }
 
     /// The launch's run: after restore, once per classic save. Never throws: a failure is logged, and when classic left a session
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
