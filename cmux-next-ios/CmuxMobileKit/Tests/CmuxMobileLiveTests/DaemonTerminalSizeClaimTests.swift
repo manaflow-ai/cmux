@@ -76,6 +76,28 @@ import Testing
         #expect(order == ["resize-surface", "release-surface-size", "resize-surface"])
     }
 
+    /// Hidden and shown again while the release is still on its way (the link
+    /// holds its write: a full send buffer, a relay): the claim waits for the
+    /// release, or the Mac takes the release last and the terminal on screen
+    /// has no size there. CI saw `resize, resize, release` in
+    /// `aTerminalShownAgainClaimsTheSameSizeAgain`.
+    @Test func aClaimWaitsForTheReleaseStillOnItsWay() async throws {
+        let daemon = FakeTerminalDaemon()
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+            DaemonClient(channel: SlowWriteChannel(slow: "release-surface-size") { daemon.respond("daemon", $0) })
+        }
+        session.start { _ in }
+        session.resize(columns: 54, rows: 42)
+        try await waitUntil { commands(daemon, "resize-surface").count == 1 }
+        session.setClaimsSize(false)
+        session.setClaimsSize(true)
+        try await waitUntil {
+            commands(daemon, "resize-surface").count == 2 && commands(daemon, "release-surface-size").count == 1
+        }
+        let order = daemon.recorded.compactMap { $0["cmd"] as? String }.filter { $0 == "release-surface-size" || $0 == "resize-surface" }
+        #expect(order == ["resize-surface", "release-surface-size", "resize-surface"])
+    }
+
     @Test func stoppingReleasesTheSizeBeforeTheChannelCloses() async throws {
         let daemon = FakeTerminalDaemon()
         let session = session(daemon)
@@ -175,4 +197,34 @@ import Testing
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
     }
+}
+
+/// A `daemon` channel whose writes of one command wait before they reach the
+/// Mac, as a real link's write can (a full send buffer, a relay), while a
+/// later write goes out.
+private final class SlowWriteChannel: LinkChannel, @unchecked Sendable {
+    let id: UInt32 = 1
+    private let slow: String
+    private let respond: @Sendable (Data) -> [Data]
+    private let continuation: AsyncStream<Data>.Continuation
+    private var iterator: AsyncStream<Data>.AsyncIterator
+
+    init(slow: String, respond: @escaping @Sendable (Data) -> [Data]) {
+        self.slow = slow
+        self.respond = respond
+        let (stream, continuation) = AsyncStream<Data>.makeStream()
+        self.continuation = continuation
+        iterator = stream.makeAsyncIterator()
+    }
+
+    func send(_ data: Data) async throws {
+        if String(decoding: data, as: UTF8.self).contains("\"\(slow)\"") {
+            try await Task.sleep(for: .milliseconds(100)) // test: the held write; the claim must wait it out whatever its length
+        }
+        for reply in respond(data) { continuation.yield(reply) }
+    }
+
+    func receive() async throws -> Data? { await iterator.next() }
+
+    func close(code: String, reason: String) async { continuation.finish() }
 }
