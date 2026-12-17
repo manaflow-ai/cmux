@@ -158,11 +158,7 @@ extension ControlRouter {
     /// no caller is left as it is.
     static func aimBrowserActionAtCaller(_ request: inout ControlActionRequest, action: ControlActionInfo,
                                          topology: ControlTopology) throws {
-        let browserAction = action.requires.contains("browserFocused")
-            || (action.category == "browser" && action.requires.contains("webViewFocused"))
-            // Inspectors and Edit Source have no focus requirement, but still act on an existing browser.
-            || ["toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole", "inspectBrowserElement", "browser.editSource"].contains(action.id)
-        guard request.target == nil, browserAction,
+        guard request.target == nil, actsOnBrowser(action),
               request.callerAgentSession != nil || request.callerTerminal != nil || request.callerHomeChat else { return }
         let caller = ControlCaller(agentSession: request.callerAgentSession, terminalID: request.callerTerminal,
                                    homeChat: request.callerHomeChat, workspaceKey: request.callerWorkspace)

@@ -21,6 +21,11 @@ struct ControlCaller: Sendable, Equatable {
     /// `caller.workspace`: the key of the workspace the agent session runs in
     /// (`CMUX_WORKSPACE_ID`), where it is placed when no tab shows its chat.
     var workspaceKey: String?
+    /// `caller.agent`: the agent program the CLI says it runs under (`claude`, `codex`), from its
+    /// environment (`CLAUDECODE`, `CODEX_THREAD_ID`, ...) or its parent processes. Like every caller
+    /// field it is the caller's own claim: it never grants anything, it only makes the app treat the
+    /// request as an agent's (``ControlAgentCaller``, `browser.agents.openSignedOut`).
+    var agent: String?
 
     init(agentSession: String? = nil, terminalID: String? = nil, homeChat: Bool = false, workspaceKey: String? = nil) {
         self.agentSession = agentSession
@@ -47,6 +52,7 @@ struct ControlCaller: Sendable, Equatable {
         agentSession = try text("agent_session")
         terminalID = try text("terminal_id")
         workspaceKey = try text("workspace")
+        agent = try text("agent")
         if let flag = members["home_chat"], !flag.isNull {
             guard case .bool(let on) = flag else {
                 throw ControlError.invalidParams(ControlStrings.format("control.error.mustBeBoolean", "%@ must be true or false", "caller.home_chat"))

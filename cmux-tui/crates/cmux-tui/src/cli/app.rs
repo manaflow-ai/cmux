@@ -33,6 +33,7 @@ pub(super) use run::{
     safe_to_resend,
 };
 
+mod agent_claim;
 mod agent_open;
 mod batch;
 pub(super) mod call;
@@ -1742,7 +1743,8 @@ pub(super) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Option<Value>
     set("CMUX_TUI_TERMINAL_ID").map(|terminal| json!({ "terminal_id": terminal }))
 }
 
-/// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added);
+/// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added), with
+/// the agent this process runs under (`caller.agent`, `agent_claim`);
 /// `browser.open_split` gets only an agent one. `caller: null` means none
 /// (frontend_browser.rs).
 fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
@@ -1755,8 +1757,18 @@ fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
     if !takes_caller(method) {
         return (params, false);
     }
-    let Some(caller) = caller_from(|key| std::env::var(key).ok()) else { return (params, false) };
-    if method == "browser.open_split" && caller.get("agent_session").is_none() {
+    let Some(mut caller) = caller_from(|key| std::env::var(key).ok()) else {
+        return (params, false);
+    };
+    // The agent this process runs under (`CLAUDECODE`, ...): an agent's link, tab or page call
+    // stays out of the person's signed-in profiles under `browser.agents.openSignedOut`.
+    if let Some(agent) = agent_claim::agent_claim(|key| std::env::var(key).ok()) {
+        caller.set("agent", json!(agent));
+    }
+    if method == "browser.open_split"
+        && caller.get("agent_session").is_none()
+        && caller.get("agent").is_none()
+    {
         return (params, false);
     }
     let mut added = false;

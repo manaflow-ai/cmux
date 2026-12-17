@@ -42,7 +42,10 @@ extension BrowserPageService {
                     params["target"] = .string("tab:" + anchor.id)
                     tab = anchor
                 }
-                let args = arguments(call)
+                var args = arguments(call)
+                // An agent's new tab opens in the Agents profile while `browser.agents.openSignedOut` is on
+                // (the derived run names no agent when it opens beside a terminal).
+                if name == "new_tab", let agent = BrowserAgentSignedOut(call) { args = try agent.agentTabArguments(args) }
                 if !args.isEmpty { params["args"] = .object(args) }
                 let request = ControlRequest(id: call.request.id, method: call.method, params: params, callerApp: call.request.callerApp)
                 let derived = ControlCall(request: request, snapshot: call.snapshot, connection: call.connection,

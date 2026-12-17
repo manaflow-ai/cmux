@@ -13117,6 +13117,186 @@
         }
       }
     },
+    "control.error.agentSignedOutAction": {
+      "comment": "An agent's action was refused because it would open a tab in the person's signed-in browser profile while the setting browser.agents.openSignedOut is on. %@ is the action id. Keep the setting key and the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: %@ would open a tab in your signed-in profile; an agent opens its own with `cmux browser open <url>` (it opens in the Agents profile)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: سيفتح %@ علامة تبويب في ملفك الشخصي المسجّل الدخول؛ يفتح الوكيل علامة تبويب خاصة به باستخدام `cmux browser open <url>` (تُفتح في ملف Agents الشخصي)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: %@ würde einen Tab in deinem angemeldeten Profil öffnen; ein Agent öffnet seinen eigenen mit `cmux browser open <url>` (er öffnet sich im Profil „Agents“)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: %@ abriría una pestaña en tu perfil con sesión iniciada; un agente abre la suya con `cmux browser open <url>` (se abre en el perfil Agents)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : %@ ouvrirait un onglet dans votre profil connecté ; un agent ouvre le sien avec `cmux browser open <url>` (il s'ouvre dans le profil Agents)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: %@ はサインイン済みのプロファイルでタブを開きます。エージェントは `cmux browser open <url>` で自分のタブを開きます (Agents プロファイルで開きます)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: %@은(는) 로그인된 프로필에서 탭을 엽니다. 에이전트는 `cmux browser open <url>`로 자신의 탭을 엽니다(Agents 프로필에서 열림)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：%@ 会在你已登录的配置文件中打开标签页；代理应使用 `cmux browser open <url>` 打开自己的标签页（在 Agents 配置文件中打开）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：%@ 會在你已登入的設定檔中開啟分頁；代理應使用 `cmux browser open <url>` 開啟自己的分頁（在 Agents 設定檔中開啟）"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutProfile": {
+      "comment": "An agent asked to open its browser tab in a named profile while the setting browser.agents.openSignedOut is on; only the Agents profile is allowed. Keep the setting key and the word profile (a parameter name) literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: an agent's tab opens only in the Agents profile; omit profile"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: تُفتح علامة تبويب الوكيل في ملف Agents الشخصي فقط؛ احذف profile"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: Der Tab eines Agenten öffnet sich nur im Profil „Agents“; lass profile weg"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: la pestaña de un agente solo se abre en el perfil Agents; omite profile"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : l'onglet d'un agent s'ouvre uniquement dans le profil Agents ; omettez profile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: エージェントのタブは Agents プロファイルでのみ開きます。profile を省略してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: 에이전트의 탭은 Agents 프로필에서만 열립니다. profile을 생략하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：代理的标签页只能在 Agents 配置文件中打开；请省略 profile"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：代理的分頁只能在 Agents 設定檔中開啟；請省略 profile"
+          }
+        }
+      }
+    },
+    "control.error.agentSignedOutTab": {
+      "comment": "An agent's browser command was refused because the tab is in the person's signed-in browser profile while the setting browser.agents.openSignedOut is on. %@ is the tab id. Keep the setting key and the command literal.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut is on: tab %@ is in your signed-in profile, which agents do not use; open your own tab with `cmux browser open <url>` (it opens in the Agents profile)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الإعداد browser.agents.openSignedOut مفعّل: علامة التبويب %@ في ملفك الشخصي المسجّل الدخول، والوكلاء لا يستخدمونه؛ افتح علامة تبويب خاصة بك باستخدام `cmux browser open <url>` (تُفتح في ملف Agents الشخصي)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut ist an: Tab %@ gehört zu deinem angemeldeten Profil, das Agenten nicht nutzen; öffne deinen eigenen Tab mit `cmux browser open <url>` (er öffnet sich im Profil „Agents“)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut está activado: la pestaña %@ está en tu perfil con sesión iniciada, que los agentes no usan; abre tu propia pestaña con `cmux browser open <url>` (se abre en el perfil Agents)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut est activé : l'onglet %@ est dans votre profil connecté, que les agents n'utilisent pas ; ouvrez votre propre onglet avec `cmux browser open <url>` (il s'ouvre dans le profil Agents)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut がオンです: タブ %@ はサインイン済みのプロファイルにあり、エージェントは使用しません。`cmux browser open <url>` で自分のタブを開いてください (Agents プロファイルで開きます)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut이 켜져 있습니다: 탭 %@은(는) 에이전트가 사용하지 않는 로그인된 프로필에 있습니다. `cmux browser open <url>`로 자신의 탭을 여세요(Agents 프로필에서 열림)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已开启：标签页 %@ 位于你已登录的配置文件中，代理不会使用它；请使用 `cmux browser open <url>` 打开自己的标签页（在 Agents 配置文件中打开）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser.agents.openSignedOut 已開啟：分頁 %@ 位於你已登入的設定檔中，代理不會使用它；請使用 `cmux browser open <url>` 開啟自己的分頁（在 Agents 設定檔中開啟）"
+          }
+        }
+      }
+    },
     "control.error.rightNoTab": {
       "comment": "cmux browser right: an agent ran a verb other than navigate with no tab of its own to run it on; no blank tab opens. Keep the command literal.",
       "extractionState": "manual",

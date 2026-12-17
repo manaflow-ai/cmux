@@ -1,6 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
-import CmuxNextControl
+@testable import CmuxNextControl
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -141,5 +141,52 @@ import Testing
             #expect(!error.message.contains("example.test"), "the URL never goes in an error")
         }
         #expect(opened.isEmpty)
+    }
+
+    /// Records each `action.run` instead of running it.
+    private final class RecordingRuns: ControlActionExecutor, @unchecked Sendable {
+        var runs: [ControlActionRequest] = []
+        @MainActor func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { runs.append(request); return .ran }
+        @MainActor func performActionTracked(_ request: ControlActionRequest) -> ControlActionRun { ControlActionRun(outcome: performAction(request)) }
+    }
+
+    /// `browser.agents.openSignedOut` on (the report: Claude Code in a cmux terminal ran
+    /// `open "https://mail.google.com/mail/?view=cm&..."` and Gmail saved a draft in the person's account): an
+    /// agent's link opens through `openBrowser` in the Agents profile, never as the person's click in their
+    /// signed-in profile. The person's own link (no agent anywhere) still opens as their click.
+    @Test func anAgentsLinkOpensSignedOutWhileTheSettingIsOn() async throws {
+        var runs: [ControlActionRequest] = []
+        let opened = try await recordingOpens { _ in
+            let services = AppServices(environment: AppEnvironment.current([:]))
+            let executor = RecordingRuns()
+            let router = ControlRouter(identity: ControlIdentity(version: "1.0", build: "1", bundleID: "com.cmuxterm.app.debug.test", tag: "test",
+                                                                 processID: getpid()),
+                                       executor: executor, settings: nil, configuration: ControlRouter.Configuration(requestDeadline: .seconds(30)))
+            router.register(TerminalLinkOpenControl.methods(services: services, router: router))
+            var snapshot = agentTopology()
+            let url = ControlArgumentInfo(name: "url", title: "URL", kind: .string, isRequired: false)
+            let profile = ControlArgumentInfo(name: "profile", title: "Profile", kind: .string, isRequired: false)
+            snapshot.catalog = ControlCatalog(actions: [
+                ControlActionInfo(id: "openBrowser", title: "Open Browser", category: "tab", categoryTitle: "Tabs", cliName: "tab new-browser",
+                                  symbol: "globe", keywords: [], shortcut: nil, shortcutConfig: nil, arguments: [url, profile], targets: ["tab"],
+                                  requiresMask: 0, requires: [], isBound: true, isDebugOnly: false, mainMenu: nil),
+            ], targetKinds: ["tab", "pane", "workspace"], debugActionsAvailable: false)
+            snapshot.settings = ["browser": ["agents": ["openSignedOut": true]]]
+            router.snapshots.publish { $0 = snapshot }
+            let gmail = "https://mail.google.com/mail/?view=cm&fs=1&su=Hi"
+            // From an agent chat's shell (its caller), and from a terminal whose opener's parents include `claude`.
+            let fromChat = try await openLink(router, ["url": .string(gmail), "target": "cmux", "caller": ["agent_session": "agent-a"]]).get()
+            #expect(fromChat["profile"]?.stringValue == "agent", "\(fromChat)")
+            let fromClaude = try await openLink(router, ["url": .string(gmail), "target": "cmux", "callers": ["open", "zsh", "claude"]]).get()
+            #expect(fromClaude["opened_in"]?.stringValue == "cmux", "\(fromClaude)")
+            // The person's own `open` (no agent caller, no agent program among its parents).
+            let person = try await openLink(router, ["url": "https://example.com/", "target": "cmux", "callers": ["open", "zsh", "login"]]).get()
+            #expect(person["profile"] == nil, "\(person)")
+            runs = executor.runs
+        }
+        #expect(runs.map(\.actionID) == ["openBrowser", "openBrowser"])
+        #expect(runs.allSatisfy { $0.arguments["profile"] == .string("agent") }, "\(runs)")
+        #expect(runs.first?.besideCaller == true, "an agent chat's link opens beside its chat")
+        #expect(opened.map(\.0.absoluteString) == ["https://example.com/"], "only the person's link opens as their click")
     }
 }
