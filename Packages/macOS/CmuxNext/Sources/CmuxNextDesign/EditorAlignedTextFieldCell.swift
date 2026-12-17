@@ -81,6 +81,42 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
         restContainer.lineBreakMode = .byTruncatingTail
     }
 
+    /// The field editor this cell watches for input method composition while its field edits.
+    private weak var compositionEditor: NSTextView?
+
+    /// AppKit sends `textDidChange` for committed text only: an input method (pinyin, kana, a dead key) starts,
+    /// changes and cancels marked text without it, so the placeholder drawn under the empty editor stayed under
+    /// the composition until something else redrew the field (pinyin over the palette's "Search for commands…",
+    /// 2026-12-17). The editor changes its selection at each of those steps, so the cell redraws the field then.
+    open override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+        let editor = super.setUpFieldEditorAttributes(textObj)
+        observeComposition(in: editor as? NSTextView)
+        return editor
+    }
+
+    open override func endEditing(_ textObj: NSText) {
+        observeComposition(in: nil)
+        super.endEditing(textObj)
+    }
+
+    private func observeComposition(in editor: NSTextView?) {
+        guard editor !== compositionEditor else { return }
+        if let compositionEditor {
+            NotificationCenter.default.removeObserver(self, name: NSTextView.didChangeSelectionNotification, object: compositionEditor)
+        }
+        compositionEditor = editor
+        if let editor {
+            NotificationCenter.default.addObserver(self, selector: #selector(editorDidChangeSelection(_:)),
+                                                   name: NSTextView.didChangeSelectionNotification, object: editor)
+        }
+    }
+
+    @objc private func editorDidChangeSelection(_ notification: Notification) {
+        // The editor still has marked text when a cancelled composition empties it, so a cancel redraws too.
+        guard (notification.object as? NSTextView)?.hasMarkedText() == true else { return }
+        controlView?.needsDisplay = true
+    }
+
     open override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let editor = (controlView as? NSTextField)?.currentEditor() as? NSTextView
         if let editor {
