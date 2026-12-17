@@ -73,8 +73,9 @@ if ! awk '
   in_universal && (/ARCHS="arm64 x86_64"/ || /archs="arm64 x86_64"/) { saw_universal_archs=1 }
   in_universal && (/ONLY_ACTIVE_ARCH=NO/ || /only_active="NO"/) { saw_universal_only_active_arch=1 }
   in_universal && /-quiet/ { saw_quiet=1 }
-  # #62107: the build runs in a retry function whose caching is YES unless a crash retry turns it off.
-  in_universal && (/COMPILATION_CACHE_ENABLE_CACHING=YES/ || /local caching=YES/) { saw_compilation_cache=1 }
+  # #62107: the build runs in a retry function whose caching is YES unless a crash retry turns it off. The
+  # ci-infra/stable copy may spell the default as a host-root fallback, which is still YES when unset.
+  in_universal && (/COMPILATION_CACHE_ENABLE_CACHING=YES/ || /local caching=YES/ || /local caching="\$\{host_root_compilation_cache:-YES\}"/) { saw_compilation_cache=1 }
   in_universal && /COMPILER_INDEX_STORE_ENABLE=NO/ { saw_index_disabled=1 }
   in_universal && /-showBuildTimingSummary/ { saw_timing_summary=1 }
   END {
