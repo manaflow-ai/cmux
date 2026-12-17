@@ -21,7 +21,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WEBVIEWS = ROOT / "webviews"
 GEN_STRINGS = "scripts/pages/gen-strings.mjs"
-SPAWN = re.compile(r'^\s*spawn\s+([\w-]+)\s+"\$ROOT/([^"]+)"', re.M)
+# Bundle builders write an output tree with ``--out``.  The script also starts
+# an in-tree inspector freshness check in parallel with ``--check``.  That
+# check is not a bundle builder and has no web entry to inspect.
+SPAWN = re.compile(r'^\s*spawn\s+([\w-]+)\s+"\$ROOT/([^"]+)"(?=[^\n]*--out)', re.M)
 IMPORT = re.compile(r'(?:\bfrom\s*|\bimport\s*\(?\s*)["\'](\.{1,2}/[^"\']+)["\']')
 EXTENSIONS = ("", ".ts", ".tsx", ".mts", ".js", ".mjs", "/index.ts", "/index.tsx")
 

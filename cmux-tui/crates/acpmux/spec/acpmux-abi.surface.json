@@ -20388,10 +20388,19 @@
       "/limit": {
         "ty": "json"
       },
+      "/order": {
+        "ty": "json"
+      },
       "/recent": {
         "ty": "json"
       },
       "/sessionId": {
+        "ty": "json"
+      },
+      "/state": {
+        "ty": "json"
+      },
+      "/summary": {
         "ty": "json"
       }
     },
@@ -24085,6 +24094,12 @@
       }
     },
     "request:_acpmux/reload_config": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/remote.circuit": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -40373,6 +40388,12 @@
       }
     },
     "response:_acpmux/reload_config": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/remote.circuit": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

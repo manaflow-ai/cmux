@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 import Observation
@@ -79,13 +80,13 @@ public enum OnboardingPermission: String, CaseIterable, Identifiable, Sendable {
     public var details: String {
         switch self {
         case .macFolders:
-            String(localized: "What your iPhone sees is what cmux on the Mac can open. Desktop, Documents and Downloads show only when the Mac gave cmux Full Disk Access. Each Mac can still turn it off in cmux Settings > Mobile.")
+            String(localized: "What your \(CmuxMobileDevice.name) sees is what cmux on the Mac can open. Desktop, Documents and Downloads show only when the Mac gave cmux Full Disk Access. Each Mac can still turn it off in cmux Settings > Mobile.")
         case .notifications:
             String(localized: "A request to approve, a finished task, a word from Chief. iOS asks you next; you can change it later in iOS Settings > Notifications.")
         case .localNetwork:
             String(localized: "Without it, cmux still reaches your Macs over the internet. iOS asks you next; you can change it later in iOS Settings > Privacy & Security > Local Network.")
         case .macSignIns:
-            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this iPhone until they expire, as on the Mac. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.")
+            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this \(CmuxMobileDevice.name) until they expire, as on the Mac. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.")
         }
     }
 }
