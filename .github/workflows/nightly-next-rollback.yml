@@ -21,10 +21,9 @@ name: nightly-next rollback
 # enforces and the build it launched failed.
 #
 # Every real pull then starts the fix-forward (job fix-forward,
-# scripts/ci/nightly_next_fix_forward.py): a train with the pulled build's
-# newest change quarantined (nightly-next-train.yml, once it can fix forward),
-# or else one `nightly-next fix-forward needed` issue naming that change and
-# its owner. Only a higher build moves the Macs already on the pulled one.
+# scripts/ci/nightly_next_fix_forward.py): one `nightly-next fix-forward needed`
+# issue naming the pulled build's newest change and its owner. Only a higher
+# build moves the Macs already on the pulled one.
 # Beside it, job pulled-json lists the pulled builds in pulled.json, the
 # app's pulled-build banner; the run is red until that list is written.
 #
@@ -418,7 +417,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
-      actions: write # dispatch nightly-next-train.yml
       contents: read
       issues: write # the nightly-next fix-forward needed issue
     steps:
@@ -464,13 +462,12 @@ jobs:
           PULLED: ${{ needs.rollback.outputs.pulled }}
           SERVING: ${{ needs.rollback.outputs.serving }}
           REASON: ${{ inputs.reason }}
-          TRAIN_REF: ${{ vars.NIGHTLY_NEXT_TRAIN_REF || 'feat-cmux-next' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           plan="$(python3 scripts/ci/nightly_next_fix_forward.py run --repo "$GITHUB_REPOSITORY" \
             --pulled "$PULLED" --serving "$SERVING" --reason "$REASON" \
-            --train-ref "$TRAIN_REF" --run-url "$RUN_URL")"
+            --run-url "$RUN_URL")"
           echo "$plan"
           python3 - "$plan" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
@@ -479,8 +476,5 @@ jobs:
           car = f"#{s['pr']}" if s.get("pr") else s.get("sha", "unknown")[:12]
           print("### cmux NEXT fix-forward\n")
           print(f"First pulled build {p['pulled_build']}; the feed serves {p['good_build']}. Suspect: {car} (owner {s.get('owner') or 'unknown'}).\n")
-          if "dispatch" in a:
-              print(f"Started {a['dispatch']} on {a['ref']} with {json.dumps(a['inputs'])}.")
-          else:
-              print(f"No train ({a['why']}); wrote issue #{a.get('number')}: {a['issue']}.")
+          print(f"Fix-forward issue path ({a['why']}); wrote issue #{a.get('number')}: {a['issue']}.")
           PY
