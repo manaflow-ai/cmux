@@ -155,18 +155,24 @@ extension HomeService {
         return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
     }
 
-    /// Reads each listed local Chief's own avatar for its tile (its picture in the daemon's
-    /// Chief registry, which the profile and chiefs tools write, else its profile.json text;
-    /// none: its monogram), as each Chief's header does. A Chief's picture never shows on another's row.
-    func refreshChiefAvatars() {
-        let chiefs = Set(homeStore.rows.filter { !isCloudConversation($0.id) }
+    var localAvatarIDs: Set<String> {
+        Set(homeStore.rows.filter { !isCloudConversation($0.id) }
             .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
+    }
+
+    /// Keep the last faces through a reconnect. A read from the previous owner cannot win.
+    func refreshChiefAvatars() {
+        avatarRead?.cancel()
+        guard let connection else { return }
+        let chiefs = localAvatarIDs
+        guard !chiefs.isEmpty else { return }
         let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
                                       registry: DaemonChiefAvatarRegistry(connection: connection))
         // task-owner: one read of a few small files off the main actor; ends when it is set
-        Task { [weak self] in
+        avatarRead = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let avatars = await reader.read(chiefs: chiefs)
-            guard let self, directory.chiefAvatars != avatars else { return }
+            guard let self, !Task.isCancelled, connection === self.connection, directory.chiefAvatars != avatars else { return }
             directory.chiefAvatars = avatars
         }
     }

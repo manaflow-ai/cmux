@@ -48,6 +48,15 @@ import Testing
         #expect(view.failure.isHidden)
     }
 
+    @Test func aDisconnectedOwnerDoesNotReportAFileSizeError() async throws {
+        let home = try ChiefAvatarRegistryTests.folder()
+        let view = HomeChiefSettingsView(muxHome: home, source: RefusingChief())
+        let registry = DaemonChiefAvatarRegistry(currentConnection: { nil })
+        view.pictureStore = (HomeChiefAvatars(muxHome: home, registry: registry), "agent_mux")
+        await view.usePicture(ChiefAvatarPicture(mediaType: "image/png", data: try ChiefAvatarRegistryTests.png())).value
+        #expect(view.failure.stringValue == HomeEngineStrings.errorLocalUnreachable)
+    }
+
     @Test func aPictureThatCannotBeUsedStaysSaid() async {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RefusingChief())
         await view.refresh().value

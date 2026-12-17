@@ -468,21 +468,27 @@ public final class HomeChiefSettingsView: NSView {
         changeFailed = false
         // task-owner: one picture write (registry or files), then the header reads it
         let task = Task { [weak self] in
-            let written: Bool
+            let failure: String?
             do {
                 try await write(store)
-                written = true
+                failure = nil
+            } catch CocoaError.fileReadTooLarge {
+                failure = HomeEngineStrings.gifTooLarge
+            } catch CocoaError.fileReadCorruptFile {
+                failure = HomeEngineStrings.pictureUnreadable
+            } catch DaemonChiefAvatarRegistry.Failure.unreachable, DaemonError.notConnected, DaemonError.connectionClosed {
+                failure = HomeEngineStrings.errorLocalUnreachable
             } catch {
-                written = false
+                failure = HomeEngineStrings.pictureSaveFailed
             }
             guard let self else { return }
-            pictureSaved = written
-            if written {
+            pictureSaved = failure == nil
+            if let failure {
+                NSSound.beep()
+                note(failure, kept: true)
+            } else {
                 hideNote()
                 onAvatar()
-            } else {
-                NSSound.beep()
-                note(HomeEngineStrings.pictureUnreadable, kept: true)
             }
         }
         pictureWrite = task
@@ -499,7 +505,8 @@ public final class HomeChiefSettingsView: NSView {
         if let zoom { editor.canvas.setZoom(zoom) }
         guard save else { return false }
         pictureSaved = false
-        editor.saved()
+        pictureWrite = nil
+        await editor.save()?.value
         await pictureWrite?.value
         return pictureSaved
     }

@@ -106,8 +106,14 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
         guard let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(File.self, from: data),
               Self.accepts(file, account: account) else { return nil }
-        let snapshot = file.snapshot
-        state.withLock { $0.written = snapshot }
+        state.withLock { $0.written = file.snapshot }
+        var snapshot = file.snapshot
+        // A missing picture can return at the same URL. Leave it out until the registry
+        // restores the file so the header, list and group bubbles all see the change.
+        snapshot.chiefAvatars = snapshot.chiefAvatars.filter { _, avatar in
+            guard case .picture(let url) = avatar else { return true }
+            return url.isFileURL && FileManager.default.fileExists(atPath: url.path)
+        }
         return snapshot
     }
 

@@ -70,7 +70,12 @@ public nonisolated struct HomeChiefAvatars: Sendable {
 
     /// The header's avatar of Chief `chief`: its picture's bytes, else its text. Files are read off the main actor.
     public func headerAvatar(chief: String) async -> (text: String?, picture: Data?) {
-        switch await read(chief: chief) {
+        await Self.headerAvatar(face: read(chief: chief))
+    }
+
+    /// Read the same cached picture as the tile and the conversation bubbles.
+    public static func headerAvatar(face: HomeChiefAvatar?) async -> (text: String?, picture: Data?) {
+        switch face {
         case .picture(let url)?: (nil, await Task.detached { try? Data(contentsOf: url) }.value)
         case .text(let text)?: (text, nil)
         case nil: (nil, nil)

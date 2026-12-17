@@ -63,6 +63,8 @@ final class HomeService {
     @ObservationIgnored private(set) var sessions = HomeLiveSessions() // shown + unconfirmed + 8 used last
     @ObservationIgnored unowned let services: AppServices
     @ObservationIgnored private var availability: Task<Void, Never>?
+    @ObservationIgnored private var avatarObservation: Task<Void, Never>?
+    @ObservationIgnored var avatarRead: Task<Void, Never>?
     @ObservationIgnored private var listing: Task<Void, Never>?
     /// Home opened in a window this launch; the host starts once the Chief
     /// owner is connected, even when Home opened first.
@@ -277,11 +279,20 @@ final class HomeService {
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
+        // A restored chat or side panel can open without the Home list ever being on screen.
+        // task-owner: this service, driven only by a change in the local Chief IDs
+        avatarObservation = Task { [weak self] in
+            for await _ in ObservationStream({ [weak self] in self?.localAvatarIDs }) {
+                guard let self else { return }
+                refreshChiefAvatars()
+            }
+        }
         availability = Task { [weak self] in
             for await connection in ObservationStream({ chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil }) {
                 guard let self else { continue }
                 homeSource.connectionChanged(connection, chiefHome: chief.home)
                 homeInbox.connectionChanged(connection)
+                refreshChiefAvatars()
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
                 // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
@@ -378,7 +389,10 @@ final class HomeService {
             homeSource.publish(changed)
         case .cloudConversations(let event):
             handleCloud(event)
-        case .unknown(name: "chief-changed", let payload) where payload["change"]?.stringValue == "created":
+        case .unknown(name: "chief-changed", let payload):
+            // A profile edit from Settings or a tool need not change any inbox row.
+            refreshChiefAvatars()
+            guard payload["change"]?.stringValue == "created" else { return }
             // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
             // the list read again opens its direct message (openChiefDirectMessages).
             if let connection { reloadList(connection) }

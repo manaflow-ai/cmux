@@ -58,6 +58,22 @@ import UniformTypeIdentifiers
         HomeChiefFiles(muxHome: ChiefHome.brainHome(muxHome: home, chief: chief == "agent_mux" ? nil : chief))
     }
 
+    @Test func theHeaderFollowsReplacementAndResetInTheSameRegistry() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        for side in [64, 128] {
+            let bytes = try Self.png(side: side)
+            try await registry.setPicture(.init(mediaType: "image/png", data: bytes), of: "agent_mux")
+            let face = await avatars.read(chief: "agent_mux")
+            let header = await HomeChiefAvatars.headerAvatar(face: face)
+            #expect(header.picture == bytes)
+        }
+        try await registry.clearPicture(of: "agent_mux")
+        let reset = await avatars.headerAvatar(chief: "agent_mux")
+        #expect(reset.picture == nil && reset.text == nil)
+    }
+
     @Test func aPictureSetWithAToolShowsInTheHomeList() async throws {
         let home = try Self.folder(), cache = try Self.folder()
         let registry = FakeRegistry()

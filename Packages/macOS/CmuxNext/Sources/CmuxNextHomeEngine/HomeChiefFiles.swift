@@ -116,7 +116,8 @@ public nonisolated struct HomeChiefFiles: Sendable {
     static let pictureTypes: [UTType] = [.png, .jpeg, .heic, .gif, .webP]
     /// The largest GIF kept as it is (a still is drawn down instead): the daemon's own picture cap,
     /// which the Chief sheet keeps too.
-    static let maximumGIFBytes = 1024 * 1024
+    static let maximumPictureBytes = 1024 * 1024
+    static let maximumGIFBytes = maximumPictureBytes
     /// The pictures this writes beside profile.json; choosing another replaces them.
     static let pictureFiles = ["avatar.png", "avatar.gif"]
 

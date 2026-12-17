@@ -108,6 +108,43 @@ test("editing profile fields reveals Save and Cancel above Backend; Save writes 
   page.unmount();
 });
 
+test("the Chief file picker previews stills under the app's image policy", async () => {
+  const page = await renderPage({ path: "/settings/chief" });
+  await settle();
+  const root = card(page.container);
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')!;
+  // jsdom reads real Files but does not decode images. Model the page policy here.
+  const original = window.Image;
+  window.Image = class {
+    naturalWidth = 120;
+    naturalHeight = 80;
+    onload?: () => void;
+    onerror?: () => void;
+    set src(url: string) {
+      if (url.startsWith("data:image/")) this.onload?.();
+      else this.onerror?.();
+    }
+  } as unknown as typeof window.Image;
+  try {
+    for (const type of ["image/png", "image/jpeg"]) {
+      const file = new window.File(["picture"], "photo", { type });
+      Object.defineProperty(input, "files", { configurable: true, value: [file] });
+      await act(async () => {
+        input.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await settle();
+      expect(root.querySelector(".ce-error")).toBeNull();
+      expect(root.querySelector(".lg-picture-crop img")?.getAttribute("src")).toBe(
+        `data:${type};base64,${btoa("picture")}`,
+      );
+      expect(root.querySelector("[data-chief-profile-actions]")).not.toBeNull();
+    }
+  } finally {
+    window.Image = original;
+    page.unmount();
+  }
+});
+
 test("a Chief with its own picture draws it instead of the CH monogram", async () => {
   const page = await renderPage({
     path: "/settings/chief",
