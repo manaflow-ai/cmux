@@ -105,6 +105,47 @@ final class ChiefVideoUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The system picker's confirm (its checkmark, top right) closes the drawer and keeps what was
+    /// picked on the composer (T103: the checkmark highlighted and the picker stayed; only a drag down
+    /// closed it). A photo is picked and confirmed at once, before it has loaded: it still arrives.
+    @MainActor
+    func testFullPickerConfirmClosesDrawer() throws {
+        for look in Look.allCases {
+            let name = "confirm-\(look.rawValue)"
+            let app = launch(look)
+            try allowPhotos(app, full: true, name)
+            try openDrawer(app, name)
+            _ = try gridCell(app, Self.scenes, name)
+            try openFullPicker(app, name)
+            let video = pickerVideo(app, seconds: "six")
+            try require(video.waitForExistence(timeout: 15), "the 0:06 video in the system picker", app)
+            video.tap()
+            try card(app, Self.scenes, name)
+            let photo = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == 'PXGGridLayout-Info' AND label BEGINSWITH 'Photo'"
+            )).firstMatch
+            try require(photo.waitForExistence(timeout: 15), "a photo in the system picker", app)
+            photo.tap()
+            step(app, "\(name)-2-picked")
+            let confirm = pickerConfirm(app)
+            try require(confirm.waitForExistence(timeout: 10), "the system picker's confirm button", app)
+            confirm.tap()
+            print("CHIEFVIDEO \(name)-confirmed wall=\(Date().timeIntervalSince1970)")
+            let drawer = C.any(app, "conversation.photoDrawer")
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: drawer)
+            let closed = XCTWaiter().wait(for: [gone], timeout: 5) == .completed
+            step(app, "\(name)-3-after-confirm")
+            try require(closed, "the drawer closed by the picker's confirm", app)
+            let cards = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment")
+            try require(wait(cards, count: 2, timeout: 20), "the video and the photo on the composer (\(cards.count))", app)
+            step(app, "\(name)-4-cards")
+            try send(app, name)
+            try reply(app, "Got the video and the photo.", name)
+            step(app, "\(name)-5-answered")
+            app.terminate()
+        }
+    }
+
     /// A file over the limit is made again at 720p (sent as MP4); one still over it is refused with an
     /// alert that says why, and nothing is sent. The limit here is lowered to the bytes the launch
     /// argument names (a DEBUG build only).
@@ -244,6 +285,27 @@ final class ChiefVideoUITests: XCTestCase {
         try require(C.tap(plus, "+") == nil, "+ tapped", app)
         try require(C.tap(C.any(app, "conversation.apps.photo.on.rectangle"), "Photos") == nil, "the apps menu's Photos", app)
         try require(C.any(app, "conversation.photoDrawer").waitForExistence(timeout: 15), "the Photos drawer", app)
+    }
+
+    /// Drags the drawer up by its grabber to the large detent, where the system picker shows.
+    @MainActor
+    private func openFullPicker(_ app: XCUIApplication, _ name: String) throws {
+        let drawer = C.any(app, "conversation.photoDrawer")
+        drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.005))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)))
+        let chrome = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Collections' OR label BEGINSWITH 'Select up to'")).firstMatch
+        try require(chrome.waitForExistence(timeout: 15), "the system picker at the large detent", app)
+        C.pause(1.5)
+        step(app, "\(name)-1-picker")
+    }
+
+    /// The system picker's confirm: the checkmark at the top right of its bar ("Add" or "Done").
+    @MainActor
+    private func pickerConfirm(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "label IN {'Add', 'Done', 'Confirm', 'checkmark'} OR identifier IN {'Add', 'Done', 'checkmark'}"
+        )).firstMatch
     }
 
     /// The drawer's cell for a video of that length, once the demo's samples are in the library.
