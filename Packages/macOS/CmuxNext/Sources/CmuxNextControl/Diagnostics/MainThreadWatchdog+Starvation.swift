@@ -39,6 +39,18 @@ extension MainThreadWatchdog {
     /// How much longer the probe waits on a calm host (``nextProbeDelay(interval:host:)``).
     static let calmProbeFactor = 3
 
+    /// How early a check may run on another wake: half a calm host's 15 s wait, so a calm check rides any wake of
+    /// its second half (with 2.5 s it still fired on its own about every 18 s at idle: 0.055 wakeups/s on the
+    /// cmux20-bench ledger, 2026-12-05). A busy host's 5 s wait is shorter than this, so its checks keep their deadline.
+    static let probeEarly = Duration.milliseconds(7_500)
+
+    /// The probe's deadline (tests pass a manual clock, their own ledger and coalescer).
+    static func makeProbeTimer(clock: any Clock<Duration> = ContinuousClock(), ledger: WakeupLedger = .shared,
+                               coalescer: WakeCoalescer? = nil) -> DemandTimer {
+        DemandTimer(owner: "MainThreadWatchdog.starvationProbe", clock: clock, ledger: ledger,
+                    early: probeEarly, coalescer: coalescer)
+    }
+
     /// One probe check (utility queue): nothing reaches the main thread unless the host is overloaded. Returns the
     /// load it read (nil when `getloadavg` fails), which sets the wait before the next check.
     @discardableResult
