@@ -1,4 +1,4 @@
 [[test]]
 path = "tests/test_rc_cut_own_commit.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_rc_cut_own_commit.py"
+reason = "Reads cmux-tui-artifacts.yml as data and requires a manual run after RC workflow changes: python3 tests/test_rc_cut_own_commit.py"

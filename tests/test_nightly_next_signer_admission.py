@@ -24,7 +24,7 @@ class MemoryStore:
         self.records = {}
         self.before_write = None
 
-    def read(self, key):
+    def read(self, key, *, timeout=None):
         return self.records.get(key, (None, b"", 0))
 
     def put(self, key, body, *, etag, **_kwargs):

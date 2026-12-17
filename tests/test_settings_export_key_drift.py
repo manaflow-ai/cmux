@@ -73,6 +73,14 @@ class GitRange(unittest.TestCase):
         self.write("schemas/settings/source/page-layout.json", json.dumps({"cards": []}))
         self.write("schemas/settings/retired-keys.json",
                    json.dumps({"retired": [{"key": "ui.animations.bounce", "reason": "removed"}]}))
+        self.write("scripts/cmux-next/settings-exports.txt", "\n".join((
+            "docs/mdm/com.manaflow.cmux.json",
+            "docs/mdm/com.manaflow.cmux.plist",
+            "docs/mdm/com.manaflow.cmux.intune.plist",
+            "docs/mdm/cmux-example.mobileconfig",
+            "docs/mdm/managed-preferences.md",
+            "schemas/settings/settings-schema.json",
+        )) + "\n")
         self.write_exports("tabs.newTabApp", "tabs.position")
         # The gate runs the check only at a commit that has it (check_script).
         if SCRIPT.exists():
