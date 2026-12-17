@@ -15,6 +15,14 @@ import Testing
         #expect(stamp.string(for: now.addingTimeInterval(-2 * 86_400)) == "2d")
     }
 
+    @Test func lastSeenUsesElapsedTimeUntilTheSevenDayCutoff() {
+        let stamp = RelativeStamp(now: now)
+        let recent = now.addingTimeInterval(-7 * 86_400 + 1)
+        let older = now.addingTimeInterval(-7 * 86_400)
+        #expect(stamp.presence(isOnline: false, lastSeenAt: recent) == "Last seen 6d ago")
+        #expect(stamp.presence(isOnline: false, lastSeenAt: older) == "Last seen \(stamp.string(for: older))")
+    }
+
     @Test func presenceLine() {
         let stamp = RelativeStamp(now: now)
         #expect(stamp.presence(isOnline: true, lastSeenAt: nil) == "Online")

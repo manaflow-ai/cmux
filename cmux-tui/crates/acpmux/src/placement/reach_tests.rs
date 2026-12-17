@@ -65,7 +65,7 @@ fn only_the_hosts_own_refusals_count() {
     use crate::rpc::RpcError;
     let with = |reason: &str| RpcError::invalid_params("no").with_data(json!({"reason": reason}));
     for host_fault in [
-        crate::server::remote_guard::CHAT_FOLDER_REASON,
+        CHAT_FOLDER_REASON,
         "session_new.internal",
         "session_new.not_found",
         "agent.exited",
@@ -146,6 +146,35 @@ fn a_listed_machine_the_pick_passes_over_says_why() {
     assert!(peers[1].get(PASSED_OVER).is_none());
     assert!(peers[2][PASSED_OVER].as_str().unwrap().contains("5 min old"));
     assert_eq!(list["unplaceable"], 2);
+}
+
+/// 2026-12-16: a start asked for `gpt-6.2-sol` as a harness; the host refused it, and that took
+/// the only lane host under its cap out of the pick for ten minutes. A refusal of the request
+/// itself is the caller's mistake on any host, whatever the name and whether or not this machine
+/// knows it.
+#[test]
+fn a_refusal_of_the_request_is_the_callers_not_the_hosts() {
+    use crate::rpc::RpcError;
+    let old_host = |text: String| {
+        RpcError::invalid_params(text).with_data(json!({"reason": "session_new.invalid_params"}))
+    };
+    for name in ["gpt-6.2-sol", "gemini", "a\"b", "\u{7f}x\u{200b}"] {
+        let text = format!("unknown harness {name:?}; families: claude, codex; profiles: claude");
+        assert_eq!(refused_start(&old_host(text)), None, "{name:?}");
+    }
+    assert_eq!(refused_start(&old_host("unknown preset \"p\"; presets: none".into())), None);
+    let remote_preset = "preset \"p\" carries harness args or a system prompt, which a remote-origin session never starts with (remote chains build their settings from scratch)";
+    assert_eq!(refused_start(&old_host(remote_preset.into())), None);
+    let args = "args: only Claude Code harnesses take preset args; this harness takes none";
+    assert_eq!(refused_start(&old_host(args.into())), None);
+    let named = RpcError::invalid_params("preset \"p\" carries harness args")
+        .with_data(json!({"reason": crate::placement::reach::BAD_REQUEST}));
+    assert_eq!(refused_start(&named), None);
+    // The host's own trouble still counts.
+    let folder = old_host("/home/cmux/chats is not a directory".into());
+    assert!(refused_start(&folder).is_some());
+    let unavailable = old_host("harness codex is unavailable: not signed in".into());
+    assert!(refused_start(&unavailable).is_some());
 }
 
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is

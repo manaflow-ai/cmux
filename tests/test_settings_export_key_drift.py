@@ -31,7 +31,11 @@ def load(name: str, path: Path):
     return module
 
 
-git_fixture_env = load("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+# tests/git_fixture_env.py stays a private copy, never in sys.modules: registered, it would make every other test's
+# copy a second module object of one file (tests/test_script_module_loads.py).
+_gfe_spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_gfe_spec)
+_gfe_spec.loader.exec_module(git_fixture_env)
 
 
 def source(*keys: str) -> str:
@@ -70,6 +74,8 @@ class GitRange(unittest.TestCase):
         self.write("schemas/settings/retired-keys.json",
                    json.dumps({"retired": [{"key": "ui.animations.bounce", "reason": "removed"}]}))
         self.write_exports("tabs.newTabApp", "tabs.position")
+        # The check reads which files are exports from the one list, as the repo's own.
+        self.write("scripts/cmux-next/settings-exports.txt", (SOURCE / "scripts/cmux-next/settings-exports.txt").read_text())
         # The gate runs the check only at a commit that has it (check_script).
         if SCRIPT.exists():
             self.write("scripts/cmux-next/settings-export-key-drift.py", SCRIPT.read_text())

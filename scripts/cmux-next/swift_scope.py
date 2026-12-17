@@ -18,6 +18,7 @@ check-concurrency.sh refuses a plain deinit there for cx-t7hu); every fix that l
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import itertools
 import re
@@ -29,6 +30,12 @@ COMMENT_LINE = re.compile(r"^\s*(//|\*|/\*)")
 ATTRIBUTE = r"@\w+(?:\((?:[^()]|\([^()]*\))*\))?"
 ATTRIBUTE_LINE = re.compile(rf"^\s*{ATTRIBUTE}\s*$")
 
+
+@functools.lru_cache(maxsize=1 << 16)
+def comment_or_attribute(line: str) -> bool:
+    """LINE is a comment or attribute-only line: the block above a code line its escape comment can sit in."""
+    return bool(COMMENT_LINE.match(line) or ATTRIBUTE_LINE.match(line))
+
 # check-main-actor-work.py decides which lines are main-actor code (target default plus lexical
 # `@MainActor` / `nonisolated` / actor / detached scopes); check-concurrency.sh's other rules use it too.
 _SPEC = importlib.util.spec_from_file_location("cmux_next_main_actor_scope",
@@ -37,6 +44,9 @@ main_actor_scope = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(main_actor_scope)
 
 
+# Every guardrails rule reads each changed line's code, so one push asks for the same line once per rule (25 rules:
+# 635,018 calls and 1.75 of 3.4 s for an 8,600-line file); the answer depends on the line alone.
+@functools.lru_cache(maxsize=1 << 16)
 def code_of(line: str) -> str:
     """LINE without a trailing `//` comment (outside string literals) and with string contents blanked."""
     if '"' not in line and "/" not in line:

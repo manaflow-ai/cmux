@@ -7481,6 +7481,67 @@ func (value *ListAgentsResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ListPersonalKnown struct {
+	PersonalRevision Presence[uint64] `json:"-"`
+	RegistryID       Presence[string] `json:"-"`
+}
+
+func (value ListPersonalKnown) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalKnown
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.PersonalRevision.IsAbsent() {
+		delete(object, "personal_revision")
+	} else if value.PersonalRevision.IsNull() {
+		object["personal_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PersonalRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalKnown.PersonalRevision: %w", err)
+		}
+		object["personal_revision"] = encodedField
+	}
+	if value.RegistryID.IsAbsent() {
+		delete(object, "registry_id")
+	} else if value.RegistryID.IsNull() {
+		object["registry_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.RegistryID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalKnown.RegistryID: %w", err)
+		}
+		object["registry_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ListPersonalKnown) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ListPersonalKnown: expected object")
+	}
+	var fields struct {
+		PersonalRevision Presence[uint64] `json:"personal_revision"`
+		RegistryID       Presence[string] `json:"registry_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ListPersonalKnown: %w", err)
+	}
+	type wire ListPersonalKnown
+	var decoded wire
+	decoded.PersonalRevision = fields.PersonalRevision
+	decoded.RegistryID = fields.RegistryID
+	*value = ListPersonalKnown(decoded)
+	return nil
+}
+
 type ListTerminalsResult struct {
 	Generation       string           `json:"generation"`
 	RegistryID       string           `json:"registry_id"`
@@ -7520,6 +7581,36 @@ func (value *ListTerminalsResult) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Terminals = *fields.Terminals
 	*value = ListTerminalsResult(decoded)
+	return nil
+}
+
+type ListWorkspacesHave struct {
+	Digests string `json:"digests"`
+	IDs     []ID   `json:"ids"`
+}
+
+func (value *ListWorkspacesHave) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ListWorkspacesHave: expected object")
+	}
+	var fields struct {
+		Digests *string `json:"digests"`
+		IDs     *[]ID   `json:"ids"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ListWorkspacesHave: %w", err)
+	}
+	type wire ListWorkspacesHave
+	var decoded wire
+	if fields.Digests == nil {
+		return fmt.Errorf("decode ListWorkspacesHave: required field digests is missing or null")
+	}
+	decoded.Digests = *fields.Digests
+	if fields.IDs == nil {
+		return fmt.Errorf("decode ListWorkspacesHave: required field ids is missing or null")
+	}
+	decoded.IDs = *fields.IDs
+	*value = ListWorkspacesHave(decoded)
 	return nil
 }
 
@@ -7673,6 +7764,8 @@ func (value *ListWorkspacesSince) UnmarshalJSON(data []byte) error {
 	*value = ListWorkspacesSince(decoded)
 	return nil
 }
+
+type ListWorkspacesSnapshot = json.RawMessage
 
 type LivePane struct {
 	ActiveTab uint64                   `json:"active_tab"`
@@ -10255,6 +10348,7 @@ type ResolveTerminalResult struct {
 	ScreenID            *string                        `json:"screen_id,omitempty"`
 	Surface             RequiredNullable[ID]           `json:"-"`
 	TabID               *string                        `json:"tab_id,omitempty"`
+	Tabs                *[]string                      `json:"tabs,omitempty"`
 	TerminalID          string                         `json:"terminal_id"`
 	TerminalIncarnation RequiredNullable[string]       `json:"-"`
 	TerminalResourceID  *string                        `json:"terminal_resource_id,omitempty"`
@@ -10329,6 +10423,7 @@ func (value *ResolveTerminalResult) UnmarshalJSON(data []byte) error {
 		ScreenID            optionalNonNullJSON[string]    `json:"screen_id"`
 		Surface             RequiredNullable[ID]           `json:"surface"`
 		TabID               optionalNonNullJSON[string]    `json:"tab_id"`
+		Tabs                optionalNonNullJSON[[]string]  `json:"tabs"`
 		TerminalID          *string                        `json:"terminal_id"`
 		TerminalIncarnation RequiredNullable[string]       `json:"terminal_incarnation"`
 		TerminalResourceID  optionalNonNullJSON[string]    `json:"terminal_resource_id"`
@@ -10382,6 +10477,12 @@ func (value *ResolveTerminalResult) UnmarshalJSON(data []byte) error {
 	}
 	if fields.TabID.set {
 		decoded.TabID = &fields.TabID.value
+	}
+	if fields.Tabs.null {
+		return fmt.Errorf("decode ResolveTerminalResult: non-nullable field tabs is null")
+	}
+	if fields.Tabs.set {
+		decoded.Tabs = &fields.Tabs.value
 	}
 	if fields.TerminalID == nil {
 		return fmt.Errorf("decode ResolveTerminalResult: required field terminal_id is missing or null")
@@ -19341,15 +19442,23 @@ type Tree struct {
 	Generation *string      `json:"generation,omitempty"`
 	// The sidebar workspace groups.
 	Groups *[]WorkspaceGroup `json:"groups,omitempty"`
+	Held   *bool             `json:"held,omitempty"`
 	// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
 	LinesWrittenBeforeRead *uint64     `json:"lines_written_before_read,omitempty"`
 	Next                   *uint64     `json:"next,omitempty"`
 	Order                  *[]ID       `json:"order,omitempty"`
+	PageTreeRevision       *string     `json:"page_tree_revision,omitempty"`
 	PaneRevision           *uint64     `json:"pane_revision,omitempty"`
 	RegistryID             *string     `json:"registry_id,omitempty"`
 	Removed                *[]ID       `json:"removed,omitempty"`
+	Renumbered             *[][]ID     `json:"renumbered,omitempty"`
+	RenumberedH            *string     `json:"renumbered_h,omitempty"`
 	Seq                    *uint64     `json:"seq,omitempty"`
+	SinceStale             *bool       `json:"since_stale,omitempty"`
+	Snapshot               *string     `json:"snapshot,omitempty"`
+	SnapshotExpired        *bool       `json:"snapshot_expired,omitempty"`
 	TerminalRevision       *uint64     `json:"terminal_revision,omitempty"`
+	TooLarge               *bool       `json:"too_large,omitempty"`
 	Total                  *uint64     `json:"total,omitempty"`
 	TreeRevision           *string     `json:"tree_revision,omitempty"`
 	Unchanged              *bool       `json:"unchanged,omitempty"`
@@ -19367,14 +19476,22 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 		Epoch                  optionalNonNullJSON[string]           `json:"epoch"`
 		Generation             optionalNonNullJSON[string]           `json:"generation"`
 		Groups                 optionalNonNullJSON[[]WorkspaceGroup] `json:"groups"`
+		Held                   optionalNonNullJSON[bool]             `json:"held"`
 		LinesWrittenBeforeRead optionalNonNullJSON[uint64]           `json:"lines_written_before_read"`
 		Next                   optionalNonNullJSON[uint64]           `json:"next"`
 		Order                  optionalNonNullJSON[[]ID]             `json:"order"`
+		PageTreeRevision       optionalNonNullJSON[string]           `json:"page_tree_revision"`
 		PaneRevision           optionalNonNullJSON[uint64]           `json:"pane_revision"`
 		RegistryID             optionalNonNullJSON[string]           `json:"registry_id"`
 		Removed                optionalNonNullJSON[[]ID]             `json:"removed"`
+		Renumbered             optionalNonNullJSON[[][]ID]           `json:"renumbered"`
+		RenumberedH            optionalNonNullJSON[string]           `json:"renumbered_h"`
 		Seq                    optionalNonNullJSON[uint64]           `json:"seq"`
+		SinceStale             optionalNonNullJSON[bool]             `json:"since_stale"`
+		Snapshot               optionalNonNullJSON[string]           `json:"snapshot"`
+		SnapshotExpired        optionalNonNullJSON[bool]             `json:"snapshot_expired"`
 		TerminalRevision       optionalNonNullJSON[uint64]           `json:"terminal_revision"`
+		TooLarge               optionalNonNullJSON[bool]             `json:"too_large"`
 		Total                  optionalNonNullJSON[uint64]           `json:"total"`
 		TreeRevision           optionalNonNullJSON[string]           `json:"tree_revision"`
 		Unchanged              optionalNonNullJSON[bool]             `json:"unchanged"`
@@ -19416,6 +19533,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	if fields.Groups.set {
 		decoded.Groups = &fields.Groups.value
 	}
+	if fields.Held.null {
+		return fmt.Errorf("decode Tree: non-nullable field held is null")
+	}
+	if fields.Held.set {
+		decoded.Held = &fields.Held.value
+	}
 	if fields.LinesWrittenBeforeRead.null {
 		return fmt.Errorf("decode Tree: non-nullable field lines_written_before_read is null")
 	}
@@ -19433,6 +19556,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	}
 	if fields.Order.set {
 		decoded.Order = &fields.Order.value
+	}
+	if fields.PageTreeRevision.null {
+		return fmt.Errorf("decode Tree: non-nullable field page_tree_revision is null")
+	}
+	if fields.PageTreeRevision.set {
+		decoded.PageTreeRevision = &fields.PageTreeRevision.value
 	}
 	if fields.PaneRevision.null {
 		return fmt.Errorf("decode Tree: non-nullable field pane_revision is null")
@@ -19452,17 +19581,53 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	if fields.Removed.set {
 		decoded.Removed = &fields.Removed.value
 	}
+	if fields.Renumbered.null {
+		return fmt.Errorf("decode Tree: non-nullable field renumbered is null")
+	}
+	if fields.Renumbered.set {
+		decoded.Renumbered = &fields.Renumbered.value
+	}
+	if fields.RenumberedH.null {
+		return fmt.Errorf("decode Tree: non-nullable field renumbered_h is null")
+	}
+	if fields.RenumberedH.set {
+		decoded.RenumberedH = &fields.RenumberedH.value
+	}
 	if fields.Seq.null {
 		return fmt.Errorf("decode Tree: non-nullable field seq is null")
 	}
 	if fields.Seq.set {
 		decoded.Seq = &fields.Seq.value
 	}
+	if fields.SinceStale.null {
+		return fmt.Errorf("decode Tree: non-nullable field since_stale is null")
+	}
+	if fields.SinceStale.set {
+		decoded.SinceStale = &fields.SinceStale.value
+	}
+	if fields.Snapshot.null {
+		return fmt.Errorf("decode Tree: non-nullable field snapshot is null")
+	}
+	if fields.Snapshot.set {
+		decoded.Snapshot = &fields.Snapshot.value
+	}
+	if fields.SnapshotExpired.null {
+		return fmt.Errorf("decode Tree: non-nullable field snapshot_expired is null")
+	}
+	if fields.SnapshotExpired.set {
+		decoded.SnapshotExpired = &fields.SnapshotExpired.value
+	}
 	if fields.TerminalRevision.null {
 		return fmt.Errorf("decode Tree: non-nullable field terminal_revision is null")
 	}
 	if fields.TerminalRevision.set {
 		decoded.TerminalRevision = &fields.TerminalRevision.value
+	}
+	if fields.TooLarge.null {
+		return fmt.Errorf("decode Tree: non-nullable field too_large is null")
+	}
+	if fields.TooLarge.set {
+		decoded.TooLarge = &fields.TooLarge.value
 	}
 	if fields.Total.null {
 		return fmt.Errorf("decode Tree: non-nullable field total is null")
@@ -19735,6 +19900,8 @@ type Workspace struct {
 	Color Presence[string] `json:"-"`
 	// The sidebar group the workspace is in.
 	Group Presence[string] `json:"-"`
+	// The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.
+	H *string `json:"h,omitempty"`
 	// The workspace icon.
 	Icon Presence[string] `json:"-"`
 	ID   ID               `json:"id"`
@@ -19865,6 +20032,7 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 		App          Presence[string]                      `json:"app"`
 		Color        Presence[string]                      `json:"color"`
 		Group        Presence[string]                      `json:"group"`
+		H            optionalNonNullJSON[string]           `json:"h"`
 		Icon         Presence[string]                      `json:"icon"`
 		ID           *ID                                   `json:"id"`
 		KeepAwake    optionalNonNullJSON[bool]             `json:"keep_awake"`
@@ -19895,6 +20063,12 @@ func (value *Workspace) UnmarshalJSON(data []byte) error {
 	decoded.App = fields.App
 	decoded.Color = fields.Color
 	decoded.Group = fields.Group
+	if fields.H.null {
+		return fmt.Errorf("decode Workspace: non-nullable field h is null")
+	}
+	if fields.H.set {
+		decoded.H = &fields.H.value
+	}
 	decoded.Icon = fields.Icon
 	if fields.ID == nil {
 		return fmt.Errorf("decode Workspace: required field id is missing or null")

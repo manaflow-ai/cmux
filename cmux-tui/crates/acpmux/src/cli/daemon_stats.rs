@@ -38,7 +38,7 @@ pub async fn run(by: By, sort: Sort, since: &str, top: usize, json_out: bool) ->
     match client.request(method::MUX_CALLERS, params).await {
         Ok(v) => {
             if json_out {
-                crate::cli::output::print_json(&v);
+                crate::output::print_json(&v);
             } else {
                 print!("{}", render(&v, by));
             }
@@ -47,7 +47,7 @@ pub async fn run(by: By, sort: Sort, since: &str, top: usize, json_out: bool) ->
             let status = client.request(method::MUX_STATUS, json!({})).await?;
             let list = status.get("listReplies").cloned().unwrap_or(Value::Null);
             if json_out {
-                crate::cli::output::print_json(&json!({"listReplies": list, "fallback": true}));
+                crate::output::print_json(&json!({"listReplies": list, "fallback": true}));
             } else {
                 print!("{}", render_list_replies(&list, top));
             }

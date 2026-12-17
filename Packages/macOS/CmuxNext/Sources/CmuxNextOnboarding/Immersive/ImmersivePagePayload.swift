@@ -1,3 +1,4 @@
+import CmuxNextSettings
 import Foundation
 
 nonisolated struct ImmersivePagePayload: Encodable, Equatable {
@@ -15,16 +16,12 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var height: Double
     }
 
-    nonisolated struct AgentItem: Encodable, Equatable, Sendable {
+    nonisolated struct DensityItem: Encodable, Equatable, Sendable {
         var id: String
         var name: String
-        var installed: Bool
-        var signedIn: Bool
-        var installState: String?
-        var icon: String?
     }
 
-    nonisolated struct DensityItem: Encodable, Equatable, Sendable {
+    nonisolated struct ChromeStyleItem: Encodable, Equatable, Sendable {
         var id: String
         var name: String
     }
@@ -45,6 +42,11 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var label: String
     }
 
+    nonisolated struct LanguageItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
     var immersive: Bool
     var surface: String
     var stage: String
@@ -52,6 +54,10 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var isExpandingFromSplash: Bool
     var splashRealWindowReady: Bool
     var splashAudioReady: Bool
+    /// Intro cues the app plays from the timeline in `splashIntroMounted`; the page sends no `playCue` for them.
+    var splashNativeCues: [String]
+    /// The opening terminal plays the intro's first part now: the page's stage stays clear until it joins.
+    var splashLeadIn: Bool
     var beat: Int
     var tourCounter: String
     var tourTitle: String
@@ -65,7 +71,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeToken: Int
     var nudgeMessage: String?
     var isMuted: Bool
-    var showDevBar: Bool
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox
@@ -78,8 +83,9 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var appIcon: String?
     var computerUseIcon: String?
     var splashReplayNonce: Int
-    var agentsLoaded: Bool
-    var agents: [AgentItem]
+    var agents: OnboardingPageState.Agents?
+    var signInAccounts: JSONValue
+    var signInReadiness: JSONValue
     var launchAtLogin: Bool
     var accessibilityGranted: Bool
     var screenRecordingGranted: Bool
@@ -89,6 +95,8 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var importerFlowProgress: Double?
     var classicImport: ImmersiveClassicImportPayload?
     var workStyle: String
+    var chromeStyle: String
+    var chromeStyles: [ChromeStyleItem]
     var density: String
     var densities: [DensityItem]
     var textSize: Double?
@@ -102,4 +110,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var mobileQRURL: String
     var isSignedInToCmux: Bool
     var handoffWait: OnboardingHandoffWait?
+    var language: String
+    var languageLabel: String
+    var languages: [LanguageItem]
 }

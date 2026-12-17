@@ -8,14 +8,21 @@
 //! own chat (`Store::events`, which ends on the appends' read fence) the whole time.
 
 use crate::config::{StoreConfig, StoreMode};
-use crate::store::{EventRecord, META_SCHEMA, SessionMeta, Store};
+use crate::store::{CHECKPOINT_BYTES, EventRecord, META_SCHEMA, SessionMeta, Store};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Records each writer appends per run.
-const PER_WRITER: u64 = 1_500;
+/// Records each writer appends per run. The shared store's whole run, 20 writers and the
+/// reader's 400, stays under the journal's checkpoint size ([`CHECKPOINT_BYTES`]), as every
+/// control store's does, so a checkpoint's write never lands in one side's timing only (`run`
+/// checks it). At 1,500 the shared run wrote about 96 MB and took a checkpoint mid-run the
+/// controls never took: 7 of 20 runs read 0.36 to 0.39 against the 0.4 floor; at 900, 12 of 12
+/// read 0.45 to 0.51.
+const PER_WRITER: u64 = 900;
+/// The writers `appends_of_many_chats_go_on_side_by_side` runs at most (the drive's coordinators).
+const MAX_WRITERS: usize = 20;
 /// The payload of one record: the drive's mean agent update is 2.8 KB on the wire.
 const TEXT_BYTES: usize = 2_800;
 
@@ -75,6 +82,14 @@ fn run(writers: usize, shared: bool) -> Run {
     };
     let text: String = "lorem ipsum dolor sit amet ".repeat(TEXT_BYTES / 27 + 1);
     let text: Arc<str> = Arc::from(&text[..TEXT_BYTES]);
+    // A record's journal bytes are its line and the chat's id; 64 covers the id and framing.
+    let record_bytes = serde_json::to_string(&record(PER_WRITER, &text)).unwrap().len() as u64 + 64;
+    let shared_bytes = (writers as u64 * PER_WRITER + 400) * record_bytes;
+    assert!(
+        shared_bytes < CHECKPOINT_BYTES,
+        "{writers} writers' {shared_bytes} bytes reach the checkpoint size {CHECKPOINT_BYTES}: the \
+         shared run would pay a checkpoint its control does not (PER_WRITER)"
+    );
     // The reader's store is the last; writer `w`'s is `stores[w]`.
     let reader_store = stores[writers].clone();
     chat(reader_store.as_ref(), "reader");
@@ -145,7 +160,7 @@ fn appends_of_many_chats_go_on_side_by_side() {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     // One writer per core, up to the 20 coordinators the drive ran; below 4 there is nothing to
     // tell apart.
-    let n = cores.saturating_sub(1).min(20);
+    let n = cores.saturating_sub(1).min(MAX_WRITERS);
     if n < 4 {
         eprintln!("STRESS ingest: {cores} cores, skipped");
         return;

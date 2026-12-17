@@ -27,6 +27,7 @@ import {
 } from "./startRefusal";
 import { ChatLineage, chatKeyFor } from "./chatLineage";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { primeSentImages } from "./conversation/imageEntries";
 import { sentRowContent } from "./direct/queue";
 import type { RuleChange, RuleOutcome, RulePick } from "./pickRule";
 
@@ -622,6 +623,7 @@ export class HarnessSwitch {
     })();
     const id = promptId ?? crypto.randomUUID();
     const queued: Queued = { id, text, attachments, at: Date.now(), resolve, reject, written };
+    if (attachments.length) void primeSentImages(attachments);
     intent.queued = [...intent.queued, queued];
     if (bound && this.port) queued.ticket = { port: this.port, value: bound.catch(() => undefined) };
     // A prompt sent while waiting for the trust answer keeps this send's gesture for after Trust
@@ -1042,21 +1044,35 @@ export class HarnessSwitch {
     // new model lacks (cmux-codex-acp `set_option`), so an effort sent beside it could land first
     // and be reset, and the chat ran on the model's default level, not the one picked (Leo
     // 2026-11-17: picks "don't randomly change to other things").
-    const { model, mode, options } = intent.config;
-    const live = port.shown();
-    const switchesModel = model !== undefined && model !== live?.model;
+    let live = port.shown();
+    let switchesModel = false;
     // What the agent answered for, drawn over the session's reports until they name it (`Settling`).
     const settled: { model?: Settling["model"]; mode?: Settling["mode"]; options: Settling["options"][number][] } = {
       options: [],
     };
-    if (model && switchesModel)
-      await port.setModel(model).then(
-        () => {
-          settled.model = { ...(live?.model !== undefined && { from: live.model }), value: model };
-        },
-        (error) => this.refused(model, error),
-      );
-    if (this.intent !== intent) return;
+    let appliedModel = live?.model;
+    while (intent.config.model && intent.config.model !== appliedModel) {
+      const model = intent.config.model;
+      try {
+        await port.setModel(model);
+      } catch (error) {
+        if (this.intent !== intent) return;
+        if (intent.config.model !== model) continue;
+        intent.running = undefined;
+        this.fail(intent, new Error(switchFailedText("model", model, error)));
+        return;
+      }
+      if (this.intent !== intent || this.port !== port) return;
+      appliedModel = model;
+      switchesModel = true;
+      settled.model = { ...(live?.model !== undefined && { from: live.model }), value: model };
+    }
+    const { mode, options } = intent.config;
+    const updated = port.shown();
+    if (switchesModel && updated?.model === appliedModel) {
+      live = updated;
+      switchesModel = false;
+    }
     const applied: Promise<void>[] = [];
     // A pick the host refuses (transport refusal) says so; other refusals stay quiet.
     // The notice names the option and the choice as the menu showed them ("Couldn't set Effort to High: ..."),
@@ -1160,6 +1176,11 @@ export class HarnessSwitch {
       );
       if (this.intent !== intent || this.port !== port) return;
     }
+    // A pick can also arrive while an option or gesture ticket is pending.
+    if (intent.config.model && intent.config.model !== appliedModel) {
+      intent.running = undefined;
+      return this.run(intent);
+    }
     const queued = intent.queued;
     intent.queued = [];
     const handedPrompts = queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at }));
@@ -1209,10 +1230,6 @@ export class HarnessSwitch {
       prompts.map((prompt) => prompt.text).join("\n\n"),
       prompts.flatMap((prompt) => prompt.attachments),
     );
-  }
-
-  private refused(model: string, error: unknown): void {
-    this.handlers.notice?.(switchFailedText("model", model, error));
   }
 
   private fail(intent: Intent, error: unknown): void {

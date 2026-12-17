@@ -3,10 +3,22 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// Generates a crisp dark-on-white scannable QR code PNG data URI for onboarding links (iOS TestFlight).
+/// Generates a crisp dark-on-white scannable QR code PNG data URI for onboarding links (iOS App Store).
 @MainActor
 final class ImmersiveOnboardingQRCode {
-    static let mobileTestFlightURL = "https://cmux.com/ios"
+    nonisolated static let mobileAppStoreURL = "https://apps.apple.com/us/app/cmux/id6783338052"
+
+    nonisolated static func validatedURL(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return mobileAppStoreURL
+        }
+        return trimmed
+    }
 
     private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
     private var cache: [String: String] = [:]

@@ -24,17 +24,29 @@ import Testing
         #expect(host.statusText == nil)
     }
 
-    @Test func automaticRecoveryNeverBuildsALabel() {
+    /// Automatic recovery says nothing in words (#44800; Leo: "pls no messages like this"): a reconnect builds
+    /// no label at all, and a restore that lasts past its wait shows only the panes' one loading mark (#82645;
+    /// Leo, 2026-12-13: "there are different loading spinners between terminal and agent gui, esp on restart to
+    /// install"), its words only its accessibility label.
+    @Test func automaticRecoveryNeverBuildsALabel() async throws {
         let clock = ManualClock()
         let host = TerminalHostView(clock: clock)
-        for status in [TerminalConnectionStatus.restoring, .disconnected(.connectionLost, reconnecting: true)] {
-            host.showStatus(status)
-            clock.advance(by: .seconds(60))
-            host.showStatus(status)
-            #expect(host.statusText == nil)
-            #expect(!host.statusLabelWaits)
-            #expect(Self.banners(in: host).isEmpty)
-        }
+        let reconnecting = TerminalConnectionStatus.disconnected(.connectionLost, reconnecting: true)
+        host.showStatus(reconnecting)
+        clock.advance(by: .seconds(60))
+        host.showStatus(reconnecting)
+        #expect(host.statusText == nil)
+        #expect(!host.statusLabelWaits)
+        #expect(Self.banners(in: host).isEmpty)
+
+        host.showStatus(.restoring)
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(TerminalStatusBanner.restoringRevealDelay))
+        var turns = 0
+        while host.statusText == nil, turns < 10_000 { await Task.yield(); turns += 1 }
+        let banner = try #require(Self.banners(in: host).first)
+        #expect(banner.showsMark, "a lasting restore shows the loading mark, never words")
+        #expect(banner.layer?.backgroundColor == nil, "no pill over the pane while it restores")
     }
 
     /// A start that lasts past its wait builds the label then and shows it; a lasting status

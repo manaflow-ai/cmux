@@ -83,7 +83,7 @@ extension TabStripView {
             trailing = 0
             for (id, cell) in cells {
                 guard let place = placed[id] else { continue }
-                let frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping)
+                let frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping, scale: basis.scale)
                 let opacity = Float(min(max(place.alpha, 0), 1))
                 let changed = frame != cell.frame
                 if changed {
@@ -94,7 +94,7 @@ extension TabStripView {
                 if changed || clipMoved { cell.accessibility.setAccessibilityFrameInParentSpace(tabsClip.convert(cell.frame, to: self)) }
                 trailing = max(trailing, place.maxX)
             }
-            updateOcclusion()
+            if !movesInFlight.isEmpty || !occlusionEnds.isEmpty { updateOcclusion() }
             layoutPinnedDivider(mapping: mapping, tabY: basis.tabTop, tabHeight: basis.tabHeight, pixel: pixel)
             for group in groups.chips.keys {
                 guard let place = placed[.groupChip(group)] else { continue }
@@ -111,7 +111,7 @@ extension TabStripView {
         let buttonX = tabsClip.frame.minX + min(trailing - mapping.offset(isPinned: false), viewportWidth) + newTabLeadingGap
         let buttonHeight = NewTabButtonView.frameHeight
         let buttonFrame = CGRect(x: pixel(buttonX), y: pixel(basis.tabTop + (basis.tabHeight - buttonHeight) / 2), width: buttonWidth, height: buttonHeight)
-        let menuFrame = CGRect(x: buttonFrame.maxX, y: buttonFrame.minY, width: newTabControlsWidth - buttonWidth, height: buttonFrame.height)
+        let menuFrame = NewTabChooserInPlus.frame(beside: buttonFrame, in: self)
         if newTabButton.frame != buttonFrame {
             newTabButton.frame = buttonFrame
             moved = true

@@ -65,6 +65,8 @@ impl Store {
         }
         let Some(c) = self.copies.get_mut(key) else { return json!({}) };
         c.used = now_ms();
+        self.sync_copy(key);
+        let Some(c) = self.copies.get(key) else { return json!({}) };
         let all = c.records.as_ref().map_or(0, BTreeMap::len);
         let (mut events, mut bytes) = (Vec::new(), 0usize);
         for r in c.records.iter().flat_map(|r| r.values().rev()) {

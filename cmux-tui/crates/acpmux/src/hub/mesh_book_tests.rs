@@ -222,6 +222,7 @@ fn a_failed_heartbeat_without_a_reason_still_projects_failure() {
             updated_at: None,
             call_started_at: None,
             call_bound_ms: None,
+            roles: &[],
         },
     );
     assert_eq!(row["status"], "idle");
@@ -636,6 +637,126 @@ async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
     assert!(machine_b.get("health").is_none());
     assert!(crate::placement::reach::row_unreachable(&machine_b, now).is_some());
     assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
+}
+
+#[tokio::test]
+async fn lane_death_watch_host_progress_tracks_only_known_running_turns() {
+    use crate::lane_death_watch::{GRACE_MS, stalled_turn_since};
+    use crate::server::{Origin, peer_status::host_health_with};
+    use std::sync::atomic::Ordering;
+
+    let hub = hub();
+    let insert = |id: &str| {
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+                "harness": "claude", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        )
+    };
+    let active = insert("active");
+    let now = crate::store::now_ms();
+    let old = now - 2 * GRACE_MS;
+    active.last_progress_at.store(old - 1, Ordering::SeqCst);
+    let mut turn = TurnInfo::prompted("cli", "go", "t1", "p1", Default::default());
+    turn.started_at = now;
+    *active.turn.lock().unwrap() = Some(turn);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), None);
+    active.turn.lock().unwrap().as_mut().unwrap().started_at = old;
+    active.last_model_at.store(now, Ordering::Relaxed);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    active.last_model_at.store(0, Ordering::Relaxed);
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), Some(old));
+    let quiet = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(quiet["progressSessions"], 1);
+    assert!(quiet["progressAgeMs"].as_u64().unwrap() >= 2 * GRACE_MS);
+    let unknown = insert("unknown");
+    assert_eq!(unknown.turn_progress_at(now), None);
+    let mixed = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(mixed["progressSessions"], 2);
+    assert!(mixed.get("progressAgeMs").is_none());
+    hub.note_activity(
+        &active,
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "open", "status": "in_progress"}),
+    );
+    assert_eq!(active.turn_progress_at(now), None);
+}
+
+#[tokio::test]
+async fn lane_death_watch_requires_the_current_turn_to_have_stalled_at_sample_time() {
+    use crate::lane_death_watch::{GRACE_MS, dead_why};
+
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let sample = now - 1_000;
+    let old = sample - 2 * GRACE_MS;
+    let stalled = sample - GRACE_MS;
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|daemon| daemon.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"progressSessions": 2, "progressAgeMs": sample - old}));
+    daemon.health_at = Some(sample);
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+    let annotate = |row| {
+        let rows = hub.annotate_no_progress(vec![(B_ID.into(), "machine-b".into(), row)], now);
+        rows.into_iter().next().unwrap().2
+    };
+    let running = |start, since| json!({"status": "running", "turn": {"startedAt": start, "stalledSince": since}});
+    for (field, value) in [
+        ("pendingPermissions", json!(1)),
+        ("waitingOn", json!("question")),
+        ("state", json!("stopping")),
+        ("stale", json!(true)),
+        ("turn.wchan", json!({"startedAt": old})),
+    ] {
+        let mut row = running(old, stalled);
+        row[field] = value;
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let mut working = running(old, stalled);
+    working["turn"]["wchan"] = json!({"startedAt": old});
+    for row in [
+        json!({"status": "running", "turn": {"startedAt": now}}),
+        json!({"status": "running", "turn": {"startedAt": old}}),
+        json!({"status": "running", "via": "hub", "updatedAt": old}),
+        running(now, old),
+        running(0, old),
+        running(old, stalled + 1),
+        working,
+    ] {
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let explicit = json!({"status": "running", "stuckSince": old, "stuckReason": "explicit"});
+    assert_eq!(annotate(explicit.clone()), explicit);
+    let row = annotate(running(old, stalled));
+    assert_eq!(row["stuckReason"], "host_no_progress");
+    assert_eq!(dead_why(&row, now, GRACE_MS).unwrap().since_ms, stalled);
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"progressSessions": 2, "progressAgeMs": 1})),
+        now,
+    );
+    assert_eq!(annotate(running(old, stalled)), running(old, stalled));
+}
+
+#[tokio::test]
+async fn a_new_pushed_reading_wakes_health_consumers() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"cpus": 8}));
+    daemon.health_at = Some(now);
+
+    let waiter = tokio::spawn(async { crate::peer_health::changes().notified().await });
+    tokio::task::yield_now().await;
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("health change notification")
+        .expect("health waiter task");
 }
 
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than

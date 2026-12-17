@@ -399,6 +399,7 @@ int main() {
     std::string chunk = "export const view = 1;\n";
     for (int i = 0; i < 2000; ++i) chunk += "export function f" + std::to_string(i) + "() { return " + std::to_string(i) + "; }\n";
     mkdir((root + "/chunks").c_str(), 0700);
+    WriteBytes(root + "/pane.css.deflate", DeflateRaw(".chat{color:blue}"));
     WriteBytes(root + "/chunks/view.mjs.deflate", DeflateRaw(chunk));
     WriteBytes(root + "/chunks/raw.mjs", "raw");
     WriteBytes(root + "/chunks/raw.mjs.deflate", DeflateRaw("stale"));
@@ -410,6 +411,7 @@ int main() {
     symlink("../../outside/secret.mjs.deflate", (root + "/chunks/escape.mjs.deflate").c_str());  // leaves the root
     symlink("view.mjs.deflate", (root + "/chunks/other.mjs.deflate").c_str());  // another file's copy
     ServedPacked(root, real_root, "/chunks/view.mjs", "chunks/view.mjs.deflate", "text/javascript", chunk);
+    ServedPacked(root, real_root, "/pane.css", "pane.css.deflate", "text/css", ".chat{color:blue}");
     ServedPacked(base + "/root-link", real_root, "/chunks/view.mjs", "chunks/view.mjs.deflate", "text/javascript", chunk);
     // The file itself wins over a packed copy beside it (an incremental build copied it again).
     std::string file;
@@ -580,6 +582,21 @@ int main() {
            "a seek's first chunk streams");
     Expect(stream.length == 21'000'000, "a seek's answer is the rest from there");
 
+    // CEF skips a Range request's answer to the range's first byte before it reads (PlanPageSkip). A
+    // 206 that starts there is already there: the whole skip is reported, or every request past the
+    // first byte failed and a recording with its index at its end never played. Any other answer
+    // fails the skip, as it did before the handler had one.
+    const int64_t tail = 225'804'288;
+    const auto at_tail = cmux_shim::PageRangeHeaders("Content-Range: bytes 225804288-225981441/225981442");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, tail) == tail, "a 206 at its range's first byte is skipped whole");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, tail - 1) == 0, "a 206 starting elsewhere fails the skip");
+    Expect(cmux_shim::PlanPageSkip(206, {}, tail) == 0, "a 206 with no Content-Range fails the skip");
+    Expect(cmux_shim::PlanPageSkip(200, {}, 3) == 0, "a whole 200 answer is never skipped through");
+    Expect(cmux_shim::PlanPageSkip(404, {}, 3) == 0, "a 404 never reports a successful skip");
+    Expect(cmux_shim::PlanPageSkip(416, cmux_shim::PageRangeHeaders("Content-Range: bytes */100"), 99) == 0,
+           "a 416 fails the skip, as before");
+    Expect(cmux_shim::PlanPageSkip(206, at_tail, 0) == 0, "no skip asked, none made");
+
     // Chunks that are not the next part of the same file are refused (the stream fails).
     cmux_shim::PlanRangedStream("bytes=0-", 206, first, mib8, &stream);
     Expect(!cmux_shim::AcceptRangedChunk(&stream, 206, cmux_shim::PageRangeHeaders("Content-Range: bytes 0-9/12345678"), 10),
@@ -631,6 +648,17 @@ int main() {
     Expect((options & opt::kStandard) != 0, "cmux-page stays standard (Chromium's code cache needs it)");
     Expect(options == (opt::kStandard | opt::kSecure | opt::kCorsEnabled | opt::kFetchEnabled | opt::kCodeCache),
            "cmux-page is standard, secure, CORS, fetch and code cache, nothing else (no local, CSP bypass or isolation)");
+  }
+
+  // Artifact bootstrap frame pacing parity with PageArtifactFrame.swift.
+  {
+    const std::string doc(cmux_shim::kArtifactDocument);
+    Expect(doc.find("data.measureHeight !== false") != std::string::npos,
+           "C++ artifact bootstrap skips ResizeObserver when measureHeight is false");
+    Expect(doc.find("requestAnimationFrame") != std::string::npos,
+           "C++ artifact bootstrap coalesces ResizeObserver sizing onto requestAnimationFrame");
+    Expect(doc.find("lastHeight") != std::string::npos,
+           "C++ artifact bootstrap deduplicates unchanged cmux-render-size heights");
   }
 
   std::string cleanup = "rm -rf '" + made + "' '" + base + "'";

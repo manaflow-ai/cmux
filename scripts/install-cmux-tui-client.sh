@@ -39,6 +39,7 @@
 #
 #   scripts/install-cmux-tui-client.sh <app-path> [--manifest-url <url>] [--cache-dir <dir>]
 #     [--expected-commit <sha>] [--require-capability <name>]... [--require-acpmux]
+#     [--release-tree-key <key>] (verify each release slice and write cmux-tui.version)
 #     [--require-companions] [--arch <native|arm64|x86_64|universal>]
 #     [--attest-signer-workflow <owner/repo/.github/workflows/name.yml>] [--allow-unattested]
 #
@@ -82,6 +83,8 @@ APP_PATH=""
 MANIFEST_URL="${CMUX_TUI_CLIENT_MANIFEST_URL:-https://files.cmux.com/cmux-tui/latest/manifest.json}"
 CACHE_DIR="${CMUX_TUI_CLIENT_CACHE:-$HOME/Library/Caches/cmux/cmux-tui-client}"
 EXPECTED_COMMIT=""
+RELEASE_TREE_KEY=""
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARCH="universal"
 ATTEST_SIGNER_WORKFLOW="manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml"
 ALLOW_UNATTESTED=0
@@ -93,6 +96,7 @@ while (( $# )); do
     --manifest-url) shift; MANIFEST_URL="${1:?--manifest-url needs a value}" ;;
     --cache-dir) shift; CACHE_DIR="${1:?--cache-dir needs a value}" ;;
     --arch) shift; ARCH="${1:?--arch needs a value}" ;;
+    --release-tree-key) shift; RELEASE_TREE_KEY="${1:?--release-tree-key needs a value}" ;;
     --expected-commit) shift; EXPECTED_COMMIT="${1:?--expected-commit needs a value}" ;;
     --attest-signer-workflow) shift; ATTEST_SIGNER_WORKFLOW="${1:?--attest-signer-workflow needs a value}" ;;
     --allow-unattested) ALLOW_UNATTESTED=1 ;;
@@ -105,6 +109,17 @@ while (( $# )); do
   esac
   shift
 done
+if [[ -n "$RELEASE_TREE_KEY" ]]; then
+  if [[ ! "$RELEASE_TREE_KEY" =~ ^[0-9a-f]{40}$ || ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ||
+        "$ALLOW_UNATTESTED" != 0 || -n "${CMUX_TUI_CLIENT_LOCAL:-}" ]]; then
+    echo "error: --release-tree-key requires an attested download with a pinned commit and tree key" >&2
+    exit 1
+  fi
+  case "$MANIFEST_URL" in
+    */"$EXPECTED_COMMIT"/manifest.json|*/"$EXPECTED_COMMIT"/manifest-universal.json) ;;
+    *) echo "error: unexpected release manifest URL: $MANIFEST_URL" >&2; exit 1 ;;
+  esac
+fi
 # uname reports the process architecture under Rosetta. Prefer the Apple
 # Silicon hardware capability, matching build-ghostty-cli-helper.sh.
 if [[ "$ARCH" == native ]]; then
@@ -500,6 +515,19 @@ trap 'rm -f "$MANIFEST_TMP"' EXIT
 download "$MANIFEST_URL" "$MANIFEST_TMP" 0
 mv -f "$MANIFEST_TMP" "$MANIFEST"
 trap - EXIT
+if [[ ( "$ARCH" == universal || "$ARCH" == x86_64 ) && "$MANIFEST_URL" == */manifest.json ]] &&
+    ! python3 -c 'import json,re,sys; v=(json.load(open(sys.argv[1])).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin",""); sys.exit(0 if isinstance(v,str) and re.fullmatch(r"[0-9a-f]{64}", v) else 1)' "$MANIFEST" 2>/dev/null; then
+  UNIV_URL="${MANIFEST_URL%/manifest.json}/manifest-universal.json"
+  UNIV_TMP="$(mktemp "$CACHE_DIR/manifest-univ.XXXXXX")"
+  if DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$UNIV_URL" "$UNIV_TMP" 0 2>/dev/null; then
+    MANIFEST_URL="$UNIV_URL"
+    MANIFEST="$CACHE_DIR/manifest.$(printf '%s' "$MANIFEST_URL" | shasum -a 256 | cut -c1-12).json"
+    mv -f "$UNIV_TMP" "$MANIFEST"
+    echo "note: using universal supplement manifest $MANIFEST_URL" >&2
+  else
+    rm -f "$UNIV_TMP"
+  fi
+fi
 if (( ALLOW_UNATTESTED )); then
   echo "warning: installing an unattested cmux-tui manifest from $MANIFEST_URL (--allow-unattested)" >&2
 else
@@ -511,7 +539,8 @@ if [[ -n "$EXPECTED_COMMIT" && "$COMMIT" != "$EXPECTED_COMMIT" ]]; then
   echo "error: cmux-tui manifest commit mismatch (expected $EXPECTED_COMMIT, got $COMMIT)" >&2
   exit 1
 fi
-BASE="${MANIFEST_URL%/manifest.json}"
+BASE="${MANIFEST_URL%/manifest-universal.json}"
+BASE="${BASE%/manifest.json}"
 # The rolling latest/ prefix is rewritten on every main push, so a slice fetched
 # a moment after the manifest can belong to a newer build and fail its checksum.
 # The publisher also stores every build under its commit, immutably; fetch the
@@ -537,6 +566,91 @@ fetch_slice() { # <artifact-name> -> path
   printf '%s' "$out"
 }
 
+# RCs can republish byte-identical Darwin slices built at different commits
+# without an adoptedFrom field. A version string is only a lookup hint. Require
+# an independently attested pin for that exact architecture and digest, and
+# recompute the producer's tree key. Never replace the release manifest.
+verify_release_slice() (
+  set -euo pipefail
+  local artifact="$1" slice="$2" producer expected name digest actual
+  work="$(mktemp -d "$CACHE_DIR/release-slice.XXXXXX")"
+  trap 'rm -rf "$work"' EXIT
+  # Probe each original slice, never just the host half of a fat binary.
+  # The installer's cache stores non-executable downloads by artifact name.
+  install -m 755 "$slice" "$work/cmux-tui"
+  producer="$("$work/cmux-tui" --version | python3 -I -c '
+import re, sys
+line = sys.stdin.readline().strip()
+match = re.match(r"^cmux(?:-tui)? [^()]+ \(([0-9a-f]{40})[;)]", line)
+if not match:
+    sys.exit(f"error: cannot identify cmux-tui producer in {line!r}")
+print(match[1])')"
+  digest="$(sha256_of "$slice")"
+  expected="$(python3 -I - "$MANIFEST" "$artifact" "$digest" "$RELEASE_TREE_KEY" <<'PY'
+import json, sys
+path, name, digest, key = sys.argv[1:]
+with open(path) as f:
+    manifest = json.load(f)
+if manifest["binaries"].get(name) != digest:
+    sys.exit(f"error: release manifest digest mismatch for {name}")
+if "adoptedFrom" in manifest:
+    adoption = manifest["adoptedFrom"]
+    if not isinstance(adoption, dict) or adoption.get("treeKey") != key or not adoption.get("commit"):
+        sys.exit(f"error: invalid adoption for {name} and tree {key}")
+    print(adoption["commit"])
+PY
+)"
+  if [[ -n "$expected" && "$expected" != "$producer" ]]; then
+    echo "error: $artifact reports $producer but the verified manifest adopts $expected" >&2
+    exit 1
+  fi
+  if [[ "$producer" == "$COMMIT" || "$producer" == "$expected" ]]; then
+    echo "$producer"
+    exit 0
+  fi
+
+  echo "Checking $artifact from $producer against tree $RELEASE_TREE_KEY and sha256 $digest" >&2
+  # Shallow release checkouts normally lack the original producer.
+  local key_script="$SCRIPT_DIR/ci/cmux_tui_tree_key.py"
+  if ! actual="$(python3 "$key_script" --version v2 "$producer" 2>/dev/null)"; then
+    local depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
+    [[ "$(git -C "$SCRIPT_DIR/.." rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
+    git -C "$SCRIPT_DIR/.." fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules \
+      ${depth[@]+"${depth[@]}"} --filter=blob:none origin "$producer" >&2
+    actual="$(python3 "$key_script" --version v2 "$producer")"
+  fi
+  [[ "$actual" == "$RELEASE_TREE_KEY" ]] || {
+    echo "error: $artifact producer $producer has tree $actual, expected $RELEASE_TREE_KEY" >&2
+    exit 1
+  }
+  # This function runs in a subshell. Bind the same attestation verifier to
+  # the producer here without changing the installer's release commit or URL.
+  EXPECTED_COMMIT="$producer"
+  for name in manifest.json manifest-universal.json; do
+    MANIFEST_URL="${BASE%/*}/$producer/$name"
+    MANIFEST="$work/$name"
+    DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$MANIFEST_URL" "$MANIFEST" 0 || continue
+    verify_manifest_attestation >&2
+    if python3 -I - "$MANIFEST" "$producer" "$artifact" "$digest" <<'PY'
+import json, sys
+path, commit, name, digest = sys.argv[1:]
+with open(path) as f:
+    doc = json.load(f)
+sys.exit(0 if doc.get("commit") == commit and "adoptedFrom" not in doc
+         and doc.get("binaries", {}).get(name) == digest else 1)
+PY
+    then
+      echo "Verified $artifact against $MANIFEST_URL" >&2
+      echo "$producer"
+      exit 0
+    fi
+  done
+  echo "error: $artifact reports $producer, not commit $COMMIT. No matching attested producer digest for tree $RELEASE_TREE_KEY" >&2
+  exit 1
+)
+
+ARM=""
+X64=""
 case "$ARCH" in
   arm64)
     CLIENT="$(fetch_slice cmux-tui-aarch64-apple-darwin)"
@@ -550,13 +664,23 @@ case "$ARCH" in
     ARM="$(fetch_slice cmux-tui-aarch64-apple-darwin)"
     X64="$(fetch_slice cmux-tui-x86_64-apple-darwin)"
     CLIENT="$BUILD_DIR/cmux-tui-universal"
-    if [[ ! -f "$CLIENT" ]]; then
+    if [[ -n "$RELEASE_TREE_KEY" || ! -f "$CLIENT" ]]; then
       lipo -create "$ARM" "$X64" -output "$CLIENT.tmp"
       mv -f "$CLIENT.tmp" "$CLIENT"
     fi
     VERIFY_ARCHS=(arm64 x86_64)
     ;;
 esac
+arm_producer=""
+intel_producer=""
+if [[ -n "$RELEASE_TREE_KEY" ]]; then
+  if [[ "$ARCH" != x86_64 ]]; then
+    arm_producer="$(verify_release_slice cmux-tui-aarch64-apple-darwin "${ARM:-$CLIENT}")"
+  fi
+  if [[ "$ARCH" != arm64 ]]; then
+    intel_producer="$(verify_release_slice cmux-tui-x86_64-apple-darwin "${X64:-$CLIENT}")"
+  fi
+fi
 install_binary "$CLIENT"
 fold_hosts
 # The app host (apps-v1) and the first-party app servers ship from the same build when
@@ -669,4 +793,8 @@ for target in ${SSH_TARGETS[@]+"${SSH_TARGETS[@]}"}; do
   install -m 644 "$artifact" "$SSH_ARTIFACT_DIR/cmux-tui-$target"
 done
 install -m 644 "$MANIFEST" "$SSH_ARTIFACT_DIR/manifest.json"
+if [[ -n "$RELEASE_TREE_KEY" ]]; then
+  "$SCRIPT_DIR/cmux-next/write-cmux-tui-version.sh" "$APP_PATH" "$COMMIT" "$RELEASE_TREE_KEY" \
+    "${MANIFEST_URL##*/}" "$arm_producer" "$intel_producer"
+fi
 echo "Installed $ARCH cmux-tui client (commit ${COMMIT:0:10}) at $DEST"

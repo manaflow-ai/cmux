@@ -22,6 +22,7 @@ import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
 /// script carries no card (lazyCards.test.ts).
@@ -36,9 +37,6 @@ const frameSlice = (state: SettingsState) => ({
   readable: state.readable,
   glassControls: glassControlsOn(state),
 });
-
-/** What the search's prepared text is built from (usePreparedSearch). */
-const searchSource = (state: SettingsState) => ({ loaded: state.loaded, rows: state.rows, revision: state.revision });
 
 const wholeState = (state: SettingsState) => state;
 const noState = () => null;
@@ -55,6 +53,8 @@ export function SettingsApp() {
   // or Accounts change renders the card that shows it, not the frame, the sidebar and the route.
   const frame = useSettingsSelector(frameSlice, shallowEqual);
   const devBuild = useDevBuild();
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  useReleaseFlag("cloudRelease");
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
@@ -90,7 +90,7 @@ export function SettingsApp() {
   // A query from anywhere (a key, the route) ends a rehearsal: it draws only beside an empty field, and
   // one hidden by a query would otherwise come back when the field empties.
   if (rehearsing && query !== "") setRehearsing(false);
-  const prepared = usePreparedSearch(useSettingsSelector(searchSource, shallowEqual), devBuild, rehearse);
+  const prepared = usePreparedSearch(store, devBuild, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {

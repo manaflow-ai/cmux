@@ -147,6 +147,10 @@ export function attributesOf(element: Element): SnapshotAttributes {
 /// tab row shorter than it was written (28 px on the fleet's chat-open restore) drew nothing before.
 /// Rows are placed for the width, so the width must match.
 export const SNAPSHOT_HEIGHT_SLACK = 64;
+/// Subpixel / backing-scale rounding slack for width matching (matches macOS PaneContentView ±2 pt
+/// launch-image rounding tolerance) so a 1–2 px restore delta keeps the full cached transcript
+/// instead of degrading to a chrome-only copy that hides every message row.
+export const SNAPSHOT_WIDTH_SLACK = 2;
 
 /// The appearance (`color-scheme`, `dark` or `light`) a style attribute's text sets, "" for none.
 function schemeOf(doc: Document, style: string | undefined): string {
@@ -204,7 +208,7 @@ export function misfit(snapshot: ChatSnapshot, doc: Document): string | undefine
   if (!view) return "no-window";
   const size = `${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)}`;
   const drawn = `${Math.round(snapshot.width)}x${Math.round(snapshot.height)}`;
-  const widthFits = Math.round(view.innerWidth) === Math.round(snapshot.width);
+  const widthFits = Math.abs(Math.round(view.innerWidth) - Math.round(snapshot.width)) <= SNAPSHOT_WIDTH_SLACK;
   const heightFits = Math.abs(view.innerHeight - snapshot.height) <= SNAPSHOT_HEIGHT_SLACK;
   // l10n-allow: a diagnostic code for the page's debug record (layoutWatch.ts), never shown in the pane.
   if (!widthFits || !heightFits) return `size ${size}, drawn at ${drawn}`;

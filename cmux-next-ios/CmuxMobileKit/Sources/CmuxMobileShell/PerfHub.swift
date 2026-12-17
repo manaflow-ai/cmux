@@ -71,6 +71,7 @@ final class PerfHub {
         tools.onStart = { [weak self] load in Task { await self?.start(load) } }
         tools.onStop = { [weak self] in Task { await self?.stop() } }
         tools.onLink = { [weak self] host, query in self?.open(host: host, query: query) }
+        tools.onRecording = { [weak self] in self?.recording() }
         tools.noteResult(runs.first?.lines ?? [])
 
         monitor.onSample = { [weak self] sample in self?.sampled(sample) }
@@ -229,6 +230,24 @@ final class PerfHub {
                          error: error)
     }
 
+    /// A list load with the numbers the dashboard draws worked out here.
+    private struct ListLoadView: Encodable, Sendable {
+        var load: WorkspaceListLoad
+        init(_ load: WorkspaceListLoad) { self.load = load }
+        enum Extra: String, CodingKey { case phases, pageCount, wireBytes, bytes, pageWaitMs, pageTransferMs, totalMs }
+        func encode(to encoder: any Encoder) throws {
+            try load.encode(to: encoder)
+            var extra = encoder.container(keyedBy: Extra.self)
+            try extra.encode(load.phases, forKey: .phases)
+            try extra.encode(load.pageCount, forKey: .pageCount)
+            try extra.encode(load.wireBytes, forKey: .wireBytes)
+            try extra.encode(load.bytes, forKey: .bytes)
+            try extra.encode(load.pageWaitMs, forKey: .pageWaitMs)
+            try extra.encode(load.pageTransferMs, forKey: .pageTransferMs)
+            try extra.encodeIfPresent(load.totalMs, forKey: .totalMs)
+        }
+    }
+
     private struct Page: Codable, Sendable {
         var state: PerfState
         var samples: [PerfSample]
@@ -260,6 +279,9 @@ final class PerfHub {
         case ("POST", "/api/bench/stop"):
             await stop()
             return Self.encoded(state())
+        case ("GET", "/api/listloads"):
+            // Each Mac's last Workspaces list loads, phase by phase (`WorkspaceListLoad`), newest last.
+            return Self.encoded(WorkspaceListLoadRecorder.shared.loads().map(ListLoadView.init))
         case ("POST", "/api/disk/bench"):
             // Both ways of keeping the Macs' rows on disk, timed on this device, off the main thread.
             let results = await WorkspaceRowDiskBench.run(rows: request.query["rows"].flatMap(Int.init) ?? 10_000)
@@ -275,6 +297,16 @@ final class PerfHub {
         default:
             return .status(404, "not found")
         }
+    }
+
+    /// What the monitor holds as one JSON document, for Settings' Share row: the answer to a
+    /// first `/api/samples?causes=200` (ten minutes of samples, the events, every cause and root).
+    private func recording() -> Data? {
+        guard monitor.isRunning else { return nil }
+        let page = monitor.since(sample: max(0, monitor.seq - 600), event: 0)
+        return try? JSONEncoder().encode(Page(state: state(), samples: page.samples, events: page.events,
+                                              causes: monitor.topCauses(PerfMonitor.causeLimit),
+                                              roots: monitor.topRoots(PerfMonitor.causeLimit)))
     }
 
     private static func encoded(_ value: some Encodable & Sendable) -> PerfServer.Reply {

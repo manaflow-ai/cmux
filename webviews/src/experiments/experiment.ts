@@ -57,13 +57,17 @@ declare global {
 // every call, and parsing it each time cost a chat switch milliseconds. A changed value re-parses.
 let stored: { text: string | null | undefined; overrides: Readonly<ArmOverrides> } | undefined;
 
+const EMPTY_OVERRIDES: Readonly<ArmOverrides> = Object.freeze({});
+
 function storedOverrides(): Readonly<ArmOverrides> {
   let text: string | null | undefined;
   try {
-    text = globalThis.localStorage?.getItem(EXPERIMENTS_STORAGE_KEY);
+    const storage = globalThis.localStorage;
+    if (!storage) return EMPTY_OVERRIDES;
+    text = storage.getItem(EXPERIMENTS_STORAGE_KEY);
   } catch {
     // No storage (a sandboxed page): no override.
-    return {};
+    return EMPTY_OVERRIDES;
   }
   if (stored !== undefined && stored.text === text) return stored.overrides;
   let overrides: ArmOverrides = {};
@@ -89,13 +93,13 @@ export function isArm<Arm extends string>(experiment: Experiment<Arm>, id: unkno
 /** The arm to run: the host override, else a Settings switch, else the debug key, else the default. */
 export function experimentArm<Arm extends string>(
   experiment: Experiment<Arm>,
-  sources: { overrides?: ArmOverrides; settings?: ArmOverrides; stored?: ArmOverrides } = {},
+  sources?: { overrides?: ArmOverrides; settings?: ArmOverrides; stored?: ArmOverrides },
 ): Arm {
-  const overrides = sources.overrides ?? globalThis.cmuxExperiments ?? {};
-  if (isArm(experiment, overrides[experiment.id])) return overrides[experiment.id] as Arm;
-  const settings = sources.settings ?? settingArms();
+  const overrides = sources?.overrides ?? globalThis.cmuxExperiments;
+  if (overrides !== undefined && isArm(experiment, overrides[experiment.id])) return overrides[experiment.id] as Arm;
+  const settings = sources?.settings ?? settingArms();
   if (isArm(experiment, settings[experiment.id])) return settings[experiment.id] as Arm;
-  const stored = sources.stored ?? storedOverrides();
+  const stored = sources?.stored ?? storedOverrides();
   if (isArm(experiment, stored[experiment.id])) return stored[experiment.id] as Arm;
   return experiment.defaultArm;
 }
