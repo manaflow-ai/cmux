@@ -23,7 +23,7 @@ extension WindowManager {
         WorkspaceSpawner(windows: self, spawn: terminalFirst(spawn), daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
     }
 
-    /// Every create passes here, so Terminal-First (`app.terminalFirst`) reaches each entry point (``WorkspaceSpawn/terminalFirst(_:)``).
+    /// Every create passes here, so Terminal-First (Work Style: Terminals) reaches each entry point (``WorkspaceSpawn/terminalFirst(_:)``).
     func terminalFirst(_ spawn: WorkspaceSpawn) -> WorkspaceSpawn { spawn.terminalFirst(services.settings?.snapshot.terminalFirst == true) }
 }
 

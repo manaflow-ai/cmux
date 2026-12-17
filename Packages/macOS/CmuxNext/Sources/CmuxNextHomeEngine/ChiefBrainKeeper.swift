@@ -37,7 +37,7 @@ public final class ChiefBrainKeeper {
     /// which adopts this Mac's build homes and moves its acpmux.
     private(set) var watch: ChiefBrainWatch?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
-    /// Chief is off (`app.terminalFirst`, ``followOff(_:)``): no ask, connect or chat starts the host.
+    /// Chief is off (Work Style: Terminals, ``followOff(_:)``): no ask, connect or chat starts the host.
     private var isOff: @MainActor @Sendable () -> Bool = { false }
     /// Follows ``isOff`` (``followOff(_:)``).
     private var offObservation: Task<Void, Never>?
@@ -164,7 +164,7 @@ public final class ChiefBrainKeeper {
         self.watch = watch
     }
 
-    /// Follows the person's Chief switch (`app.terminalFirst`, Terminal-First): while `isOff` answers true no ask, owner
+    /// Follows the person's Chief switch (Work Style: Terminals, Terminal-First): while `isOff` answers true no ask, owner
     /// connect or chat starts the host; turning it off stops a running host (also one an earlier launch left), and
     /// turning it back on starts it as an ask would. Event-driven: `isOff` is read under Observation.
     public func followOff(_ isOff: @escaping @MainActor @Sendable () -> Bool) {
@@ -182,7 +182,7 @@ public final class ChiefBrainKeeper {
         }
     }
 
-    /// Chief turned off (`app.terminalFirst`): the watch goes first, so the host's exit is not restarted, then the
+    /// Chief turned off (Work Style: Terminals): the watch goes first, so the host's exit is not restarted, then the
     /// host that holds the home's lock gets SIGTERM. Nothing is left that a later ``ensure(asked:)`` must undo.
     func turnOff() async {
         watch?.stop()

@@ -41,9 +41,9 @@ nonisolated extension RefusalStrings {
         text("handlers.refusal.chiefDockUnavailable", "The Chief can't dock yet. Open Home first.")
     }
 
-    /// Show/Hide Chief (Cmd-I) or a global Chief key while the person turned Chief off (`app.terminalFirst`).
+    /// Show/Hide Chief (Cmd-I) or a global Chief key while the person turned Chief off (Work Style: Terminals).
     public static var chiefOff: String {
-        text("handlers.refusal.chiefOff", "Chief is off because cmux is Terminal-First. Turn it on in Settings > General > Work Style.")
+        text("handlers.refusal.chiefOff", "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on.")
     }
 }
 

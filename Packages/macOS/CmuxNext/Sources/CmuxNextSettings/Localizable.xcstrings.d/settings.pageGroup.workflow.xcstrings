@@ -1,134 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.group.workStyle" : {
-      "comment" : "Settings > General: the group heading over Terminal-First (how a person works in cmux).",
+    "settings.pageGroup.workflow" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Work Style"
+            "value" : "سير العمل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Work Style"
+            "value" : "Tok rada"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arbejdsform"
+            "state" : "needs_review",
+            "value" : "Arbejdsgang"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arbeitsweise"
+            "state" : "needs_review",
+            "value" : "Workflow"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Work Style"
+            "value" : "Workflow"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Forma de trabajar"
+            "state" : "needs_review",
+            "value" : "Flujo de trabajo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Façon de travailler"
+            "state" : "needs_review",
+            "value" : "Flux de travail"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modo di lavorare"
+            "state" : "needs_review",
+            "value" : "Flusso di lavoro"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "作業スタイル"
+            "state" : "needs_review",
+            "value" : "ワークフロー"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Work Style"
+            "value" : "លំហូរការងារ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "작업 방식"
+            "state" : "needs_review",
+            "value" : "워크플로"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arbeidsmåte"
+            "state" : "needs_review",
+            "value" : "Arbeidsflyt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Styl pracy"
+            "state" : "needs_review",
+            "value" : "Tryb pracy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modo de trabalho"
+            "state" : "needs_review",
+            "value" : "Fluxo de trabalho"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Стиль работы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Work Style"
+            "value" : "รูปแบบการทำงาน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Çalışma Biçimi"
+            "state" : "needs_review",
+            "value" : "İş akışı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
+            "state" : "needs_review",
             "value" : "Стиль роботи"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cách làm việc"
+            "state" : "needs_review",
+            "value" : "Quy trình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "工作方式"
+            "state" : "needs_review",
+            "value" : "工作流"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "工作方式"
+            "state" : "needs_review",
+            "value" : "工作流程"
           }
         }
       }

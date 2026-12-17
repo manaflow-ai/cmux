@@ -197,46 +197,6 @@
       ]
     },
     {
-      "name": "workStyle",
-      "section": "general",
-      "group": {
-        "key": "settings.group.workStyle",
-        "text": "Work Style"
-      },
-      "note": "How a person works in cmux: Agent-First (the default: Chief, chats on the New Tab page) or Terminal-First (app.terminalFirst).",
-      "rows": [
-        {
-          "key": "app.terminalFirst",
-          "note": "The one switch for working terminal-first (cmux 2.0 feedback: Chief felt forced on, no single way back to a plain shell). On: Chief does not run or open, every new workspace, window and space opens a terminal, Cmd-T opens a terminal and splits keep terminals, as in cmux classic. The first launch and the first launch after an update ask it once (Agent-First or Terminal-First); Make cmux Yours writes it too. Read live by every create path (CmuxConfigSnapshot.terminalFirst); Chief stops and starts with it.",
-          "title": {
-            "key": "settings.app.terminalFirst",
-            "text": "Terminal-First"
-          },
-          "help": {
-            "key": "settings.app.terminalFirst.help",
-            "text": "Chief stays off. New workspaces, windows and tabs open a terminal, and splits keep the terminal."
-          },
-          "kind": "toggle",
-          "swift_owner": "TerminalFirstSetting",
-          "default": false,
-          "keywords": [
-            "terminal-first",
-            "terminal first",
-            "agent-first",
-            "chief",
-            "turn off chief",
-            "disable chief",
-            "plain shell",
-            "shell",
-            "classic",
-            "terminal",
-            "work style",
-            "mode"
-          ]
-        }
-      ]
-    },
-    {
       "name": "history",
       "section": "general",
       "group": {

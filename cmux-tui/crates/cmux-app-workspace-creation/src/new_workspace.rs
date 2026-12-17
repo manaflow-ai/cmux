@@ -55,6 +55,9 @@ pub struct NewWorkspaceFacts {
     pub target_window: Option<String>,
     /// The agent tab facts of the daemon it is born on.
     pub tabs: AgentTabFacts,
+    /// The person works with Terminals (Settings > General > Work style, `tabs.newTabTemplate`
+    /// `terminal`): their Cmd-N opens a workspace with a terminal, not the New Tab page.
+    pub terminal_first: bool,
 }
 
 /// `newTab`'s decisions.
@@ -63,7 +66,7 @@ pub struct NewWorkspaceFacts {
 pub struct NewWorkspaceDecision {
     /// The person's own run.
     pub by_person: bool,
-    /// The spawn opens the New Tab page (only the person's own run does).
+    /// The spawn opens the New Tab page (only the person's own run does, and not with Terminals).
     pub opens_new_tab_page: bool,
     /// Show and activate.
     pub focus: NewWorkspaceFocus,
@@ -94,7 +97,7 @@ pub fn picks_target(shows: bool, has_open_window: bool) -> bool {
 pub fn decide(spawn: &Spawn, facts: &NewWorkspaceFacts) -> NewWorkspaceDecision {
     let by_person = facts.run_origin.as_deref().or(facts.origin.as_deref()) == Some(USER_ORIGIN);
     let mut spawn = spawn.clone();
-    if !by_person {
+    if !by_person || facts.terminal_first {
         spawn.opens_new_tab_page = false;
     }
     let focus = NewWorkspaceFocus::new(facts.focus, facts.activate);

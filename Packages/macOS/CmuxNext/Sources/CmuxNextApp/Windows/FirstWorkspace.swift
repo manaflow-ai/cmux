@@ -6,7 +6,7 @@ import CmuxNextHomeEngine
 /// the user's own. The launch rule decides (cmux-window-rules `launch::fresh_landing`, through
 /// `FirstWorkspaceLanding.opens`): Home, the Chief's workspace, as the front door (Leo 2026-10-19:
 /// "The Chief as the front door is a pretty nice onboarding"), or a New Tab workspace under classic
-/// Home, which has no Home workspace, and with Chief off (`app.terminalFirst`): there a terminal (Terminal-First).
+/// Home, which has no Home workspace, and with Chief off (Work Style: Terminals): there a terminal (Terminal-First).
 @MainActor
 struct FirstWorkspaceLaunch {
     let manager: WindowManager

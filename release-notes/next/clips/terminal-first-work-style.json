@@ -1,18 +1,78 @@
 {
-  "caption": "Settings > General > Work Style: Terminal-First keeps Chief off, and a new workspace opens a terminal.",
+  "caption": "Work Style set to Terminals: Chief stays off, and a new window opens a terminal.",
   "frameInterval": 0.25,
   "steps": [
-    {"title": "Launch", "wait": 2},
-    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
-    {"title": "Settings at General > Work Style > Terminal-First", "rpc": {"method": "action.run", "params": {"action": "openSettings", "arguments": {"setting": "app.terminalFirst"}, "focus": true}}, "wait": 3, "clip": true},
-    {"title": "Close Settings", "rpc": {"method": "action.run", "params": {"action": "closeTab", "focus": true}}, "wait": 1},
-    {"title": "New Workspace opens a terminal", "rpc": {"method": "action.run", "params": {"action": "newTab", "focus": true}}, "wait": 3, "clip": true},
-    {"title": "End", "wait": 0.3}
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A fixed window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1200,
+            800
+          ]
+        }
+      },
+      "wait": 0.5
+    },
+    {
+      "title": "Settings at General > Work Style",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "openSettings",
+          "arguments": {
+            "setting": "tabs.newTabTemplate"
+          },
+          "focus": true
+        }
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "Close Settings",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "closeTab",
+          "focus": true
+        }
+      },
+      "wait": 1
+    },
+    {
+      "title": "New Window opens a terminal",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "newWindow",
+          "focus": true
+        }
+      },
+      "wait": 3,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
   ],
-  "crop": [0.0, 0.0, 0.75, 0.8],
+  "crop": [
+    0.0,
+    0.0,
+    0.75,
+    0.8
+  ],
   "settings": {
-    "app": {
-      "terminalFirst": true
+    "tabs": {
+      "newTabTemplate": "terminal"
     }
   }
 }

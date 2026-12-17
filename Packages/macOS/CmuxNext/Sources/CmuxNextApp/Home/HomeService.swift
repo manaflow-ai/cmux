@@ -304,8 +304,8 @@ final class HomeService {
         }
     }
 
-    /// Chief off (`app.terminalFirst`): no brain host; nothing opens Home or Chief for the person (launch, Meet Chief, Cmd-I).
-    var chiefOff: Bool { services.settings?.snapshot.terminalFirst ?? TerminalFirstSetting.fallback }
+    /// Chief off (Work Style: Terminals): no brain host; nothing opens Home or Chief for the person (launch, Meet Chief, Cmd-I).
+    var chiefOff: Bool { services.settings?.snapshot.terminalFirst ?? false }
 
     /// The Chief owner's connection, while it serves conversations.
     var connection: DaemonConnection? { isAvailable ? chief.connection : nil }

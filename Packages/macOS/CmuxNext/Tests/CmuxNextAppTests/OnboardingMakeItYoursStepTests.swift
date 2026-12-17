@@ -232,10 +232,7 @@ import Testing
         #expect(read.opacity == 0.45)
         #expect(read.material == .glassClear)
         let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
-        // Terminal-First is the one setting (Chief off, terminals everywhere), not the New Tab template alone.
-        #expect(file.value(at: ["app", "terminalFirst"])?.boolValue == true)
-        #expect(file.value(at: ["tabs", "newTabTemplate"]) == nil)
-        #expect(settings.snapshot.terminalFirst)
+        #expect(file.value(at: ["tabs", "newTabTemplate"])?.stringValue == "terminal")
         #expect(file.value(at: ["appearance", "background"])?.stringValue == "hokusai-great-wave")
         #expect(file.value(at: ["appearance", "backgroundOpacity"])?.doubleValue == 0.45)
         #expect(file.value(at: ["appearance", "backgroundBlur"])?.stringValue == "glass-clear")
@@ -244,7 +241,7 @@ import Testing
         source.apply(FirstRunChoices(workStyle: .gui, density: "spacious", background: nil), from: picked)
         await source.settled()
         let back = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
-        for path in [["app", "terminalFirst"], ["tabs", "newTabTemplate"], ["appearance", "background"], ["appearance", "backgroundOpacity"], ["appearance", "backgroundBlur"]] {
+        for path in [["tabs", "newTabTemplate"], ["appearance", "background"], ["appearance", "backgroundOpacity"], ["appearance", "backgroundBlur"]] {
             #expect(back.value(at: path) == nil, "\(path.joined(separator: ".")) is removed")
         }
     }

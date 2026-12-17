@@ -9,10 +9,11 @@ import CmuxNextTabs
 import Foundation
 import Testing
 
-/// Terminal-First (`app.terminalFirst`, Settings > General > Work Style), the one switch cmux 2.0 feedback asked for
+/// Terminal-First (Settings > General > Work Style: Terminals), the one switch cmux 2.0 feedback asked for
 /// (Chief felt forced on; no single way back to a plain shell): every way a person opens a workspace or a window starts
 /// with a terminal, never the New Tab page, and Show Chief (Cmd-I) says Chief is off instead of bringing it back.
-/// Before the switch, only Cmd-T read the terminal template: Cmd-N, New Window and New Space opened the New Tab page.
+/// Before, Work Style reached Cmd-T and Cmd-N only: New Window, New Space and the launch opened the New Tab page, and
+/// nothing on the Chief side read it.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct TerminalFirstTests {
     @Test func everyNewWorkspaceAndWindowOpensATerminalAndChiefStaysOff() async throws {
@@ -23,7 +24,7 @@ struct TerminalFirstTests {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             let url = directory.appending(path: "cmux.json")
-            try Data(#"{"app":{"terminalFirst":true}}"#.utf8).write(to: url)
+            try Data(#"{"tabs":{"newTabTemplate":"terminal"}}"#.utf8).write(to: url)
             let settings = SettingsController(registry: services.registry, design: DesignSettings(), fileURL: url,
                                               managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
             await settings.reload()
@@ -58,13 +59,13 @@ struct TerminalFirstTests {
             let refusal = services.registry.capturingRefusal {
                 _ = services.registry.perform("home.openChiefDock", invocation: ActionInvocation(origin: .user))
             }
-            #expect(refusal?.contains("Terminal-First") == true, "Cmd-I with Chief off answered \(refusal ?? "nothing")")
+            #expect(refusal?.contains("Work Style") == true, "Cmd-I with Chief off answered \(refusal ?? "nothing")")
         }
     }
 }
 
 /// The launch's Agent-First or Terminal-First question (``WorkStyleAsk``): asked once per install, saved as the
-/// person's own `app.terminalFirst`, and never over a value the person already set.
+/// person's own Work Style (`tabs.newTabTemplate`), and never over a value the person already set.
 @MainActor @Suite(.serialized) struct WorkStyleAskTests {
     static func settings(_ json: String) async throws -> (SettingsController, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "work-style-\(UUID().uuidString)")
@@ -78,7 +79,7 @@ struct TerminalFirstTests {
     }
 
     @Test func terminalFirstIsAskedOnceAndSavedAsTheOneSetting() async throws {
-        let (settings, url) = try await Self.settings(#"{"tabs":{"newTabTemplate":"classic"}}"#)
+        let (settings, url) = try await Self.settings(#"{"appearance":{"density":"compact"}}"#)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let defaults = try #require(UserDefaults(suiteName: "work-style-\(UUID().uuidString)"))
         final class Shown { var specs: [CmuxDialogSpec] = [] }
@@ -94,9 +95,9 @@ struct TerminalFirstTests {
         #expect(seen.specs.map(\.identifier) == [WorkStyleAsk.identifier])
         #expect(seen.specs.first?.buttons.map(\.id) == [WorkStyleAsk.agentFirstButton, WorkStyleAsk.terminalFirstButton])
         let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
-        #expect(file.value(at: ["app", "terminalFirst"])?.boolValue == true)
-        #expect(file.value(at: ["tabs", "newTabTemplate"])?.stringValue == "classic", "the person's own template stays")
-        #expect(settings.snapshot.terminalFirst && settings.snapshot.newTabOpensTerminal)
+        #expect(file.value(at: ["tabs", "newTabTemplate"])?.stringValue == "terminal")
+        #expect(file.value(at: ["appearance", "density"])?.stringValue == "compact", "the person's other settings stay")
+        #expect(settings.snapshot.terminalFirst)
 
         // Answered: the next launch does not ask again.
         #expect(await WorkStyleAsk.askOnce(settings: settings, launchAsks: true, in: nil, defaults: defaults, present: answer(WorkStyleAsk.agentFirstButton)) == nil)
@@ -114,11 +115,8 @@ struct TerminalFirstTests {
         #expect(WorkStyleAsk.shouldAsk(fresh.snapshot, launchAsks: true, defaults: defaults), "nobody answered: ask on the next launch")
         #expect(!fresh.snapshot.terminalFirst)
 
-        let (set, setURL) = try await Self.settings(#"{"app":{"terminalFirst":false}}"#)
+        let (set, setURL) = try await Self.settings(#"{"tabs":{"newTabTemplate":"minimal"}}"#)
         defer { try? FileManager.default.removeItem(at: setURL.deletingLastPathComponent()) }
-        #expect(!WorkStyleAsk.shouldAsk(set.snapshot, launchAsks: true, defaults: defaults), "a value in cmux.json is the person's answer")
-        let (template, templateURL) = try await Self.settings(#"{"tabs":{"newTabTemplate":"terminal"}}"#)
-        defer { try? FileManager.default.removeItem(at: templateURL.deletingLastPathComponent()) }
-        #expect(!WorkStyleAsk.shouldAsk(template.snapshot, launchAsks: true, defaults: defaults), "an earlier terminal-first pick is not asked over")
+        #expect(!WorkStyleAsk.shouldAsk(set.snapshot, launchAsks: true, defaults: defaults), "a Work Style in cmux.json is the person's answer")
     }
 }

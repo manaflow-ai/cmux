@@ -21,7 +21,7 @@ extension NewTabPage {
 
     /// Whether a person's split or new column opens the New Tab page (browser, page, chat, Home; terminal stays terminal).
     static func opensPage(for pane: PaneController?, byPerson: Bool) -> Bool {
-        guard byPerson, let pane, pane.services.settings?.snapshot.newTabOpensTerminal != true,
+        guard byPerson, let pane, pane.services.settings?.snapshot.terminalFirst != true,
               let (key, tab) = currentTab(in: pane) else { return false }
         return tab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: tab, services: pane.services, machine: pane.daemon.machineID) != .terminal
     }

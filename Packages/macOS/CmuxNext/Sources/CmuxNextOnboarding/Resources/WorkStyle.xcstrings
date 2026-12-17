@@ -140,25 +140,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "de": {
@@ -194,7 +194,7 @@
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "ko": {
@@ -206,13 +206,13 @@
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "pt-BR": {
@@ -230,25 +230,25 @@
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First"
+            "value": "Agents First"
           }
         },
         "zh-Hans": {
@@ -272,25 +272,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "de": {
@@ -326,7 +326,7 @@
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "ko": {
@@ -338,13 +338,13 @@
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "pt-BR": {
@@ -362,25 +362,25 @@
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First"
+            "value": "Terminal First"
           }
         },
         "zh-Hans": {
@@ -404,25 +404,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "de": {
@@ -446,7 +446,7 @@
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "ja": {
@@ -458,7 +458,7 @@
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "ko": {
@@ -470,13 +470,13 @@
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "pt-BR": {
@@ -488,31 +488,31 @@
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Agent-First: Chief and agent chats; a new tab starts a chat."
+            "value": "Agents First: Chief and agent chats; a new tab starts a chat."
           }
         },
         "zh-Hans": {
@@ -536,25 +536,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "de": {
@@ -578,7 +578,7 @@
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "ja": {
@@ -590,7 +590,7 @@
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "ko": {
@@ -602,13 +602,13 @@
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "pt-BR": {
@@ -620,31 +620,31 @@
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Terminal-First: Chief stays off; new workspaces, windows and tabs open a terminal."
+            "value": "Terminal First: Chief stays off; new workspaces, windows and tabs open a terminal."
           }
         },
         "zh-Hans": {

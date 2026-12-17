@@ -81,8 +81,8 @@
           "symbol": "gearshape",
           "note": "General holds the app itself: windows, quitting, history and housekeeping. The sidebar, tabs and panes, the New Tab page, the viewers and chats each have their own page (settings overhaul, 2026-11-07).",
           "groups": [
+            {"title": {"key": "settings.pageGroup.workflow", "text": "Workflow"}, "note": "Work style first (GUI or Terminals: what Cmd-T and Cmd-N open), so the first run's choice is easy to find again (Lucas 2026-12-16).", "keys": ["tabs.newTabTemplate"]},
             {"group": "settings.group.language"},
-            {"group": "settings.group.workStyle", "note": "Agent-First or Terminal-First (app.terminalFirst), one click from the top of General: cmux 2.0 feedback asked for one way back to a plain shell."},
             {"group": "settings.group.window"},
             {"group": "settings.group.quit"},
             {"group": "settings.group.history"},
@@ -552,7 +552,7 @@
           "symbol": "plus.square",
           "groups": [
             {"title": {"key": "settings.pageGroup.newTabPage", "text": "New Tab Page"}, "keys": [
-              "tabs.newTabTemplate", "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
+              "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
             ]}
           ]
         },

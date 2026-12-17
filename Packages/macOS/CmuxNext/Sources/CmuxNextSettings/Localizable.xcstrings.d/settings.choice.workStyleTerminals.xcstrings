@@ -1,134 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.app.terminalFirst" : {
-      "comment" : "Settings > General > Work Style: the switch that makes cmux terminal-first (Chief off, new workspaces and tabs open a terminal).",
+    "settings.choice.workStyleTerminals" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Terminal-First"
+            "value" : "الطرفيات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Terminal-First"
+            "value" : "Terminali"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal først"
+            "state" : "needs_review",
+            "value" : "Terminaler"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal zuerst"
+            "state" : "needs_review",
+            "value" : "Terminals"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Terminal-First"
+            "value" : "Terminals"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal primero"
+            "state" : "needs_review",
+            "value" : "Terminales"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal d'abord"
+            "state" : "needs_review",
+            "value" : "Terminaux"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prima il terminale"
+            "state" : "needs_review",
+            "value" : "Terminali"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "ターミナル優先"
+            "state" : "needs_review",
+            "value" : "ターミナル"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Terminal-First"
+            "value" : "ទែមីណាល់"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "터미널 우선"
+            "state" : "needs_review",
+            "value" : "터미널"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal først"
+            "state" : "needs_review",
+            "value" : "Terminaler"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Najpierw terminal"
+            "state" : "needs_review",
+            "value" : "Terminale"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Terminal primeiro"
+            "state" : "needs_review",
+            "value" : "Terminais"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сначала терминал"
+            "state" : "needs_review",
+            "value" : "Терминалы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Terminal-First"
+            "value" : "เทอร์มินัล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Önce Terminal"
+            "state" : "needs_review",
+            "value" : "Terminaller"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Спершу термінал"
+            "state" : "needs_review",
+            "value" : "Термінали"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ưu tiên terminal"
+            "state" : "needs_review",
+            "value" : "Terminal"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "终端优先"
+            "state" : "needs_review",
+            "value" : "终端"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "終端機優先"
+            "state" : "needs_review",
+            "value" : "終端機"
           }
         }
       }
