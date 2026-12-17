@@ -910,7 +910,12 @@ class FsUsage:
             rows = sorted(table.items(), key=lambda item: -item[1])[:top]
             return [{"process": p, "call": c, "path": w, "bytes": b, "mb_per_h": round(b * per_hour, 2)}
                     for (p, c, w), b in rows]
-        return {"traced": True, "device": ranked(device), "syscalls": ranked(calls),
+        device_rows, syscall_rows = ranked(device), ranked(calls)
+        if not device_rows and not syscall_rows:
+            return {"traced": False, "reason": "fs_usage produced no parseable write events",
+                    "exit_code": self.proc.returncode, "device": [], "syscalls": [],
+                    "device_mb_per_h": 0.0, "syscall_mb_per_h": 0.0}
+        return {"traced": True, "device": device_rows, "syscalls": syscall_rows,
                 "device_mb_per_h": round(sum(device.values()) * per_hour, 2),
                 "syscall_mb_per_h": round(sum(calls.values()) * per_hour, 2)}
 

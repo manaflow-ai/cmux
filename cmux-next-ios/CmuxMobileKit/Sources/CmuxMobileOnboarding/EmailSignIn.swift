@@ -12,7 +12,10 @@ struct EmailSignInSheet: View {
     let auth: CmuxMobileAuthModel
     @State private var email: String
     @State private var path: [String]
-    @State private var isSending = false
+    /// The code on its way to the address the code step shows. The step slides in at once and the
+    /// code goes out beside it: waiting for the send first held Continue on a network round trip,
+    /// a visible hang before the step (Aziz, 2026-12-15).
+    @State private var delivery: Task<Void, Error>?
     @State private var error: String?
     @FocusState private var emailFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -57,7 +60,7 @@ struct EmailSignInSheet: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 // The next screen says a code was sent.
-                PrimaryCapsule("Continue", isLoading: isSending, action: send)
+                PrimaryCapsule("Continue", action: send)
                     .disabled(!isValidEmail)
                     .padding(.top, 12)
                     .padding(.bottom, 12)
@@ -71,7 +74,7 @@ struct EmailSignInSheet: View {
                 }
             }
             .navigationDestination(for: String.self) { address in
-                EmailCodeStep(auth: auth, email: address) { path.removeAll() }
+                EmailCodeStep(auth: auth, email: address, delivery: delivery) { path.removeAll() }
             }
             .defaultFocus($emailFocused, true)
             .onAppear { emailFocused = true }
@@ -100,31 +103,37 @@ struct EmailSignInSheet: View {
     }
 
     private func send() {
-        guard isValidEmail, !isSending else { return }
+        guard isValidEmail, path.isEmpty else { return }
         let address = email.trimmingCharacters(in: .whitespaces)
-        isSending = true
         error = nil
+        let sending = Task { try await auth.sendCode(to: address) }
+        delivery = sending
+        path.append(address)
         Task {
-            defer { isSending = false }
             do {
-                try await auth.sendCode(to: address)
-                if !auth.isSignedIn { path.append(address) }
+                try await sending.value
             } catch {
+                // A send that failed (a refused address, a rate limit, no network) returns to the
+                // email with its reason, unless another send has replaced it since.
+                guard delivery == sending else { return }
                 self.error = CmuxMobileAuthModel.message(for: error)
                 theme.haptics.error()
+                path.removeAll()
             }
         }
     }
 }
 
 /// Six boxes over a hidden one-time-code field (``EmailCodeEntry``: letters
-/// and digits), with the system Paste button under them while they are empty
-/// (a hold on the boxes pastes too); auto-submits on the sixth character,
+/// and digits): a hold on the boxes pastes, and the keyboard offers the
+/// code from Mail or Messages; auto-submits on the sixth character,
 /// typed, pasted or autofilled; invalid codes shake and clear; resend has a
 /// 30 s countdown. Scrolls at large text sizes.
 struct EmailCodeStep: View {
     let auth: CmuxMobileAuthModel
     let email: String
+    /// The code's send, started as the step slid in; a check waits for it (nil: already sent).
+    let delivery: Task<Void, Error>?
     let useDifferentEmail: () -> Void
     @State private var code = ""
     private let entry = EmailCodeEntry()
@@ -174,11 +183,6 @@ struct EmailCodeStep: View {
                 .overlay { if isVerifying { CmuxSpinner() } }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 24)
-            // The emailed code, copied from Mail: one tap, no "Allow Paste" prompt.
-            CodePasteButton(text: $code, groups: [entry.length], characters: entry.characters)
-                .disabled(isVerifying)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 16)
             if let error {
                 Text(error).font(theme.type.meta).foregroundStyle(theme.colors.dangerText)
                     .frame(maxWidth: .infinity).padding(.top, 14)
@@ -215,6 +219,7 @@ struct EmailCodeStep: View {
             defer { isVerifying = false }
             do {
                 // The root plays sign-in's one success haptic as the next screen arrives.
+                try await delivery?.value
                 try await auth.verifyCode(value)
             } catch {
                 self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."

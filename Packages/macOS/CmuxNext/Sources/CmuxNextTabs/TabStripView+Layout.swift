@@ -168,11 +168,16 @@ extension TabStripView {
         // The move that ends last carries it (slack for completion's frame); when none remain in flight, retire any left.
         for id in dying where allEnded || (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
+        // Masks whose path ended come off, or stay exact for what still moves.
         if !occlusionEnds.isEmpty, allEnded || occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
         if allEnded, !stillWaiters.isEmpty {
             let waiting = stillWaiters; stillWaiters.removeAll(); waiting.forEach { $0() }
         }
-        if movesInFlight.isEmpty { reportCornerLead() }
+        if allEnded {
+            reportCornerLead()
+            // A still pointer's hover followed the tab drawn under it while the tabs slid.
+            if hoveredID != nil || buttonReveal.pointerInStrip { geometryDidChange() }
+        }
     }
 
     /// Masks the tabs the selected pill covers now and along every move in flight (`TabOcclusion`).
@@ -385,8 +390,7 @@ extension TabStripView {
         let buttonFrame = CGRect(x: pixel(buttonX), y: pixel(tabY + (tabHeight - buttonHeight) / 2), width: buttonWidth, height: buttonHeight)
         let buttonFrom = newTabButton.frame.origin
         newTabButton.frame = buttonFrame
-        newTabMenuButton.frame = CGRect(x: buttonFrame.maxX, y: buttonFrame.minY,
-                                       width: newTabControlsWidth - buttonWidth, height: buttonFrame.height)
+        newTabMenuButton.frame = NewTabChooserInPlus.frame(beside: buttonFrame, in: self)
         // The scroll moves it only where it follows the last tab both before and now (not held at the strip's end).
         let buttonEnd = pixel(tabsClip.frame.minX + viewportWidth) - 0.5
         let scroll = buttonFrame.minX < buttonEnd && buttonFrom.x < buttonEnd ? scrollPart(isPinned: false) : 0
