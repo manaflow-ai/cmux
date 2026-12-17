@@ -79,6 +79,9 @@ bounded paths, so the cost is the cost of the paths. That cost is measured once 
 
 ### Decisions
 
+Out of scope here (owner, 2026-12-17): a native helper app as the sidebar (`cmux helper sidebar set`,
+`Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md`, "A helper as the left sidebar"). Decision 1 is about extensions.
+
 1. **The DSL stays the only way to draw in the left sidebar.** No HTML in the sidebar. The sidebar
    is drawn all the time, and it is the hottest view in the app. A web view per section would add
    a renderer process, a compositor layer and IPC to every frame. Scene ops cost one AppKit view

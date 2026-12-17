@@ -10,23 +10,23 @@ import CmuxRemoteLayerKit
 //   --draw-delay MS         take MS milliseconds more to lay out each new size, as a heavy app does (how a slow helper
 //                           paces a live resize, and how cmux stops waiting for one that falls too far behind)
 //   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
+// Started with --cmux-sidebar (as cmux starts the left sidebar's helper) it draws the sidebar sample instead
+// (SidebarSample.swift); --start-delay works there too. SampleArguments.swift reads the command line.
 
 @main
 enum SampleMain {
     /// The process's entry: main-actor code from the start, as an AppKit app's is.
     @MainActor
     static func main() {
-        let arguments = CommandLine.arguments
-        func argument(_ name: String) -> String? {
-            arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        }
-        if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
+        let options = SampleArguments(CommandLine.arguments)
+        if let delay = options.startDelay { Thread.sleep(forTimeInterval: delay) }
+        if options.sidebar { SidebarSampleLauncher(options: options).run() }
         let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
         helper.onTheme = { view.apply($0) }
         helper.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
-        if arguments.contains("--resize-markers") { view.showResizeMarkers() }
-        let drawDelay = argument("--draw-delay").flatMap(Double.init) ?? 0
+        if options.resizeMarkers { view.showResizeMarkers() }
+        let drawDelay = options.drawDelay
         // One line per resize, once it settles: a line per frame of a live resize would scroll the log under the person.
         helper.onResize = { size in
             view.resized(to: size)
@@ -250,20 +250,17 @@ final class SampleView: NSView, NSTextFieldDelegate {
 
     @objc private func crashNow() {
         log("crash: raising SIGSEGV")
-        // A real crash, as a buggy helper would have: cmux must show the error state and keep running.
-        raise(SIGSEGV)
+        SampleMisbehavior().crash()
     }
 
     @objc private func quitNow() {
         log("quit: exit status 0")
-        // A clean quit: the pane says the helper quit, not that it crashed.
-        exit(0)
+        SampleMisbehavior().quit()
     }
 
     @objc private func hangNow() {
         log("hang: main thread blocked")
-        // Never returns: cmux sees its input go unacknowledged and shows the not-responding state.
-        while true { sleep(1) }
+        SampleMisbehavior().hang()
     }
 
     func controlTextDidChange(_ notification: Notification) { log("text: \(field.stringValue)") }

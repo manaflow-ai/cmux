@@ -35,9 +35,13 @@ public final class RemoteLayerPanes {
     /// This cmux as another cmux's helper, when started so (``RemoteLayerEmbeddedApp``): only this app's code may show
     /// it (``ownCode``).
     public let embedded: RemoteLayerEmbeddedApp
+    /// The helper app that draws the left sidebar, when the person chose one (``RemoteLayerSidebarHelpers``).
+    public private(set) lazy var sidebar = RemoteLayerSidebarHelpers(panes: self)
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: TabImage)] = [:]
+    /// Tests' stand-in for a tab's session (a stand-in launcher and clock): its source, whether it was restored, its once.
+    var makeSession: ((RemoteLayerHelperSource?, Bool, RemoteLayerHelperSigner?) -> RemoteLayerPaneSession)?
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none) {
         self.approvals = approvals
@@ -113,9 +117,10 @@ public final class RemoteLayerPanes {
     public func session(for key: String) -> RemoteLayerPaneSession {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
-        let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode),
-                                             once: start?.once)
+        let session = makeSession?(start?.source, start?.restored ?? false, start?.once)
+            ?? RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
+                                      launcher: RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode),
+                                      once: start?.once)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in

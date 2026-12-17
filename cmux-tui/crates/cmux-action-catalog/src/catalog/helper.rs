@@ -8,6 +8,10 @@
 //! Adding a helper app, and opening one that is not added yet, waits for the person's answer on
 //! cmux's own approval card: the card is the person-only step, so no row is person-only.
 //! Removing a helper only narrows what cmux trusts, so it asks nothing.
+//!
+//! A sidebar helper (`helper.sidebar.*`, the app's `remoteLayer.sidebar.*`) draws the left
+//! sidebar from the Chief entry down to the last workspace row; cmux keeps drawing the rest, and
+//! shows its own sidebar whenever the helper cannot. Use Built-In Sidebar always works.
 
 use super::args;
 use crate::model::*;
@@ -26,6 +30,12 @@ const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog",
 /// (`op:remoteLayer.helpers.list`).
 #[rustfmt::skip]
 const HELPER: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `helper.sidebar.set`'s `helper`: [`HELPER`], or a path to one that is not added yet. It may be
+/// left out (`sample` is the other choice), and the palette asks for it.
+const SIDEBAR_HELPER: Argument = HELPER.asked_in_palette();
+/// `helper.sidebar.set`'s `sample`: the sample helper a DEV build carries, instead of `helper`.
+#[rustfmt::skip]
+const SAMPLE: Argument = Argument { name: "sample", title: t("ActionCatalog", "argument.helper.sample", "Sample Helper App"), kind: ArgKind::Bool, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
 /// A param that sends the action's argument of the same name.
 const fn arg(name: &'static str) -> RequestParam {
@@ -39,6 +49,7 @@ const PANE: RequestParam = arg("pane");
 const FOCUS: RequestParam = arg("focus");
 const HELPER_PARAM: RequestParam = arg("helper");
 const TAB: RequestParam = arg("tab");
+const SAMPLE_PARAM: RequestParam = arg("sample");
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
@@ -198,6 +209,52 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::TAB],
         cli_name: "helper quit",
         request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.quit", params: &[TAB] }),
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "helper.sidebar.set",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.sidebar.set", "Set Sidebar Helper App…"),
+        description: Some("Lets a helper app draw the left sidebar (helper: a path to an executable or .app built with the cmux pane SDK, or an added helper's id or name), or the sample helper a DEV build carries (sample: true). Give exactly one of helper and sample. A sidebar helper draws the left sidebar from the Chief entry down to the last workspace row; cmux keeps drawing everything else (the title bar row, the cards, the footer). cmux's own sidebar shows whenever the helper is not added, is starting, is not responding or has quit. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the helper's path (sidebar) and its name (name)."),
+        keywords: &["helper", "app", "sidebar", "left", "custom", "replace", "workspaces", "sdk"],
+        category: "pane",
+        symbol: "sidebar.left",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[SIDEBAR_HELPER, SAMPLE],
+        cli_name: "helper sidebar set",
+        waits_for_person: true,
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.sidebar.set", params: &[HELPER_PARAM, SAMPLE_PARAM] }),
+        ..Action::DEFAULT
+    },
+    // The way back, in the View menu too: it never depends on the helper, and it asks nothing.
+    Action {
+        id: "helper.sidebar.clear",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.sidebar.clear", "Use Built-In Sidebar"),
+        description: Some("Switches the left sidebar back to cmux's own. It always works, whatever the sidebar helper app is doing (starting, not responding, drawing nothing), and it asks nothing. The helper app stays added; with no sidebar helper set it changes nothing."),
+        keywords: &["helper", "app", "sidebar", "left", "built-in", "default", "reset", "restore", "workspaces"],
+        category: "pane",
+        symbol: "sidebar.left",
+        surfaces: PALETTE | KEYBOARD | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "helper sidebar clear",
+        main_menu: Some("view"),
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.sidebar.clear", params: &[] }),
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "helper.sidebar.state",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.sidebar.state", "Show Sidebar Helper State"),
+        description: Some("Which helper app draws the left sidebar (sidebar: its path, or null for cmux's own sidebar), and what each window shows (windows). A sidebar helper draws the left sidebar from the Chief entry down to the last workspace row; cmux's own sidebar shows whenever the helper is not added, is starting, is not responding or has quit. Changes nothing."),
+        keywords: &["helper", "app", "sidebar", "state", "status"],
+        category: "pane",
+        symbol: "info.circle",
+        surfaces: KEYBOARD,
+        surface_plan: SurfacePlan { palette: Decision::Exempt("noObject"), cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "helper sidebar state",
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.sidebar.state", params: &[] }),
         ..Action::DEFAULT
     },
 ];

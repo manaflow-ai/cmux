@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-17",
+  "row": "app_lines",
+  "allow": 12,
+  "why": "A helper app as the left sidebar: every App line is wiring between App-owned types the pane package cannot see. SidebarAppSections (the App's conformer of the sidebar's section provider) stores the window's host and releases it with the window; SidebarBridge passes it in on the line that already builds the sections; RemoteLayerPageService hands the settings controller to the pane package for the write, maps the pane package's notice to the sidebar's SidebarNoticeCard through AppServices.machineAsks (only the App imports both modules), and looks the window's host up through the page provider registry. The region, the host, the fallback rule, the notice and the control methods are in CmuxNextSidebar and CmuxNextRemoteLayerPane.",
+  "author": "claude (helper-sidebar lane)",
+  "owner": "helper-sidebar lane (move with the page provider protocol when it leaves the App)",
+  "receipt": "Review (independent-reviewer-helper-sidebar, claude subagent): SHIP at 2a7a705bbfb01cfc9ac2fb0f7ac96bcf363957b2",
+  "expiry": "2027-01-17"
+}

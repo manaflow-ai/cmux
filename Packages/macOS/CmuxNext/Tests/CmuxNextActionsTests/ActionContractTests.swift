@@ -13,7 +13,10 @@ import Testing
 
     /// Nested groups (noun, group, verb): `chat channel create` is the path the
     /// backend protocol declares (`ops-home-inbox.ts`, chief-channels-DESIGN.md).
-    static let nestedNames: [ActionID: String] = ["home.createChannel": "chat channel create"]
+    static let nestedNames: [ActionID: String] = [
+        "home.createChannel": "chat channel create", "helper.sidebar.set": "helper sidebar set",
+        "helper.sidebar.clear": "helper sidebar clear", "helper.sidebar.state": "helper sidebar state",
+    ]
 
     @Test func everyActionHasAUniqueNounVerbCLIName() {
         var seen: [String: ActionID] = [:]

@@ -78,4 +78,7 @@ nonisolated enum RemoteLayerStrings {
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
+    // A helper as the left sidebar (RemoteLayerSidebarHelpers): the notice card while it does not draw.
+    static var sidebarBuiltIn: String { t("remoteLayer.sidebar.builtIn", "Use Built-In Sidebar") }
+    static var sidebarFallback: String { t("remoteLayer.sidebar.fallback", "cmux’s own sidebar is showing.") }
 }

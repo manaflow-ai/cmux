@@ -29,6 +29,8 @@ const PERSON_ACTIONS: &[&str] = &[
     "helper.open",
     "helper add",
     "helper.add",
+    "helper sidebar set",
+    "helper.sidebar.set",
 ];
 
 /// Whether `action` (an action id or CLI name) waits for a person.

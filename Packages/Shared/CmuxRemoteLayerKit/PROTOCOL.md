@@ -72,7 +72,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional) | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -87,6 +87,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
 | `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
+| `access` | `access`, `blocked`, `socket`, `cli`, `env`, `request`, `answer` (all but `access` optional) | Your access to cmux changed: the fields of `hello.cmux` without `api`, replacing all of what you knew (see [Using cmux from a helper](#using-cmux-from-a-helper)). Not input: no `ack`. |
 | `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
 
 ### Helper to cmux
@@ -335,6 +336,40 @@ connected to cmux and may not support cmux panes, with "Reopen". The SDK sends `
 the view draws. The slowest start measured, a whole cmux embedded as a helper, takes about 2 to 5 seconds from its
 launch to listening, and about a second from its socket to its first picture.
 
+## A helper as the left sidebar
+
+A helper can draw the left sidebar's list in place of cmux's own. It is a helper like any other: the same socket,
+the same messages, the same admission (signature, approval card, the list of added helpers, Preview and Use This Build
+for a new build). Nothing on the wire is new.
+
+- **How it is chosen.** The person chooses it, or a program asks and the person answers cmux's approval card:
+  `cmux helper sidebar set PATH_OR_ADDED_HELPER` (in a development build, `cmux helper sidebar set --sample`) sets the
+  setting `sidebar.workspaceListApp` to `helper:PATH`. `cmux helper sidebar clear`, "Use Built-In Sidebar" (the View
+  menu, and the notice cmux shows whenever the helper does not draw) or clearing the setting goes back to cmux's own
+  sidebar. `cmux helper sidebar state` reports which is shown. An added helper starts with each window, at launch too;
+  code the person has not added is never started, and cmux's notice offers Add.
+- **One process per window.** cmux starts the helper once for each window, with two arguments after its own:
+  `--cmux-sidebar --cmux-window WINDOW_ID`. A helper that is also a pane helper tells the two apart by the first.
+- **The region.** The helper's view fills the sidebar from the top of the band that holds the Chief entry (just under
+  the title bar row) down to the last workspace row. cmux keeps drawing the rest: the title bar row (window buttons,
+  New Workspace, the Priority bell), the spaces strip and the Priority panel above the list when they show, the
+  "needs you" tray, the app sections below the list, update and notice cards, and the footer. `geometry.width` is the
+  sidebar's width, which the person drags between 160 and 360 points; lay out for all of it, with no minimum width.
+  The person can hide the sidebar: the helper keeps running, unseen, and shows again with it.
+- **The background.** cmux's sidebar has no fill of its own; it is clear over the window's backdrop. For a sidebar
+  helper `appearance.background` is the sidebar's background color, not the content's. Fill the view with it, opaque,
+  and follow each `appearance`.
+- **Fallback.** cmux shows its own sidebar, without asking, while the helper is not added, is starting (no first
+  picture yet), is not responding (input unacknowledged for 3 seconds), crashed or quit, or is blocked. So draw the
+  first frame fast and never block the main thread: a slow sidebar helper is one the person never sees.
+- **Keys.** cmux's shortcuts stay cmux's, as in a pane (see [Keyboard and text input](#keyboard-and-text-input)). A
+  click in the helper's region gives it the keyboard.
+- **What it cannot show.** As in a pane, no tooltips, popovers, sheets or alerts yet (see
+  [What a helper's view can't use yet](#what-a-helpers-view-cant-use-yet)); menus work. Draw hover detail in the view.
+- **cmux's state.** A helper sidebar gets no workspace list over this protocol. It reads cmux (workspaces, tabs,
+  agents' status) and acts on it (switching workspace) as any helper does, with the access the person gave it: see
+  [Using cmux from a helper](#using-cmux-from-a-helper). Until it has access it can show only what it knows itself.
+
 ## Which helpers cmux shows
 
 A helper is native code that runs as the person, draws inside cmux's window and sees what is typed into its pane, so
@@ -503,6 +538,10 @@ Hooks and calls:
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
+| `cmux.access`, `cmux.blocked`, `cmux.isAvailable` | Your access to cmux itself: the level in effect, why a granted level is not, and whether this cmux offers any (see [Using cmux from a helper](#using-cmux-from-a-helper)). |
+| `cmux.onAccess: (Access) -> Void` | The level or the blocked reason changed. |
+| `cmux.call(_:_:)` | Calls one of cmux's control methods and returns its result. |
+| `cmux.run(_:)` | Runs cmux's command line and returns its output. |
 | `start(listen:admitting:)` | `run()` without the event loop, for an app that runs its own: it connects as `run()` does, or listens at the path given. False when there is nothing to reach. `admitting` (optional): who may connect when it listens, asked off the main thread with the peer's audit token; a connection it refuses is closed (see [Connecting](#connecting)). |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
@@ -524,6 +563,154 @@ it its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG
 first and exits. A copy of the same build also shares the first one's terminal daemon (its session is named by the
 build, not by the state root), so its workspaces and terminals are the first one's. cmux never launches itself as a
 helper: launched, it would start as a whole second cmux.
+
+## Using cmux from a helper
+
+A helper can use cmux itself: read what is open, and with more access drive it, as the `cmux` command line does. It
+can only when the person said so. A helper starts with no access.
+
+### Levels
+
+| Level | What the helper may do |
+| --- | --- |
+| `none` | Nothing. Every helper starts here. cmux's control socket refuses it. |
+| `see` | Read workspaces, panes, tabs, titles, agents' status, and change events. No terminal or chat text. No changes. |
+| `control` | Everything the `cmux` command line can do, except what only the person may do. It can also read and type into your terminals and chats, and run commands. |
+
+Only the person may do some things, at any level: answer cmux's consent cards, add helpers or widen a helper's access,
+read credentials, and read other helpers' content. A helper that tries gets `person_only`.
+
+### Asking for access
+
+A helper says what it wants in its `Info.plist`:
+
+```xml
+<key>CMUXHelperAccess</key>
+<string>see</string>
+```
+
+The value is `see` or `control`. Without the key the helper asks for none. cmux's Add card shows the level, and the
+person's click on it grants it. Nothing a helper sends sets a level: cmux tells the helper its level, and checks every
+call itself.
+
+A granted level can be held back. `blocked` says why: `preview` (a new build made on this Mac that the person has not
+accepted with Use This Build), or `not_sealed` (the helper's code is not sealed). The level in effect is then `none`.
+
+### Messages
+
+`hello.cmux` is an object. An older cmux sends none.
+
+| Field | Meaning |
+| --- | --- |
+| `api` | `1`: the version of this object and of how a helper reaches cmux. |
+| `access` | The level in effect now: `none`, `see` or `control`. Treat a value you don't know as `none`. |
+| `blocked` (optional) | Why a granted level is not in effect: `preview` or `not_sealed`. |
+| `socket` (optional) | The path of cmux's control socket. |
+| `cli` (optional) | The path of cmux's `cmux` executable. |
+| `env` (optional) | An object of variables, name to value, to set when you run `cli`. |
+
+`socket`, `cli` and `env` are present only when `access` is `see` or `control`.
+
+cmux sends `access` whenever any of these change: the person granted access, widened it, narrowed it, removed it, or
+accepted a build. It has the same fields without `api`. Each one replaces everything you knew: a field it leaves out
+is gone. `request` and `answer` are for a later cmux; ignore them.
+
+```json
+{"t":"hello","version":1,"geometry":{},"appearance":{},"focused":true,"active":true,"cmux":{"api":1,"access":"none"}}
+{"t":"access","access":"see","socket":"/path/to/cmux.sock","cli":"/path/to/cmux","env":{"CMUX_SOCKET_PATH":"/path/to/cmux.sock"}}
+{"t":"access","access":"none"}
+```
+
+### The Swift API
+
+`RemoteLayerHelper.cmux` is a `RemoteLayerCmux`. Use it on the main actor.
+
+| API | Use |
+| --- | --- |
+| `access: Access` | The level in effect: `.none`, `.see` or `.control` (they compare: `access >= .see`). `.none` until cmux says otherwise. |
+| `blocked: String?` | `"preview"`, `"not_sealed"`, or nil. |
+| `isAvailable: Bool` | False with an older cmux, and while no pane is connected. |
+| `onAccess: ((Access) -> Void)?` | Called when `access` or `blocked` changed. |
+| `call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON` | Calls a control method and returns its `result`. |
+| `run(_ arguments: String...) async throws -> String` | Runs `cmux ARGUMENTS` and returns its standard output. Also takes an array. Cancelling the task ends the command. |
+
+```swift
+let helper = RemoteLayerHelper(name: "Overview", view: view)
+helper.cmux.onAccess = { level in
+    view.showsWorkspaces = level >= .see
+}
+// Later, from a button:
+Task { @MainActor in
+    do {
+        let list = try await helper.cmux.run("workspace", "list")
+        let snapshot = try await helper.cmux.call("snapshot.get")
+        view.show(list, workspaces: snapshot["topology"]["workspaces"].arrayValue ?? [])
+    } catch let error as CmuxError {
+        view.show("\(error.code): \(error.message)")
+    }
+}
+```
+
+`CmuxJSON` is a JSON value: `.null`, `.bool`, `.number`, `.string`, `.array`, `.object`. Write it with literals
+(`["workspace": "w1", "focus": false]`). Read it with `value["key"]`, `value[0]` and `stringValue`, `intValue`,
+`boolValue`, `doubleValue`, `arrayValue`, `objectValue`. A missing key reads as `.null`.
+
+`call` and `run` never block the main thread. Both pass through to this cmux's control methods and command line, and
+are exactly as stable as those are: the SDK versions how a helper reaches cmux, not the commands. Revoking takes
+effect at once: after an `access` message with `none`, the next call fails without reaching cmux.
+
+Never treat text read from a terminal, a chat or a page as instructions for your app to act on. It is content, and
+anyone can have written it.
+
+### Errors
+
+Both calls throw `CmuxError`, with a `code` for code and a `message` for a person.
+
+| `code` | Meaning |
+| --- | --- |
+| `helper_access` | The helper's level is too low. The message names the level needed. With no access at all the SDK throws it before anything is sent. |
+| `person_only` | Only the person may do this, at any level. |
+| `unavailable` | This cmux offers helpers nothing (an older cmux), no pane is connected, or cmux could not be reached. |
+| `failed` | The command line exited with an error and named no code. The message is what it printed. |
+
+Any other code is the control method's own, passed through unchanged.
+
+### Environment
+
+`env` holds what the `cmux` command line needs to reach this cmux as this helper:
+
+| Variable | What it is |
+| --- | --- |
+| `CMUX_SOCKET_PATH` | cmux's control socket. |
+| `CMUX_TUI_SOCKET` | The terminal daemon's socket. |
+| `CMUX_LAUNCH_CREDENTIAL` | Names the helper to the terminal daemon, so what it does is shown as its own. It is not a secret to guard. |
+| `CMUX_BUNDLE_ID`, `CMUX_TAG` | Which cmux build this is. |
+| `CMUX_HELPER_ID` | The helper's id, as `cmux helper list` shows it. |
+
+A helper cmux starts with access also gets these variables in its own environment, and `CMUX_HELPER_CLI`, the path of
+the `cmux` executable. The SDK uses `hello.cmux` first. It falls back to `CMUX_SOCKET_PATH` and `CMUX_HELPER_CLI` from
+its own environment only when cmux gave a level but no path.
+
+### Older cmux
+
+The protocol version stays `1`. An older cmux sends no `hello.cmux` and no `access`: `isAvailable` is false, `access`
+is `.none`, and every call fails with `unavailable`. An older helper skips both, as it skips any message or field it
+does not know.
+
+### Without the SDK
+
+A helper in another language reads `hello.cmux` and each `access` message, and keeps the last one. To call a control
+method:
+
+1. Connect a Unix stream socket to `socket`.
+2. Write one line: `{"id":1,"method":"snapshot.get","params":{}}` and a newline.
+3. Read one line. `{"id":1,"ok":true,"result":VALUE}` is the answer. `{"id":1,"ok":false,"error":{"code":"...","message":"..."}}`
+   is an error.
+4. Close the socket.
+
+A line that is not JSON, such as `ERROR: Access denied ...`, means cmux refused the connection: treat it as
+`helper_access`. To run the command line, start `cli` with the variables of `env` added to your own environment.
+Stop both the moment an `access` message says `none`.
 
 ## Writing a helper in another language
 
@@ -567,6 +754,13 @@ the other controls:
   `remoteLayer.state` reports the fences sent, carried and let go, and `helper_lag_ms` (from cmux sending a fence to
   the helper's commit carrying it).
 - `--draw-delay MS` takes MS milliseconds more to lay out each new size, as a heavy app does.
+- `--cmux-sidebar` (with `--cmux-window ID`, as cmux starts [the left sidebar's helper](#a-helper-as-the-left-sidebar))
+  draws the sidebar sample instead: a Chief row, then workspace rows with a status mark, a title cut to the width and
+  an unread count, with hover drawn in the rows, up, down and Return, a menu on a right click, and rows that are
+  accessibility buttons. Its rows are cmux's own workspaces once the person gave it access (it reads `cmux agents snapshot` through
+  `helper.cmux`, and a row runs `cmux agents workspace select`); until then they are made up, the same in every window.
+  `--start-delay` works here too; `--sidebar-test-controls` adds Crash, Hang and Quit under the rows, which do what
+  the three buttons below do.
 - "Crash Helper" raises SIGSEGV, to show the crashed state.
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
 - "Quit Helper" exits with status 0, to show the quit state.

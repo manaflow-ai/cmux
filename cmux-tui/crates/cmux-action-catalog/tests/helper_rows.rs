@@ -5,6 +5,10 @@
 //! These pin what the rows promise: the method and params each sends, which ones the palette
 //! offers, that the two that wait on cmux's approval card get the person deadline, that none is
 //! person-only, destructive or kept from MCP, and that every title is translated.
+//!
+//! The sidebar rows (`helper.sidebar.*`) let a helper app draw the left sidebar: Set waits on the
+//! approval card as Open does, and Use Built-In Sidebar is the way back that asks nothing and is
+//! in the View menu.
 
 use cmux_action_catalog::request::list_source;
 use cmux_action_catalog::{
@@ -29,12 +33,16 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
     ("helper.tree", "helper tree", "remoteLayer.tree", &["tab"]),
     ("helper.restart", "helper restart", "remoteLayer.restart", &["tab"]),
     ("helper.quit", "helper quit", "remoteLayer.quit", &["tab"]),
+    ("helper.sidebar.set", "helper sidebar set", "remoteLayer.sidebar.set", &["helper", "sample"]),
+    ("helper.sidebar.clear", "helper sidebar clear", "remoteLayer.sidebar.clear", &[]),
+    ("helper.sidebar.state", "helper sidebar state", "remoteLayer.sidebar.state", &[]),
 ];
 
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
-/// answers the tabs it restarted).
-const IN_PALETTE: &[&str] = &["helper.open", "helper.add", "helper.remove"];
+/// answers the tabs it restarted). The sidebar's two changes are there; its state is data.
+const IN_PALETTE: &[&str] =
+    &["helper.open", "helper.add", "helper.remove", "helper.sidebar.set", "helper.sidebar.clear"];
 
 fn row(id: &str) -> &'static Action {
     find(id).unwrap_or_else(|| panic!("{id} is not a catalog action"))
@@ -115,16 +123,42 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
     // Open asks for the path (an empty answer leaves it out); Add needs one.
     assert!(argument(row("helper.open"), "path").asked_in_palette);
     assert!(argument(row("helper.add"), "path").required);
+    // Set Sidebar Helper App asks for the helper: `sample` (a DEV build's own) is not a question.
+    let set = row("helper.sidebar.set");
+    assert!(argument(set, "helper").asked_in_palette);
+    assert!(!argument(set, "sample").asked_in_palette);
 }
 
-/// Open and Add wait for the person's answer on the approval card, so `action.run` gives them the
-/// person deadline; the checks that read a signature, an accessibility tree or restart a process
+/// Use Built-In Sidebar is the way back from a sidebar helper, so it is where a person looks
+/// when the sidebar is wrong: the View menu beside Toggle Left Sidebar, and the palette. It takes
+/// nothing, waits for no one and has no default shortcut to collide with a helper's keys.
+#[test]
+fn the_built_in_sidebar_is_one_step_away() {
+    let clear = row("helper.sidebar.clear");
+    assert_eq!(clear.main_menu, Some("view"));
+    assert_eq!(clear.main_menu, row("toggleSidebar").main_menu);
+    assert_ne!(clear.surfaces & cmux_action_catalog::MENU, 0);
+    assert!(clear.is_palette_visible());
+    assert!(clear.arguments.is_empty());
+    assert!(!clear.waits_for_person && !clear.waits_for_result);
+    assert!(clear.default_shortcut.is_none());
+    let says = clear.description.unwrap_or_default();
+    assert!(says.contains("always works"), "{says}");
+    // The other rows stay out of the menu bar.
+    for (id, ..) in ROWS.iter().filter(|(id, ..)| *id != "helper.sidebar.clear") {
+        assert_eq!(row(id).main_menu, None, "{id}");
+        assert_eq!(row(id).surfaces & cmux_action_catalog::MENU, 0, "{id}");
+    }
+}
+
+/// Open, Add and Set Sidebar Helper App wait for the person's answer on the approval card, so
+/// `action.run` gives them the person deadline; the checks that read a signature, an accessibility tree or restart a process
 /// get the waited-run one.
 #[test]
 fn waits_match_the_work() {
-    for id in ["helper.open", "helper.add"] {
-        assert!(row(id).waits_for_person, "{id} waits for the approval card");
-    }
+    let waits: Vec<&str> =
+        ROWS.iter().map(|(id, ..)| *id).filter(|id| row(id).waits_for_person).collect();
+    assert_eq!(waits, ["helper.open", "helper.add", "helper.sidebar.set"], "the approval card");
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
         assert!(row(id).waits_for_result, "{id} outlasts the 2 s control-plane deadline");
     }
@@ -147,14 +181,20 @@ fn arguments_have_their_kinds() {
     for id in ["helper.tree", "helper.restart", "helper.quit"] {
         assert!(argument(row(id), "tab").required, "{id}");
     }
+    // Set takes one of a helper and the sample, so the row requires neither.
+    let set = row("helper.sidebar.set");
+    assert!(!argument(set, "helper").required && !argument(set, "sample").required);
+    assert_eq!(argument(set, "helper").kind, ArgKind::String);
+    assert_eq!(argument(set, "sample").kind, ArgKind::Bool);
 }
 
-/// Remove and Reload pick an added helper from the app's own list, by id, titled by name.
+/// Remove, Reload and Set Sidebar Helper App pick an added helper from the app's own list, by id,
+/// titled by name. Only Set may go without one (its `sample`), and it also takes a typed path.
 #[test]
 fn the_helper_argument_lists_the_added_helpers() {
-    for id in ["helper.remove", "helper.reload"] {
+    for id in ["helper.remove", "helper.reload", "helper.sidebar.set"] {
         let helper = argument(row(id), "helper");
-        assert!(helper.required, "{id}");
+        assert_eq!(helper.required, id != "helper.sidebar.set", "{id}");
         let suggestions = helper.suggestions.expect("suggestions");
         assert!(!suggestions.allows_multiple, "{id}");
         let list = list_source(suggestions.source).expect("an op: list source");
@@ -170,6 +210,7 @@ fn every_title_has_a_value_in_every_language() {
         ROWS.iter().map(|(id, ..)| row(id).title).collect();
     texts.push(argument(row("helper.remove"), "helper").title);
     texts.push(argument(row("helper.open"), "socket").title);
+    texts.push(argument(row("helper.sidebar.set"), "sample").title);
     for text in texts {
         assert_eq!(strings::lookup(text.table, text.key, 0), Some(text.en), "{} in en", text.key);
         for (index, locale) in LOCALES.iter().enumerate().skip(1) {

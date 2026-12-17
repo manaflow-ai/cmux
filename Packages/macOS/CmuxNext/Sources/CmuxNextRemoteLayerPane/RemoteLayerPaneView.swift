@@ -50,6 +50,8 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
+    /// The pane is a window's sidebar (``RemoteLayerSidebarHost``): the helper is told the sidebar's background, not the content's.
+    var sitsInSidebar = false
     private let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
@@ -220,7 +222,7 @@ public final class RemoteLayerPaneView: NSView {
     private func currentAppearance() -> RemoteLayerMessage.Appearance {
         let tokens = themeScope.tokens
         return .init(dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                     background: Self.hex(tokens.contentBackground), foreground: Self.hex(tokens.textPrimary),
+                     background: Self.hex(sitsInSidebar ? tokens.sidebarBackground : tokens.contentBackground), foreground: Self.hex(tokens.textPrimary),
                      accent: Self.hex(tokens.accent))
     }
 
