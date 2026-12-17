@@ -1,21 +1,9 @@
-// The Reading Settings text width control (user 2026-10-19: "text width to be much more flexible ...
-// super super wide text width ... but they don't want it to be actually full width"; then "what if
-// someone wants to type in a value instead of using a slider ... think about how apps like Microsoft
-// Word or Figma will make this look and feel"). The pattern of a design tool's dimension field:
-//
-// - the number field is the main control: type `120`, `120ch`, `1600pt` or `72*2`, then Return or
-//   leave the field; Escape puts the value back. A value out of range takes the nearest end and the
-//   field shows it.
-// - Up and Down step by 1 character, Shift by 10; so do the field's small stepper buttons.
-// - dragging the label sideways scrubs the value (Figma), Shift for steps of 10.
-// - the preset menu next to it, as Word's page margins: Narrow, Comfortable, Wide, Extra Wide,
-//   Ultra Wide, Full Width, and Custom when the width is none of them.
-//
-// No slider: 30 to 1000 characters in a 280pt popover is about 3.5 characters a pixel, too coarse
-// to pick a reading width and too fine to find a big one. Full width is a preset, never the top of
-// the range, so a huge width still keeps margins on a wider screen.
-import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Select } from "../../ui/Select";
+// The Reading Settings text width control: a scrubbable label, a compact inline typed field
+// (accepting `120`, `120ch`, `1600pt`, or `72*2`, plus Up/Down and Shift+Up/Down stepping),
+// and a 4-stop quick preset bar (Narrow, Comfortable, Wide, Full Width).
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Button } from "../../ui/Button";
+import { watchPress } from "../../ui/pressRelease";
 import type { Strings } from "../shared/i18n";
 import {
   MARKDOWN_READING,
@@ -39,26 +27,45 @@ export interface WidthFieldProps {
   characterWidth?: () => number;
 }
 
-const PRESET_LABEL: Record<MarkdownWidthPreset, string> = {
-  narrow: L.readingWidthNarrow,
-  comfortable: L.readingWidthComfortable,
-  wide: L.readingWidthWide,
-  extraWide: L.readingWidthExtraWide,
-  ultraWide: L.readingWidthUltraWide,
-  fullWidth: L.readingFullWidth,
-  custom: L.readingWidthCustom,
-};
+const QUICK_PRESETS: ReadonlyArray<{
+  id: Exclude<MarkdownWidthPreset, "extraWide" | "ultraWide" | "custom">;
+  label: string;
+}> = [
+  { id: "narrow", label: L.readingWidthNarrow },
+  { id: "comfortable", label: L.readingWidthComfortable },
+  { id: "wide", label: L.readingWidthWide },
+  { id: "fullWidth", label: L.readingFullWidth },
+];
 
 /** Pixels of pointer travel per character while scrubbing the label. */
 const SCRUB_PIXELS_PER_STEP = 2;
 
 export function WidthField({ width, fullWidth, strings, setWidth, setFullWidth, characterWidth }: WidthFieldProps) {
-  const { t, format } = strings;
+  const { t } = strings;
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
-  const scrub = useRef<{ x: number; from: number; last: number } | null>(null);
+  const [prevWidth, setPrevWidth] = useState(width);
+  const [prevFullWidth, setPrevFullWidth] = useState(fullWidth);
+  if (width !== prevWidth || fullWidth !== prevFullWidth) {
+    setPrevWidth(width);
+    setPrevFullWidth(fullWidth);
+    if (invalid) setInvalid(false);
+  }
+  const scrub = useRef<{ x: number; from: number; last: number; pointerId: number; label: HTMLElement } | null>(null);
+  const stopScrub = useRef<() => void>(undefined);
+
+  const endScrub = () => {
+    stopScrub.current?.();
+    stopScrub.current = undefined;
+    const active = scrub.current;
+    if (!active) return;
+    scrub.current = null;
+    if (active.label.hasPointerCapture?.(active.pointerId)) active.label.releasePointerCapture(active.pointerId);
+  };
+
+  useEffect(() => endScrub, []);
   const range = MARKDOWN_READING.width;
   const chPixels = () => (characterWidth ?? (() => measureCharacterWidth()))();
   const preset = markdownWidthPreset({ width, fullWidth });
@@ -105,12 +112,21 @@ export function WidthField({ width, fullWidth, strings, setWidth, setFullWidth, 
   const onScrubStart = (event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    scrub.current = { x: event.clientX, from: width, last: width };
+    endScrub();
+    const label = event.currentTarget;
+    const pointerId = event.pointerId;
+    label.setPointerCapture?.(pointerId);
+    scrub.current = { x: event.clientX, from: width, last: width, pointerId, label };
+    // The scrub ends where its press does, also where the page never hears the pointerup (released
+    // over another window, or after the window lost focus mid-scrub): pressRelease.ts.
+    stopScrub.current = watchPress(label.ownerDocument, {
+      pointerId,
+      end: endScrub,
+    });
   };
   const onScrubMove = (event: PointerEvent<HTMLElement>) => {
     const state = scrub.current;
-    if (!state) return;
+    if (!state || event.pointerId !== state.pointerId) return;
     const steps = Math.trunc((event.clientX - state.x) / SCRUB_PIXELS_PER_STEP);
     const next = clampWidth(state.from + steps * (event.shiftKey ? range.bigStep : range.step));
     if (next === state.last && !fullWidth) return;
@@ -119,20 +135,10 @@ export function WidthField({ width, fullWidth, strings, setWidth, setFullWidth, 
     setInvalid(false);
     setWidth(next);
   };
-  const onScrubEnd = (event: PointerEvent<HTMLElement>) => {
-    if (!scrub.current) return;
-    scrub.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-  };
-
-  const step = (direction: 1 | -1, big: boolean) => apply(width + (big ? range.bigStep : range.step) * direction);
 
   const choosePreset = (value: string) => {
-    if (value === "custom") {
-      input.current?.focus();
-      input.current?.select();
-      return;
-    }
+    setDraft(null);
+    setInvalid(false);
     if (value === "fullWidth") {
       setFullWidth(true);
       return;
@@ -141,23 +147,17 @@ export function WidthField({ width, fullWidth, strings, setWidth, setFullWidth, 
     if (chosen && "width" in chosen) setWidth(chosen.width);
   };
 
-  const options = (Object.keys(PRESET_LABEL) as MarkdownWidthPreset[])
-    .filter((option) => option !== "custom" || preset === "custom")
-    .map((option) => ({ value: option, label: t(PRESET_LABEL[option]) }));
-
   return (
-    <div className="md-reading-row md-width">
-      <label
-        className="md-reading-label md-width-scrub"
-        htmlFor={id}
-        onPointerDown={onScrubStart}
-        onPointerMove={onScrubMove}
-        onPointerUp={onScrubEnd}
-        onPointerCancel={onScrubEnd}
-      >
-        {t(L.readingWidth)}
-      </label>
-      <div className="md-width-controls">
+    <div className="md-reading-section md-width">
+      <div className="md-width-head">
+        <label
+          className="md-reading-section-label md-width-scrub"
+          htmlFor={id}
+          onPointerDown={onScrubStart}
+          onPointerMove={onScrubMove}
+        >
+          {t(L.readingWidth)}
+        </label>
         <div className="md-width-field" data-invalid={invalid || undefined} data-dimmed={fullWidth || undefined}>
           <input
             ref={input}
@@ -180,39 +180,21 @@ export function WidthField({ width, fullWidth, strings, setWidth, setFullWidth, 
           <span className="md-width-unit" aria-hidden="true">
             {t(L.readingWidthUnit)}
           </span>
-          <span className="md-width-stepper">
-            <button
-              type="button"
-              // ui-allow: the stepper repeats the field's Up and Down keys for the pointer, so Tab skips it.
-              tabIndex={-1}
-              aria-label={t(L.readingWidthIncrease)}
-              onClick={(event) => step(1, event.shiftKey)}
-            >
-              <span aria-hidden="true">▴</span>
-            </button>
-            <button
-              type="button"
-              // ui-allow: the stepper repeats the field's Up and Down keys for the pointer, so Tab skips it.
-              tabIndex={-1}
-              aria-label={t(L.readingWidthDecrease)}
-              onClick={(event) => step(-1, event.shiftKey)}
-            >
-              <span aria-hidden="true">▾</span>
-            </button>
-          </span>
         </div>
-        <Select
-          className="md-width-presets"
-          label={t(L.readingWidthPresets)}
-          value={preset}
-          options={options}
-          onChange={choosePreset}
-          closeOnPick
-        />
       </div>
-      <output className="md-width-approx" htmlFor={id}>
-        {format(L.readingWidthApprox, String(Math.round(width * chPixels())))}
-      </output>
+      <fieldset className="md-width-presets" aria-label={t(L.readingWidthPresets)}>
+        {QUICK_PRESETS.map((option) => (
+          <Button
+            key={option.id}
+            bare
+            className="md-width-preset"
+            aria-pressed={preset === option.id}
+            onClick={() => choosePreset(option.id)}
+          >
+            {t(option.label)}
+          </Button>
+        ))}
+      </fieldset>
     </div>
   );
 }

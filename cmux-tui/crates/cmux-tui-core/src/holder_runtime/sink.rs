@@ -31,6 +31,11 @@ struct SinkState {
     /// `bytes` as runs, so each byte's holder offset (or none) is known.
     runs: VecDeque<Run>,
     in_flight: usize,
+    /// Exclusive holder offset up to which numbered bytes are historical
+    /// replay produced before this daemon attached (`HolderService::reattach`).
+    replay_until: u64,
+    /// A read contains either replay or live output, never both.
+    in_flight_replay: bool,
     /// Offset after the newest byte received (the holder's numbering).
     received: u64,
     /// Offset after the last holder byte the parser finished parsing: the
@@ -45,8 +50,15 @@ struct SinkState {
     exit: Option<ExitStatus>,
     /// No holder streams this terminal any more (a holder restart failed).
     lost: bool,
+    /// Lost because its shell was already gone when a new holder was to
+    /// take it over: it died with the old holder (a reboot ends both), so
+    /// no holder could ever see how it ended ([`HolderSink::lose_shell_gone`]).
+    shell_gone: bool,
     /// The daemon is shutting down and leaves the terminal running.
     detached: bool,
+    /// The shell state the newest holder prologue started with, until the reader takes it
+    /// ([`HolderSink::take_handed_shell_state`]).
+    handed_shell_state: Option<crate::terminal_activity::ShellActivitySnapshot>,
     /// Offsets where a holder died inside a PTY read that started there:
     /// the bytes it took are lost, and the output from each on does not
     /// follow the output before ([`HolderSink::cut_at`]). Only offsets the
@@ -158,6 +170,7 @@ impl SinkState {
     /// and move the confirmed offset past its last holder byte.
     fn confirm(&mut self) {
         let mut left = std::mem::take(&mut self.in_flight);
+        self.in_flight_replay = false;
         self.bytes.drain(..left.min(self.bytes.len()));
         while left > 0 {
             let Some(run) = self.runs.front_mut() else { break };
@@ -218,6 +231,30 @@ impl SinkState {
 
     fn has_unnumbered(&self) -> bool {
         self.runs.iter().any(|run| run.offset.is_none())
+    }
+
+    /// How many leading bytes of `self.bytes` are historical replay:
+    /// unnumbered runs (a reopen seed, a holder prologue, a gap CAN) plus
+    /// numbered ring bytes strictly below `self.replay_until`.
+    fn leading_replay_bytes(&self, limit: usize) -> usize {
+        let mut total = 0usize;
+        for run in &self.runs {
+            if total >= limit {
+                break;
+            }
+            match run.offset {
+                None => total += run.len,
+                Some(start) if start < self.replay_until => {
+                    let within = (self.replay_until - start).min(run.len as u64) as usize;
+                    total += within;
+                    if within < run.len {
+                        break;
+                    }
+                }
+                Some(_) => break,
+            }
+        }
+        total
     }
 
     fn pending(&self) -> Pending {
@@ -312,6 +349,15 @@ impl HolderSink {
 
     /// Bytes the parser reads before the holder's (an archived terminal's
     /// replay); they take no holder offset.
+    /// The shell state a holder prologue handed on, once: the reader applies it to the
+    /// terminal's metadata unless the shell's own marks came first
+    /// (`TerminalMetadata::restore_handed_shell_state`).
+    pub(crate) fn take_handed_shell_state(
+        &self,
+    ) -> Option<crate::terminal_activity::ShellActivitySnapshot> {
+        self.state.lock().recover_poison().handed_shell_state.take()
+    }
+
     pub(crate) fn prepend(&self, seed: &[u8]) {
         if seed.is_empty() {
             return;
@@ -326,6 +372,25 @@ impl HolderSink {
             Some(Run { len, offset: None }) => *len += seed.len(),
             _ => state.runs.push_front(Run { len: seed.len(), offset: None }),
         }
+    }
+
+    /// Mark numbered holder output strictly before `end` (the ring's end at
+    /// reattach) as historical replay so the parser suppresses terminal query
+    /// replies, bells, and notifications for bytes already produced before
+    /// this daemon attached.
+    pub(crate) fn set_replay_until(&self, end: u64) {
+        let mut state = self.state.lock().recover_poison();
+        state.replay_until = state.replay_until.max(end);
+    }
+
+    /// Whether the in-flight read contains historical replay.
+    pub(crate) fn in_flight_replay(&self) -> bool {
+        self.state.lock().recover_poison().in_flight_replay
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_for_test(&self, buf: &mut [u8]) -> usize {
+        self.read(buf).0
     }
 
     /// The offset to snapshot the screen at now, if one is due: called by
@@ -422,6 +487,15 @@ impl HolderSink {
         self.wake(state);
     }
 
+    /// End it as lost with its shell: the shell died with the holder that
+    /// ran it, before a new holder could adopt it.
+    pub(crate) fn lose_shell_gone(&self) {
+        let mut state = self.state.lock().recover_poison();
+        state.lost = true;
+        state.shell_gone = true;
+        self.wake(state);
+    }
+
     /// End the reader and the wait without an end of the terminal: the
     /// daemon exits and the holder keeps the shell.
     pub(crate) fn detach(&self) {
@@ -447,10 +521,15 @@ impl HolderSink {
         }
         // Taken, not parsed: the bytes stay queued (and in `pending`) until
         // the reader confirms them.
+        // A hand-off snapshots the screen and the unconfirmed bytes together.
+        // Stop at the replay boundary so each read has one terminal lock,
+        // journal reservation and confirmation, even with live bytes queued.
+        let replay = state.leading_replay_bytes(buf.len());
+        let limit = if replay == 0 { buf.len() } else { replay.min(buf.len()) };
         let (head, tail) = state.bytes.as_slices();
         let mut n = 0;
         for part in [head, tail] {
-            let Some(room) = buf.get_mut(n..) else { break };
+            let Some(room) = buf.get_mut(n..limit) else { break };
             let take = room.len().min(part.len());
             if let (Some(to), Some(from)) = (room.get_mut(..take), part.get(..take)) {
                 to.copy_from_slice(from);
@@ -458,6 +537,7 @@ impl HolderSink {
             n += take;
         }
         state.in_flight = n;
+        state.in_flight_replay = replay > 0;
         let unnumbered: usize =
             state.runs.iter().take_while(|run| run.offset.is_none()).map(|run| run.len).sum();
         (n, unnumbered.min(n))
@@ -534,6 +614,7 @@ impl HolderSink {
         match (state.detached, state.exit) {
             (true, _) => SinkEnd::Detached,
             (false, Some(status)) => SinkEnd::Exited(status),
+            (false, None) if state.shell_gone => SinkEnd::ShellGone,
             (false, None) => SinkEnd::Lost,
         }
     }
@@ -597,7 +678,16 @@ impl TerminalSink for HolderSink {
     }
 
     fn prologue(&self, base: u64, bytes: &[u8]) {
+        // The shell state the daemon that wrote the prologue put first: this holder frame is
+        // the only place it is read from, never the shell's output.
+        let (handed, bytes) = crate::terminal_activity::ShellActivitySnapshot::take_from_prologue(
+            bytes,
+            crate::workspace_registry::unix_epoch_ms().ok(),
+        );
         let mut state = self.state.lock().recover_poison();
+        if handed.is_some() {
+            state.handed_shell_state = handed;
+        }
         state.push_unnumbered(bytes);
         if base < state.received {
             // A snapshot older than the holder's ring: the output between
@@ -653,6 +743,9 @@ pub(crate) enum SinkEnd {
     Exited(ExitStatus),
     /// No holder could stream it any more.
     Lost,
+    /// Its shell died with the holder that ran it, before a new holder
+    /// adopted it.
+    ShellGone,
     /// The daemon left it running for its shutdown.
     Detached,
 }

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Reads (scripts/ci/guard_step_inputs.py; check_pool_affected.py --verify --match check-main-actor-work.py holds it):
+# guard-inputs: Packages/macOS/CmuxNext/Package.swift Packages/macOS/CmuxNext/Sources/**/*.swift
 """Ratchet for heavy non-UI work on the main actor in CmuxNext.
 
 plans/cmux-next/architecture.md section 5a: the main thread never waits and
@@ -11,9 +13,15 @@ Main-actor code is every declaration of a `uiSwiftSettings` target in
 Packages/macOS/CmuxNext/Package.swift (`.defaultIsolation(MainActor.self)`)
 that is not inside a `nonisolated` or `@concurrent` declaration, an `actor`,
 or a `Task.detached` closure, plus every `@MainActor` declaration in the other
-targets. The scope tracking is lexical (brace depth), so it is a heuristic: a
-reviewed exception carries `// main-actor-ok: <reason>` on the line or in the
-comment block directly above it.
+targets. The scope tracking is lexical (brace depth), so it is a heuristic.
+
+A reviewed exception is a row in scripts/cmux-next/main-actor-exemptions.toml (RFD 0226, "Exemptions live in one
+owned file"): `file`, `site` (a piece of the exempted code line), `reason`, `bound`, and `ui_type` when the line
+works on an AppKit (NS...) or Core Animation (CA...) object. The file is the friend list, owned in
+.github/CODEOWNERS, like Chrome's base/threading/thread_restrictions.h. There is no inline exception: a
+`main-actor-ok` comment in Sources is a hit of INLINE_RULE, which no baseline holds, and a row whose site matches no
+line fails too, so the file is the whole list. A row without a UI type silences the hits on its line but counts as
+a hit of UNTYPED_RULE itself, so the old untyped ones ratchet down to none.
 
 The check is a ratchet: scripts/cmux-next/main-actor-work-baseline.json holds
 the per-file, per-rule hit counts of origin/feat-cmux-next. A count above the
@@ -22,7 +30,13 @@ baseline fails; a count below it asks for a baseline update
 type, a `@concurrent` function, an actor, or the Rust daemon) instead of
 raising the baseline.
 
+--changed-range BASE..TIP (a pull request's gate, ci/steps.toml next-main-actor-work) reads only the Sources
+files `git diff BASE TIP` names: the baseline is per file and rule, so a changed file's verdict is the whole-tree
+run's. A change to Package.swift (which targets are main-actor), this script, its baseline or the exemptions file
+reads every file.
+
 Usage: scripts/cmux-next/check-main-actor-work.py [--root <repo>] [--update-baseline] [--list]
+                                                  [--changed-range BASE..TIP]
 """
 
 from __future__ import annotations
@@ -35,6 +49,13 @@ import re
 import subprocess
 import sys
 from typing import NamedTuple
+
+try:
+    from toml_compat import load as load_toml
+except ModuleNotFoundError:
+    # `python -I script.py` omits the script directory from sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from toml_compat import load as load_toml
 
 PACKAGE = "Packages/macOS/CmuxNext"
 BASELINE = "scripts/cmux-next/main-actor-work-baseline.json"
@@ -53,7 +74,7 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
      re.compile(r"\bJSONSerialization\.data\(withJSONObject:|\bJSONEncoder\(\)|\bPropertyListEncoder\(\)"
                 r"|\bPropertyListSerialization\.data\(fromPropertyList:")),
     # Sorting every object's keys costs a comparison sort per object: only where something reads the order or
-    # compares the text (a digest, a dedupe), with `// main-actor-ok: <why the order is read>`.
+    # compares the text (a digest, a dedupe), with a row in EXEMPTIONS whose reason says why the order is read.
     ("JSON encode with sorted keys",
      re.compile(r"\.sortedKeys\b")),
     ("directory walk",
@@ -103,7 +124,91 @@ MAIN_TASK = re.compile(r"\bTask\s*(\(priority:[^)]*\))?\s*\{\s*(\[[^\]]*\]\s*)?@
 PER_LINE_WINDOW = 1
 PER_LINE_RULE = "a main-actor Task per line or event (batch with MainActorLineBatch)"
 
-ALLOW = re.compile(r"//\s*main-actor-ok:\s*\S")
+# Lawrence, 2026-11-27 (#cmux-agent, after the cmux#59531 sidebar hang): "Make `main-actor-ok` a hard failure for
+# anything that isn't AppKit or Core Animation. The comment should have to name the UI type it touches, not how
+# small the data is ... enforce this now". So a row names the AppKit (NS...) or Core Animation (CA...) type its line
+# touches in `ui_type`. A row with none, or with a Foundation data type, still silences the hits on its line, but
+# counts as a hit of UNTYPED_RULE itself, ratcheted per file like every other rule: no new one passes, the old ones
+# only go down.
+UI_TYPE = re.compile(r"(?:NS|CA)[A-Z]\w*")
+# NS-prefixed Foundation types are data, not UI: naming one is the "the data is small" reason in other words.
+FOUNDATION_NS = frozenset((
+    "NSArray", "NSAttributedString", "NSCache", "NSCondition", "NSData", "NSDate", "NSDecimalNumber", "NSDictionary",
+    "NSError", "NSFileCoordinator", "NSFileManager", "NSIndexSet", "NSLock", "NSMutableArray",
+    "NSMutableAttributedString", "NSMutableData", "NSMutableDictionary", "NSMutableSet", "NSMutableString",
+    "NSNotification", "NSNotificationCenter", "NSNumber", "NSObject", "NSPredicate", "NSRange", "NSRecursiveLock",
+    "NSRegularExpression", "NSSet", "NSSortDescriptor", "NSString", "NSTimer", "NSURL", "NSURLComponents",
+    "NSURLSession", "NSUUID", "NSUserDefaults", "NSValue",
+))
+# RFD 0226 (cmuxterm-hq docs/rfd/0226-chrome-threading-model.md, "Exemptions live in one owned file"): Chrome lets
+# the UI thread block only from a friend list in one file with its own OWNERS (base/threading/thread_restrictions.h).
+# Here that file is EXEMPTIONS: one row per exempted line, with its reason and its bound, owned in .github/CODEOWNERS.
+# A row names its line by `file` and `site`, a piece of the code line (whitespace collapsed), not a line number, so
+# moving the code does not touch it.
+EXEMPTIONS = "scripts/cmux-next/main-actor-exemptions.toml"
+ROW_KEYS = ("file", "site", "reason", "bound")
+UNTYPED_RULE = f"exemption row without an AppKit or Core Animation ui_type ({EXEMPTIONS})"
+INLINE = re.compile(r"//\s*main-actor-ok\b")
+INLINE_RULE = f"inline main-actor-ok comment (an exemption is a row in {EXEMPTIONS}, not a comment)"
+STALE_RULE = f"exemption row whose site matches no line or more than one ({EXEMPTIONS}: delete or sharpen the row)"
+
+
+class Row(NamedTuple):
+    """One exemption: the line of FILE that holds SITE, why it stays on main, and its bound."""
+    file: str
+    site: str
+    reason: str
+    bound: str
+    ui_type: str | None
+    lines: int = 1
+
+    @property
+    def typed(self) -> bool:
+        return self.ui_type is not None and UI_TYPE.fullmatch(self.ui_type) is not None \
+            and self.ui_type not in FOUNDATION_NS
+
+
+def squash(text: str) -> str:
+    """TEXT with every whitespace run made one space, for matching a row's `site`."""
+    return " ".join(text.split())
+
+
+def load_exemptions(root: str) -> dict[str, list[Row]]:
+    """{file: its rows} from EXEMPTIONS under ROOT; a malformed row stops the run (it is a reviewed file)."""
+    path = os.path.join(root, EXEMPTIONS)
+    if not os.path.exists(path):
+        return {}
+    with open(path, "rb") as handle:
+        document = load_toml(handle)
+    rows: dict[str, list[Row]] = {}
+    for index, raw in enumerate(document.get("exemption", [])):
+        missing = [key for key in ROW_KEYS if not str(raw.get(key, "")).strip()]
+        extra = set(raw) - set(ROW_KEYS) - {"ui_type", "lines"}
+        if missing or extra:
+            raise SystemExit(f"check-main-actor-work: {EXEMPTIONS} row {index + 1}: "
+                             + (f"missing {', '.join(missing)}" if missing else f"unknown key(s) {', '.join(sorted(extra))}"))
+        rows.setdefault(raw["file"], []).append(
+            Row(raw["file"], squash(raw["site"]), raw["reason"], raw["bound"], raw.get("ui_type"), int(raw.get("lines", 1))))
+    return rows
+
+
+def code_part(line: str) -> str:
+    """LINE without its trailing `//` comment (a `//` inside a string literal is code), whitespace collapsed."""
+    quoted = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\" and quoted:
+            index += 2
+            continue
+        if char == '"':
+            quoted = not quoted
+        elif not quoted and line.startswith("//", index):
+            return squash(line[:index])
+        index += 1
+    return squash(line)
+
+
 COMMENT_ONLY = re.compile(r"^\s*(//|\*|/\*)")
 # `BackgroundWork.run/post(_:mayBlock:)` runs its closure on a lane thread (CmuxNextWakeups/BackgroundWork.swift).
 OFF_MAIN = re.compile(r"\bnonisolated\b(?!\s*\(unsafe\))|@concurrent\b|(^|\s)(distributed\s+)?actor\s+\w+|\bTask\.detached\b"
@@ -278,15 +383,22 @@ def default_isolation(relative: str, targets: list[Target]) -> bool | None:
     return None if best is None else best.main
 
 
-def allowed(lines: list[str], index: int) -> bool:
-    if ALLOW.search(lines[index]):
-        return True
-    j = index - 1
-    while j >= 0 and COMMENT_ONLY.match(lines[j]):
-        if ALLOW.search(lines[j]):
-            return True
-        j -= 1
-    return False
+def row_lines(lines: list[str], rows: list[Row]) -> tuple[dict[int, Row], list[Row]]:
+    """({line index: the row that exempts it}, the rows whose match count is off): a row exempts the code lines
+    (comment text dropped) that hold its site, and they must number its `lines` (1 unless the row says more)."""
+    exempt: dict[int, Row] = {}
+    stale: list[Row] = []
+    if not rows:
+        return exempt, stale
+    code = [None if COMMENT_ONLY.match(raw) else code_part(raw) for raw in lines]
+    for row in rows:
+        matches = [index for index, text in enumerate(code) if text is not None and row.site in text]
+        if len(matches) == row.lines:
+            for index in matches:
+                exempt.setdefault(index, row)
+        else:
+            stale.append(row)
+    return exempt, stale
 
 
 def strip(line: str) -> str:
@@ -357,50 +469,89 @@ ATTRIBUTE_ONLY = re.compile(r"^\s*((@\w+(\([^)]*\))?|nonisolated)\s*)+$")
 DECL_KEYWORD = re.compile(r"\b(func|init|var|class|struct|enum|extension|actor)\b")
 
 
-def scan_file(path: str, default_main: bool) -> list[tuple[int, str, str]]:
-    """(line number, rule, source line) for every main-actor hit."""
+def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> list[tuple[int, str, str]]:
+    """(line number, rule, source line) for every main-actor hit; ROWS are the file's exemption rows."""
     with open(path, encoding="utf-8", errors="replace") as handle:
         lines = handle.read().split("\n")
     main_lines = main_actor_lines(lines, default_main)
+    exempt, stale = row_lines(lines, rows or [])
     hits: list[tuple[int, str, str]] = []
     # Any isolation: the callback itself may run anywhere; the Task lands on main.
     for index, raw in enumerate(lines):
-        if COMMENT_ONLY.match(raw) or allowed(lines, index) or not MAIN_TASK.search(strip(raw)):
+        if COMMENT_ONLY.match(raw) or index in exempt or not MAIN_TASK.search(strip(raw)):
             continue
         window = lines[max(0, index - PER_LINE_WINDOW):index + 1]
         if any(PER_LINE_CALLBACK.search(strip(line)) for line in window):
             hits.append((index + 1, PER_LINE_RULE, raw.strip()))
-    loop_until = -1
     for index, raw in enumerate(lines):
-        if COMMENT_ONLY.match(raw) or not main_lines[index] or allowed(lines, index):
+        if INLINE.search(raw):
+            hits.append((index + 1, INLINE_RULE, raw.strip()))
+    for index, row in sorted(exempt.items()):
+        if not row.typed:
+            hits.append((index + 1, UNTYPED_RULE, lines[index].strip()))
+    for row in stale:
+        hits.append((0, STALE_RULE, row.site))
+    loop_until, loop_open = -1, None
+    for index, raw in enumerate(lines):
+        if COMMENT_ONLY.match(raw) or not main_lines[index] or index in exempt:
             continue
         code = strip(raw)
         for name, rx in RULES:
             if rx.search(raw if name == "line split of a whole input" else code):
                 hits.append((index + 1, name, raw.strip()))
-        if LOOP.search(code):
+        loop = LOOP.search(code)
+        if loop:
             loop_until = index + LOOP_WINDOW
+            loop_open = None  # the body's open braces, from the loop's own `{` on
         if index <= loop_until and SCAN.search(raw):
             hits.append((index + 1, LOOP_RULE, raw.strip()))
             loop_until = -1
+        if index <= loop_until:
+            body = code[loop.start(2):] if loop else code
+            if loop_open is not None or "{" in body:
+                loop_open = (loop_open or 0) + body.count("{") - body.count("}")
+                if loop_open <= 0:
+                    loop_until = -1
     return hits
 
 
-def collect(root: str) -> dict[str, dict[str, list[tuple[int, str]]]]:
+def changed_files(root: str, spec: str) -> set[str] | None:
+    """The repo-relative files of `git diff BASE TIP` for --changed-range, or None: read every file."""
+    base, sep, tip = spec.partition("..")
+    if not sep or not base or not tip:
+        raise SystemExit(f"check-main-actor-work: --changed-range wants BASE..TIP, not {spec!r}")
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--no-renames", "-z", base, tip],
+                         capture_output=True, check=True).stdout.decode("utf-8", "replace")
+    paths = {p for p in out.split("\0") if p}
+    whole = {f"{PACKAGE}/Package.swift", BASELINE, EXEMPTIONS, "scripts/cmux-next/check-main-actor-work.py"}
+    return None if paths & whole else paths
+
+
+def collect(root: str, only: set[str] | None = None) -> dict[str, dict[str, list[tuple[int, str]]]]:
     package_root = os.path.join(root, PACKAGE)
     sources = os.path.join(package_root, "Sources")
     with open(os.path.join(package_root, "Package.swift"), encoding="utf-8") as handle:
         targets = package_targets(handle.read())
+    rows = load_exemptions(root)
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
+    seen: set[str] = set()
     for dirpath, _, files in os.walk(sources):
         for filename in sorted(files):
             if not filename.endswith(".swift"):
                 continue
             path = os.path.join(dirpath, filename)
             relative = os.path.relpath(path, root).replace(os.sep, "/")
+            if only is not None and relative not in only:
+                continue
+            seen.add(relative)
             in_package = os.path.relpath(path, package_root).replace(os.sep, "/")
-            for line, rule, text in scan_file(path, default_isolation(in_package, targets) is True):
+            for line, rule, text in scan_file(path, default_isolation(in_package, targets) is True, rows.get(relative)):
                 result.setdefault(relative, {}).setdefault(rule, []).append((line, text))
+    # A row for a file that is gone is stale too.
+    for relative, file_rows in rows.items():
+        if relative not in seen and (only is None or relative in only):
+            for row in file_rows:
+                result.setdefault(relative, {}).setdefault(STALE_RULE, []).append((0, row.site))
     return result
 
 
@@ -409,10 +560,18 @@ def main() -> int:
     parser.add_argument("--root", default=None)
     parser.add_argument("--update-baseline", action="store_true")
     parser.add_argument("--list", action="store_true", help="print every hit, not only the ratchet result")
+    parser.add_argument("--changed-range", metavar="BASE..TIP", help="read only the files `git diff BASE TIP` names")
     args = parser.parse_args()
+    if args.changed_range and args.update_baseline:
+        parser.error("--changed-range judges a change's files; the baseline is written from every file")
     root = args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                        check=True).stdout.strip()
-    hits = collect(root)
+    only = changed_files(root, args.changed_range) if args.changed_range else None
+    if args.changed_range:
+        print(f"check-main-actor-work: {args.changed_range}: "
+              + ("Package.swift, the script or its baseline changed: every file" if only is None else
+                 f"{sum(p.startswith(PACKAGE + '/Sources/') and p.endswith('.swift') for p in only)} changed Sources file(s)"))
+    hits = collect(root, only)
     counts = {f: {r: len(v) for r, v in rules.items()} for f, rules in sorted(hits.items())}
     baseline_path = os.path.join(root, BASELINE)
     if args.update_baseline:
@@ -442,13 +601,16 @@ def main() -> int:
                 for line, text in hits[f][rule]:
                     print(f"    {f}:{line}: {text}")
     for f, rules in baseline.items():
+        if only is not None and f not in only:
+            continue
         for rule, allowed_count in rules.items():
             if counts.get(f, {}).get(rule, 0) < allowed_count:
                 lowered += 1
     if failures:
         print(f"check-main-actor-work: {failures} violation(s): new main-actor hot spots. Move the work off the main actor "
-              "(nonisolated type, @concurrent function, actor, or the Rust daemon), or add a reviewed "
-              "`// main-actor-ok: <reason>` when its input is provably small.")
+              "(nonisolated type, @concurrent function, actor, or the Rust daemon). Only work on an AppKit or Core "
+              f"Animation object stays, as a row in {EXEMPTIONS} with the ui_type it touches (a CODEOWNERS review); "
+              "\"the input is small\" is no reason.")
         return 1
     if lowered:
         print(f"check-main-actor-work: ok; {lowered} count(s) fell below the baseline: run "

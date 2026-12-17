@@ -346,10 +346,208 @@ fn nosey_parker_examples_are_caught_and_its_negatives_left_alone() {
     );
 }
 
-/// Measured on gitleaks v8.30.1 and Nosey Parker v0.24.0 (282 of 413 caught, 49 of 135 flagged);
+/// Measured on gitleaks v8.30.1 and Nosey Parker v0.24.0 (291 of 413 caught, 50 of 135 flagged;
+/// the label rule added the gitalk `clientSecret` hex value, an OAuth client secret);
 /// move them when a change catches more. Most misses are not secrets a prompt holds (ARNs,
 /// password hashes, Kerberos tickets) or hex and words with no name saying secret. Most
 /// flagged negatives are secrets under another rule's name (a Slack user token among the bot
 /// token's negatives) or values assigned to a password: masking them is right here.
-const MIN_RECALL_PERCENT: usize = 68;
-const MAX_FLAGGED_NEGATIVES: usize = 49;
+const MIN_RECALL_PERCENT: usize = 70;
+const MAX_FLAGGED_NEGATIVES: usize = 50;
+
+/// A value given after a credential label in words (card d-08bd4815d1): the label alone on its
+/// line with the value below it, `API key: value`, and a random run next to a label. Every value
+/// is fake, built at run time.
+mod labelled {
+    use super::*;
+
+    fn hex() -> String {
+        ["3f9a", "07c2e1", "b84d5f60", "9e1a2b7c", "d3e4f5a6b7c8d9e0"].concat()
+    }
+    fn b64() -> String {
+        ["Qm9", "ndXMt", "ZmFrZS1zZWNyZXQtdmFsdWUx"].concat()
+    }
+
+    #[track_caller]
+    fn gone(secret: &str, text: &str) -> String {
+        let out = mask(text);
+        assert!(!out.contains(secret), "survives in {out:?}");
+        assert!(out.contains('['), "no mask in {out:?}");
+        assert_eq!(mask(&out), out, "idempotent");
+        out
+    }
+
+    #[test]
+    fn label_alone_with_the_value_on_a_later_line() {
+        let hex = hex();
+        for label in [
+            "Client secret",
+            "client secret",
+            "CLIENT SECRET",
+            "Client Secret:",
+            "secret",
+            "Password",
+            "token",
+            "API key",
+            "api key =",
+            "Access token",
+            "- client_secret:",
+        ] {
+            for gap in ["\n", "\n\n", "\n \n\n"] {
+                let text =
+                    format!("Very well\n\n{label}{gap}{hex}\nTo be honest those users are ours");
+                let out = gone(&hex, &text);
+                assert!(out.starts_with(&format!("Very well\n\n{label}")), "{out:?}");
+                assert!(out.ends_with("\nTo be honest those users are ours"), "{out:?}");
+            }
+        }
+        gone("Zq7vRtLw", "Password\nZq7vRtLw");
+    }
+
+    #[test]
+    fn label_then_colon_or_equals_with_spaces_in_the_label() {
+        let b64 = b64();
+        for text in [
+            "API key: {}",
+            "api key={}",
+            "Client secret = {}",
+            "Access Token: '{}'",
+            "the api key is {}",
+            "Secret key: ({})",
+            "Personal access token: {}.",
+        ] {
+            gone(&b64, &text.replace("{}", &b64));
+        }
+    }
+
+    #[test]
+    fn a_link_given_as_the_value() {
+        let other = ["https://", "vault.example.com/v/", "x9Y8z7"].concat();
+        gone(&other, &format!("client secret: {other}"));
+    }
+
+    #[test]
+    fn a_random_run_next_to_a_label() {
+        let hex = hex();
+        let out = gone(&hex, &format!("the oauth client secret {hex} for the app"));
+        assert!(out.ends_with(" for the app"), "{out:?}");
+        gone(&hex, &format!("{hex} (that's the client secret)"));
+        gone(&b64(), &format!("token -> {}", b64()));
+    }
+
+    #[test]
+    fn labels_in_prose_keep_their_words() {
+        for text in [
+            "Client secret\n\nwe should rotate it",
+            "API key: see the vault",
+            "api key: ~/.config/gh/hosts.yml",
+            "the api key is missing",
+            "password:\nreset",
+            "Client secret\nTBD",
+            "rotate the client secret today",
+            "the scrubber misses 2e845eef3c0030c3560938b3850ccbfc08a6e70e",
+            "API URL: https://api.example.com",
+            "token budget is 120000",
+            "the token count was high",
+            "sha 2e845eef3c0030c3560938b3850ccbfc08a6e70e",
+            "gh secret set CMUX_E2E_ANTHROPIC_API_KEY in the repo",
+            "The token is CMUX_JOURNEY_CLAUDE_TOKEN_2.",
+            "api key: ${OPENAI_API_KEY_V2}",
+            "Attached file: bot.private-key.pem (application/x-x509-ca-cert, 1679 bytes)",
+            "Client secret below\n\nmerged as 2e845eef3c0030c3560938b3850ccbfc08a6e70e in the end",
+        ] {
+            assert_eq!(mask(text), text, "{:?}", find(text));
+        }
+    }
+}
+
+/// `translate` walks characters, not bytes: multibyte text, an escape at the
+/// end, an escaped brace, a brace inside a class and a real repetition each
+/// come through without a slice off a character boundary.
+#[test]
+fn translate_keeps_character_boundaries_and_repetitions() {
+    assert_eq!(translate("é{{ env }}ü"), "é\\{\\{ env }}ü");
+    assert_eq!(translate("a{2,3}b{4}c{5,}"), "a{2,3}b{4}c{5,}");
+    assert_eq!(translate("x{"), "x\\{");
+    assert_eq!(translate("[{]\\{é\\"), "[{]\\{é\\");
+    assert_eq!(translate("\\é{1}"), "\\é{1}");
+    assert!(!repetition("{"));
+    assert!(!repetition("{,2}"));
+    assert!(repetition("{1,}"));
+}
+
+/// `in_mask` reads the bytes around a range without indexing: a range at either
+/// end of the text, past its end, or inside brackets on another line.
+#[test]
+fn in_mask_handles_ranges_at_the_edges() {
+    assert!(in_mask(b"[abc]", &(1..4)));
+    assert!(!in_mask(b"abc", &(0..3)));
+    assert!(!in_mask(b"[abc", &(1..4)));
+    assert!(!in_mask(b"abc]", &(0..3)));
+    assert!(!in_mask(b"[\nabc\n]", &(2..5)));
+    assert!(!in_mask(b"[ab]", &(9..12)));
+}
+
+/// Prefiltered `cmux-assignment` keywords cover separatorless spellings (`accesskey`, `privatekey`),
+/// and stride-32 entropy scanning matches exact 32-char runs with optional `=` padding at any
+/// buffer offset.
+#[test]
+fn prefilter_keywords_and_entropy_stride_boundaries() {
+    let tok10 = body(10);
+    assert_masked(&format!("accesskey={tok10}"), &[&tok10], "accesskey=[secret]");
+    assert_masked(&format!("privatekey={tok10}"), &[&tok10], "privatekey=[secret]");
+
+    let short31 = body(31);
+    assert!(find(&short31).is_empty(), "31-char run should not trigger 32-char entropy rule");
+    let exact32 = body(32);
+    assert_masked(&exact32, &[&exact32], "[secret]");
+    let padded32 = format!("{exact32}==");
+    assert_masked(&padded32, &[&padded32], "[secret]");
+    for pad in [0usize, 1, 15, 31, 32, 33, 63] {
+        let prefix = " ".repeat(pad);
+        let text = format!("{prefix}{exact32}==");
+        assert_masked(&text, &[&padded32], &format!("{prefix}[secret]"));
+    }
+}
+
+/// Merged closed label spans match runs whose start or end lands at or inside `NEAR_LABEL` (40
+/// bytes), ignore runs 41 bytes away or strictly surrounding a label, and match across adjacent
+/// triggered lines without losing `\n` boundaries.
+#[test]
+fn merged_label_spans_and_window_boundaries() {
+    let run = body(28);
+    let at_40_after = format!("token {}{run}", " ".repeat(39));
+    assert_masked(&at_40_after, &[&run], &format!("token {}[secret]", " ".repeat(39)));
+    let at_41_after = format!("token {}{run}", " ".repeat(40));
+    assert_eq!(mask(&at_41_after), at_41_after);
+
+    let at_40_before = format!("{run}{} token", " ".repeat(39));
+    assert_masked(&at_40_before, &[&run], &format!("[secret]{} token", " ".repeat(39)));
+    let at_41_before = format!("{run}{} token", " ".repeat(40));
+    assert_eq!(mask(&at_41_before), at_41_before);
+
+    // Adjacent triggered lines: a label at the end of line 1 consumes its trailing newline in
+    // `LABEL_WORD` just like whole-buffer matching.
+    let val = body(24);
+    let multi = format!("intro\nsecret\nsecret\ntoken={val}\npassword\n\n{val}");
+    let masked = mask(&multi);
+    assert!(!masked.contains(&val), "value should be masked: {masked:?}");
+    assert!(find(&masked).is_empty(), "masking should be idempotent: {:?}", find(&masked));
+}
+
+/// Binary-searched `DATA_URI` suppression leaves multiple inline base64 payloads untouched while
+/// still masking secrets placed immediately before, between, and after them.
+#[test]
+fn multiple_data_uris_keep_adjacent_secrets_masked() {
+    let payload = body(48);
+    let secret_a = format!("ghp_{}", body(36));
+    let secret_b = format!("ghp_{}", body(36));
+    let text = format!(
+        "{secret_a} data:image/png;base64,{payload}== {secret_b} data:image/jpeg;base64,{payload}=="
+    );
+    let masked = mask(&text);
+    assert!(!masked.contains(&secret_a));
+    assert!(!masked.contains(&secret_b));
+    assert!(masked.contains(&format!("data:image/png;base64,{payload}==")));
+    assert!(masked.contains(&format!("data:image/jpeg;base64,{payload}==")));
+}

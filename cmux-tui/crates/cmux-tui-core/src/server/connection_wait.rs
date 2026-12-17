@@ -63,7 +63,7 @@ impl ConnectionSurfaceScheduler {
             drop(pending);
             return send_request_error(writer, id, &full.to_string());
         }
-        let permit = mux.control_clients.resource_wait_admission.reserve(client);
+        let permit = mux.control_clients().resource_wait_admission.reserve(client);
         let mut builder = std::thread::Builder::new().name("mux-control-wait".into());
         if matches!(pending.request.cmd, Command::WaitFor { .. }) {
             builder = builder.stack_size(RESOURCE_WORKER_STACK_BYTES);

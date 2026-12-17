@@ -42,16 +42,17 @@ const SCRIPTS: &[Script] = &[
         path: "zsh/ghostty-integration",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/zsh/ghostty-integration"),
-            include_str!("shell_integration/agent-shims.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/agent-shims.zsh"),
             include_str!("shell_integration/shell-state.zsh"),
             include_str!("shell_integration/incognito-history.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/omz-update.zsh"),
         ),
     },
     Script {
         path: "bash/ghostty.bash",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/bash/ghostty.bash"),
-            include_str!("shell_integration/agent-shims.bash"),
+            include_str!("../../../../Resources/cmux-cli-path/bash/agent-shims.bash"),
             include_str!("shell_integration/shell-state.bash"),
             include_str!("shell_integration/incognito-history.bash"),
         ),
@@ -72,13 +73,25 @@ const SCRIPTS: &[Script] = &[
     // own vendor file; fish reads every `vendor_conf.d` file at startup.
     Script {
         path: "fish/vendor_conf.d/cmux-tui-agent-shims.fish",
-        contents: include_str!("shell_integration/cmux-tui-agent-shims.fish"),
+        contents: include_str!("../../../../Resources/cmux-cli-path/fish/agent-shims.fish"),
     },
     Script {
         path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
         contents: include_str!("shell_integration/cmux-tui-incognito-history.fish"),
     },
+    // Neovim's half of OSC 7577 (docs/program-resume.md, "Neovim"): every
+    // `nvim` started from an integrated shell loads it from
+    // `XDG_DATA_DIRS/nvim/site/plugin` ([`NVIM_DATA_DIR`]).
+    Script {
+        path: "share/nvim/site/plugin/cmux-program-resume.lua",
+        contents: include_str!("program_resume/nvim-program-resume.lua"),
+    },
 ];
+
+/// The directory under the scripts root that integrated shells add to
+/// `XDG_DATA_DIRS`, for Neovim's program resume plugin. Its own entry, after
+/// the others: fish's integration removes the root's own entry at startup.
+const NVIM_DATA_DIR: &str = "share";
 
 /// The directory holding cmux-tui's `codex` and `claude` shims. Integrated
 /// shells move it back to the front of PATH after the user's startup files
@@ -233,7 +246,17 @@ pub fn keys_to_unset_in_child(env: &[(String, String)]) -> Vec<&'static str> {
 /// a shell and the agent a person runs in it were SIGTERMed (exit 143) hours
 /// later, after a relaunch adopted them. A terminal lives as long as the person
 /// keeps it, never to a call's bound.
-pub const CALL_BOUND_ENV: [&str; 2] = ["CMUX_DEADLINE", "CMUX_DEADLINE_OWNER"];
+/// One command's wait cap (a caller exports it on a foreground wait it wants back
+/// within a prompt cache's life) is bound to that call the same way: a terminal that
+/// inherited it would cap every `cmux-gh wait` and `task-wait` run there at 150 s
+/// (acpmux `TURN_SCOPED_ENV`).
+pub const CALL_BOUND_ENV: [&str; 5] = [
+    "CMUX_DEADLINE",
+    "CMUX_DEADLINE_OWNER",
+    "GLAEDA_WAIT_CACHE_WARM_S",
+    "TASK_WAIT_MAX_S",
+    "TASK_WAIT_DEADLINE",
+];
 
 /// [`keys_to_unset_in_child`] over the daemon's own environment `inherited`:
 /// the incognito markers a launch with environment `env` must not inherit, and
@@ -244,6 +267,8 @@ fn keys_to_unset_in_child_from(
 ) -> Vec<&'static str> {
     let mut keys = inherited_keys_to_unset_from(env, inherited);
     keys.extend(CALL_BOUND_ENV);
+    #[cfg(unix)]
+    keys.push(cmux_holder::TEST_OPENPTY_FAILURES_ENV);
     keys
 }
 
@@ -530,7 +555,31 @@ fn apply(
         }
     }
     cli_path::wrap(shell, &mut env, lookup);
+    add_nvim_data_dir(&mut env, &root_str, lookup);
     ShellLaunch { command, env }
+}
+
+/// Append the scripts root's [`NVIM_DATA_DIR`] to `XDG_DATA_DIRS` (after
+/// what the shell would have, so the person's own directories still win).
+fn add_nvim_data_dir(
+    env: &mut Vec<(String, String)>,
+    root: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) {
+    let entry = format!("{root}/{NVIM_DATA_DIR}");
+    let current = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "XDG_DATA_DIRS")
+        .map(|(_, value)| value.clone())
+        .or_else(|| lookup("XDG_DATA_DIRS"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    if current.split(':').any(|dir| dir == entry) {
+        return;
+    }
+    env.retain(|(key, _)| key != "XDG_DATA_DIRS");
+    env.push(("XDG_DATA_DIRS".into(), format!("{current}:{entry}")));
 }
 
 fn scripts_root() -> Option<PathBuf> {
@@ -694,6 +743,9 @@ mod incognito_history_tests;
 
 #[cfg(all(test, unix))]
 mod shell_state_tests;
+
+#[cfg(all(test, unix))]
+mod omz_update_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod fork_watch;

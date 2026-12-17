@@ -246,3 +246,58 @@ fn same_model_reads_aliases_as_their_ids() {
     assert!(!same_model(Some(&c), "opus[1m]", "opus"));
     assert!(same_model(None, "m1", "m1"));
 }
+
+/// Codex's "Selected model is at capacity. Please try a different model." asks for another
+/// model; a plain overload does not. When the person turned switching on, it moves only to its
+/// family's capacity fallback (Opus to Sonnet), never one version back (`gpt-6.2-sol` ->
+/// `gpt-6.1-sol` before 2026-12-10); Codex models stay.
+#[test]
+fn a_capacity_error_that_asks_for_another_model_moves_only_to_a_family_fallback() {
+    assert!(asks_for_another_model("Selected model is at capacity. Please try a different model."));
+    assert!(!asks_for_another_model("529 overloaded_error"));
+    assert!(!asks_for_another_model("Selected model is at capacity."));
+    assert!(!asks_for_another_model("try a different model: unknown id"));
+    let codex = bundled_harness("codex").expect("bundled codex entry");
+    // No built-in Codex fallback at all: a switch is the person's to set up (Leo, 2026-12-10:
+    // "it feels a bit opinionated").
+    for running in ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6.2-astra"] {
+        assert_eq!(asked_fallback(&codex, running), None, "{running}");
+        assert_eq!(capacity_fallback(&codex, running), None, "{running}");
+    }
+    assert_eq!(asked_fallback(&codex, "gpt-5.5"), None);
+    let claude = bundled_harness("claude").expect("bundled claude entry");
+    let opus = claude.models.iter().find(|m| m.id.contains("opus")).unwrap().id.clone();
+    assert_eq!(asked_fallback(&claude, &opus), capacity_fallback(&claude, &opus));
+}
+
+/// Antigravity (`agy acp` 1.5.2) names its effort option `thinking_level`, category
+/// `thought_level`, beside variant ids with no level suffix. Leo, 2026-11-30: "and then i
+/// cant pick any reasoning levels".
+fn agy_options() -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({"id": "model", "type": "select", "category": "model",
+            "currentValue": "gemini-pro-agent",
+            "options": [{"value": "gemini-pro-agent", "name": "Gemini 3.1 Pro"},
+                        {"value": "gemini-flash-agent", "name": "Gemini 3 Flash"}]}),
+        serde_json::json!({"id": "thinking_level", "type": "select", "category": "thought_level",
+            "currentValue": "high",
+            "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}),
+    ]
+}
+
+#[test]
+fn antigravity_thinking_level_is_the_effort_option() {
+    assert_eq!(effort_option_id(&agy_options()).as_deref(), Some("thinking_level"));
+    assert_eq!(
+        option_efforts(&agy_options(), None),
+        Some(("gemini-pro-agent".to_owned(), vec!["low".to_owned(), "high".to_owned()]))
+    );
+}
+
+#[test]
+fn a_category_only_effort_option_is_found() {
+    let opts = vec![serde_json::json!({"id": "depth", "category": "thought_level", "options": []})];
+    assert_eq!(effort_option_id(&opts).as_deref(), Some("depth"));
+    let none = vec![serde_json::json!({"id": "mode", "category": "mode"})];
+    assert_eq!(effort_option_id(&none), None);
+}

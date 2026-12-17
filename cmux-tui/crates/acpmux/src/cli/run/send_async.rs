@@ -8,6 +8,9 @@ use cmux_json::JsonSet as _;
 /// How long `--no-wait` gives a target that takes the message at once (a session here) to say
 /// whether it steered in, before it prints the delivery id alone.
 const QUICK_WAIT_MS: u64 = 500;
+/// Allow transport overhead beyond the daemon's quick wait, without holding a valid receipt
+/// behind an unresponsive status RPC.
+const QUICK_STATUS_REPLY_MS: u64 = 1_000;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn queue(
@@ -22,40 +25,40 @@ pub(super) async fn queue(
 ) -> Result<()> {
     let mut delivery_id = None;
     let outcome = async {
-        match before_deadline(
-            deadline,
+        match queue_once(
+            client,
             session,
-            queue_once(
-                client,
-                session,
-                text,
-                steer,
-                prompt_id,
-                superseding,
-                json_out,
-                &mut delivery_id,
-            ),
+            text,
+            steer,
+            prompt_id,
+            superseding,
+            json_out,
+            &mut delivery_id,
+            deadline,
         )
         .await
         {
             Ok(()) => Ok(()),
             Err(error) if super::super::output::daemon_closed_error(&error) => {
-                let replacement = before_deadline(deadline, session, async {
-                    super::super::output::reconnect_after_update().await.map_err(|e| {
-                        prompt_id.closed(
-                            client,
-                            session,
-                            &format!("reconnecting after daemon update: {e}"),
-                        )
-                    })
-                })
-                .await?;
+                // Again on every daemon that goes away under it (an update can land the reconnect
+                // on the old daemon still draining), the same prompt id with `resend: true`, until
+                // the update's reconnect budget runs out: the outbox runs an id once.
+                let budget_end = super::super::output::update_reconnect_deadline();
                 let mut retry = prompt_id.clone();
                 retry.resend = true;
-                before_deadline(
-                    deadline,
-                    session,
-                    queue_once(
+                drop(error);
+                loop {
+                    let replacement = before_deadline(deadline, session, async {
+                        super::super::output::reconnect_after_update().await.map_err(|e| {
+                            prompt_id.closed(
+                                client,
+                                session,
+                                &format!("reconnecting after daemon update: {e}"),
+                            )
+                        })
+                    })
+                    .await?;
+                    match queue_once(
                         &replacement,
                         session,
                         text,
@@ -64,9 +67,16 @@ pub(super) async fn queue(
                         superseding,
                         json_out,
                         &mut delivery_id,
-                    ),
-                )
-                .await
+                        deadline,
+                    )
+                    .await
+                    {
+                        Err(again)
+                            if super::super::output::daemon_closed_error(&again)
+                                && tokio::time::Instant::now() < budget_end => {}
+                        done => break done,
+                    }
+                }
             }
             Err(error) => Err(error),
         }
@@ -76,7 +86,7 @@ pub(super) async fn queue(
         let Some(app) = error.downcast_ref::<errors::AppError>() else { return error };
         if app.code != errors::Code::Timeout { return error; }
         let recovery = match &delivery_id {
-            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::cli::entry::program(), prompt_id.id),
+            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::program_name::program(), prompt_id.id),
             None => format!("The prompt may have been accepted; resend with --prompt-id {} to recover its outcome without running it twice.", prompt_id.id),
         };
         let mut data = json!({"resend": true, "recovery": recovery});
@@ -95,13 +105,25 @@ async fn queue_once(
     superseding: bool,
     json_out: bool,
     delivery_id: &mut Option<String>,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<()> {
     let key = orchestrate::expand_session_key(session)?;
     let request = prompt_id.params(&key, text, steer, None);
-    let queued = match client.request(method::MUX_SEND_QUEUE, json!({"request": request})).await {
+    let queued = match before_deadline(
+        deadline,
+        session,
+        client.request(method::MUX_SEND_QUEUE, json!({"request": request})),
+    )
+    .await
+    {
         Ok(queued) => queued,
         Err(e) if method_not_found(&e) => {
-            return queue_direct(client, &key, text, steer, prompt_id, superseding, json_out).await;
+            return before_deadline(
+                deadline,
+                session,
+                queue_direct(client, &key, text, steer, prompt_id, superseding, json_out),
+            )
+            .await;
         }
         Err(e) if e.to_string().contains("no session") => {
             return Err(errors::AppError::no_session_from(&key, &e).into());
@@ -113,13 +135,15 @@ async fn queue_once(
     };
     let id = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
     *delivery_id = (!id.is_empty()).then(|| id.clone());
-    let status = client
-        .request(
+    let status = quick_status(
+        &queued,
+        deadline,
+        client.request(
             method::MUX_SEND_STATUS,
             json!({"deliveryId": id, "waitMs": QUICK_WAIT_MS, "firstAttempt": true}),
-        )
-        .await
-        .unwrap_or_else(|_| queued.clone());
+        ),
+    )
+    .await;
     let handoff = handed_off(&key, &queued, &status)?;
     if json_out {
         print_json(&handoff_json(&handoff, &key, &id, &prompt_id.id, &status, superseding));
@@ -130,6 +154,26 @@ async fn queue_once(
         }
     }
     Ok(())
+}
+
+/// Once submission has answered, the queue receipt is valid even if confirmation stalls.
+/// Bound the optional read independently, inside the caller's remaining deadline.
+async fn quick_status(
+    queued: &Value,
+    deadline: Option<tokio::time::Instant>,
+    read: impl std::future::Future<Output = Result<Value>>,
+) -> Value {
+    let now = tokio::time::Instant::now();
+    let cap = now + std::time::Duration::from_millis(QUICK_STATUS_REPLY_MS);
+    let end = deadline.map_or(cap, |deadline| deadline.min(cap));
+    if now >= end {
+        return queued.clone();
+    }
+    tokio::time::timeout_at(end, read)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| queued.clone())
 }
 
 /// How far a send got once it left the sender: the word its first stdout line and `--json`'s
@@ -235,7 +279,7 @@ pub(crate) fn handoff_lines(
     superseding: bool,
 ) -> Vec<String> {
     let mut lines = vec![sent_line(handoff.state, id, key)];
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     if handoff.status == "delivered" {
         let accepted = status.get("accepted").cloned().unwrap_or(Value::Null);
         let mut said = sent_lines_to(&accepted, superseding, key);
@@ -409,25 +453,36 @@ pub(crate) async fn list(
     Ok(())
 }
 
+/// What `--status` says for a delivery the receiver took into its inbox without starting or
+/// joining a turn: plain `delivered` read as "acted on" while the idle receiver had not seen it
+/// (a result-class send from a session that is not the receiver's parent stayed unread 25+ min).
+pub(crate) const INBOX_LABEL: &str = "inbox (receiver idle, not woken)";
+
 /// A delivery's state as `--status` prints it: `failed: no_session` for one whose target's
-/// machine has no such session, else its state.
+/// machine has no such session, [`INBOX_LABEL`] for one held in an idle receiver's inbox, else
+/// its state.
 fn state_label(d: &Value) -> String {
     let state = d.get("status").and_then(Value::as_str).unwrap_or_default();
+    let held = d.pointer(&format!("/accepted/{}", super::super::output::HELD_IN_INBOX))
+        == Some(&json!(true));
     match d.get("reason").and_then(Value::as_str) {
         Some(reason) if state == "failed" => format!("failed: {reason}"),
+        _ if state == "delivered" && held => INBOX_LABEL.to_owned(),
         _ => state.to_owned(),
     }
 }
 
 /// What [`list`] prints for a `send_status {list: true}` answer, as of `now` (ms).
 pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
-    let deliveries = v.get("deliveries").and_then(Value::as_array).cloned().unwrap_or_default();
-    if deliveries.is_empty() {
+    let deliveries =
+        v.get("deliveries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
+    if deliveries.is_empty() && pending == 0 {
         return vec!["no messages queued or sent in the last day".to_owned()];
     }
-    let pending = v.get("pending").and_then(Value::as_u64).unwrap_or(0);
-    let mut lines = vec![format!("{pending} waiting, {} in all", deliveries.len())];
-    for d in &deliveries {
+    // The server returns a bounded page, while pending counts the entire matching queue.
+    let mut lines = vec![format!("{pending} waiting, {} shown", deliveries.len())];
+    for d in deliveries {
         let field = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or_default();
         let at = d.get("createdAt").and_then(Value::as_u64).unwrap_or(now);
         let age = now.saturating_sub(at) / 1000;
@@ -456,134 +511,6 @@ pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
     lines
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The process's exit status for a send's outcome, as `errors::exit_with` gives it.
-    fn exit_of(r: &Result<Handoff>) -> i32 {
-        match r {
-            Ok(_) => 0,
-            Err(e) => errors::classify(e).exit_status(),
-        }
-    }
-
-    fn delivered(accepted: Value) -> Value {
-        json!({"status": "delivered", "accepted": accepted})
-    }
-
-    /// Every hand-off exits 0 and opens with `sent STATE id=ID to=TARGET`, in text and as
-    /// `--json`'s `ok`, `state` and `id`: queued in the outbox (the target busy or its machine
-    /// down), held in an idle receiver's inbox, delivered, or steered into a running turn.
-    #[test]
-    fn each_hand_off_exits_0_and_opens_with_its_state() {
-        let queued = json!({"deliveryId": "d1"});
-        let cases = [
-            (queued.clone(), json!({"status": "queued"}), "queued"),
-            (queued.clone(), json!({"status": "delivering"}), "queued"),
-            (
-                json!({"deliveryId": "d1", "hostUnreachable": true}),
-                json!({"status": "queued"}),
-                "queued",
-            ),
-            (queued.clone(), json!({"status": "queued", "error": "peer_unreachable"}), "queued"),
-            (queued.clone(), delivered(json!({"heldInInbox": true})), "held"),
-            (queued.clone(), delivered(json!({"heldInInbox": true, "steer": true})), "held"),
-            (queued.clone(), delivered(json!({"steer": true})), "steered"),
-            (queued.clone(), delivered(json!({"steer": false})), "delivered"),
-            (queued.clone(), delivered(Value::Null), "delivered"),
-        ];
-        for (queued, status, want) in cases {
-            let r = handed_off("gcp-agent-lane-1/lane", &queued, &status);
-            assert_eq!(exit_of(&r), 0, "{status}");
-            let handoff = r.unwrap();
-            assert_eq!(handoff.state.name(), want, "{status}");
-            let lines = handoff_lines(&handoff, "gcp-agent-lane-1/lane", "d1", &status, false);
-            assert_eq!(lines[0], format!("sent {want} id=d1 to=gcp-agent-lane-1/lane"), "{status}");
-            assert!(lines.len() >= 2, "the human line follows: {lines:?}");
-            let out = handoff_json(&handoff, "gcp-agent-lane-1/lane", "d1", "p1", &status, false);
-            assert_eq!(
-                (&out["ok"], &out["state"], &out["id"]),
-                (&json!(true), &json!(want), &json!("d1")),
-                "{out}"
-            );
-        }
-    }
-
-    /// The human wording stays after the stable line: what each state means for a person.
-    #[test]
-    fn the_human_line_follows_the_stable_one() {
-        let held = delivered(json!({"heldInInbox": true}));
-        let h = handed_off("lane", &json!({}), &held).unwrap();
-        let lines = handoff_lines(&h, "lane", "d2", &held, false);
-        assert_eq!(lines[1], format!("{} (delivery d2)", super::super::super::output::HELD_LINE));
-        let down = json!({"status": "queued"});
-        let h = handed_off("lane", &json!({"hostUnreachable": true}), &down).unwrap();
-        assert!(
-            handoff_lines(&h, "lane", "d3", &down, false)[1]
-                .starts_with("queued; host unreachable, will retry (delivery d3;")
-        );
-        let steered = delivered(json!({"steer": true, "replaced": 2}));
-        let h = handed_off("lane", &json!({}), &steered).unwrap();
-        assert_eq!(
-            handoff_lines(&h, "lane", "d4", &steered, true),
-            ["sent steered id=d4 to=lane", "steered (delivery d4)", "replaced 2 queued"]
-        );
-    }
-
-    /// A refusal the target gave at once exits nonzero and prints no `sent` line: 4 for no such
-    /// session, 7 for any other (a paused or full pair is the outbox's `held`, not an inbox's).
-    #[test]
-    fn a_refusal_exits_4_or_7() {
-        let no_session = json!({"status": "failed", "reason": "no_session",
-            "error": "no_session: no session proc-title on host; did you mean: feed-lane"});
-        assert_eq!(exit_of(&handed_off("host/proc-title", &json!({}), &no_session)), 4);
-        let refused = json!({"status": "failed", "error": "folder is not trusted"});
-        let r = handed_off("lane", &json!({}), &refused);
-        assert_eq!(exit_of(&r), 7);
-        let app = errors::classify(r.as_ref().unwrap_err());
-        assert_eq!((app.code.name(), app.message.as_str()), ("refused", "folder is not trusted"));
-        let paused =
-            json!({"status": "held", "reason": "pair_paused", "error": "the pair is paused"});
-        let r = handed_off("lane", &json!({}), &paused);
-        assert_eq!(exit_of(&r), 7);
-        assert_eq!(errors::classify(r.as_ref().unwrap_err()).detail, "pair_paused");
-        assert_eq!(exit_of(&handed_off("lane", &json!({}), &json!({"status": "failed"}))), 7);
-    }
-
-    #[test]
-    fn a_delivery_with_no_such_session_reads_failed_no_session() {
-        let v = json!({"pending": 0, "deliveries": [
-            {"deliveryId": "d3", "target": "host/proc-title", "status": "failed", "attempts": 1,
-             "createdAt": 10_000, "reason": "no_session",
-             "error": "no_session: no session proc-title on host; did you mean: feed-lane"},
-        ]});
-        assert_eq!(
-            list_lines(&v, 70_000)[1],
-            "failed: no_session  host/proc-title  60s ago  attempt 1  d3  last error: no_session: no session proc-title on host; did you mean: feed-lane"
-        );
-        assert_eq!(state_label(&json!({"status": "queued", "reason": null})), "queued");
-    }
-
-    #[test]
-    fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
-        assert_eq!(
-            list_lines(&json!({"deliveries": []}), 0),
-            ["no messages queued or sent in the last day"]
-        );
-        let v = json!({"pending": 1, "deliveries": [
-            {"deliveryId": "d2", "target": "gcp-agent-lane-1/lane", "status": "queued", "attempts": 3,
-             "createdAt": 10_000, "error": "peer_unreachable"},
-            {"deliveryId": "d1", "target": "lane", "status": "delivered", "attempts": 1,
-             "createdAt": 1_000, "error": null},
-        ]});
-        assert_eq!(
-            list_lines(&v, 70_000),
-            [
-                "1 waiting, 2 in all",
-                "queued      gcp-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
-                "delivered   lane  69s ago  attempt 1  d1",
-            ]
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "send_async_tests.rs"]
+mod tests;

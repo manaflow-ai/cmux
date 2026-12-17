@@ -261,31 +261,31 @@ fn check(
     let Some(focus) = after.focused else { return bad };
     // R: the configured rule; "in column i" means in column i now (aligned by
     // identity), not merely alive.
-    if policy == CloseFocusPolicy::MostRecent
-        && let Some(recent) = history.first()
-    {
-        if focus != *recent {
-            bad.push(format!("RM expected most recent {recent}, got {focus}"));
-        }
-        return bad;
-    }
     let Some(c) = before.columns.iter().position(|col| col.contains(&old)) else { return bad };
     let column = &before.columns[c];
     let stay: HashSet<Id> = aligned[c].iter().copied().collect();
     if !stay.is_empty() {
-        // R1: the nearest previous pane still in the column, else the nearest
-        // next one, else a pane that joined the column.
+        // R1: under MostRecent, the newest pane of `history` still in column c first;
+        // then the nearest previous pane still in the column, else the nearest next one,
+        // else a pane that joined the column.
         let i = column.iter().position(|p| *p == old).unwrap_or(0);
-        let expected = column[..i]
-            .iter()
-            .rev()
-            .find(|p| stay.contains(p))
+        let in_column_recent = (policy == CloseFocusPolicy::MostRecent)
+            .then(|| history.iter().find(|p| stay.contains(p)))
+            .flatten();
+        let expected = in_column_recent
+            .or_else(|| column[..i].iter().rev().find(|p| stay.contains(p)))
             .or_else(|| column[i + 1..].iter().find(|p| stay.contains(p)))
             .or_else(|| history.iter().find(|p| stay.contains(p)))
             .or_else(|| aligned[c].first())
             .copied();
         if Some(focus) != expected {
             bad.push(format!("R1 expected {expected:?} in column, got {focus}"));
+        }
+    } else if policy == CloseFocusPolicy::MostRecent
+        && let Some(recent) = history.first()
+    {
+        if focus != *recent {
+            bad.push(format!("RM expected most recent {recent}, got {focus}"));
         }
     } else {
         // R2: the nearest non-empty column to the left, else the right; inside

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("cloud_chat_matrix", HERE / "cloud-chat-matrix.py")
@@ -150,6 +151,18 @@ class FixtureTests(unittest.TestCase):
                                            "didn't start: a machine named x may already exist."))
         self.assertFalse(matrix.list_unread("claude on x waits for your one-time OK to copy your Claude login"))
 
+    def test_a_failed_starts_machines_by_title_are_all_kept_for_the_sweep_agent_first(self):
+        # A chat's work machine has its agent machine's title and is made after it: the first row alone
+        # left the agent machine running whenever the work machine was listed first.
+        rows = [{"title": "other", "machine_id": "vm-x"},
+                {"title": "t", "machine_id": "vm-work", "createdAt": 1_800_000_100.0},
+                {"title": "t", "machine_id": "vm-agent", "createdAt": "2027-01-15T08:00:00Z"},
+                {"title": "t", "machine_id": "vm-undated"},
+                {"title": "t"}]
+        self.assertEqual([row["machine_id"] for row in matrix.titled_rows(rows, "t")],
+                         ["vm-agent", "vm-work", "vm-undated"])
+        self.assertEqual(matrix.titled_rows(None, "t"), [])
+
     def test_verdict_and_grid(self):
         cell = {"workspace": "secrets", "agent": "claude", "start_exit": 0, "hash_match": True,
                 "reply": {"form_ok": True, "word_ok": True, "canary_in_reply": False, "text": "MATRIX_OK"},
@@ -163,7 +176,8 @@ class LaunchTests(unittest.TestCase):
     def test_socket_travels_only_as_the_next_knob(self):
         argv = matrix.launch_argv("/Applications/cmux.app", "/tmp/cmux-debug-t.sock", None, "staging", "/tmp/c.json")
         envs = [argv[i + 1] for i, word in enumerate(argv) if word == "--env"]
-        self.assertEqual(envs, ["CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-t.sock", "CMUX_NEXT_CONFIG_FILE=/tmp/c.json"])
+        self.assertEqual(envs, ["CMUX_NEXT_SOCKET_PATH=/tmp/cmux-debug-t.sock", "CMUX_NEXT_CONFIG_FILE=/tmp/c.json",
+                                "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
         self.assertEqual(argv[-3:], ["--args", "--cloud-backend", "staging"])
 
     def test_credentials_sign_the_launched_app_in(self):
@@ -178,6 +192,14 @@ class LaunchTests(unittest.TestCase):
         env = launch_env({"CMUX_SOCKET_PATH": "/tmp/s.sock", "CMUX_NEXT_SOCKET_PATH": "/tmp/s.sock",
                           "CMUX_BUNDLE_ID": "x", "CMUX_TAG": "t", "MUX_AGENT_TOKEN_FILE": "/f", "PATH": "/usr/bin"})
         self.assertEqual(env, {"CMUX_NEXT_SOCKET_PATH": "/tmp/s.sock", "PATH": "/usr/bin"})
+
+
+def quiet_child():
+    """A child process that exits 0 with no output: launch() now reads its streams through _run()."""
+    child = MagicMock()
+    child.communicate.return_value = ("", "")
+    child.returncode = 0
+    return child
 
 
 class GrantTests(unittest.TestCase):
@@ -204,6 +226,29 @@ class GrantTests(unittest.TestCase):
         m.quit()
         self.assertFalse(config.exists())
 
+    def test_list_machines_never_loading_says_why(self):
+        from unittest.mock import patch
+        m = matrix.Matrix(matrix.parse_args([*self.APP]))
+        app = str(Path(m.args.app).resolve())
+        answers = {("app", "identify", "--json"): {"pid": 1, "app_bundle_path": app},
+                   ("app", "call", "auth.status", "--json"): {"signed_in": True, "cloud_environment": m.args.cloud_backend,
+                                                              "backend": m.args.expected_api_origin or ""},
+                   ("cloud", "list-machines", "--json"): {"account": {"signed_in": True}, "loaded": False},
+                   ("app", "call", "cloud.machines", "--json"): {"last_error": "machines read: 503", "link_route": None}}
+        clock = [0.0]
+        with patch.object(m, "cmux", side_effect=lambda *w, timeout: (0, json.dumps({"result": answers[w]}), "")), \
+                patch.object(m, "bridge", return_value=(0, json.dumps({"result": {"signed_in": False}}), "")), \
+                patch("subprocess.Popen", return_value=quiet_child()), patch("time.monotonic", side_effect=lambda: clock[0]), \
+                patch("time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
+                patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            why = m.launch()
+            m.launcher = None
+            m.quit()
+        # launch gates on `cloud doctor` (the machine list is no step of it); list_why still names the list's error.
+        self.assertTrue(why.startswith("the app is not ready: cloud doctor after 300 s"), why)
+        with patch.object(m, "cmux", side_effect=lambda *w, timeout: (0, json.dumps({"result": answers[w]}), "")):
+            self.assertIn("machines read: 503", m.list_why())
+
     def test_cache_claude_login_stores_for_the_signed_in_account_and_removes_at_quit(self):
         from unittest.mock import patch
         token = "sk-ant-oat01-" + "x" * 40
@@ -211,7 +256,8 @@ class GrantTests(unittest.TestCase):
             matrix.parse_args(["--cli", "/bin/true", "--out", "/tmp/x", "--cache-claude-login"])
         with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": "not-a-login"}), self.assertRaises(SystemExit):
             matrix.parse_args([*self.APP, "--cache-claude-login"])
-        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}):
+        with patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": token}), \
+                patch.object(matrix.claude_login_cache, "probe", return_value=("ok", "HTTP 200")):
             m = matrix.Matrix(matrix.parse_args([*self.APP, "--grant-claude-login", "--cache-claude-login",
                                                  "--login", "pass"]))
         # No CLI call inherits the token; it goes to `cloud secret set` on stdin only.
@@ -233,7 +279,8 @@ class GrantTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, out, "")
 
         with patch.object(m, "cmux", return_value=(0, json.dumps({"result": status}), "")), \
-                patch("subprocess.Popen"), patch("subprocess.run", side_effect=run):
+                patch.object(m, "bridge", return_value=(0, json.dumps({"result": status}), "")), \
+                patch("subprocess.Popen", return_value=quiet_child()), patch("subprocess.run", side_effect=run):
             self.assertEqual(m.launch(), "")
             entries = [matrix.claude_login_cache.name("stack-user-1", "team-1"),
                        matrix.claude_login_cache.name("stack-user-1", None)]

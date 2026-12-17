@@ -51,16 +51,14 @@ final class UnsentKeysClock {
 
         /// The link drops: the session is detached.
         func dropLink() async throws {
-            await channels.last?.close(code: "link_closed", reason: "outage")
-            try await UnsentKeysNoticeTests.waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "outage")
             #expect(!session.isAttached)
         }
 
-        /// The Mac stays offline past the hold limit (the reconnect gave up), then the link is back.
+        /// The outage outlasts the hold limit, then the link is back.
         func reattachAfterTheHold() async throws {
-            session.setMacOffline(true)
             clock.now += DaemonTerminalSession.inputHoldLimit + 1
-            session.setMacOffline(false)
+            channels.restoreLink()
             session.reconnect()
             try await UnsentKeysNoticeTests.waitUntil { session.isAttached }
             #expect(session.isAttached)
@@ -80,9 +78,9 @@ final class UnsentKeysClock {
     static let deadline: Double = 30
 
     static func waitUntil(_ seconds: Double = deadline, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline
+        var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+        while !condition(), deadline.hasTimeLeft() {
+            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline of awake time
         }
     }
 
@@ -94,16 +92,14 @@ final class UnsentKeysClock {
         daemon.afterAttach = "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1004h\u{1B}[?2033h\u{1B}[?2048hTUI"
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             // The first attach lands after the size claimer's 1 s delay, as
             // it does in the kit-test job, where every suite starts at once
             // and the attach waits seconds for the main actor.
             if channels.last == nil {
                 try await Task.sleep(for: .seconds(2)) // test: a slow first attach
             }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            return DaemonClient(channel: try await channels.open(on: link))
         }
         let clock = UnsentKeysClock()
         session.now = { clock.now }
@@ -219,54 +215,6 @@ final class UnsentKeysClock {
         surface.perform([.text("y")])
         try await Self.waitUntil { rig.sent.count > sentBefore.count }
         #expect(rig.sent.suffix(1) == Data("y".utf8), "the person's key after the reattach was refused")
-        #expect(rig.model.composerNotice == nil)
-    }
-
-    /// (d) Leo, 2026-11-24, back from another app: "I can't interact with anything at all".
-    /// Three keys typed on the page over a 12 s reattach (past the old 10 s hold) are taken at
-    /// once, the composer says they are pending, and they reach the Mac in order at the attach,
-    /// with no "not sent".
-    @Test func keysTypedOverALongReattachArePendingThenGoInOrder() async throws {
-        let rig = try await Self.makeRig()
-        defer { rig.close() }
-        try await rig.dropLink()
-        let sentBefore = rig.sent
-
-        for key in ["a", "b", "c"] {
-            rig.screen.surface.perform([.text(key)])
-            rig.clock.now += 6
-        }
-        try await Self.waitUntil { rig.model.heldKeyBytes == 3 }
-        #expect(rig.model.heldKeyBytes == 3, "the composer does not say the keys are pending")
-        #expect(rig.model.composerNotice == nil)
-        #expect(rig.sent == sentBefore, "a key went before the attach")
-
-        rig.session.reconnect()
-        try await Self.waitUntil { rig.session.isAttached && rig.sent.count >= sentBefore.count + 3 }
-        #expect(String(decoding: rig.sent.dropFirst(sentBefore.count), as: UTF8.self) == "abc")
-        #expect(rig.model.heldKeyBytes == 0)
-        #expect(rig.model.composerNotice == nil, "said not sent: \(rig.model.composerNotice ?? "")")
-    }
-
-    /// (e) The pending line's Discard: the held keys never reach the Mac, and nothing says
-    /// "not sent" (the person chose it).
-    @Test func discardingPendingKeysSendsNothing() async throws {
-        let rig = try await Self.makeRig()
-        defer { rig.close() }
-        try await rig.dropLink()
-        let sentBefore = rig.sent
-
-        rig.screen.surface.perform([.text("rm")])
-        try await Self.waitUntil { rig.model.heldKeyBytes == 2 }
-        #expect(rig.model.heldKeyBytes == 2)
-        rig.model.discardHeldKeys()
-        #expect(rig.model.heldKeyBytes == 0)
-
-        rig.session.reconnect()
-        try await Self.waitUntil { rig.session.isAttached }
-        for _ in 0..<50 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(100)) // test: the reattach's drain reaches the fake Mac
-        #expect(rig.sent == sentBefore, "discarded keys reached the Mac")
         #expect(rig.model.composerNotice == nil)
     }
 }

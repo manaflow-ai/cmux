@@ -217,6 +217,52 @@ import Testing
         }
     }
 
+    /// An automatic install the user is in the app for, in an app launched in a custom home,
+    /// quits and reopens itself in front in it (Sparkle's relaunch would leave the home); in the
+    /// account's own home Sparkle relaunches as before. No relaunch record: it activates.
+    @Test func anAutomaticInstallInFrontInACustomHomeReopensItselfInIt() async {
+        for custom in [true, false] {
+            let defaults = Self.defaults()
+            let updater = Self.updater(defaults: defaults, front: UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self"))
+            updater.keptRunningBuild = .kept
+            updater.automaticInstallInFlight = true
+            updater.launchHomeOptions = { custom ? ["--env", "HOME=/private/tmp/drill"] : [] }
+            var behind = 0
+            updater.relaunchBehind = { _, _, _ in behind += 1 }
+            var willQuit: (@MainActor () async -> Bool)?
+            updater.reopenInFront = { quit, _ in willQuit = quit }
+            #expect(updater.updaterQuitsForAutomaticInstall(build: "200") == custom)
+            #expect(behind == 0, "the user is in the app: nothing reopens behind")
+            #expect((willQuit != nil) == custom)
+            if custom {
+                #expect(updater.installingBuild == "200")
+                #expect(await willQuit?() == true)
+                #expect(defaults.data(forKey: UpdateRelaunchFocus.key) == nil, "a reopen in front writes no stay-behind record")
+            }
+        }
+    }
+
+    /// The user came into the app while an automatic install waited to reopen behind, in a custom
+    /// home, but a click, a cancel or the session's end already took the install over: nothing
+    /// reopens in front (the in-front reopen runs only while the install still waits to quit).
+    @Test func theUserComingInAfterATakeoverReopensNothing() async {
+        var front = Self.nightly
+        let updater = Self.updater(defaults: Self.defaults(), front: front)
+        updater.frontmost = { front }
+        updater.keptRunningBuild = .kept
+        updater.automaticInstallInFlight = true
+        updater.launchHomeOptions = { ["--env", "HOME=/private/tmp/drill"] }
+        var cameIn: (@MainActor () -> Void)?
+        updater.relaunchBehind = { _, _, inFront in cameIn = inFront }
+        var reopened = 0
+        updater.reopenInFront = { _, _ in reopened += 1 }
+        #expect(updater.updaterQuitsForAutomaticInstall(build: "200"))
+        front = UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self")
+        // No controller holds the install here, so nothing waits to quit.
+        cameIn?()
+        #expect(reopened == 0)
+    }
+
     /// The installed-build relaunch (`cmux app relaunch`) passes the home to `open` too.
     @Test func installedBuildRelaunchKeepsACustomHome() throws {
         let bundle = URL(fileURLWithPath: "/Applications/cmux NEXT.app")
@@ -287,5 +333,80 @@ import Testing
         #expect(none != nil && none?.frontmostPID == nil, "no record: still behind, with no app to hand back to")
         UpdateRelaunchFocus.write(record, defaults: defaults)
         #expect(UpdateRelaunchFocus.consume(defaults: defaults, build: "100", now: Self.start.addingTimeInterval(600)) == nil)
+    }
+
+    @Test func aClickedOrFrontmostUpdateWritesRelaunchFrontOnceAndClearsOnStayBehindOrAbort() {
+        let defaults = Self.defaults()
+        // Clicked install writes UpdateRelaunchFront (even if another app is briefly frontmost).
+        let clicked = Self.updater(defaults: defaults, front: Self.nightly)
+        clicked.automaticInstallInFlight = false
+        clicked.installingBuild = "200"
+        clicked.recordRelaunchFocus()
+        #expect(defaults.data(forKey: UpdateRelaunchFocus.key) == nil)
+        let consumed = UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(5))
+        #expect(consumed == UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start))
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(5)) == nil, "used once")
+
+        // Unnamed build (InstalledBuildRelaunch / cmux app relaunch) matches any relaunched build while fresh.
+        let installed = Self.updater(defaults: defaults, front: UpdateFrontmostApp(isThisApp: true, pid: 1, bundleID: "self"))
+        installed.automaticInstallInFlight = false
+        installed.installingBuild = nil
+        installed.recordRelaunchFocus()
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "999", now: Self.start.addingTimeInterval(3)) != nil)
+
+        // Wrong build or stale record does not match and is cleared.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "100", now: Self.start.addingTimeInterval(3)) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        #expect(UpdateRelaunchFront.consume(defaults: defaults, build: "200", now: Self.start.addingTimeInterval(UpdateRelaunchFront.maxAge + 1)) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+
+        // Background automatic install clears UpdateRelaunchFront and writes UpdateRelaunchFocus.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        let bg = Self.updater(defaults: defaults, front: Self.nightly)
+        bg.automaticInstallInFlight = true
+        bg.installingBuild = "200"
+        bg.recordRelaunchFocus()
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        #expect(defaults.data(forKey: UpdateRelaunchFocus.key) != nil)
+
+        // Abandoned install clears UpdateRelaunchFront and stale installingBuild.
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        clicked.installingBuild = "200"
+        clicked.abandonInstall()
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+        #expect(clicked.installingBuild == nil)
+    }
+
+    @Test func consumeAtLaunchRespectsNoActivateAndReopenedBehindPrecedence() {
+        let defaults = Self.defaults()
+        UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: "200", recordedAt: Self.start), defaults: defaults)
+        // noActivate leaves both UserDefaults records untouched.
+        let skipped = UpdateRelaunchFront.consumeAtLaunch(noActivate: true, defaults: defaults, build: "200", arguments: [], now: Self.start)
+        #expect(skipped.behind == nil && !skipped.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) != nil)
+
+        // --cmux-update-reopened-behind wins over a stale UpdateRelaunchFront record.
+        let behind = UpdateRelaunchFront.consumeAtLaunch(
+            noActivate: false, defaults: defaults, build: "200",
+            arguments: ["cmux", UpdateRelaunchFocus.reopenArgument], now: Self.start
+        )
+        #expect(behind.behind != nil && !behind.toFront)
+        #expect(defaults.data(forKey: UpdateRelaunchFront.key) == nil)
+    }
+
+    @Test func simulateUpdateRelaunchClearsStaleInstallStateAndWritesCurrentBuildFront() {
+        let defaults = Self.defaults()
+        let updater = Self.updater(defaults: defaults, front: Self.nightly)
+        updater.automaticInstallInFlight = true
+        updater.installingBuild = "stale-999"
+        var relaunched = 0
+        updater.relaunchInstalledBuild = { relaunched += 1 }
+        updater.simulateUpdateRelaunch()
+        #expect(relaunched == 1)
+        #expect(!updater.automaticInstallInFlight)
+        let front = UpdateRelaunchFront.consume(defaults: defaults, build: updater.identity.build, now: Self.start.addingTimeInterval(2))
+        #expect(front?.targetBuild == updater.identity.build)
     }
 }

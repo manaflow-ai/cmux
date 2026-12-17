@@ -144,10 +144,42 @@ impl AppIdentity {
     /// `~/.local/state/cmux`, else `/tmp`), that is the path. Release's
     /// `cmux.sock` never falls back to classic's folder, where classic
     /// cmux's own release socket has that name.
+    ///
+    /// The app terminal's `CMUX_SOCKET_PATH` wins, except one that names this
+    /// build's socket at a name from before the move (`~/.local/state/cmux/…`
+    /// or `/tmp/…`, same file name) that is gone while the build's own socket
+    /// is there: a terminal whose daemon outlived the app's update keeps the
+    /// old app's environment, and every `cmux` in it said "no cmux app is
+    /// running" while NIGHTLY answered at `~/.local/state/cmux-next`
+    /// (2026-11-27, NIGHTLY 1.0.0-nightly.4594117542401).
     pub(crate) fn control_socket(&self, home: &Path) -> PathBuf {
-        if let Some(path) = &self.socket_override {
+        let own = self.own_control_socket(home);
+        let Some(path) = &self.socket_override else {
+            return own;
+        };
+        if path.exists() {
             return path.clone();
         }
+        // A Chief's link to the app (`<chief home>/state/app.sock`, ChiefAppLinks) that is gone
+        // or dangles while this build's own app answers: an app instance that quit removed it
+        // and the relaunched one had not opened Home yet, so every `cmux browser` of the
+        // Chief's agents said "no cmux app is running" for two hours while NIGHTLY ran
+        // (2026-12-03 22:25 to 00:41). The build is the app the Chief's environment names.
+        if is_chief_app_link(path) && own.exists() {
+            return own;
+        }
+        let pre_move_folder = path.parent().is_some_and(|parent| {
+            parent == home.join(build_identity::SOCKET_STATE_DIR_BEFORE)
+                || parent == Path::new("/tmp")
+        });
+        if pre_move_folder && path.file_name() == own.file_name() && own != *path && own.exists() {
+            return own;
+        }
+        path.clone()
+    }
+
+    /// [`Self::control_socket`] of the build alone, without the app terminal's override.
+    fn own_control_socket(&self, home: &Path) -> PathBuf {
         let old = self
             .build()
             .control_socket(home)
@@ -228,6 +260,49 @@ impl AppIdentity {
         }
         self.build()
             .daemon_state_dir(&home.join("Library").join("Application Support").join("cmux-next"))
+    }
+}
+
+/// The state directory an owner of `session` started by this bundled `cmux`
+/// gets (`server ensure`, `daemon start`, `daemon restart`), when the caller
+/// gives none: the app's own daemon state directory
+/// ([`AppIdentity::daemon_state_dir_in`], CmuxNext `DaemonLauncher.appNames`)
+/// when `session` is the daemon session of the app this `cmux` ships in, else
+/// `None` (cmux-tui's default root, or `CMUX_TUI_STATE_DIR` when set). The app
+/// passes `CMUX_TUI_STATE_DIR` itself; a shell does not, and on 2026-12-14 a
+/// NIGHTLY's `cmux daemon restart --session cmux-app-nightly` from ssh started
+/// its owner in cmux-tui's default root. The app's next ensure was then refused
+/// `server.different_state` on every try, since that owner's registry was
+/// intact, and the window said the background service was not connected
+/// across five builds until the owner was stopped by hand.
+pub(crate) fn app_owner_state_dir_with(
+    env: impl Fn(&str) -> Option<String>,
+    exe: Option<&Path>,
+    home: &Path,
+    session: &str,
+) -> Option<PathBuf> {
+    if env("CMUX_TUI_STATE_DIR").is_some_and(|dir| !dir.trim().is_empty()) {
+        return None;
+    }
+    let identity = AppIdentity::detect(&env, exe)?;
+    if identity.daemon_session_in(home)? != session {
+        return None;
+    }
+    identity.daemon_state_dir_in(home)
+}
+
+/// [`app_owner_state_dir_with`] for this process (macOS); `None` elsewhere.
+pub(crate) fn app_owner_state_dir(session: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok();
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)?;
+        app_owner_state_dir_with(|key| std::env::var(key).ok(), exe.as_deref(), &home, session)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = session;
+        None
     }
 }
 
@@ -416,6 +491,13 @@ pub(crate) fn bundle_build(exe: &Path) -> Option<crate::cli::InstalledApp> {
         build: text("CFBundleVersion")?.to_owned(),
         version: text("CFBundleShortVersionString").map(str::to_owned),
     })
+}
+
+/// The Chief home's constant link to the app's control socket
+/// (`<chief home>/state/app.sock`, cmux-home-rules `chief_home::links`).
+fn is_chief_app_link(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "app.sock")
+        && path.parent().and_then(Path::file_name).is_some_and(|name| name == "state")
 }
 
 #[cfg(test)]

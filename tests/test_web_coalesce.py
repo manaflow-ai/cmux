@@ -36,10 +36,20 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
 def load(name: str, file: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts/ci" / file)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # By name, never by path: one module object per file, whichever test loads it first
+    # (tests/test_script_module_loads.py).
+    script = os.fspath(ROOT / "scripts/ci" / file)
+    sys.path.insert(0, os.path.dirname(script))
+    name = os.path.basename(script)[:-3]
+    if "-" not in name:
+        return importlib.import_module(name)
+    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
+    if canon not in sys.modules:
+        spec = importlib.util.spec_from_file_location(canon, script)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[canon] = module
+        spec.loader.exec_module(module)
+    return sys.modules[canon]
 
 
 coalesce = load("web_coalesce", "web_coalesce.py")
@@ -683,8 +693,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("web-lint", self.lint["jobs"])
         self.assertEqual(self.lint["concurrency"]["group"], "cmux-next-web-lint-${{ github.sha }}")
         self.assertNotIn("web-lint", self.web["jobs"])
-        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint needs `coalesce` only.
-        self.assertEqual(self.lint["jobs"]["web-lint"].get("needs"), "coalesce")
+        # #53869 (Leo, 11-24): push runs coalesce to one per 30-minute window, so web-lint waits on `coalesce` and on
+        # nothing else; its "Lay ci-stable scripts/ci" step lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284).
+        needs = self.lint["jobs"]["web-lint"].get("needs")
+        needs = [needs] if isinstance(needs, str) else needs
+        self.assertEqual(needs, ["coalesce"])
 
     def test_every_push_typechecks_the_whole_webviews_tree(self):
         # cmux#49052 (2026-11-22): a rename elsewhere broke webviews' types, and the range lint skips webviews on a
@@ -725,10 +738,15 @@ class WorkflowTests(unittest.TestCase):
         # early base replay of the same merge parent, a pull-request-only job too).
         ci_web = yaml.safe_load(CI_WEB.read_text())
         base = ci_web["jobs"]["react-apps-base-check"]
-        self.assertEqual(base["needs"], ["web-subarea-scope", "react-apps-check-shard"])
-        self.assertTrue(base["if"].startswith("${{ github.event_name == 'pull_request'"))
-        self.assertTrue(ci_web["jobs"]["react-apps-base-early"]["if"].startswith(
-            "${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci')"))
+        # #61532: the replay reads the head and base bundles the per-PR bundle jobs built once.
+        self.assertEqual(base["needs"], ["web-subarea-scope", "react-apps-check-shard",
+                                         "react-apps-head-bundles", "react-apps-base-bundles"])
+        self.assertTrue(base["if"].startswith("${{ !cancelled() && needs.react-apps-check-shard.result == 'success' "
+                                               "&& github.event_name == 'pull_request' && "))
+        early = ci_web["jobs"]["react-apps-base-early"]["if"]
+        self.assertTrue(early.startswith("${{ !cancelled() && ("))
+        # #58290: full-ci is one-shot into feat-cmux-next.
+        self.assertIn(" && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))", early)
 
 
 if __name__ == "__main__":

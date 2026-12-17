@@ -26,14 +26,181 @@
 //!
 //! A checkpoint that does not match is not used; the adoption reads the whole log and saves a
 //! new one. A change to what any fold reads or keeps bumps `VERSION`.
+//!
+//! A new host is a new incarnation, and its first adoption read the whole log again: a 1 GB
+//! chat's first restart after its host started spent 5.5 s in "adopt agent hosts" against 41 ms
+//! on the next one (cmux#51494). So a checkpoint also keeps the folds of an incarnation that has
+//! not started (`unstarted`): an incarnation enters every fold only at its own `host_started`
+//! (each fold's `current`), so until then its folds are these. An adoption of a host whose
+//! `host_started` comes after the checkpoint resumes from them (`kind_index.rs` keeps every
+//! `host_started`, so that is read without the log). A chat with no checkpoint gets one in the
+//! background when its host starts (`prime_adoption_checkpoint`), or when a daemon reads its log
+//! with no host of it running (`journal.rs` `checkpoint_after_load`, saved under `UNSTARTED`),
+//! so no restart reads its whole log.
 
+use super::super::processes::SavedProcesses;
 use super::journal::{EnvFold, HostSeqFold, WorkFold};
 use super::*;
 use crate::store::LinePos;
 use crate::subagents::SubagentTree;
 
 /// The checkpoint's format and the folds' meaning. Another one is not read.
-const VERSION: u32 = 4;
+const VERSION: u32 = 6;
+
+/// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
+/// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end
+/// save ran every minute whatever its size: cosmic-gray, 2026-11-28, `~/.acpmux/sessions/*/
+/// adoption-checkpoint.json` of 25 MB, 14 MB and 1.5 MB were each rewritten every minute, which
+/// with the app's other whole-file writes was ~108 GB a day on Leo's SSD. The gap between a
+/// chat's saves is now at least its last checkpoint's size over this (25 MB: about 6.5 min, 4 GB
+/// a day at most for that chat); a small checkpoint keeps the one-minute gap.
+const WRITE_BUDGET_BYTES_PER_SEC: u64 = 64 * 1024;
+/// The longest gap the budget asks for: a restart then reads at most an hour of records.
+const WRITE_GAP_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Bytes of each chat's last checkpoint this daemon saved.
+static SAVED_BYTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn note_saved_bytes(id: &str, bytes: u64) {
+    SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), bytes);
+}
+
+/// The least gap between two turn-end saves of a chat whose last checkpoint was `bytes`: `floor`
+/// or what keeps its writes under [`WRITE_BUDGET_BYTES_PER_SEC`], at most [`WRITE_GAP_MAX`].
+pub(super) fn gap_for_bytes(bytes: u64, floor: std::time::Duration) -> std::time::Duration {
+    let budgeted = std::time::Duration::from_secs(bytes / WRITE_BUDGET_BYTES_PER_SEC);
+    floor.max(budgeted.min(WRITE_GAP_MAX))
+}
+
+/// [`gap_for_bytes`] for chat `id`'s last saved checkpoint (`floor` when this daemon saved none).
+pub(super) fn write_gap(id: &str, floor: std::time::Duration) -> std::time::Duration {
+    let bytes = SAVED_BYTES.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied().unwrap_or(0);
+    gap_for_bytes(bytes, floor)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod write_budget_tests {
+    use super::gap_for_bytes;
+    use std::time::Duration;
+
+    #[test]
+    fn small_checkpoints_keep_the_floor_and_big_ones_wait_longer() {
+        let floor = Duration::from_secs(60);
+        assert_eq!(gap_for_bytes(0, floor), floor);
+        assert_eq!(gap_for_bytes(1_500_000, floor), floor);
+        // 25 MB at 64 KiB/s is 381 s, 14 MB is 210 s.
+        assert_eq!(gap_for_bytes(25_146_959, floor), Duration::from_secs(383));
+        assert_eq!(gap_for_bytes(13_788_595, floor), Duration::from_secs(210));
+        // A 4 GB checkpoint is held to the hour.
+        assert_eq!(gap_for_bytes(4_000_000_000, floor), Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn work_fold_prunes_answered_requests_in_live_fold_and_legacy_checkpoints() {
+        use super::super::journal::WorkFold;
+        use super::{FoldInputs, Folds};
+        use crate::store::{EventRecord, RecordHead};
+        let inputs = FoldInputs {
+            own: None,
+            roots: Vec::new(),
+            remote_claude: false,
+            sandbox_profile: "p".into(),
+            env_policy: "e".into(),
+        };
+        let mut folds = Folds::new(&inputs);
+        let step_rec = |folds: &mut Folds, rec: EventRecord| {
+            let head = RecordHead::parsed(&rec);
+            folds.step(&head, "inc1", &inputs, super::super::journal::open_work_reads, 0);
+        };
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 1,
+                at: 1,
+                dir: "mux".into(),
+                kind: "host_started".into(),
+                msg: serde_json::json!({"incarnation": "inc1"}),
+                host_seq: Some(1),
+            },
+        );
+        let payload = "x".repeat(1024);
+        let n = 1_000u64;
+        for i in 0..n {
+            let id = format!("tg-{i}");
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 2 + i * 2,
+                    at: 2 + i * 2,
+                    dir: "in".into(),
+                    kind: "_acpmux/claude/tool_gate".into(),
+                    msg: serde_json::json!({"id": id, "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                    host_seq: Some(2 + i * 2),
+                },
+            );
+            step_rec(
+                &mut folds,
+                EventRecord {
+                    seq: 3 + i * 2,
+                    at: 3 + i * 2,
+                    dir: "out".into(),
+                    kind: "response".into(),
+                    msg: serde_json::json!({"id": id, "result": {"decision": "allow"}}),
+                    host_seq: Some(3 + i * 2),
+                },
+            );
+        }
+        // Leave one open request at the end.
+        step_rec(
+            &mut folds,
+            EventRecord {
+                seq: 2 + n * 2,
+                at: 2 + n * 2,
+                dir: "in".into(),
+                kind: "_acpmux/claude/tool_gate".into(),
+                msg: serde_json::json!({"id": "open-1", "method": "_acpmux/claude/tool_gate", "params": {"toolCall": payload}}),
+                host_seq: Some(2 + n * 2),
+            },
+        );
+        let serialized = serde_json::to_vec(&folds.work).unwrap();
+        let raw_json: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(raw_json["requests"].as_array().unwrap().len(), 1);
+        assert_eq!(raw_json["requests"][0][0], "open-1");
+        // Without pruning, 1000 x 1 KB requests would exceed 1 MB; pruned is ~15 KB.
+        assert!(
+            serialized.len() < 64 * 1024,
+            "pruned WorkFold should stay small, got {} bytes",
+            serialized.len()
+        );
+        // Simulate a legacy checkpoint on disk whose `requests` still holds all answered payloads.
+        let mut legacy = raw_json.clone();
+        let reqs = legacy["requests"].as_array_mut().unwrap();
+        for i in 0..n {
+            reqs.push(serde_json::json!([format!("tg-{i}"), "_acpmux/claude/tool_gate", {"toolCall": payload}, i]));
+        }
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        let mut loaded: WorkFold = serde_json::from_slice(&legacy_bytes).unwrap();
+        loaded.prune_answered();
+        let after_bytes = serde_json::to_vec(&loaded).unwrap();
+        assert!(
+            after_bytes.len() * 10 < legacy_bytes.len(),
+            "legacy prune should cut >90%: before={} after={}",
+            legacy_bytes.len(),
+            after_bytes.len()
+        );
+        eprintln!(
+            "BENCH work_fold_checkpoint requests={} legacy_bytes={} pruned_bytes={} reduction_pct={:.1}",
+            n,
+            legacy_bytes.len(),
+            after_bytes.len(),
+            (1.0 - after_bytes.len() as f64 / legacy_bytes.len() as f64) * 100.0
+        );
+    }
+}
+
+/// The incarnation of no host: the folds it gives are those of any incarnation not started yet.
+pub(super) const UNSTARTED: &str = "\u{0}unstarted";
 
 /// Every adoption fold's state through one record.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -53,6 +220,21 @@ pub(super) struct Checkpoint {
     incarnation: String,
     inputs: FoldInputs,
     pub(super) folds: Folds,
+    /// The folds through `seq` of an incarnation whose `host_started` comes after it.
+    #[serde(default)]
+    pub(super) unstarted: Option<Folds>,
+    /// `unstarted` was the same as `folds` when saved, and is left out: a checkpoint saved by a
+    /// daemon with no host running (`UNSTARTED`) held the same folds twice. A reader puts it
+    /// back ([`Hub::adoption_checkpoint`]).
+    /// A build before it reads no `unstarted`, which is a whole read for another incarnation,
+    /// never a wrong one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unstarted_same: bool,
+    /// The chat's process table (`processes.rs`) through `seq` or an earlier record; one an
+    /// incarnation does not change. None in a checkpoint saved before it was kept: the next
+    /// adoption reads the table from the log's copies, then keeps it.
+    #[serde(default)]
+    pub(super) processes: Option<SavedProcesses>,
 }
 
 /// What the folds read besides the log; a checkpoint is good only under the same.
@@ -106,6 +288,7 @@ impl Checkpoint {
         incarnation: &str,
         inputs: FoldInputs,
         folds: Folds,
+        unstarted: Option<Folds>,
         stamp: u64,
     ) -> Self {
         Self {
@@ -120,7 +303,31 @@ impl Checkpoint {
             incarnation: incarnation.to_owned(),
             inputs,
             folds,
+            unstarted,
+            unstarted_same: false,
+            processes: None,
         }
+    }
+
+    /// Takes `unstarted` out when it is the same as `folds` (marking `unstarted_same`), for the
+    /// write; gives it back so the caller restores it. An unstarted checkpoint's are the same by
+    /// construction (`journal.rs` `fold_open_work` marks them, `unstarted_is_folds`): it was written twice. A host's
+    /// are not compared, which would serialize them twice more on every save.
+    /// An unstarted checkpoint, whose unstarted folds are its folds: marked so, not copied
+    /// (`leave_out_same_unstarted` would leave the copy out of the write anyway).
+    pub(super) fn unstarted_is_folds(mut self) -> Self {
+        self.unstarted = None;
+        self.unstarted_same = self.incarnation == UNSTARTED;
+        self
+    }
+
+    fn leave_out_same_unstarted(&mut self) -> Option<Folds> {
+        let same = self.unstarted.is_some() && self.incarnation == UNSTARTED;
+        if !same {
+            return None;
+        }
+        self.unstarted_same = true;
+        self.unstarted.take()
     }
 }
 
@@ -146,15 +353,36 @@ impl Hub {
         inputs: &FoldInputs,
     ) -> Option<Checkpoint> {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
-        let point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
+        let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
+        drop(bytes);
+        point.folds.work.prune_answered();
+        if let Some(unstarted) = point.unstarted.as_mut() {
+            unstarted.work.prune_answered();
+        }
+        let same = point.unstarted_same;
+        if same {
+            point.unstarted = Some(point.folds.clone());
+            point.unstarted_same = false;
+        }
+        if point.incarnation != incarnation {
+            // Another host's: its folds before any start of this one are this one's.
+            point.unstarted.as_ref()?;
+            if self.started_through(session, incarnation, point.seq) {
+                return None;
+            }
+            // Left out as the same, they are its folds already: no second copy.
+            if !same {
+                point.folds = point.unstarted.clone()?;
+            }
+            point.incarnation = incarnation.to_owned();
+        }
         if point.v != VERSION
             || point.seq == 0
             || point.seq > session.seq.load(Ordering::SeqCst)
-            || point.incarnation != incarnation
             || point.inputs != *inputs
             || point.boot != acpmux_core::boot::system_boot_id()
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
-            || session.meta().fork_seq.is_some()
+            || session.read_meta(|m| m.fork_seq).is_some()
         {
             return None;
         }
@@ -164,25 +392,110 @@ impl Hub {
             .then_some(point)
     }
 
-    /// Saves `point` for `session`'s next adoption. A failed write leaves the last one, which is
-    /// still right.
-    pub(super) fn save_adoption_checkpoint(&self, session: &Session, mut point: Checkpoint) {
-        if session.meta().fork_seq.is_some()
-            || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
+    /// Whether `session`'s log holds a `host_started` of `incarnation` at `through` or before
+    /// (from its kind copy); true when that does not read.
+    fn started_through(&self, session: &Session, incarnation: &str, through: u64) -> bool {
+        if incarnation == UNSTARTED {
+            return false;
+        }
+        let mut started = false;
+        let read = self.store.scan_kinds(&session.id, &["host_started"], &mut |e| {
+            started |= e.seq <= through
+                && e.msg.get("incarnation").and_then(Value::as_str) == Some(incarnation);
+            !started
+        });
+        started || read.is_err()
+    }
+
+    /// A host of `session` started: with no checkpoint its adoption could resume from, one is
+    /// folded in the background now, at low priority, so the restart that adopts this host reads
+    /// only the records after it. It is this incarnation's own (its `host_started` is already in
+    /// the log, so unstarted folds would not serve it), with the unstarted folds beside it for
+    /// the hosts after. Once a chat has one, each adoption saves the next.
+    pub(in crate::hub) fn prime_adoption_checkpoint(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        incarnation: &str,
+    ) {
+        static PRIMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        if session.read_meta(|m| m.fork_seq).is_some()
+            || tokio::runtime::Handle::try_current().is_err()
         {
             return;
         }
-        let Some(record) = self.record_at(session, point.seq) else { return };
-        let Ok(record_bytes) = serde_json::to_vec(&record) else { return };
-        point.digest = crate::sha256::sha256_hex(&record_bytes);
-        point.at = record.at;
-        point.kind = record.kind;
-        if self.store.log_stamp(&session.id).ok() != Some(point.stamp) {
-            return;
+        let (hub, session, incarnation) = (self.clone(), session.clone(), incarnation.to_owned());
+        // bare blocking (daemon): a background fold of one chat's log, once per chat at a time
+        tokio::task::spawn_blocking(move || {
+            {
+                let mut priming = PRIMING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if priming.contains(&session.id) {
+                    return;
+                }
+                priming.push(session.id.clone());
+            }
+            crate::qos::background(|| {
+                let inputs = hub.fold_inputs(&session);
+                if !hub.shutting_down()
+                    && hub.adoption_checkpoint(&session, &incarnation, &inputs).is_none()
+                {
+                    hub.catch_up(&session);
+                    let settled = hub.settled_seq(&session);
+                    if !hub.shutting_down()
+                        && let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled)
+                    {
+                        let _ = hub.save_adoption_checkpoint(&session, point);
+                    }
+                }
+            });
+            PRIMING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|id| *id != session.id);
+        });
+    }
+
+    /// Saves `point` for `session`'s next adoption. A failed write leaves the last one, which is
+    /// still right. Gives back the process table it kept, saved or not, so the caller moves it
+    /// on rather than keeping a copy beside it.
+    pub(super) fn save_adoption_checkpoint(
+        &self,
+        session: &Session,
+        mut point: Checkpoint,
+    ) -> Option<SavedProcesses> {
+        if self.shutting_down() {
+            return point.processes;
         }
-        let Ok(bytes) = serde_json::to_vec(&point) else { return };
-        if let Err(error) = self.store.save_adoption_checkpoint(&session.id, &bytes) {
-            tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
-        }
+        let save = |point: &mut Checkpoint| {
+            if self.shutting_down()
+                || session.read_meta(|m| m.fork_seq).is_some()
+                || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
+            {
+                return;
+            }
+            let Some(record) = self.record_at(session, point.seq) else { return };
+            let Ok(record_bytes) = serde_json::to_vec(&record) else { return };
+            point.digest = crate::sha256::sha256_hex(&record_bytes);
+            point.at = record.at;
+            point.kind = record.kind;
+            if self.store.log_stamp(&session.id).ok() != Some(point.stamp) {
+                return;
+            }
+            let left_out = point.leave_out_same_unstarted();
+            let written = serde_json::to_vec(&*point);
+            if left_out.is_some() {
+                point.unstarted = left_out;
+            }
+            point.unstarted_same = false;
+            let Ok(bytes) = written else { return };
+            let len = bytes.len() as u64;
+            match self.store.save_adoption_checkpoint(&session.id, bytes) {
+                Ok(()) => note_saved_bytes(&session.id, len),
+                Err(error) => {
+                    tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
+                }
+            }
+        };
+        save(&mut point);
+        point.processes
     }
 }

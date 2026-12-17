@@ -52,7 +52,7 @@ pub(super) fn arguments(args: &Value, enabled: bool) -> Result<Value, String> {
         })?;
     if capsule.len() > crate::hub::MAX_CAPSULE_BYTES {
         return Err(format!(
-            "capsule is {} UTF-8 bytes; summarize it to at most {} bytes and retry",
+            "capsule is {} UTF-8 bytes; summarize it to at most {} bytes",
             capsule.len(),
             crate::hub::MAX_CAPSULE_BYTES
         ));
@@ -65,6 +65,6 @@ pub(super) fn arguments(args: &Value, enabled: bool) -> Result<Value, String> {
     Ok(forwarded)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_guest_handoff_tests.rs"]
 mod tests;

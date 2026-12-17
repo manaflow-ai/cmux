@@ -1,9 +1,9 @@
 //! What an agent learns about cmux when its session starts in a cmux
 //! terminal: that it runs in cmux, the ids of its session, workspace, screen,
 //! pane, tab and terminal, that `"$CMUX_TUI_CLI"` is the session's own
-//! `cmux` (when the pane sets it to an absolute path; else `cmux`) and
-//! `skill show` prints the guide, and which other agents run in the session
-//! and how to reach them (W5-Q).
+//! `cmux` (when the pane sets it to an absolute path; else `cmux`), focus
+//! rules (`current` names your own pane), and the exact on-demand commands for
+//! the guide, identity checks, and listing/contacting peer agents.
 //!
 //! It goes to the model as the `SessionStart` hook's `additionalContext`.
 //! Claude Code gets it from the extra `SessionStart` hook the `claude` shim
@@ -14,7 +14,7 @@
 
 use super::*;
 
-/// The whole read (eight local requests on one connection) stays far below
+/// The whole read (six local requests on one connection) stays far below
 /// the hook timeouts.
 const DEADLINE: Duration = Duration::from_millis(1500);
 
@@ -31,74 +31,6 @@ pub(crate) struct Place {
     pub terminal: String,
     /// `CMUX_TUI_CLI`: the absolute path of the session's own `cmux`.
     pub cli: Option<String>,
-    /// The other agents of the session, as [`peers_from`] finds them;
-    /// `None` when the session did not answer the list of its agents. That
-    /// is not a session with no other agent.
-    pub peers: Option<Vec<Peer>>,
-}
-
-/// Another agent of the caller's session.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct Peer {
-    /// Its tab's name when that is an agent name, else its terminal id.
-    pub name: String,
-    /// `claude`, `codex`, ...
-    pub harness: String,
-}
-
-/// The most peers the context names; `agent list` shows every one.
-const MAX_PEERS: usize = 12;
-
-/// The session's agents other than `own_terminal`, from `agent.list` and
-/// `tab.list` records: terminal agents whose session did not end (the
-/// daemon's `done`), once per terminal, named by their tab when that is an
-/// agent name (`agent start NAME`) no other tab has, else by terminal id.
-/// A harness word outside the agent name rule is `agent`.
-pub(crate) fn peers_from(agents: &[Value], tabs: &[Value], own_terminal: &str) -> Vec<Peer> {
-    let unique = |name: &str| tabs.iter().filter(|tab| name_of(tab) == Some(name)).count() == 1;
-    let tab_name = |terminal: &str| {
-        tabs.iter()
-            .filter(|tab| tab.get("content_id").and_then(Value::as_str) == Some(terminal))
-            .find_map(|tab| name_of(tab).filter(|name| agent_name(name) && unique(name)))
-            .map(str::to_owned)
-    };
-    let mut peers: Vec<Peer> = Vec::new();
-    let mut seen = Vec::new();
-    for agent in agents {
-        let Some(terminal) = agent.get("terminal_id").and_then(Value::as_str) else { continue };
-        let state = agent.get("state").and_then(Value::as_str).unwrap_or_default();
-        if terminal == own_terminal || state == "done" || seen.contains(&terminal) {
-            continue;
-        }
-        seen.push(terminal);
-        let harness = agent
-            .pointer("/extra/agent")
-            .or_else(|| agent.get("agent"))
-            .and_then(Value::as_str)
-            .filter(|harness| agent_name(harness))
-            .unwrap_or("agent")
-            .to_owned();
-        let name = tab_name(terminal).unwrap_or_else(|| terminal.to_owned());
-        peers.push(Peer { name, harness });
-        if peers.len() == MAX_PEERS {
-            break;
-        }
-    }
-    peers
-}
-
-/// A tab record's name.
-fn name_of(tab: &Value) -> Option<&str> {
-    tab.get("name").and_then(Value::as_str)
-}
-
-/// `agent start`'s name rule: a lowercase letter, then up to 31 lowercase
-/// letters, digits, `-` or `_`.
-fn agent_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|first| first.is_ascii_lowercase())
-        && name.chars().count() <= 32
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
 /// Whether the hook for `source`'s `native_event` carries the context: the
@@ -118,7 +50,7 @@ pub(super) fn applies(
 /// connection. Only the terminal is required; the rest is filled as far as
 /// the session answers.
 pub(crate) fn read(socket: &Path, terminal: &str) -> Place {
-    let deadline = Instant::now() + DEADLINE;
+    let deadline = answer_deadline::within(DEADLINE);
     // One connection for the whole read. When the session does not take it,
     // or a request on it gets no answer, each later record is not known.
     let mut connection = inbox::Connection::open(socket, deadline).ok();
@@ -132,12 +64,7 @@ pub(crate) fn read(socket: &Path, terminal: &str) -> Place {
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    let list = |records: Option<Value>| records.and_then(|records| records.as_array().cloned());
     let mut place = Place { terminal: terminal.to_owned(), ..Place::default() };
-    let agents = list(request("agent.list", json!({})));
-    // Without the tabs the peers still have an address: their terminal id.
-    let tabs = list(request("tab.list", json!({}))).unwrap_or_default();
-    place.peers = agents.map(|agents| peers_from(&agents, &tabs, terminal));
     let session = request("session.get", json!({}));
     place.session_name = text(&session, "name");
     place.session_id = text(&session, "id");
@@ -183,28 +110,21 @@ pub(crate) fn text(place: &Place) -> String {
         ),
         None => ("cmux", "Run cmux as `cmux`.".to_owned()),
     };
-    let peers = match place.peers.as_deref() {
-        // No list from the session: it can have other agents.
-        None => "Which other agents run in this session is not known now: the session gave no \
-                 list of them."
-            .to_owned(),
-        Some([]) => "No other agent runs in this session now.".to_owned(),
-        Some(peers) => {
-            let names: Vec<String> =
-                peers.iter().map(|peer| format!("{} ({})", peer.name, peer.harness)).collect();
-            format!("Other agents in this session: {}.", names.join(", "))
-        }
-    };
     format!(
         "cmux: you run in a cmux terminal (a cmux-tui pane). Session {session}; workspace \
-         {workspace}; screen {}; pane {}; tab {}; terminal {}. {own} `current` names your own \
-         pane, not the one the person looks at. Run `{cmux} skill show` for the full agent \
-         guide (identity, targeting, `terminal send --wait`, `screen wait`, reads, errors, \
-         cleanup) and `{cmux} --json identify` to check where you are. {peers} To talk to an \
-         agent of this session, use `{cmux} terminal NAME send --text '...' --wait idle` \
-         (`{cmux} agent list` names them); Claude Code's SendMessage and other cross-session \
-         tools do not reach them and can reach another person's session. Do not move the \
-         person's focus, type into your own terminal, or close panes you did not open.",
+         {workspace}; screen {}; pane {}; tab {}; terminal {}.\n\
+         {own} `current` names your own pane, not the one the person looks at. Do not move the \
+         person's focus, type into your own terminal, or close panes you did not open.\n\
+         - `{cmux} --json identify`: check your live session, workspace, pane, and terminal ids.\n\
+         - `{cmux} agent list`: list other agents in this session on demand when you need to \
+         contact one.\n\
+         - `{cmux} terminal NAME send --text '...' --wait idle`: message an agent of this \
+         session (Claude Code's SendMessage and other cross-session tools do not reach them and \
+         can reach another person's session).\n\
+         - `{cmux} terminal current screen read`: if the person reports a warning missing from \
+         your tool output, read your pane. A hook can fail even when the command succeeds.\n\
+         - `{cmux} skill show`: full agent guide (identity, targeting, `terminal send --wait`, \
+         `screen wait`, reads, errors, cleanup).",
         id(&place.screen),
         id(&place.pane),
         id(&place.tab),
@@ -235,9 +155,12 @@ pub(crate) fn print(socket: &Path, terminal: Option<&str>) {
     let text = terminal
         .filter(|terminal| terminal.starts_with("term_"))
         .map(|terminal| text(&Place { cli: cli.clone(), ..read(socket, terminal) }));
-    let mut stdout = io::stdout().lock();
-    let _ = writeln!(stdout, "{}", output(text.as_deref()));
-    let _ = stdout.flush();
+    let output = output(text.as_deref());
+    answer_deadline::answer(|| {
+        let mut stdout = io::stdout().lock();
+        let _ = writeln!(stdout, "{output}");
+        let _ = stdout.flush();
+    });
 }
 
 #[cfg(test)]

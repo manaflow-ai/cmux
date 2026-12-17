@@ -33,6 +33,9 @@ pub struct Manifest {
     /// Build output dropped with the folder (relative paths).
     pub dropped: Vec<String>,
     pub reason: String,
+    /// The linked checkout was moved intact under parked/<id>/checkout.
+    #[serde(default)]
+    pub parked: bool,
     /// Bytes the disk gained.
     pub freed: u64,
     /// Set once the worktree is back.
@@ -170,6 +173,35 @@ pub fn new_id(now_ms: u64, path: &Path) -> String {
 pub(crate) mod care_tests {
     use super::*;
 
+    /// A fresh empty folder under `/tmp` with a short path, for a test that binds a Unix socket
+    /// in it: a socket path must fit `SUN_LEN` (104 bytes on macOS, 108 on Linux), and a runner's
+    /// `TMPDIR` can take most of that before [`scratch`]'s name is added.
+    /// The folder is removed when the returned guard drops, so a run leaves nothing in `/tmp`.
+    pub(crate) fn short_scratch(name: &str) -> ShortScratch {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = PathBuf::from("/tmp").join(format!("cwc-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ShortScratch(dir)
+    }
+
+    /// A [`short_scratch`] folder; it and everything in it go when this drops.
+    pub(crate) struct ShortScratch(PathBuf);
+
+    impl std::ops::Deref for ShortScratch {
+        type Target = std::path::Path;
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for ShortScratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A fresh empty folder for one test.
     pub(crate) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -206,6 +238,7 @@ pub(crate) mod care_tests {
             submodules: vec![],
             dropped: vec![],
             reason: "test".into(),
+            parked: false,
             freed: 0,
             restored_ms: None,
         };
@@ -239,7 +272,8 @@ mod tests {
         // A live session registered with the linked cwd still holds the worktree git lists by
         // its real path, so a cleanup pass keeps it.
         std::fs::create_dir_all(&recorded).unwrap();
-        let session = [crate::procs::Process { pid: u32::MAX, cwd: cwd.join("src") }];
+        let session =
+            [crate::procs::Process { pid: u32::MAX, cwd: cwd.join("src"), session_id: None }];
         assert!(crate::procs::inside(&session, &recorded).is_some());
         assert!(crate::procs::inside(&session, &real.join("app/other")).is_none());
         let _ = std::fs::remove_dir_all(&dir);

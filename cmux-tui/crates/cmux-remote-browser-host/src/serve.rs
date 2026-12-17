@@ -40,7 +40,7 @@ use cmux_rd_proto::{
     MAX_DATAGRAM_DEFAULT, SERVICE_REMOTE_BROWSER, STREAM_CONTROL, STREAM_DATAGRAM,
     encode_stream_frame,
 };
-use cmux_remote_browser::proto::{Control, InputEvent, PointerKind, ScreenInfo, ViewerCaps};
+use cmux_remote_browser::proto::{Control, InputEvent, PointerKind};
 use serde_json::{Value, json};
 
 use crate::ffi::{
@@ -50,11 +50,10 @@ use crate::ffi::{
     rb_shim_surface_close,
 };
 use crate::meter::Meter;
-use crate::pump::{FrameEncoder, Pump, PumpOut};
+use crate::pump::{DEFAULT_FPS, FrameEncoder, Pump, PumpOut, open_control};
 use crate::shim_ui;
+use crate::slot_index::SlotIndex;
 use crate::tab::{DEFAULT_SCREEN, HostTab, PageChange, SurfaceOut, fork_surface_kind};
-
-const FPS: u32 = 60;
 const START_KBPS: u32 = 8000;
 /// A popup stream's first bitrate (the engine then sets its share).
 const POPUP_KBPS: u32 = 600;
@@ -138,6 +137,10 @@ impl FrameEncoder for Vt {
     fn kbps(&self) -> u32 {
         self.0.kbps()
     }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.0.set_fps(fps);
+    }
 }
 
 /// What the network threads hand the UI thread, for tab `key` and viewer
@@ -166,6 +169,7 @@ struct Viewer {
     meter: Meter,
     /// Pump encode counters the meter has seen (frames, IDR).
     seen: (u64, u64),
+    caps_max_fps: Option<u32>,
 }
 
 /// One tab and its viewer.
@@ -184,6 +188,10 @@ struct Slot {
 struct Host {
     opts: Options,
     slots: BTreeMap<u32, Slot>,
+    /// The slot of each browser and popup surface a callback named (a
+    /// checked cache over `slots`: one lookup per callback, not a scan).
+    by_browser: SlotIndex<c_int>,
+    by_surface: SlotIndex<u32>,
     next_key: u32,
     /// Browsers of closed tabs, until CEF closed them (then the supervisor
     /// may remove the tab's directory).
@@ -321,13 +329,14 @@ impl Slot {
                 }
                 SurfaceOut::AddStream { surface, stream, width, height } => {
                     let Some(v) = self.viewer.as_mut() else { continue };
-                    let added = VideoToolbox::new(width, height, FPS, POPUP_KBPS, false)
-                        .map_err(|e| e.to_string())
-                        .and_then(|vt| {
-                            v.pump
-                                .add_stream(stream, width, height, Vt(vt))
-                                .map_err(|e| format!("{e:?}"))
-                        });
+                    let added =
+                        VideoToolbox::new(width, height, v.pump.max_fps(), POPUP_KBPS, false)
+                            .map_err(|e| e.to_string())
+                            .and_then(|vt| {
+                                v.pump
+                                    .add_stream(stream, width, height, Vt(vt))
+                                    .map_err(|e| format!("{e:?}"))
+                            });
                     if let Err(e) = added {
                         // The viewer cannot see it: close it in the page.
                         eprintln!("serve: surface {surface} stream {stream}: {e}");
@@ -419,15 +428,14 @@ impl Slot {
         let screen = self.tab.session.canonical_screen().unwrap_or(DEFAULT_SCREEN);
         let width = (f64::from(screen.css_width) * screen.scale).ceil() as u32;
         let height = (f64::from(screen.css_height) * screen.scale).ceil() as u32;
-        let encoder = match VideoToolbox::new(width, height, FPS, START_KBPS, false) {
+        let encoder = match VideoToolbox::new(width, height, DEFAULT_FPS, START_KBPS, false) {
             Ok(vt) => Vt(vt),
             Err(e) => {
                 eprintln!("serve: VideoToolbox: {e}");
                 return;
             }
         };
-        let cfg =
-            EngineConfig { width, height, max_fps: FPS, max_datagram, ..EngineConfig::default() };
+        let cfg = EngineConfig::page(width, height, DEFAULT_FPS, max_datagram);
         let now = self.now();
         self.viewer = Some(Viewer {
             conn,
@@ -436,12 +444,13 @@ impl Slot {
             pump: Pump::new(cfg, encoder, now),
             meter: Meter::default(),
             seen: (0, 0),
+            caps_max_fps: None,
         });
         self.first_frame_seen = false;
         // The stream carrier's viewer opens the tab by joining (the rd
         // hello named the service); an explicit rb.open later only updates
         // its screen.
-        let replies = self.tab.control(VIEWER, &open_control(screen), &mut self.shim());
+        let replies = self.tab.control(VIEWER, &open_control(VIEWER, screen), &mut self.shim());
         self.send_rb(replies);
         let out = self.viewer.as_mut().map(|v| v.pump.start(now)).unwrap_or_default();
         self.apply(out);
@@ -493,6 +502,9 @@ impl Slot {
                     return;
                 }
                 let Ok(msg) = serde_json::from_value::<Control>(body) else { return };
+                if let Some(v) = self.viewer.as_mut() {
+                    v.pump.apply_control_fps(&msg, &mut v.caps_max_fps);
+                }
                 let replies = self.tab.control(VIEWER, &msg, &mut self.shim());
                 self.send_rb(replies);
             }
@@ -504,33 +516,19 @@ impl Slot {
     }
 }
 
-fn open_control(screen: cmux_remote_browser::session::ScreenSize) -> Control {
-    Control::Open {
-        tab: "tab-1".into(),
-        profile: "remote".into(),
-        viewer: VIEWER.into(),
-        screen: ScreenInfo {
-            css_width: screen.css_width,
-            css_height: screen.css_height,
-            scale: screen.scale,
-            refresh_hz: FPS,
-            color_space: "srgb".into(),
-        },
-        caps: ViewerCaps { codecs: vec!["h264".into()], tile_codecs: vec![], max_fps: FPS },
-    }
-}
-
 impl Host {
     fn now(&self) -> u64 {
         u64::try_from(self.t0.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
 
     fn slot_of_browser(&mut self, browser: c_int) -> Option<&mut Slot> {
-        self.slots.values_mut().find(|s| s.tab.browser == Some(browser))
+        let key = self.by_browser.find(&self.slots, browser, |s, b| s.tab.browser == Some(b))?;
+        self.slots.get_mut(&key)
     }
 
     fn slot_of_surface(&mut self, surface: u32) -> Option<&mut Slot> {
-        self.slots.values_mut().find(|s| s.tab.has_surface(surface))
+        let key = self.by_surface.find(&self.slots, surface, |s, id| s.tab.has_surface(id))?;
+        self.slots.get_mut(&key)
     }
 
     /// Posts a tick for the earliest viewer deadline (none while idle).
@@ -587,6 +585,8 @@ impl Host {
                 };
                 TOKENS.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, k)| *k != key);
                 let Some(mut slot) = self.slots.remove(&key) else { return };
+                self.by_browser.forget_slot(key);
+                self.by_surface.forget_slot(key);
                 slot.left(None);
                 match slot.tab.browser {
                     Some(browser) => {
@@ -1005,6 +1005,16 @@ unsafe extern "C" fn on_dialog_dropped(_: *mut c_void, browser: c_int, token: i6
 }
 
 /// A find result of the running search (`rb.find.result` when it moved).
+/// The page's background facts changed (the shim's page reader, at load and
+/// when the page changes them): `rb.page` with the page's own background when
+/// the color it resolves to moved (`page_color.rs`).
+unsafe extern "C" fn on_page_colors(_: *mut c_void, browser: c_int, facts: *const c_char) {
+    let Some(color) = text(facts).as_deref().and_then(crate::page_color::background) else {
+        return;
+    };
+    page_changed(browser, PageChange::Background(color));
+}
+
 unsafe extern "C" fn on_find_result(
     _: *mut c_void,
     browser: c_int,
@@ -1250,6 +1260,8 @@ pub fn run(argv: &mut [*mut c_char], opts: Options) -> i32 {
         *guard = Some(Host {
             opts,
             slots,
+            by_browser: SlotIndex::default(),
+            by_surface: SlotIndex::default(),
             next_key: ONE_TAB + 1,
             closing: BTreeMap::new(),
             closing_requests: BTreeMap::new(),
@@ -1281,6 +1293,7 @@ pub fn run(argv: &mut [*mut c_char], opts: Options) -> i32 {
         on_text_input: Some(on_text_input),
         on_dialog_dropped: Some(on_dialog_dropped),
         on_find_result: Some(on_find_result),
+        on_page_colors: Some(on_page_colors),
     };
     // SAFETY: argv, the strings and the callbacks outlive the call.
     unsafe {

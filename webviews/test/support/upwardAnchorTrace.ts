@@ -1,6 +1,8 @@
 export type UpwardAnchorFrame = {
   frame: number;
   paint: number;
+  /** When this frame was read (performance.now): page-side traces stamped between two reads belong to the later. */
+  readAt: number;
   topRowId: string | null;
   topRowY: number | null;
   requestedPixels: number;
@@ -54,6 +56,7 @@ export async function traceUpwardAnchors({
     worked: 9,
     card: 10,
     liveStep: 12,
+    liveThought: 13,
   } as const;
 
   function gridPx(name: string, within: HTMLElement = document.body): number {
@@ -74,8 +77,14 @@ export async function traceUpwardAnchors({
     // The live line right under a step or status row (model.ts isLiveStep): its gap is the scroller's
     // --cv-live-step-gap (transcriptGrid.ts MARK_LIVE_STEP, transcriptLiveVars).
     if (kind === "acpmux-working" || kind === "acpmux-thinking") {
-      if (row.classList.contains("acpmux-row--below") && row.classList.contains("acpmux-row--after-step"))
-        return transcriptMark.liveStep;
+      if (row.classList.contains("acpmux-row--below") && row.classList.contains("acpmux-row--after-step")) {
+        // Under a step row that ends on a thought it stands the run gap (MARK_LIVE_THOUGHT, model.ts isLiveThought).
+        const above = row.previousElementSibling;
+        const steps = above?.classList.contains("acpmux-activity") ? above.querySelectorAll(".cv-tool") : undefined;
+        return steps?.length && steps[steps.length - 1]!.classList.contains("cv-thought")
+          ? transcriptMark.liveThought
+          : transcriptMark.liveStep;
+      }
       if (row.classList.contains("acpmux-row--after-step")) return transcriptMark.indicator;
       if (row.classList.contains("acpmux-row--below")) return transcriptMark.footerSlot;
       return transcriptMark.indicator;
@@ -121,6 +130,7 @@ export async function traceUpwardAnchors({
     if (previous === null || next === null) return 0;
     const { footer, block, turn, run, liveStep } = tokens;
     if (next === transcriptMark.liveStep && previous !== transcriptMark.worked) return liveStep;
+    if (next === transcriptMark.liveThought && previous !== transcriptMark.worked) return run;
     // transcriptGrid.ts transcriptGap: none after "Worked for" inside its turn; elsewhere a step row.
     if (previous === transcriptMark.worked && next !== transcriptMark.prompt) return 0;
     if (previous === transcriptMark.worked) previous = transcriptMark.step;
@@ -300,6 +310,7 @@ export async function traceUpwardAnchors({
         samples.push({
           frame: samples.length,
           paint,
+          readAt: performance.now(),
           topRowId: top?.id ?? null,
           topRowY: top?.y ?? null,
           requestedPixels: command.asked,

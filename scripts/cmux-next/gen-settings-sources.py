@@ -889,7 +889,14 @@ def section_swift(section, data):
         pieces.append(("list", joined_var_swift(section, data), None, []))
     # The type of each list body: the section type while it stays under MAX_TYPE_LINES, then
     # <type>2, <type>3... (a list the section type forwards). Joins stay on the section type.
-    home, used, index = {}, 0, 0
+    # The section type's own lines count first: its parser constants (a row without a swift_owner puts them in an
+    # `extension <type>` block) and its joins, so the lists only fill what is left (agent-pane-display's 232 lines of
+    # constants took AgentPaneDisplaySettingsSchema to 1029, 2026-11-27).
+    used = sum(line_count(block) + 1 for block in constant_blocks if block[0] == "extension %s {" % section["type"])
+    used += sum(line_count(piece[1]) + 1 for piece in pieces if isinstance(piece, tuple) and piece[0] == "join")
+    used += sum(line_count(piece[1]) + 3 for piece in pieces
+                if isinstance(piece, tuple) and piece[0] == "list" and not piece[2])
+    home, index = {}, 0
     for piece in pieces:
         if isinstance(piece, tuple) and piece[0] in ("list", "part") and piece[2]:
             size = line_count(piece[1]) + 3
@@ -1601,6 +1608,30 @@ def parse_args(argv):
     return check, swift_out
 
 
+def check_former_defaults(facts, loaded):
+    """A former default that is the row's current default (a default flipped back) is no former
+    default: SettingsSchema.formerDefaults would say a stored copy of today's default is an old one
+    (StoredDefaultsTests.formerDefaultsNameSchemaKeys)."""
+    defaults = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("key"), str) and "default" in node:
+                defaults[node["key"]] = node["default"]
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for _, data in loaded:
+        walk(data)
+    for key, values in facts["former_defaults"].items():
+        if key in defaults and any(json.dumps(v) == json.dumps(defaults[key]) for v in values):
+            fail(FACTS_SOURCE, "former_defaults.%s lists %s, the row's current default; drop it"
+                 % (key, json.dumps(defaults[key])))
+
+
 def main(argv=None):
     check, swift_out = parse_args(sys.argv[1:] if argv is None else argv)
     if swift_out is None and not check:
@@ -1633,6 +1664,7 @@ def main(argv=None):
     outputs[PAGE_SWIFT] = page_layout_swift(page, sections)
     outputs[PAGE_CATEGORIES_SWIFT] = page_categories_swift(page)
     outputs.update(row_fact_outputs())
+    check_former_defaults(load_row_facts(), loaded)
     drifted = []
     for path, text in outputs.items() if swift_out is not None else ():
         full = target(path)

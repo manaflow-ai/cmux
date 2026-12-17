@@ -124,7 +124,7 @@ pub(crate) fn remote_refusal(peer: &str) -> RpcError {
 impl Hub {
     /// The session's revision: its log's last sequence (`lastSeq`).
     pub(crate) fn revision(session: &Session) -> u64 {
-        session.meta().last_seq
+        session.read_meta(|m| m.last_seq)
     }
 
     /// Stop the session as `kill` does, or refuse when the condition does not hold.
@@ -176,10 +176,16 @@ impl Hub {
         if has_child {
             Self::drain_inbound(session).await;
         }
+        // A Claude chat flagged unstored whose conversation Claude did store after all: the
+        // flags clear here too, not only in the idle pass, which reads them only for a session
+        // with a live child, so an unloaded chat kept the stale flag and every conditional stop
+        // refused it `unstored` (shadow-leo: "close sessions that are well and truly done"). One
+        // Claude never stored still refuses: a stop would lose its conversation.
+        self.confirm_claude_stored(session).await;
         // A rate-limit continuation waiting for the reset is no work: the stop closes the chat
         // and starts nothing (`only_rate_limit_waits`). Only the stop reads it so; a release to
         // the terminal still waits for it.
-        if let Some(what) = self.busy_with_as(session, false) {
+        if let Some(what) = self.busy_with_as(session, false, true) {
             return busy(what);
         }
         // An agent host this daemon has not adopted (it could not, or has not yet): what runs
@@ -207,12 +213,25 @@ impl Hub {
 
     /// What keeps the session from being idle, if anything.
     pub(super) fn busy_with(&self, session: &Session) -> Option<&'static str> {
-        self.busy_with_as(session, true)
+        self.busy_with_as(session, true, true)
+    }
+
+    /// `busy_with` apart from work in the background (a process the agent started, a subagent or
+    /// sub-session at work): what still holds a hand-off whose caller has the person's word that
+    /// such work may end with the harness (`release_to_watch.rs`).
+    pub(super) fn busy_beyond_background(&self, session: &Session) -> Option<&'static str> {
+        self.busy_with_as(session, true, false)
     }
 
     /// `busy_with`; without `rate_waits`, a continuation that only waits out a usage limit
-    /// (`only_rate_limit_waits`) does not count.
-    fn busy_with_as(&self, session: &Session, rate_waits: bool) -> Option<&'static str> {
+    /// (`only_rate_limit_waits`) does not count; without `background`, work in the background
+    /// does not.
+    fn busy_with_as(
+        &self,
+        session: &Session,
+        rate_waits: bool,
+        background: bool,
+    ) -> Option<&'static str> {
         if session.turn().is_some()
             || session.harness_turn.load(Ordering::SeqCst)
             || (self.continuation_pending(session)
@@ -238,14 +257,16 @@ impl Hub {
         }
         // Work it started that runs past its own turn: a background subagent, a working
         // sub-session (`work_below.rs`).
-        if session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running() > 0
-            || session.work_below_since.lock().is_ok_and(|v| *v != 0)
+        if background
+            && (session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running()
+                > 0
+                || session.work_below_since.lock().is_ok_and(|v| *v != 0))
         {
             return Some("subagent");
         }
         // A harness's own background process (a dev server, a watcher) ends with its harness;
         // its end is also what a harness starts a turn of its own for (module docs).
-        if self.any_process_running(session) {
+        if background && self.any_process_running(session) {
             return Some("process");
         }
         // A Claude chat with turns but none stored, whose agent did work there: stopped, it would
@@ -260,6 +281,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "stop_if_idle_tests.rs"]
 mod stop_if_idle_tests;

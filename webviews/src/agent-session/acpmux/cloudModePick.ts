@@ -3,14 +3,24 @@
 // carries it to the machine (`CloudStart.mode`), which starts the chat in it when the machine is the
 // person's own (cmux-tui agent_session_start.rs). Leo, 2026-11-10: "but shouldnt the user be allowed
 // to just go through with stuff?". One page holds one pick; every Cloud send from it carries it.
+// Each pick is also Cloud's last one (newChatMode.ts, the bucket Cloud and Auto share, cmux#57157): a
+// page that holds none, such as the next workspace's, tab's or split's, starts on it.
 import { useSyncExternalStore } from "react";
 
 import { cloudStartAgent } from "./harnessModes";
+import { newChatModeFor, rememberNewChatMode, useNewChatMode } from "./newChatMode";
 
 type Pick = { harness: string | undefined; mode: string };
 
 let held: Pick | undefined;
 const listeners = new Set<() => void>();
+/// One subscribe for every render: a new one each render made React resubscribe on every commit.
+function subscribeListeners(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -19,36 +29,43 @@ function emit() {
 /** Holds `mode` as the pick for the next Cloud start on `harness`. */
 export function holdCloudModePick(harness: string | undefined, mode: string): void {
   held = { harness, mode };
+  rememberNewChatMode("cloud", harness, mode);
   emit();
 }
 
-/** The held pick's mode for `harness`; none when nothing is held or it was picked on another harness. */
-export function cloudModePickFor(pick: Pick | undefined, harness: string | undefined): string | undefined {
-  return pick && pick.harness === harness ? pick.mode : undefined;
+/** The held pick's mode for `harness`, else Cloud's last pick for it; none when neither names one.
+ *  Pass `rememberedMode` (from `useNewChatModes`, `null` when none) to keep an open page isolated
+ *  from another tab's later localStorage writes. */
+export function cloudModePickFor(
+  pick: Pick | undefined,
+  harness: string | undefined,
+  rememberedMode?: string | null,
+): string | undefined {
+  if (pick && pick.harness === harness) return pick.mode;
+  return rememberedMode !== undefined ? (rememberedMode ?? undefined) : newChatModeFor("cloud", harness);
 }
 
 /** The Cloud send's `mode` for `harness`. The pick stays held: a send that is refused, held for a
  * check or a sign-in, or retried goes again in the same mode. A start that opens its chat closes
  * this page, and a pick on another harness or a move back to this Mac never applies it. */
-export function cloudStartModePick(harness: string | undefined): { mode?: string } {
-  const mode = cloudModePickFor(held, harness);
+export function cloudStartModePick(harness: string | undefined, rememberedMode?: string | null): { mode?: string } {
+  const mode = cloudModePickFor(held, harness, rememberedMode);
   return mode ? { mode } : {};
 }
 
-/** Tests only: drops the pick. */
+/** Drops this page's pick: a page another tab adopts (App.tsx adoption). Cloud's last pick stays, so
+ * the adopting tab starts on it. */
 export function clearCloudModePick(): void {
   held = undefined;
   emit();
 }
 
-export function useCloudModePick(): Pick | undefined {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => held,
-  );
+/** The mode a Cloud start on `harness` from this page goes in (`cloudModePickFor`), drawn again when
+ * this page holds a pick or any page remembers one. */
+export function useCloudModePick(harness: string | undefined): string | undefined {
+  const pick = useSyncExternalStore(subscribeListeners, () => held);
+  const remembered = useNewChatMode("cloud", harness);
+  return pick && pick.harness === harness ? pick.mode : remembered;
 }
 
 /** What a Cloud send says about its agent for a chat the composer shows on `harness`: the harness
@@ -58,8 +75,10 @@ export function cloudSendAgent(
   family: string | undefined,
   harness: string,
   model: string | undefined,
-): { harness?: string; model?: string; mode?: string } {
-  const pick = cloudStartModePick(harness);
+  cloudOnly = false,
+  rememberedMode?: string | null,
+): { harness?: string; model?: string; mode?: string; cloudOnly?: true } {
+  const pick = { ...cloudStartModePick(harness, rememberedMode), ...(cloudOnly ? { cloudOnly: true as const } : {}) };
   const agent = cloudStartAgent(family, harness);
   if (!agent.named) return pick;
   // The agent the machine runs: a Mac-only profile (claude-sr2) starts its base agent there, with its model.

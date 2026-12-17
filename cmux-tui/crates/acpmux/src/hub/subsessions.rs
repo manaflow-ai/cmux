@@ -196,66 +196,36 @@ pub struct StartRequest {
     /// A refusal may name this host and its paths: false for a Web client, here or
     /// through a peer (`server/requests.rs`).
     pub local: bool,
+    /// Link the child into `lane_reports` so each of its finished, failed, or blocked turns
+    /// automatically reports back to its parent (waking an idle parent or steering into a running
+    /// turn without polling).
+    pub report_to_parent: bool,
 }
 
-/// A sub-session's new worktree (and the folder it was made from) until its
-/// start succeeds: dropped before [`KeptWorktree::keep`] (a later refusal,
-/// failure, or the parent closing meanwhile), it is removed, off the async
-/// runtime.
-struct KeptWorktree {
-    folder: PathBuf,
-    /// `folder` as its start checked it, held open (unix): removed from that very folder.
-    held: Option<Arc<std::fs::File>>,
-    made: crate::subsession_worktree::Worktree,
-    kept: bool,
-    /// A decision trusts `folder` (a person's, an agent's own, or cmux's for a folder it made),
-    /// not an auto-trust rule alone (`ensure_folder_trusted`): the worktree is recorded as
-    /// trusted too.
-    source_decided: bool,
-}
-
-impl KeptWorktree {
-    /// The start succeeded: the worktree stays.
-    fn keep(mut self) {
-        self.kept = true;
+impl StartRequest {
+    /// Options that require starting a separate harness or checkout.
+    pub(crate) fn own_launch_option(&self) -> Option<&'static str> {
+        [
+            ("harness", self.harness.is_some()),
+            ("model", self.model.is_some()),
+            ("effort", self.effort.is_some()),
+            ("cwd", self.cwd.is_some()),
+            ("worktree", self.worktree),
+        ]
+        .into_iter()
+        .find_map(|(field, given)| given.then_some(field))
     }
 }
 
-impl Drop for KeptWorktree {
-    fn drop(&mut self) {
-        if !self.kept {
-            let (folder, held, made) = (self.folder.clone(), self.held.clone(), self.made.clone());
-            std::thread::spawn(move || {
-                let at = crate::subsession_worktree::Dir::held(&folder, held.as_deref());
-                crate::subsession_worktree::remove_worktree(at, &made)
-            });
-        }
-    }
-}
+#[path = "subsession_kept.rs"]
+mod kept;
+use kept::KeptWorktree;
 
 pub(super) use super::subsession_guard::refusal as refused;
 
-/// A short name from the request or the prompt: lowercase words joined by
-/// dashes, at most [`MAX_SHORT_NAME`] characters.
-fn short_name_of(requested: Option<&str>, prompt: &str) -> String {
-    let source = requested.filter(|n| !n.trim().is_empty()).unwrap_or(prompt);
-    let mut out = String::new();
-    for word in source.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
-        let word = word.to_lowercase();
-        let next = if out.is_empty() { word } else { format!("{out}-{word}") };
-        if next.chars().count() > MAX_SHORT_NAME {
-            if out.is_empty() {
-                out = next.chars().take(MAX_SHORT_NAME).collect();
-            }
-            break;
-        }
-        out = next;
-        if requested.is_none() && out.split('-').count() >= 4 {
-            break;
-        }
-    }
-    if out.is_empty() { "task".to_owned() } else { out }
-}
+#[path = "subsession_inherit.rs"]
+mod inherit;
+use inherit::short_name_of;
 
 impl Hub {
     /// The link that makes a chat the person started for `parent`'s
@@ -473,19 +443,12 @@ impl Hub {
         if req.prompt.trim().is_empty() {
             return Err(RpcError::invalid_params("prompt must not be empty"));
         }
-        if req.fork {
-            let own = [
-                ("harness", req.harness.is_some()),
-                ("model", req.model.is_some()),
-                ("effort", req.effort.is_some()),
-                ("cwd", req.cwd.is_some()),
-                ("worktree", req.worktree),
-            ];
-            if let Some((field, _)) = own.iter().find(|(_, given)| *given) {
-                return Err(RpcError::invalid_params(format!(
-                    "a fork runs your harness, model and folder: start_session with fork takes no {field}"
-                )));
-            }
+        if req.fork
+            && let Some(field) = req.own_launch_option()
+        {
+            return Err(RpcError::invalid_params(format!(
+                "a fork runs your harness, model and folder: start_session with fork takes no {field}"
+            )));
         }
         let pm = parent.meta();
         if pm.status == SessionStatus::Closed {
@@ -530,7 +493,7 @@ impl Hub {
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.meta().status == SessionStatus::Closed {
+        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
             let why =
                 crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
             let _ = self.kill_why(&child, false, why).await;
@@ -581,6 +544,8 @@ impl Hub {
                 // Set by the server only where the caller may force (`server/requests.rs`).
                 can_force: req.force_admit,
                 person: false,
+                // A Chief's child is no Chief session: the saturated hold applies to it.
+                chief: false,
                 who: &who,
                 local: req.local,
                 peers: req.local,
@@ -643,13 +608,16 @@ impl Hub {
                 .await?;
             return self.started_reply(parent, pm, fork, &req, &cwd, short, depth, None).await;
         }
+        let model =
+            inherit::inherited_subsession_model(pm, req.harness.as_deref(), req.model.as_deref());
+        let route = self.inherited_subsession_route(pm, &harness).await;
         let request = NewRequest {
             harness: Some(harness),
             name: Some(name),
             cwd: Some(cwd.to_path_buf()),
             checked_cwd: Some(cwd.clone()),
             policy,
-            model: req.model.clone(),
+            model,
             effort: req.effort.clone(),
             remote: pm.remote_origin,
             vm_boundary: pm.vm_boundary,
@@ -657,6 +625,7 @@ impl Hub {
             // Same family: the parent's mode, set below. Another family: the
             // person's default start mode only under a full-access parent.
             keep_harness_mode: true,
+            route,
             subsession: Some(link),
             created_by: Some(super::created_by::agent(&parent.id, pm)),
             lineage: Some(lineage),
@@ -695,6 +664,9 @@ impl Hub {
         // At its prompt's acceptance: the parent's log has `started` only for a child that runs,
         // and before that turn's `turn_ended`.
         let (hub, to, child) = (self.clone(), parent.clone(), probe.clone());
+        if req.report_to_parent {
+            self.lane_link(&parent.id, &probe.id, true);
+        }
         let (prompt, asked) = (req.prompt.clone(), (req.model.clone(), req.effort.clone()));
         let started: Box<dyn FnOnce() + Send> =
             Box::new(move || hub.subsession_started(&to, &child, &prompt, asked));
@@ -843,11 +815,10 @@ impl Hub {
             provenance.set("fromShortName", json!(link.short_name));
         }
         let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-        // An agent a remote device drove (its turn, or its last one, is a Web
-        // turn) prompts under the remote floor, and so does a prompt to a
-        // session whose last turn was one: a family prompt never runs, or
-        // lets the receiver run, below the floor (`remote_floor.rs`).
-        let web = Self::web_turn(from) || Self::web_turn(to);
+        // An agent a remote device drove (its turn, or its last one, is a Web turn) prompts under
+        // the remote floor, and so does a prompt to a session whose last turn was one: a family
+        // prompt never runs, or lets the receiver run, below the floor (`Hub::family_control`).
+        let (control, device) = self.family_control(from, to);
         // A family message waits behind a review box's review, never stops it (`inbox.rs`).
         let stop = self.interrupt_once_queued(to, interrupt && !super::inbox::review_box(to));
         let on_accepted: Option<Box<dyn FnOnce(Value) + Send>> = Some(Box::new(move |v| {
@@ -858,7 +829,8 @@ impl Hub {
             let _ = tx.send(v);
         }));
         let opts = PromptOptions {
-            control: if web { Control::Web } else { Control::Local },
+            control,
+            full_access_device: device,
             prompt_id: Some(prompt_id.unwrap_or_else(|| format!("sub-{}", uuid::Uuid::now_v7()))),
             on_accepted: match &saved {
                 Some(saved) => saved.watch(on_accepted),
@@ -1004,7 +976,10 @@ impl Hub {
         let target = self.resolve(key)?;
         let tm = target.meta();
         let own_parent = parent_ok
-            && caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
+            && caller
+                .read_meta(|m| m.subsession.clone())
+                .as_ref()
+                .is_some_and(|l| l.started_by == target.id);
         if own_parent || self.subsession_is_ancestor(&caller.id, &tm) {
             return Ok(target);
         }
@@ -1032,14 +1007,18 @@ impl Hub {
     ) -> Result<Arc<Session>, RpcError> {
         let target = self.subsession_target(caller, key, parent_ok)?;
         // A child writing to its own parent: the parent's own link is not this caller's business.
-        if caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id) {
+        if caller
+            .read_meta(|m| m.subsession.clone())
+            .as_ref()
+            .is_some_and(|l| l.started_by == target.id)
+        {
             return Ok(target);
         }
-        let mut link = target.meta().subsession.clone();
+        let mut link = target.read_meta(|m| m.subsession.clone());
         for _ in 0..=catalog().max_depth.max {
             let Some(l) = link else { break };
             if l.offered {
-                let name = target.meta().name.clone();
+                let name = target.read_meta(|m| m.name.clone());
                 return Err(refused(
                     "subsessions.person_started",
                     format!(
@@ -1106,7 +1085,7 @@ impl Hub {
         for s in order.iter().rev() {
             // A family prompt still queued would take a run slot later and open it again.
             self.withdraw_family_prompts(s, "closed");
-            if s.meta().status != SessionStatus::Closed {
+            if s.read_meta(|m| m.status) != SessionStatus::Closed {
                 let mut why = why.clone();
                 if s.id != target.id {
                     why.reason = Some(format!(
@@ -1196,7 +1175,7 @@ impl Hub {
     /// Secrets are masked (`secret_scan`) before the text is cut at
     /// `MAX_REPLY_CHARS`, so a cut never leaves a secret's head unmasked.
     pub fn last_reply(&self, s: &Session) -> Option<String> {
-        let last = s.meta().last_seq;
+        let last = s.read_meta(|m| m.last_seq);
         self.reply_between(s, last.saturating_sub(4000), last)
     }
 
@@ -1204,7 +1183,7 @@ impl Hub {
     /// reviewer response to the verdict parser, so it is masked but never
     /// truncated.
     pub(crate) fn last_reply_unbounded(&self, s: &Session) -> Option<String> {
-        let last = s.meta().last_seq;
+        let last = s.read_meta(|m| m.last_seq);
         // Read backwards in pages until this turn's start. A turn can emit more
         // than 4,000 update records, so the summary path's fixed tail is not
         // sufficient for a race verdict.
@@ -1261,7 +1240,7 @@ impl Hub {
 /// Extract and mask one turn's agent reply. `max_chars` is only applied to the
 /// normal session summary path; race callers pass `None` so a reviewer result
 /// remains valid JSON even when it is longer than the summary cap.
-fn masked_reply(
+pub(super) fn masked_reply(
     events: &[crate::store::EventRecord],
     upto: u64,
     max_chars: Option<usize>,
@@ -1315,78 +1294,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(test)]
-mod reply_tests {
-    use super::*;
-    use crate::store::{MemoryStore, SessionMeta};
-
-    #[test]
-    fn unbounded_reply_keeps_long_reviewer_text() {
-        let text = format!(r#"{{"winnerId":"c1","reason":"{}"}}"#, "x".repeat(4_480));
-        let events = text
-            .chars()
-            .enumerate()
-            .map(|(index, chunk)| crate::store::EventRecord {
-                seq: u64::try_from(index + 1).unwrap(),
-                at: 0,
-                dir: "in".into(),
-                kind: "agent_message_chunk".into(),
-                msg: json!({
-                    "method": method::SESSION_UPDATE,
-                    "params": {"update": {"content": {"text": chunk.to_string()}}}
-                }),
-                host_seq: None,
-            })
-            .collect::<Vec<_>>();
-        let last = u64::try_from(events.len()).unwrap();
-        assert!(events.len() > MAX_REPLY_CHARS);
-        assert_eq!(masked_reply(&events, last, None).unwrap(), text);
-        assert!(masked_reply(&events, last, Some(MAX_REPLY_CHARS)).unwrap().ends_with('…'));
-    }
-
-    #[test]
-    fn unbounded_reply_pages_past_four_thousand_stored_chunks() {
-        let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
-        config.store.mode = crate::config::StoreMode::Memory;
-        let hub = Hub::new(config, Box::new(MemoryStore::default()));
-        let session: Arc<Session> = hub.insert_test_session(
-            serde_json::from_value::<SessionMeta>(json!({
-                "schema": crate::store::META_SCHEMA,
-                "id": "race-review",
-                "name": "race review",
-                "harness": "codex",
-                "cwd": "/tmp",
-                "status": "running",
-                "createdAt": 1,
-                "updatedAt": 2
-            }))
-            .unwrap(),
-        );
-        hub.save_meta(&session);
-        let mut chunk_id = 0u64;
-        let mut update = |text: &str| {
-            chunk_id += 1;
-            hub.append(
-                &session,
-                "in",
-                "agent_message_chunk",
-                json!({
-                    "method": method::SESSION_UPDATE,
-                    "params": {"update": {"content": {"text": text}, "chunkId": chunk_id}}
-                }),
-            );
-        };
-        hub.append(&session, "mux", "turn_started", json!({"turnId": "old"}));
-        update("old turn");
-        hub.append(&session, "mux", "turn_started", json!({"turnId": "review"}));
-        let expected = format!(r#"{{"winnerId":"c1","reason":"{}"}}"#, "x".repeat(4_480));
-        for chunk in expected.chars() {
-            update(&chunk.to_string());
-        }
-
-        let got = hub.last_reply_unbounded(&session).expect("review reply");
-        assert_eq!(got, expected);
-        assert!(got.len() > MAX_REPLY_CHARS);
-        assert!(serde_json::from_str::<Value>(&got).is_ok());
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsessions_reply_tests.rs"]
+mod reply_tests;

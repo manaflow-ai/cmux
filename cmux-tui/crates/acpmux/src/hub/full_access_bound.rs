@@ -216,8 +216,10 @@ pub(super) type WriteSeam = std::sync::Mutex<
 >;
 
 /// How long an MDM off push waits for the family messages and answers checked under the old
-/// bound to be written before it cuts them (`hold_until_written`).
+/// bound to be written before it cuts them (`hold_until_written`); a cut message is never written
+/// under the old bound.
 #[cfg(not(test))]
+// timeout: an MDM off must take effect; an unwritten message is cut and the push tries again.
 pub(super) const FAMILY_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 /// Tests: short, so a test sees a push cut and try again in a few seconds.
 #[cfg(test)]
@@ -585,7 +587,7 @@ impl Hub {
     /// a failed append): what the host reported is then unknown.
     fn reported_by_left_host(&self, session: &Session) -> Option<FullAccessView> {
         use crate::rpc::method;
-        let own = session.meta().agent_session_id;
+        let own = session.read_meta(|m| m.agent_session_id.clone());
         let own = known_id(own.as_deref());
         let mut modes: Option<Value> = None;
         let mut mode: Option<String> = None;
@@ -1116,10 +1118,10 @@ pub(super) async fn full_access_forced_off(bound: Option<&mut OffWatch>) {
     std::future::pending().await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "full_access_bound_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "one_read_tests.rs"]
 mod one_read_tests;

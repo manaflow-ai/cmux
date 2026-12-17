@@ -176,7 +176,8 @@ await requireBrowserLane("agent-pane-attach-links.test.ts", async () => {
     const page = await context.newPage();
     await open(page);
     await attach(page).click();
-    const composer = page.locator(".acpmux-composer");
+    // The inline view (default) places the picked links directly in the prompt.
+    const composer = page.locator(".acpmux-composer .acpmux-md");
     await composer.getByText("drafts/").waitFor({ timeout: 5_000 });
     await composer.getByText("release notes.md").waitFor({ timeout: 5_000 });
     await page.locator(".acpmux-composer-prompt").click();
@@ -201,7 +202,8 @@ await requireBrowserLane("agent-pane-attach-links.test.ts", async () => {
     const page = await context.newPage();
     await open(page);
     await attach(page).click();
-    const composer = page.locator(".acpmux-composer");
+    // The inline view (default) places the picked links directly in the prompt.
+    const composer = page.locator(".acpmux-composer .acpmux-md");
     await composer.getByText("release notes.md").waitFor({ timeout: 5_000 });
     await page.locator(".acpmux-composer-prompt").click();
     await page.keyboard.type("/plan compare these");

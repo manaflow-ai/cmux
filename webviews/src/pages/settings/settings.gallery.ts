@@ -1,23 +1,23 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-import { mockAgentKeys } from "./mockAgentKeys";
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
 import type {
   AccountsCmux,
   AccountsRow,
   AccountsState,
-  CloudEnvironmentsState,
   HarnessesState,
   HostLists,
-  IntegrationRow,
   ProviderAccount,
+  IntegrationRow,
 } from "./ops";
 import { pageDensities, pageDensityPlay } from "../../gallery/pageDensityFixtures";
 import { minutesAgo, GALLERY_NOW } from "../../gallery/clock";
 import { categories, categoryOf, defaultCategory, isCategory } from "./categories";
 import { MockTeams } from "./mockTeams";
+import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironments";
+import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState, mockDomains } from "./mockProvider";
+import { mockDevicesState, mockDomains, mockGitHub, withGitHubIdentities, mockWebKitSites } from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -45,16 +45,17 @@ const account: AccountsRow = {
   status: "Signed in",
   statusKind: "success",
   busy: false,
-  buttons: [button("reauth", "Re-authenticate"), button("connect", "Connect to CodeRouter")],
-  linked: [{ id: "sample-account", label: "Sample research account", state: "Healthy", healthy: true, busy: false }],
+  buttons: [button("reauth", "Re-authenticate")],
   note: null,
   outcome: null,
-  confirm: null,
   paste: null,
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
-  detail: "s…@e…",
+  name: "Sam Okafor",
+  detail: "sam@example.com",
+  avatar: null,
+  initials: "SO",
   status: "Signed in",
   statusKind: "success",
   busy: false,
@@ -67,15 +68,22 @@ const cmuxSignedIn: AccountsCmux = {
 };
 const cmuxSignedOut: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
+  signInBackend: "Signs in to Development backend · dev-abc.cmux.dev",
   error: "Sign-in did not finish: Sign-in timed out. Check your connection and try again. (TIMED_OUT)",
 };
 const cmuxSigningIn: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signing in…",
   statusKind: "neutral",
   busy: true,
@@ -87,14 +95,13 @@ const accounts = (patch: Partial<AccountsRow> = {}, state: Partial<AccountsState
   refresh: "Refresh",
   refreshing: false,
   cmux: cmuxSignedIn,
-  removeTitle: "Remove from CodeRouter",
   groups: [{ id: "sample", title: "Sample providers", rows: [{ ...account, ...patch }] }],
   ...state,
 });
 /** The Active Team menu and the Teams group over sample teams, after `edit` (a gesture or a flag). */
 const activeTeamRow = (teams: MockTeams): NonNullable<AccountsState["teams"]> => ({
   title: "Active Team",
-  help: "Cloud machines, CodeRouter and phone access use this team.",
+  help: "Cloud machines and phone access use this team.",
   options: teams.teams.map((team) => ({ id: team.id, name: team.name, active: team.id === teams.active })),
   disabled: false,
   note: null,
@@ -221,22 +228,14 @@ const autoCloudPlay = async (ctx: Parameters<NonNullable<SettingsPageVariant["pl
   card.setAttribute("data-gallery-capture", "");
   card.scrollIntoView({ block: "center" });
 };
-const rowShapeEnvironments: CloudEnvironmentsState = {
-  available: true,
-  loading: false,
-  error: null,
-  environments: [
-    {
-      id: "env-row-shape",
-      name: "Research environment",
-      repo: "manaflow-ai/cmux@feat-cmux-next",
-      setup_script: "bun install",
-      status: "failed",
-      error: "setup exited 3",
-      log_tail: "lockfile mismatch",
-    },
-  ],
-};
+const rowShapeEnvironments: CloudEnvironment[] = [
+  mockDefaultEnvironment,
+  {
+    ...mockTeamEnvironment,
+    id: "env_0000000000000000000000f3",
+    name: "Research environment for the long-running eval jobs",
+  },
+];
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
 const input = (selector: string, value: string): PageFixtureStep => ({ selector, action: "input", value });
 const wait = (selector: string): PageFixtureStep => ({ selector, action: "wait" });
@@ -310,6 +309,11 @@ const variant = (section: string, extra: Omit<SettingsPageVariant, "section"> = 
     throw new Error(`settings gallery: ${JSON.stringify(section)} is not a Settings category or alias`);
   return { section, host, accounts: accounts(), ...extra };
 };
+/** The host with no space or workspace theme: the Color scheme row shows appearance.theme alone. */
+const noScopeTheme: Partial<HostLists> = {
+  ...host,
+  theme: { levels: ["room", "workspace"], current: { room: null, workspace: null } },
+};
 /** The Endpoint form captured in view (the tab sits below the Agents list), once `ready` shows. */
 const showEndpoint =
   (ready = "[data-agents-endpoint]") =>
@@ -358,6 +362,11 @@ export const heightChangingVariants: Record<string, SettingsPageVariant> = {
 };
 
 const variants: Record<string, SettingsPageVariant> = {
+  "work-style-terminals": variant("general", {
+    focus: "tabs.newTabTemplate",
+    options: { values: { "tabs.newTabTemplate": "terminal" } },
+    note: "Workflow > Work style set to Terminals: Cmd-T and Cmd-N open a terminal, not the New Tab page.",
+  }),
   "model-picker-placement-inherited": variant("chat", {
     focus: "agentPane.display.harnessPlacement",
     host: { ...host, harness_placement: "left" },
@@ -393,12 +402,20 @@ const variants: Record<string, SettingsPageVariant> = {
     note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
   }),
 };
+// A category whose only part is a card behind a Labs setting draws nothing while the lab is off
+// (AutomationsCard returns null without labs.automations, #56635), so its plain state never shows
+// a card and the stage stops on "Gallery control missing: [data-card]". Each such category's plain
+// state turns its lab on; add the next gated category here.
+const categoryLabs: Record<string, Record<string, unknown>> = {
+  automations: { "labs.automations": true },
+};
 for (const category of categories) {
   // The theme studio (every bundled theme) is Appearance's since the Theme page moved there.
   const allThemes = category.id === "appearance";
   // Variant names are lower kebab case: the New Tab category's id is newTab.
   const name = category.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[name] = variant(category.id, { allThemes });
+  const labs = categoryLabs[category.id];
+  variants[name] = variant(category.id, { allThemes, ...(labs && { options: { values: labs } }) });
   variants[`${name}-customized`] = variant(category.id, { allThemes, options: { values: customValues } });
   // Every group gets a scroll/focus target, including controls below the initial viewport.
   for (const [index, group] of category.groups.entries())
@@ -1011,8 +1028,8 @@ Object.assign(variants, {
       "dore-empyrean": DORE_EMPYREAN,
     },
     steps: [
-      wait('[data-card="backdrop"]'),
-      { selector: '[data-card="backdrop"] button[aria-pressed="true"]', action: "focus" },
+      wait('[data-card="backgroundShelf"]'),
+      { selector: '[data-card="backgroundShelf"] button[aria-pressed="true"]', action: "focus" },
     ],
     note: "The background picker grouped into Dark Art, Museum Icons, Calm and Doré, credited, one picked.",
   }),
@@ -1111,6 +1128,13 @@ Object.assign(variants, {
   }),
   "not-found": variant("general", { options: { failing: { "cmux.settings.snapshot": "cmux.settings.not_found" } } }),
   "managed-controls": variant("browser", { focus: "browser.remoteLocalhost" }),
+  // Sites Moved to WebKit: the built-in browser.siteEngines sites (Spotify, Netflix, ...) above one learned site.
+  "webkit-sites": variant("browser", {
+    focus: "browser.learnedWebKitSites",
+    host: { ...host, browser_webkit_sites: mockWebKitSites(undefined) },
+    options: { values: { "browser.learnedWebKitSites": ["listen.tidal.com"] } },
+    note: "The built-in WebKit sites, read-only and labeled Built-in, above the person's own site and the Add field.",
+  }),
   "empty-rooms": variant("rooms", { host: { ...host, rooms: [], browser_profiles: [] } }),
   "unsupported-rooms": variant("rooms", { host: { ...host, rooms: null } }),
   "empty-machines": variant("machines", { host: { ...host, machines: [] } }),
@@ -1180,9 +1204,9 @@ Object.assign(variants, {
       card.scrollIntoView({ block: "center" });
     },
   }),
-  "cloud-environments-row-shape": variant("cloud", {
+  "cloud-environments-row-shape": variant("projects", {
     environments: rowShapeEnvironments,
-    note: "One failed Cloud Environment row with status, repository, error log and actions.",
+    note: "Projects & Setup: the Default, marked and open, above a team environment with a long name.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");
@@ -1314,17 +1338,69 @@ Object.assign(variants, {
     options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
     note: "Match System Appearance: a light and a dark theme.",
   }),
+  // #80076: a workspace theme that is a light/dark pair. Its note names the side in effect: Rose
+  // Pine Dawn under light, Dracula under dark (ScopeOverrides.tsx), never the raw pair.
+  "theme-sides-override": variant("theme", {
+    allThemes: true,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    host: {
+      ...host,
+      theme: { levels: ["room", "workspace"], current: { room: null, workspace: "light:Rose Pine Dawn,dark:Dracula" } },
+    },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-override="workspace"]')],
+    note: "A workspace theme pair: the note names the scheme of the side in effect.",
+  }),
+  // #80076 (themeSides.ts): appearance.theme is one light and one dark scheme; the Color scheme
+  // picker lists the side in effect only. Shot in both gallery schemes: the light shot lists light
+  // schemes and shows the light slot, the dark shot the dark ones.
+  "theme-sides-picker": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "The Color scheme picker on a light/dark pair: light lists light schemes with Catppuccin Latte chosen; dark lists dark schemes with Catppuccin Mocha chosen.",
+  }),
+  "theme-sides-row": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "One stored pair: the row shows the light slot under a light appearance and the dark slot under a dark one, so switching the system appearance flips it.",
+  }),
+  "theme-sides-migrated": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    // What the settings owner writes for an old single "Dracula" (theme_sides.rs migrated()).
+    options: { values: { "appearance.theme": "light:Apple System Colors Light,dark:Dracula" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "An old single theme (Dracula, a dark scheme) after the one-time migration: dark keeps Dracula; light gets the default, Apple System Colors Light.",
+  }),
+  "theme-sides-legacy-single": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "Dracula" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "An old single theme before the settings owner migrates it: the page reads it as the same two slots (slotsOf).",
+  }),
   "theme-overrides": variant("theme", {
     allThemes: true,
     options: { values: { "appearance.theme": "Nord" } },
     host: {
       ...host,
       theme: {
-        levels: ["room", "workspace", "terminal"],
-        current: { room: null, workspace: "Tokyo Night", terminal: "Gruvbox Dark" },
+        levels: ["room", "workspace"],
+        current: { room: "Gruvbox Dark", workspace: "Tokyo Night" },
       },
     },
-    note: "Scope overrides inline on the setting (P4): no space, workspace or terminal tabs.",
+    note: "Scope overrides inline on the setting (P4): no space or workspace tabs. A terminal takes its workspace's theme.",
   }),
   "theme-app-separate": variant("theme", {
     allThemes: true,
@@ -1691,21 +1767,10 @@ Object.assign(variants, {
     steps: [click('[data-chief="agent_release"]'), wait('[data-card="chiefs"] section.chief-editor')],
     note: "A Chief row opens its editor in the card: backend, lock and history, never a dialog.",
   }),
-  // Settings > Chief's look with the pet off (the default): the Chief's character stays checked.
-  "chief-pet-off": variant("chief", {
-    focus: "home.chiefPetMascot",
-    note: "Chief Pet, pet off: the chosen character (Orb) is checked; Show Pet floats it.",
-  }),
-  // Settings > Chief's look with Mochi, the first animated set, picked and the pet shown.
-  "chief-pet-mochi": variant("chief", {
-    focus: "home.chiefPetMascot",
-    options: { values: { "home.chiefPetMascot": "mochi", "home.chiefPetEnabled": true } },
-    note: "Chief Pet with Mochi picked: the preview and the checked card show its static frame.",
-  }),
-  // Settings > Chief > Look's foot: the chat's Bubble Style, the row a search for it lands on.
+  // Settings > Chief > Chat: the chat's Bubble Style, the row a search for it lands on.
   "chief-look-bubbles": variant("chief", {
     focus: "home.chiefBubbleStyle",
-    note: "Look: the pet, the characters, then Bubble Style at the card's foot (no Chief Chat card of its own).",
+    note: "Chat: Bubble Style and Show the Feed in Chief in the Chief Chat card.",
   }),
   "agents-add-custom": variant("agents", {
     focus: "agents.add",
@@ -1835,7 +1900,49 @@ Object.assign(variants, {
   }),
   "accounts-cmux-signing-in": variant("accounts", {
     accounts: accounts({}, { cmux: cmuxSigningIn }),
-    note: "Sign In to cmux in progress: open it in the browser, or cancel.",
+    note: "Sign In to cmux in progress: the spinner in the mark's place, one status line, Open in Browser as a link and Cancel.",
+  }),
+  "accounts-cmux-switching": variant("accounts", {
+    accounts: accounts(
+      {},
+      {
+        cmux: {
+          ...cmuxSigningIn,
+          name: "Sam Okafor",
+          detail: "samuel.okafor.longname@example-company.com",
+          initials: "SO",
+        },
+      },
+    ),
+    note: "Switch Account in progress: the old account appears only as the one that stays signed in until the new sign-in finishes.",
+  }),
+  "accounts-cmux-signed-in": variant("accounts", {
+    accounts: accounts({}, { cmux: { ...cmuxSignedIn, detail: "samuel.okafor.longname@example-company.com" } }),
+    note: "Signed in: a long email wraps on the text column instead of being cut.",
+  }),
+  "accounts-cmux-switch-failed": variant("accounts", {
+    accounts: accounts({}, { cmux: { ...cmuxSignedIn, error: "Sign-in did not finish. Try again." } }),
+    note: "A switch that did not finish: still the old account, the failure on its own line under the email.",
+  }),
+  "accounts-cmux-signed-out-failed": variant("accounts", {
+    accounts: accounts({}, { cmux: cmuxSignedOut }),
+    note: "Signed out after a failed sign-in: Not signed in, the failure, Sign In.",
+  }),
+  "accounts-github-merged": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.merged)),
+    note: "One GitHub list: the App and gh for the same login are one row with both grants, the default marked once, an App-only org after.",
+  }),
+  "accounts-github-cli-only": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.cliOnly)),
+    note: "gh logins only: the signed-out one's one button is Sign In; More adds the App.",
+  }),
+  "accounts-github-app-only": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.appOnly)),
+    note: "The App only: Reconfigure and Disconnect in the row's More menu.",
+  }),
+  "accounts-github-empty": variant("accounts", {
+    accounts: withGitHubIdentities(accounts({}, mockGitHub.empty)),
+    note: "No GitHub account yet: one Add GitHub Account… menu (GitHub CLI or the cmux GitHub App).",
   }),
   "accounts-refreshing": variant("accounts", {
     accounts: accounts(
@@ -1849,12 +1956,6 @@ Object.assign(variants, {
       statusKind: "attention",
       note: "Reconnect to try again.",
       outcome: { kind: "danger", text: "The account service is unavailable." },
-      linked: [{ id: "sample-account", label: "Sample account", state: "Expired", healthy: false, busy: false }],
-    }),
-  }),
-  "accounts-confirmation": variant("accounts", {
-    accounts: accounts({
-      confirm: { text: "Connect this sample account to CodeRouter?", confirm: "Connect", cancel: "Cancel" },
     }),
   }),
   "accounts-paste": variant("accounts", {
@@ -1870,15 +1971,25 @@ Object.assign(variants, {
   }),
   "accounts-team-roles": variant("accounts", {
     accounts: withTeams(),
-    note: "Teams: each team with your role (Admin or Member), the active one marked, and New Team.",
+    note: "Teams: one list, the active team checked; each team with your role (Admin or Member) and Details.",
   }),
   "accounts-team-roles-unknown": variant("accounts", {
     accounts: withTeams((teams) => (teams.rolesUnknown = true)),
-    note: "Only the sign-in service answered: roles read Role unknown.",
+    note: "Only the sign-in service answered: the rows show no role line rather than Role unknown.",
+  }),
+  "accounts-team-pick-held": variant("accounts", {
+    accounts: (() => {
+      const state = withTeams();
+      return {
+        ...state,
+        teams: state.teams && { ...state.teams, disabled: true, note: "A team switch is being saved." },
+      };
+    })(),
+    note: "Picking is held (a managed device, or a switch being saved): the checked row stays, the others cannot be picked.",
   }),
   "accounts-team-admin": variant("accounts", {
     accounts: withTeams((teams) => teams.run({ action: "team.details", team: "team-personal" })),
-    note: "Details as an admin: your role, member count and plan, members (You marked), pending invitations, Rename and Delete.",
+    note: "Details as an admin: your role, member count and plan, members with pictures or initials (You marked), pending invitations, Rename and Delete.",
   }),
   "accounts-team-member": variant("accounts", {
     accounts: withTeams((teams) => teams.run({ action: "team.details", team: "team-acme" })),
@@ -1937,10 +2048,6 @@ Object.assign(variants, {
     }),
     note: "Join Team: the team joins your list as a member and becomes your active team.",
   }),
-  "accounts-team-create": variant("accounts", {
-    accounts: withTeams((teams) => teams.run({ action: "team.new" })),
-    note: "New Team: you become its admin and it becomes your active team.",
-  }),
   "accounts-team-deleted": variant("accounts", {
     accounts: withTeams((teams) => {
       teams.run({ action: "team.details", team: "team-personal" });
@@ -1955,7 +2062,7 @@ Object.assign(variants, {
       {
         teams: {
           title: "Active Team",
-          help: "Cloud machines, CodeRouter and phone access use this team.",
+          help: "Cloud machines and phone access use this team.",
           options: [
             { id: "sample-team-1", name: "Sample team", active: true },
             { id: "sample-team-2", name: "Another sample team", active: false },
@@ -1967,7 +2074,7 @@ Object.assign(variants, {
         teamList: null,
       },
     ),
-    note: "The active team switcher: one row with a pop-up menu of the teams, the active one checked.",
+    note: "A host without the roles list: the same list of teams to pick from, the active one checked, no Details.",
   }),
   "accounts-success": variant("accounts", {
     accounts: accounts({ outcome: { kind: "success", text: "Account connected." } }),
@@ -2078,19 +2185,6 @@ variants["github-connect-empty"] = variant("accounts", {
     },
   ),
 });
-// Settings > Accounts > Team agent keys (TeamAgentKeysCard.tsx): admin, member, signed out,
-// personal team and a conflict refusal, each with the app's copy (mockAgentKeys.ts).
-for (const [state, agentKeys] of Object.entries(mockAgentKeys)) {
-  // Variant names are lower kebab case: the mock's `signedOut` is `signed-out` here.
-  const name = state.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[`team-agent-keys-${name}`] = variant("accounts", {
-    accounts: accounts({}, { agentKeys }),
-    play: async (ctx) => {
-      await ctx.waitFor(() => ctx.document.querySelector('[data-card="team-agent-keys"]'));
-      ctx.document.querySelector<HTMLElement>('[data-card="team-agent-keys"]')!.scrollIntoView({ block: "center" });
-    },
-  });
-}
 variants["github-connect-pending"] = variant("accounts", {
   accounts: accounts(
     {},
@@ -2154,19 +2248,8 @@ variants["devices-screen-sharing-offline"] = variant("devices", {
 
 for (const { name, scale } of pageDensities) {
   variants[`density-${name}`] = variant("appearance", {
-    note: `${name}: scaled content, controls and navigation, with centered disclosure content and concentric corners on hover.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.hover({ selector: ".content .more-options" });
-    },
-  });
-  variants[`density-${name}-disclosure-open`] = variant("appearance", {
-    note: `${name}: centered disclosure content with its rows open.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.click({ selector: ".content .more-options" });
-      await ctx.hover({ selector: ".content .more-options" });
-    },
+    note: `${name}: scaled content, controls and navigation.`,
+    play: pageDensityPlay(scale),
   });
 }
 
@@ -2202,17 +2285,14 @@ export default settingsPageEntry({
     "pages/settings/components/ArtBrowser.tsx",
     "pages/settings/components/BackdropLink.tsx",
     "pages/settings/components/BackdropScope.tsx",
-    "pages/settings/components/ChiefPetCard.tsx",
     "pages/settings/components/ChannelsCard.tsx",
     "pages/settings/components/ImportSuggestionsCard.tsx",
-    "pages/settings/components/VoiceInputCard.tsx",
     "pages/settings/components/FontPicker.tsx",
     "pages/settings/components/GhosttyDiagnostics.tsx",
     "pages/settings/components/GroupList.tsx",
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",
     "pages/settings/components/HostSections.tsx",
-    "pages/settings/components/MoreOptions.tsx",
     "pages/settings/components/PlaceholderSection.tsx",
     "pages/settings/components/ReadOnlyBanner.tsx",
     "pages/settings/components/RowNotice.tsx",

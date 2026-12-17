@@ -23,11 +23,13 @@ impl Translator {
                         let suggestions = prompt_suggestions::enabled_in_settings() && !for_agent;
                         let mut request = initialize_request(suggestions);
                         if self.stop_condition.load(std::sync::atomic::Ordering::Relaxed) {
-                            request.set_path(&["hooks", "Stop"], json!([{"hookCallbackIds": [super::hook_callback::STOP_CALLBACK], "timeout": 5}]));
+                            request.set_path(&["hooks", "Stop"], json!([{"hookCallbackIds": [super::hook_callback::STOP_CALLBACK], "timeout": super::hook_callback::STOP_TIMEOUT_S}]));
                         }
                         if self.plugin_hook_home.get().is_some() {
                             super::hook_callback::add_tool_hooks(&mut request);
                         }
+                        // The person's hook providers, after the daemon's own entries.
+                        crate::hook_providers::add_to_initialize(&mut request, &self.providers());
                         let mut lines = vec![json!({
                             "type": "control_request",
                             "request_id": format!("init-{}", id),
@@ -93,6 +95,8 @@ impl Translator {
                             .is_some_and(|t| t.trim_start().starts_with("/clear"))
                         {
                             self.dedupe.reset();
+                            self.path_rules.reset();
+                            self.dir_rules.reset();
                         }
                         // The hub's prompt for the turn Claude Code runs on steers it read after
                         // its turn ended: nothing to write (`carry.rs`).
@@ -101,6 +105,9 @@ impl Translator {
                         }
                         let blocks =
                             p.get("prompt").and_then(Value::as_array).cloned().unwrap_or_default();
+                        // The files the hub's prefetch attached are in the context from now
+                        // on: a later Read of them is stubbed (dedupe.rs, RFD 0160).
+                        self.dedupe_prefetch(&blocks).await;
                         let content: Vec<Value> = blocks
                             .iter()
                             .map(|b| match b.get("type").and_then(Value::as_str) {
@@ -154,6 +161,8 @@ impl Translator {
                         // A new prompt of the hub's: no carried turn waits for one any more.
                         self.clear_carry().await;
                         self.in_turn.store(true, Ordering::SeqCst);
+                        // The turn's first request goes out with this line (`model_calls.rs`).
+                        self.model_clock.requested(super::prompt_cache::now_ms());
                         // A new prompt starts a fresh logical turn. A cancelled compaction may
                         // never emit its boundary/result, so clear its live compaction state here
                         // while retaining the separate late-result attribution marker.
@@ -163,6 +172,8 @@ impl Translator {
                         self.prompt_queued.store(false, Ordering::SeqCst);
                         self.cancelled.store(false, Ordering::SeqCst);
                         self.step_stopped.store(false, Ordering::SeqCst);
+                        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            None;
                         let mut pending = self.pending.lock().await;
                         *self.abandoned.lock().await = pending
                             .iter()
@@ -372,6 +383,28 @@ impl Translator {
                             json!({"type": "control_request", "request_id": format!("mcp-{}", id), "request": {"subtype": "mcp_reconnect", "serverName": server}}),
                         ])
                     }
+                    MCP_STATUS => Outbound::Lines(vec![
+                        json!({"type": "control_request", "request_id": format!("mst-{}", id), "request": {"subtype": "mcp_status"}}),
+                    ]),
+                    MCP_SET_SERVERS => {
+                        let Some(servers) = p.get("servers").filter(|s| s.is_object()) else {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::invalid_params("servers (an object) is required"),
+                            ));
+                        };
+                        if self.in_turn.load(Ordering::SeqCst) {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::new(-32000, "a turn is running")
+                                    .with_data(json!({"reason": MCP_SWAP_BUSY})),
+                            ));
+                        }
+                        // As `MCP_RECONNECT`: the answer carries the ACP id (`mset-<id>`).
+                        Outbound::Lines(vec![
+                            json!({"type": "control_request", "request_id": format!("mset-{}", id), "request": {"subtype": "mcp_set_servers", "servers": servers}}),
+                        ])
+                    }
                     SIDE_QUESTION => {
                         // Check at the writer as well as the hub: the main turn
                         // may have ended after the hub selected the native path.
@@ -429,23 +462,79 @@ impl Translator {
                             "request": {"subtype": "side_question", "question": RECAP_PROMPT},
                         })])
                     }
+                    WARM => {
+                        // Only on an idle process: a pooled agent no chat has taken yet.
+                        if self.in_turn.load(Ordering::SeqCst) {
+                            return Outbound::Reply(Message::err(
+                                id.clone(),
+                                RpcError::invalid_params("a turn is running"),
+                            ));
+                        }
+                        self.pending.lock().await.insert(id.to_string(), Pending::SideQuestion);
+                        Outbound::Lines(vec![json!({
+                            "type": "control_request",
+                            "request_id": format!("side-{}", id),
+                            "request": {"subtype": "side_question", "question": WARM_QUESTION},
+                        })])
+                    }
                     RENAME => self.rename(id, &p).await,
                     method::MUX_SUBAGENT_STOP => self.subagent_stop(id, &p).await,
                     method::MUX_STEER_WITHDRAW => self.withdraw_steer(id, &p).await,
                     // Send now on a steer Claude Code has not read: its step stops, so it
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
+                    //
+                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`; the urgent-steer watcher,
+                    // removed by #75529) stops only a step waiting on the model: Claude Code answers
+                    // an interrupt during a tool call with "The user doesn't want to proceed ...
+                    // STOP", the person's refusal, for a stop no person made (2026-12-01 06:20Z: a Bash
+                    // call cut 2 minutes in, then "You stopped after 4m 39s"). That steer waits for
+                    // the call's result, where Claude Code reads it anyway.
                     method::MUX_STEP_NOW => {
+                        let by = (p.get("by").and_then(Value::as_str) == Some(STEP_BY_WATCHDOG))
+                            .then_some(STEP_BY_WATCHDOG);
                         if !self.in_turn.load(Ordering::SeqCst)
                             || self.steers.lock().await.is_empty()
-                            || self.interrupt_ends_work().await
                         {
                             return Outbound::Reply(Message::ok(
                                 id.clone(),
                                 json!({"interrupted": false}),
                             ));
                         }
-                        Outbound::Lines(vec![self.step_interrupt(Some(id))])
+                        // A foreground subagent would die with the step: nothing stops, and the
+                        // answer says why (`held: "foreground_work"`), so the hub moves that work to
+                        // the background instead and the steer is read at once (`hub/queue_edit.rs`
+                        // `step_now`).
+                        if self.interrupt_ends_work().await {
+                            return Outbound::Reply(Message::ok(
+                                id.clone(),
+                                json!({"interrupted": false, "held": "foreground_work"}),
+                            ));
+                        }
+                        if by.is_some() && self.open_call().await {
+                            return Outbound::Reply(Message::ok(
+                                id.clone(),
+                                json!({"interrupted": false, "held": "tool_running"}),
+                            ));
+                        }
+                        // An agent's or acpmux's steer (a blocker's notice unread past
+                        // the urgent-steer watcher #75529 removed, or Send now on another session's
+                        // message): Claude Code answers the stopped step as a person's "STOP ...
+                        // wait for the user", so a line after it says no one asked for the stop.
+                        // Only the person's own words go without it (`PERSON_STEER_NOW`). Leo,
+                        // 2026-12-01: "this is false stop attribution".
+                        let persons = p
+                            .pointer(&format!("/_meta/{}", super::PERSON_STEER_NOW))
+                            .and_then(Value::as_bool)
+                            == Some(true);
+                        let mut lines = Vec::new();
+                        if !persons {
+                            lines.push(super::steer_batch::step_stopped_line());
+                        }
+                        lines.push(self.step_interrupt(Some(id)));
+                        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            by;
+                        Outbound::Lines(lines)
                     }
                     method::SESSION_FORK => {
                         // Forking needs a new process (--fork-session); the hub does that.
@@ -567,6 +656,8 @@ impl Translator {
     /// (`MUX_STEP_NOW`), when one waits for it.
     pub(super) fn step_interrupt(&self, answer: Option<&Id>) -> Value {
         self.step_stopped.store(true, Ordering::SeqCst);
+        // A person's stop unless the caller names acpmux after this (`MUX_STEP_NOW`'s `by`).
+        *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let request_id = match answer {
             Some(id) => format!("now-{id}"),
             None => format!("int-{}", self.next_control.fetch_add(1, Ordering::SeqCst)),
@@ -631,7 +722,8 @@ pub(super) fn initialize_request(suggestions: bool) -> Value {
     request.set(
         "hooks",
         json!({"PreToolUse": [{
-            "matcher": "*", "hookCallbackIds": [super::hook_callback::SYNC_CALLBACK], "timeout": 90
+            "matcher": "*", "hookCallbackIds": [super::hook_callback::SYNC_CALLBACK],
+            "timeout": super::hook_callback::SYNC_TIMEOUT_S
         }, {
             "matcher": "*", "hookCallbackIds": [super::policy_gate::GATE_CALLBACK],
             "timeout": super::policy_gate::GATE_TIMEOUT_S, "onFailure": "block"
@@ -648,6 +740,33 @@ pub(super) fn initialize_request(suggestions: bool) -> Value {
             "hookCallbackIds": [super::dedupe::DEDUPE_CALLBACK],
             "timeout": super::dedupe::DEDUPE_TIMEOUT_S,
         }));
+    }
+    // Harness magic `pathRules` (`path_rules.rs`): after the call, so it never holds one up.
+    if super::path_rules::enabled() {
+        let entry = json!({
+            "matcher": super::path_rules::PATH_RULES_MATCHER,
+            "hookCallbackIds": [super::path_rules::PATH_RULES_CALLBACK],
+            "timeout": super::path_rules::PATH_RULES_TIMEOUT_S,
+        });
+        match request.pointer_mut("/hooks/PostToolUse").and_then(Value::as_array_mut) {
+            Some(hooks) => hooks.push(entry),
+            None => request.set_path(&["hooks", "PostToolUse"], json!([entry])),
+        }
+    }
+    // Harness magic `dirRules` (`dir_rules.rs`): a directory's rules after the first call that
+    // touches it.
+    if super::dir_rules::enabled() {
+        let entry = json!({
+            "matcher": super::dir_rules::DIR_RULES_MATCHER,
+            "hookCallbackIds": [super::dir_rules::DIR_RULES_CALLBACK],
+            "timeout": super::dir_rules::DIR_RULES_TIMEOUT_S,
+        });
+        if let Some(hooks) = request.pointer_mut("/hooks/PostToolUse").and_then(Value::as_array_mut)
+        {
+            hooks.push(entry);
+        } else {
+            request.set_path(&["hooks", "PostToolUse"], json!([entry]));
+        }
     }
     if suggestions {
         request.set("promptSuggestions", json!(true));

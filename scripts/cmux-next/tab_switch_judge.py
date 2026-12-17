@@ -23,8 +23,9 @@ switch must end on:
                   that ended in the wrong place and snapped)
 
 A frame lasts until the next one, so a picture that stayed for three display refreshes counts three frames.
-Comparisons quantize gray to 32 levels and count the share of pixels that differ; two pictures are the same when at
-most TOLERANCE of the area differs (a blinking terminal cursor is under it).
+Comparisons count the share of pixels that differ, and two pictures match when at most the allowed share differs.
+Most checks quantize gray to 32 levels. Matching content on returns captured through CuaDriver compares unquantized
+gray and counts differences of at least eight levels, so small video encoding changes across buckets do not count.
 
 Budgets (BUDGETS): the returning tab shows its last frame within one display frame, 0 blank frames, 0 wrong frames,
 0 px shift, the insert and the animation end right. Report schema: report() ("tab-switch/v1").
@@ -43,12 +44,13 @@ SHIFT_MATCH = 0.01
 # a little after a display frame boundary; 1 ms of slack on the one-frame budget.
 FRAME_SLACK_MS = 1.0
 QUANT = bytes(v >> 3 for v in range(256))
+VIDEO_LUMA_DELTA = 8
 SCHEMA = "tab-switch/v1"
 SCENARIOS = ("chat-long-return", "terminal-return", "chromium-return", "new-tab", "close-tab")
 # Beside the defaults (scenarios=all): a WebKit page's return, workspaces opened, switched and closed, and rapid
 # sequences whose animations retarget mid-flight (tab_switch_frames.py's docstring says what each drives).
-MORE_SCENARIOS = ("webkit-return", "new-workspace", "switch-workspace", "close-workspace", "rapid-open-5",
-                  "rapid-close-3", "open-while-close")
+MORE_SCENARIOS = ("webkit-return", "chat-chat-return", "new-workspace", "switch-workspace", "close-workspace",
+                  "rapid-open-5", "rapid-close-3", "open-while-close", "browser-split")
 ALL_SCENARIOS = SCENARIOS + MORE_SCENARIOS
 LOADS = ("idle", "cpu", "agents")
 
@@ -66,10 +68,11 @@ def read_segment(path, w, h):
     return frames
 
 
-def crop(frame, w, rect):
-    """The bytes of `rect` (x0, y0, x1, y1, pixels, end exclusive) of a w-wide gray frame, quantized."""
+def crop(frame, w, rect, *, quantized=True):
+    """The bytes of `rect` (x0, y0, x1, y1, pixels, end exclusive) of a w-wide gray frame."""
     x0, y0, x1, y1 = rect
-    return b"".join(frame[y * w + x0:y * w + x1] for y in range(y0, y1)).translate(QUANT)
+    pixels = b"".join(frame[y * w + x0:y * w + x1] for y in range(y0, y1))
+    return pixels.translate(QUANT) if quantized else pixels
 
 
 def diff_share(a, b):
@@ -81,6 +84,16 @@ def diff_share(a, b):
     return (n - x.to_bytes(n, "little").count(0)) / n
 
 
+def video_diff_share(a, b):
+    """The share of raw gray pixels differing by at least one quantization step."""
+    n = len(a)
+    if n == 0 or n != len(b):
+        return 1.0
+    if a == b:
+        return 0.0
+    return sum(1 for left, right in zip(a, b) if abs(left - right) >= VIDEO_LUMA_DELTA) / n
+
+
 def flatness(a):
     """The share of the most common value in a quantized crop."""
     if not a:
@@ -88,8 +101,10 @@ def flatness(a):
     return max(a.count(bytes([v])) for v in set(a[:: max(1, len(a) // 512)])) / len(a)
 
 
-def is_blank(a, before, end, tolerance=TOLERANCE):
-    return flatness(a) >= FLAT_SHARE and diff_share(a, before) > tolerance and diff_share(a, end) > tolerance
+def is_blank(a, before, end, tolerance=TOLERANCE, *, lossy_content=False):
+    diff = video_diff_share if lossy_content else diff_share
+    quantized = a.translate(QUANT) if lossy_content else a
+    return flatness(quantized) >= FLAT_SHARE and diff(a, before) > tolerance and diff(a, end) > tolerance
 
 
 def vertical_shift(a, b, row, max_rows):
@@ -114,7 +129,8 @@ def frames_covered(t, t_next, frame_ms):
     return max(1, int(math.ceil(((t_next - t) * 1000 - FRAME_SLACK_MS) / frame_ms)))
 
 
-def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None, px_per_point=1.0, tolerance=TOLERANCE):
+def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None, px_per_point=1.0,
+                 tolerance=TOLERANCE, *, lossy_content=False):
     """One switch from a segment's frames [(seconds, gray)] and its mark (seconds): the switch record (module doc).
     `content` and `strip` are pixel rects; `reference` is the expected end frame (full gray), else the last frame."""
     out = {"to_content_ms": None, "display_frame_ms": round(frame_ms, 3), "blank_frames": 0, "wrong_frames": 0,
@@ -126,17 +142,20 @@ def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None,
     after = [f for f in frames if f[0] > mark]
     before = (before_frames or frames[:1])[-1]
     end_full = reference if reference is not None else frames[-1][1]
-    cb, ce = crop(before[1], w, content), crop(end_full, w, content)
-    last = crop(frames[-1][1], w, content)
-    out["end_matches_reference"] = diff_share(last, ce) <= tolerance
+    quantized = not lossy_content
+    diff = video_diff_share if lossy_content else diff_share
+    cb = crop(before[1], w, content, quantized=quantized)
+    ce = crop(end_full, w, content, quantized=quantized)
+    last = crop(frames[-1][1], w, content, quantized=quantized)
+    out["end_matches_reference"] = diff(last, ce) <= tolerance
     out["frames_after"] = len(after)
     if not after:
         out["error"] = "no frame after the switch"
         return out
-    crops = [crop(f[1], w, content) for f in after]
+    crops = [crop(f[1], w, content, quantized=quantized) for f in after]
     # The run that equals the end frame to the end of the recording.
     settled = len(after)
-    while settled > 0 and diff_share(crops[settled - 1], ce) <= tolerance:
+    while settled > 0 and diff(crops[settled - 1], ce) <= tolerance:
         settled -= 1
     if settled < len(after):
         out["to_content_ms"] = round((after[settled][0] - mark) * 1000, 2)
@@ -145,10 +164,10 @@ def judge_switch(frames, mark, w, content, frame_ms, reference=None, strip=None,
     first_content = None
     for i in range(settled):
         n = frames_covered(times[i], ends[i], frame_ms)
-        same_before = diff_share(crops[i], cb) <= tolerance
+        same_before = diff(crops[i], cb) <= tolerance
         if same_before:
             continue
-        if is_blank(crops[i], cb, ce, tolerance):
+        if is_blank(crops[i], cb, ce, tolerance, lossy_content=lossy_content):
             out["blank_frames"] += n
             out.setdefault("first_blank_frame", i)
             continue
@@ -236,6 +255,38 @@ def judge_strip(frames, mark, w, strip, frame_ms, px_per_point=1.0, tolerance=TO
     return out
 
 
+def ghost_strip(frames, mark, w, strip, tolerance=TOLERANCE, min_px=4):
+    """A tab shown in the measured pane's own strip on its way somewhere else (browser-split: the new tab drawn in
+    the main pane's strip first, then in the new pane's; Leo, ask c-08552f8ea0). `strip` is the pane's strip before
+    the action. A ghost frame differs from both the strip before the action and its final picture in at least
+    `min_px` columns that are the same before and after: columns the action changes for good (the new pane's half,
+    the selection moving) never count, so the split's own layout motion is not a ghost. Returns
+    main_strip_changed_frames, main_strip_first_frame (after-mark index), main_strip_first_ms and
+    main_strip_first_cols."""
+    out = {"main_strip_changed_frames": 0, "main_strip_first_frame": None, "main_strip_first_ms": None}
+    width = strip[2] - strip[0] if strip else 0
+    before_frames = [f for f in frames if f[0] <= mark] or frames[:1]
+    after = [f for f in frames if f[0] > mark]
+    if not after or width <= 0:
+        out["main_strip_note"] = "no strip frames"
+        return out
+    sb = crop(before_frames[-1][1], w, strip)
+    sf = crop(after[-1][1], w, strip)
+    kept = set(range(width)) - changed_columns(sb, sf, width)
+    for index, (t, gray) in enumerate(after):
+        c = crop(gray, w, strip)
+        if diff_share(c, sb) <= tolerance or diff_share(c, sf) <= tolerance:
+            continue
+        cols = changed_columns(sb, c, width) & kept
+        if len(cols) < min_px:
+            continue
+        out["main_strip_changed_frames"] += 1
+        if out["main_strip_first_frame"] is None:
+            out.update(main_strip_first_frame=index, main_strip_first_ms=round((t - mark) * 1000, 1),
+                       main_strip_first_cols=[min(cols), max(cols)])
+    return out
+
+
 BUDGETS = {
     "to_content_ms": "the returning tab shows its last frame within one display frame",
     "blank_frames": "0 blank frames",
@@ -252,6 +303,22 @@ def budget_fails(switch, label):
     if switch.get("error"):
         fails.append(f"{label}: {switch['error']}")
         return fails
+    if switch.get("gate") == "blank-only":
+        # browser-split: the pane's layout moves by design, so only an empty frame in the new pane fails.
+        if (switch.get("blank_frames") or 0) > 0:
+            fails.append(f"{label}: {switch['blank_frames']} blank frames in the new pane")
+        if switch.get("to_content_ms") is None:
+            fails.append(f"{label}: the new pane never showed its page")
+        if (switch.get("main_strip_changed_frames") or 0) > 0:
+            fails.append(f"{label}: the new tab showed in the main pane's strip first ({switch['main_strip_changed_frames']} "
+                         f"frames from {switch.get('main_strip_first_ms')} ms)")
+        return fails
+    cold = switch.get("cold_evidence")
+    if cold is not None:
+        if cold["changed_frames"]:
+            fails.append(f"{label}: {cold['changed_frames']} changed frames in unchanged source regions")
+        if cold["source_blank_frames"]:
+            fails.append(f"{label}: {cold['source_blank_frames']} blank source-content frames")
     to, frame = switch.get("to_content_ms"), switch.get("display_frame_ms") or 0
     if to is None:
         fails.append(f"{label}: never showed the expected content")

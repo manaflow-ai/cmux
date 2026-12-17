@@ -61,20 +61,65 @@ pub const LANE_WAIT: std::time::Duration =
 /// Measured: one `gh` process each on the Mac, 29.5 MB max RSS for `gh --version` alone (gh
 /// 2.45), within the Mac client's WAITING_MAX of 8.
 pub const OWNER_SLOTS: usize = 4;
+/// How many of those `OWNER_SLOTS` reads may hold at once. The rest stay for the actions that
+/// land work (`token`, issue, comment, draft pull request): a lane whose agents read in a loop
+/// never keeps its own push from starting (the fleet's gh_quota.py kept a write lane for this).
+pub const READ_SLOTS: usize = OWNER_SLOTS - 1;
+
+/// A peer's action slots (`owner_slots`): every action takes one of `all`; a read also takes
+/// one of `reads`, so at least `OWNER_SLOTS - READ_SLOTS` stay free of reads.
+#[derive(Debug)]
+pub struct OwnerSlots {
+    all: Arc<tokio::sync::Semaphore>,
+    reads: Arc<tokio::sync::Semaphore>,
+}
+
+impl OwnerSlots {
+    pub fn new() -> Self {
+        Self {
+            all: Arc::new(tokio::sync::Semaphore::new(OWNER_SLOTS)),
+            reads: Arc::new(tokio::sync::Semaphore::new(READ_SLOTS)),
+        }
+    }
+
+    /// How many actions may still start (of `OWNER_SLOTS`).
+    pub fn available_permits(&self) -> usize {
+        self.all.available_permits()
+    }
+}
+
+impl Default for OwnerSlots {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One admitted action's hold on its peer's slots, released when it is dropped.
+#[derive(Debug)]
+pub struct OwnerPermit {
+    _all: tokio::sync::OwnedSemaphorePermit,
+    _read: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+/// Whether a request (as the peer sent it) is a read, for its slot lane. Anything that does not
+/// parse as one of the actions that land work counts as a read: the stricter lane.
+pub fn is_read(params: &Value) -> bool {
+    !matches!(
+        params.get("action").and_then(Value::as_str),
+        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create")
+    )
+}
 
 /// The slots of the actions of the peer named `peer`: one budget per name for the life of this
 /// daemon, so a reconnect (a new peer while the old one's actions still run) starts none past
 /// `OWNER_SLOTS`. A name's entry goes once nothing holds it.
-pub fn owner_slots(peer: &str) -> Arc<tokio::sync::Semaphore> {
+pub fn owner_slots(peer: &str) -> Arc<OwnerSlots> {
     static SLOTS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Semaphore>>>,
+        std::sync::Mutex<std::collections::HashMap<String, Arc<OwnerSlots>>>,
     > = std::sync::LazyLock::new(Default::default);
     let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
     slots.retain(|_, s| Arc::strong_count(s) > 1 || s.available_permits() < OWNER_SLOTS);
-    slots
-        .entry(peer.to_owned())
-        .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(OWNER_SLOTS)))
-        .clone()
+    slots.entry(peer.to_owned()).or_default().clone()
 }
 /// Whether a Mac lent this daemon GitHub since it started (`hub/github_owner.rs`): its agent
 /// sessions then get git's credential helper, the `gh` shim and GitHub MCP through it
@@ -102,6 +147,7 @@ pub enum GithubAction {
     Issue,
     Comment,
     DraftPr,
+    PrCreate,
     Token,
 }
 
@@ -112,6 +158,7 @@ impl GithubAction {
             Self::Issue => "issue",
             Self::Comment => "comment",
             Self::DraftPr => "draft_pr",
+            Self::PrCreate => "pr_create",
             Self::Token => "token",
         }
     }
@@ -141,6 +188,13 @@ pub struct GithubActionParams {
     /// The permissions a `token` asks for, by GitHub's names (`TOKEN_PERMISSIONS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<serde_json::Map<String, Value>>,
+    /// Whether the repository may contain private fleet text. The Mac's configured repository
+    /// list takes precedence when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<bool>,
+    /// Private words that must not be posted to a public repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leak_words: Option<Vec<String>>,
     /// Unix ms, by the machine's clock: when it stops waiting for the answer
     /// ([`deadline_from`]). The lane sets it; the Mac starts nothing that could finish later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +230,17 @@ fn valid_token_permissions(asked: &serde_json::Map<String, Value>) -> bool {
                 _ => false,
             }
         })
+}
+
+const LEAK_WORDS_MAX: usize = 64;
+const LEAK_WORD_MAX: usize = 256;
+
+fn valid_leak_words(words: &[String]) -> bool {
+    !words.is_empty()
+        && words.len() <= LEAK_WORDS_MAX
+        && words
+            .iter()
+            .all(|word| !word.is_empty() && word.len() <= LEAK_WORD_MAX && !word.contains('\0'))
 }
 
 /// The deadline the lane gives an action it sends at `now_ms`.
@@ -267,9 +332,10 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
     // Each action takes exactly its own fields, so nothing reaches `gh` that its command ignores.
     let (needs, allows): (&[&str], &[&str]) = match r.action {
         GithubAction::Read => (&[], &["issue"]),
-        GithubAction::Issue => (&["title"], &["body"]),
-        GithubAction::Comment => (&["issue", "body"], &[]),
-        GithubAction::DraftPr => (&["branch", "title"], &["base", "body"]),
+        GithubAction::Issue => (&["title"], &["body", "private", "leakWords"]),
+        GithubAction::Comment => (&["issue", "body"], &["private", "leakWords"]),
+        GithubAction::DraftPr => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
+        GithubAction::PrCreate => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
         GithubAction::Token => (&["permissions"], &[]),
     };
     let given = [
@@ -279,6 +345,8 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
         ("title", r.title.is_some()),
         ("body", r.body.is_some()),
         ("permissions", r.permissions.is_some()),
+        ("private", r.private.is_some()),
+        ("leakWords", r.leak_words.is_some()),
     ];
     for (field, present) in given {
         if present && !needs.contains(&field) && !allows.contains(&field) {
@@ -296,6 +364,11 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
             "permissions must be read or write of contents, pull_requests, issues or workflows, \
              or read of checks, actions, statuses or metadata",
         ));
+    }
+    if r.leak_words.as_deref().is_some_and(|words| !valid_leak_words(words)) {
+        return Err(invalid(format!(
+            "leakWords must contain 1..{LEAK_WORDS_MAX} non-empty words of at most {LEAK_WORD_MAX} bytes without NUL"
+        )));
     }
     bounded_text("title", r.title.as_deref())?;
     bounded_text("body", r.body.as_deref())
@@ -332,14 +405,60 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
             opt("--title", &r.title),
             opt("--body", &r.body),
         ],
+        (GithubAction::PrCreate, _) => vec![
+            "pr".into(),
+            "create".into(),
+            opt("--head", &r.branch),
+            opt("--title", &r.title),
+            opt("--body", &r.body),
+        ],
     };
-    if r.action == GithubAction::DraftPr && r.base.is_some() {
+    if matches!(r.action, GithubAction::DraftPr | GithubAction::PrCreate) && r.base.is_some() {
         a.push(opt("--base", &r.base));
     }
-    if matches!(r.action, GithubAction::Issue | GithubAction::Comment | GithubAction::DraftPr) {
+    if matches!(
+        r.action,
+        GithubAction::Issue
+            | GithubAction::Comment
+            | GithubAction::DraftPr
+            | GithubAction::PrCreate
+    ) {
         a.push(repo);
     }
     a
+}
+
+/// The REST form of a `read` (`gh api`, the core pool) that prints the same JSON fields as its
+/// `gh_args` (`--json` views spend the GraphQL pool): what `serve_owner` runs when the Mac's
+/// GraphQL pool is down to its reserve and core is not, so a read never waits on one pool while
+/// the other has calls. `None` for any other action.
+pub fn rest_read_args(r: &GithubActionParams) -> Option<Vec<String>> {
+    if r.action != GithubAction::Read {
+        return None;
+    }
+    let (path, jq) = match r.issue {
+        None => (
+            format!("repos/{}", r.repo),
+            "{nameWithOwner: .full_name, url: .html_url, defaultBranchRef: {name: .default_branch}, \
+             visibility: (.visibility | ascii_upcase)}",
+        ),
+        Some(n) => (
+            format!("repos/{}/pulls/{n}", r.repo),
+            "{number, title, state: (if .merged_at then \"MERGED\" else (.state | ascii_upcase) end), \
+             isDraft: .draft, url: .html_url, headRefName: .head.ref, baseRefName: .base.ref}",
+        ),
+    };
+    Some(vec!["api".into(), path, format!("--jq={jq}")])
+}
+
+/// Whether `e` is the read budget's refusal of a whole pool (`github_pool.rs` `over=pool` or
+/// `over=floor`), the one refusal another pool may answer.
+fn pool_refusal(e: &RpcError) -> bool {
+    e.data
+        .as_ref()
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str)
+        .is_some_and(|r| r == "github.budget.pool" || r == "github.budget.floor")
 }
 
 /// `gh`'s output as text: every GitHub token cut out (`redact_github_tokens`), then at most
@@ -365,9 +484,13 @@ const TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_"
 
 /// `text` with every GitHub token in it (one of `TOKEN_PREFIXES` at the start of a word, whole
 /// or cut off) replaced by `[redacted]`: whatever `gh` prints (a debug setting, a wrapper), no
-/// token goes back to the machine.
+/// token goes back to the machine. A token runs over `-` and `.` too: GitHub's newer
+/// installation tokens (about 390 bytes) carry both (cmux#66109), and a cut at the first one
+/// sent the rest of the token back. A `-` or `.` that ends the run (a sentence's full stop) is
+/// left in the text.
 pub(crate) fn redact_github_tokens(text: &str) -> String {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let token = |c: char| word(c) || c == '-' || c == '.';
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut after_word = false;
@@ -375,7 +498,8 @@ pub(crate) fn redact_github_tokens(text: &str) -> String {
         let prefix = TOKEN_PREFIXES.iter().find(|p| !after_word && rest.starts_with(**p));
         if let Some(prefix) = prefix {
             let tail = rest.get(prefix.len()..).unwrap_or("");
-            let end = tail.find(|c: char| !word(c)).unwrap_or(tail.len());
+            let run = tail.find(|c: char| !token(c)).unwrap_or(tail.len());
+            let end = tail[..run].trim_end_matches(['-', '.']).len();
             out.push_str("[redacted]");
             rest = tail.get(end..).unwrap_or("");
             after_word = true;
@@ -433,12 +557,12 @@ async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>) -> Vec<u
 /// keyring login, or an App token for this one action and no other, which starts only while the
 /// sign-in it was minted with is still lent (`while_lent`).
 async fn execute(
-    r: &GithubActionParams,
+    args: Vec<String>,
     login: &crate::github_app_token::Source,
     app: Option<&crate::github_app_token::AppLease>,
 ) -> Result<String, RpcError> {
     let mut gh = Command::new("gh");
-    gh.args(gh_args(r));
+    gh.args(args);
     login_env(gh.as_std_mut(), login.token());
     gh.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -502,20 +626,30 @@ pub(crate) const LOGIN_REMOVED: [&str; 6] = [
 ];
 
 /// The Mac's gate for `peer`'s request, before anything is spawned: `enabled` is that peer's
-/// saved `githubBroker`, and `slots` bound how many of its actions run at once.
+/// saved `githubBroker`, and `slots` bound how many of its actions run at once; `params` (the
+/// request as sent) says its lane: a read waits behind `READ_SLOTS` other reads, an action that
+/// lands work only behind `OWNER_SLOTS` actions of any kind.
 pub fn admit_owner(
     peer: &str,
     enabled: bool,
-    slots: &Arc<tokio::sync::Semaphore>,
-) -> Result<tokio::sync::OwnedSemaphorePermit, RpcError> {
+    slots: &Arc<OwnerSlots>,
+    params: &Value,
+) -> Result<OwnerPermit, RpcError> {
     if !enabled {
         tracing::warn!(peer, "github broker: refused a request from a peer it is off for");
         return Err(denied("this Mac does not lend its GitHub login to this machine"));
     }
-    slots.clone().try_acquire_owned().map_err(|_| {
-        RpcError::new(-32000, "too many GitHub actions from this machine at once")
+    let busy = |lane: &str| {
+        RpcError::new(-32000, format!("too many GitHub {lane} from this machine at once"))
             .with_data(json!({"reason": "github.busy", "retryable": true}))
-    })
+    };
+    let read = if is_read(params) {
+        Some(slots.reads.clone().try_acquire_owned().map_err(|_| busy("reads"))?)
+    } else {
+        None
+    };
+    let all = slots.all.clone().try_acquire_owned().map_err(|_| busy("actions"))?;
+    Ok(OwnerPermit { _all: all, _read: read })
 }
 
 /// The Mac's side, once `admit_owner` let `peer`'s request in: check it again (the Mac trusts
@@ -533,13 +667,76 @@ pub async fn serve_owner(
     if request.action == GithubAction::Token {
         return serve_token(peer, &request, app).await;
     }
+    let owner_args = if matches!(
+        request.action,
+        GithubAction::Issue
+            | GithubAction::Comment
+            | GithubAction::DraftPr
+            | GithubAction::PrCreate
+    ) {
+        let args = gh_args(&request);
+        let mut guard = crate::server::github_write_leaks::Guard {
+            private: request.private.unwrap_or(false),
+            words: request.leak_words.clone().unwrap_or_default(),
+        };
+        if let Some(list) = crate::server::github_write_leaks::private_list() {
+            let repo = crate::server::github_write_leaks::named_repo(&args);
+            guard.private = crate::server::github_write_leaks::is_private(
+                guard.private,
+                repo.as_deref(),
+                Some(&list),
+            );
+        }
+        let mut sessions = vec![peer.to_owned()];
+        if let Some(session) = request.session_id.as_deref() {
+            sessions.push(session.to_owned());
+        }
+        crate::server::github_write_leaks::check(&args, None, &guard, &sessions)?;
+        let target = if crate::server::github_write_pr_target::enabled() {
+            crate::server::github_write_pr_target::check(&args, None).await?
+        } else {
+            crate::server::github_write_pr_target::Target { args, warning: None }
+        };
+        let caller = format!("{peer}/{}", request.session_id.as_deref().unwrap_or("-"));
+        crate::github_pool::admit_write(&caller, crate::github_pool::write_class_of(&target.args))?;
+        Some(target.args)
+    } else {
+        None
+    };
     let (source, chosen) = crate::github_app_token::choose(&request, app).await;
     let result = match &chosen {
         // Again once the login is chosen (`gh auth status` and a mint take time): `gh` still
         // starts only if it would end before the machine stops waiting, and an App token only
         // while the sign-in it was minted with is still lent.
+        // A read is charged to its caller's budget first (`github_pool.rs`): the lane peer and
+        // the session that asked, against the pool its `gh` command spends (`pool_of`: the
+        // `--json` views are GraphQL).
         Ok(login) => match check_deadline(request.deadline_ms, crate::store::now_ms()) {
-            Ok(()) => execute(&request, login, app).await,
+            Ok(()) if request.action == GithubAction::Read => {
+                let caller = format!("{peer}/{}", request.session_id.as_deref().unwrap_or("-"));
+                let args = gh_args(&request);
+                let pool = crate::github_pool::pool_of(&args);
+                // A single `gh pr view N` (a landing's read before it merges) runs under the
+                // floor; every other read stops there (`github_pool::Class`).
+                let class = crate::github_pool::class_of(&args);
+                match crate::github_pool::admit(&caller, pool, class, login).await {
+                    Ok(()) => execute(args, login, app).await,
+                    // GraphQL is down to its floor or reserve: the same fields over REST, if core
+                    // has calls. Core's own refusal is the answer then.
+                    Err(e) if pool_refusal(&e) => match rest_read_args(&request) {
+                        Some(rest) if crate::github_pool::pool_of(&rest) != pool => {
+                            let core = crate::github_pool::pool_of(&rest);
+                            match crate::github_pool::admit(&caller, core, class, login).await {
+                                Ok(()) => execute(rest, login, app).await,
+                                Err(e) => Err(e),
+                            }
+                        }
+                        _ => Err(e),
+                    },
+                    Err(e) => Err(e),
+                }
+            }
+            Ok(()) => execute(owner_args.unwrap_or_else(|| gh_args(&request)), login, app).await,
             Err(e) => Err(e),
         },
         Err(e) => Err(e.clone()),
@@ -580,10 +777,10 @@ async fn serve_token(
 
 /// Whether `token` has the shape of a GitHub App installation token (`ghs_`), the only kind a
 /// `token` answer may carry.
+/// The rule is cmux-host's (`cloud::github::installation_token`, cmux#66109: GitHub's newer tokens
+/// are ~390 bytes with `-` and `.`).
 pub fn installation_token(token: &str) -> bool {
-    token.starts_with("ghs_")
-        && token.len() <= 255
-        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    cmux_host::cloud::github::installation_token(token)
 }
 
 /// `e` says which login it ran with, whatever data it had (none, for a `gh` that failed to
@@ -597,6 +794,6 @@ fn with_source(mut e: RpcError, source: Option<&str>) -> RpcError {
     e
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "github_broker_tests.rs"]
 mod tests;

@@ -29,6 +29,8 @@
 //!   tried again, or a re-render, reads no model. A failed read is cached too, as no summary.
 //! - Off: `ACPMUX_INBOX_READER=0` in the daemon's environment. In unit tests only a chat a test
 //!   gave a summarizer ([`set_test_summarizer`]) has a reader.
+//! - Its score also decides whether a message wakes a cold chat ([`quiet`], `inbox.rs`
+//!   `inbox_review`): one it rated background or noise waits for the chat's next turn.
 
 use super::*;
 use std::collections::{HashMap, VecDeque};
@@ -48,8 +50,8 @@ const TEXT_BYTES: usize = 3000;
 const GOAL_BYTES: usize = 600;
 /// The longest summary the notice shows, in characters.
 pub(in crate::hub) const SUMMARY_CHARS: usize = 200;
-/// Reads that run at once (`complete.rs` has 4 slots for every caller).
-const SLOTS: usize = 2;
+/// Reads that run at once in one hub (`complete.rs` has 4 slots for every caller).
+pub(in crate::hub) const SLOTS: usize = 2;
 /// Summaries kept.
 const CACHE_CAP: usize = 4096;
 
@@ -92,8 +94,6 @@ impl Cache {
 }
 
 static CACHE: std::sync::LazyLock<StdMutex<Cache>> = std::sync::LazyLock::new(Default::default);
-static READS: std::sync::LazyLock<tokio::sync::Semaphore> =
-    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(SLOTS));
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner())
@@ -183,6 +183,25 @@ pub(in crate::hub) fn parse_read(answer: &str) -> Option<Summary> {
         let line = if cut.len() < line.len() { format!("{cut}…") } else { cut };
         Some(Summary { score, line })
     })
+}
+
+/// The highest score that wakes no cold chat: 1 background, 0 noise (`inbox.rs` "Deadlines").
+pub(in crate::hub) const QUIET_SCORE: u8 = 1;
+
+/// Whether the reader rated message `prompt_id` of chat `session_id` background or noise
+/// ([`QUIET_SCORE`]). False when it read none (a short message, a blocker, a read still running
+/// or failed): such a message wakes as its class says. Takes no model call.
+pub(in crate::hub) fn quiet(session_id: &str, prompt_id: &str) -> bool {
+    if !on(session_id) || !quiet_on() {
+        return false;
+    }
+    let key = (session_id.to_owned(), prompt_id.to_owned());
+    matches!(cache().map.get(&key), Some(Entry::Done(Some(s))) if s.score <= QUIET_SCORE)
+}
+
+/// `ACPMUX_INBOX_QUIET=0` in the daemon's environment lets a rated message wake as its class says.
+fn quiet_on() -> bool {
+    !matches!(std::env::var("ACPMUX_INBOX_QUIET").as_deref(), Ok("0" | "false" | "off"))
 }
 
 /// One message to read.
@@ -286,7 +305,7 @@ impl Hub {
     ) {
         for job in jobs {
             let hub = Arc::clone(self);
-            let goal = session.meta().goal.as_ref().map(|g| g.objective.clone());
+            let goal = session.read_meta(|m| m.goal.clone()).as_ref().map(|g| g.objective.clone());
             self.scope.spawn_named("inbox-reader", async move {
                 let started = Instant::now();
                 let prompt = read_prompt(goal.as_deref(), &job.from, &job.text);
@@ -323,7 +342,7 @@ impl Hub {
         prompt: String,
     ) -> (Duration, Result<String, String>) {
         let queued = Instant::now();
-        let slot = READS.acquire().await;
+        let slot = self.inbox_reads.acquire().await;
         let waited = queued.elapsed();
         let _slot = match slot {
             Ok(slot) => slot,
@@ -354,6 +373,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_reader_tests.rs"]
 mod tests;

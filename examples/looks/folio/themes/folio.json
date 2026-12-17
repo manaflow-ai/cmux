@@ -6,7 +6,7 @@
 // on the warm gray scale, chips and the prompt on the text at 6%, dividers at 9%.
 {
   "name": "Folio",
-  "description": "A document workspace, Light: a warm off-white page, warm ink, a quiet tree sidebar, blue links.",
+  "description": "Off-white pages with blue links.",
 
   // The terminal follows the page; the window, sidebar and pages take this theme.
   "appearance.theme": "Builtin Light",
@@ -54,7 +54,7 @@
 
   // Layout: flat, with one hairline between the sidebar and the page (the sidebar is separated by
   // its tone and that line, never by a card or a gutter); the tab strip shaded a step apart from the page.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

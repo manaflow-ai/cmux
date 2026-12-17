@@ -210,6 +210,30 @@ pub fn peer_row(peer: &str, index: usize, keys: usize) -> Value {
     Value::Object(row)
 }
 
+/// How long [`append_waiting`] waits for a journaled store's writer to catch up.
+const BACKLOG_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// One record through `store.append`. A journaled store refuses an append while its writer is
+/// behind (`AppendError::Backlog`, "the journal writer is behind"): this fixture writes a chat
+/// as fast as it can, and on a slow runner disk it outran the writer, so the quality report's
+/// `v2_pr03b_catchup_ack` panicked in its setup and reported no measure (run 48114730775). The
+/// fixture waits until every record appended so far is durable and tries once more, as the
+/// store's own repair does (`journal_store/repair.rs`, `append_waiting`).
+fn append_waiting(
+    store: &dyn crate::store::Store,
+    id: &str,
+    rec: &crate::store::EventRecord,
+) -> io::Result<()> {
+    let Err(first) = store.append(id, rec) else { return Ok(()) };
+    let durable = store.wait_durable(BACKLOG_WAIT).map_err(|e| io::Error::other(e.to_string()))?;
+    if !durable {
+        return Err(io::Error::other(format!(
+            "{first}; the store's writer was still behind after {BACKLOG_WAIT:?}"
+        )));
+    }
+    store.append(id, rec).map_err(|e| io::Error::other(e.to_string()))
+}
+
 /// One chat's records: `messages` messages in turns of four (the prompt, a tool call, its output,
 /// the answer), the output padded so the log is about `bytes`. Returns the bytes and the last seq.
 pub(crate) fn append_log(
@@ -233,7 +257,7 @@ pub(crate) fn append_log(
             host_seq: None,
         };
         written += serde_json::to_string(&rec).map(|t| t.len() as u64 + 1).unwrap_or(0);
-        store.append(id, &rec).map_err(|e| io::Error::other(e.to_string()))
+        append_waiting(store, id, &rec)
     };
     let update = |update: Value| json!({"method": "session/update", "params": {"sessionId": id, "update": update}});
     for turn in 0..turns {
@@ -493,53 +517,6 @@ pub fn write_scale_home(
     Ok(ids)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_peer_row_has_exactly_its_keys() {
-        for keys in [3, 15, 75] {
-            let row = peer_row("p", 7, keys);
-            assert_eq!(row.as_object().unwrap().len(), keys);
-            assert_eq!(row["sessionId"], "p-00007");
-        }
-    }
-
-    #[test]
-    fn a_seeded_chat_is_its_size_and_listed_by_the_store() {
-        let dir = tempfile::tempdir().unwrap();
-        let bytes = 1 << 20;
-        let (written, last_seq) = write_chat(dir.path(), "sized", "sized", "/w", bytes).unwrap();
-        assert!(written.abs_diff(bytes) * 10 <= bytes, "{written} of {bytes}");
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Local;
-        let store = crate::store::open(&cfg.store, dir.path()).unwrap();
-        let metas = store.list().unwrap();
-        assert_eq!(metas.len(), 1);
-        assert_eq!((metas[0].id.as_str(), metas[0].last_seq), ("sized", last_seq));
-        assert_eq!(last_seq, bytes.div_ceil(SEED_TURN_BYTES) * 4);
-    }
-
-    #[test]
-    fn the_small_home_is_the_god_shape_at_its_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let (home, claude) = (dir.path().join("acpmux"), dir.path().join("claude"));
-        let shape = Shape::small();
-        let made = write_home(&home, &claude, &dir.path().join("work"), &shape).unwrap();
-        assert_eq!(made.others.len(), shape.chats - 1);
-        let jsonl = std::fs::read_to_string(&made.god_jsonl).unwrap();
-        assert_eq!(jsonl.lines().count(), shape.god_messages);
-        // Within 10% of the bytes asked for, the JSONL and the log alike.
-        let near = |got: u64| got.abs_diff(shape.god_bytes) * 10 <= shape.god_bytes;
-        assert!(near(made.god_jsonl_bytes), "{} of {}", made.god_jsonl_bytes, shape.god_bytes);
-        assert!(near(made.god_log_bytes), "{} of {}", made.god_log_bytes, shape.god_bytes);
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Local;
-        let store = crate::store::open(&cfg.store, &home).unwrap();
-        let metas = store.list().unwrap();
-        assert_eq!(metas.len(), shape.chats);
-        let god = metas.iter().find(|m| m.id == made.god).unwrap();
-        assert_eq!(god.last_seq, shape.god_messages as u64);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "god_fixture_tests.rs"]
+mod tests;

@@ -9,6 +9,8 @@ import type { TogglePlace } from "../conversation/togglePlace";
 
 declare global {
   interface Window {
+    /** Pre-mount reveal queued when host `revealTurn` arrives before `pane.js` installs `cmuxAcpmuxBridge`. */
+    __cmuxPendingRevealTurn?: { turn: string; tone?: number; session?: string };
     cmuxAcpmuxBridge?: {
       receive(snapshot: AcpmuxSnapshot): void;
       /** Sets or toggles the inspector and returns its next visibility. */
@@ -77,17 +79,25 @@ declare global {
       applyLinkPlacesChanged?(places: unknown): void;
       /// Scrolls to a turn a `cmux://session/<id>#turn-<turnId>` link names (links.ts), once its row
       /// renders; gives up quietly after a few seconds.
-      revealTurn?(turnId: string): void;
+      revealTurn?(turnId: string, subagentTone?: number, sessionId?: string): void;
       /// Toggle Terminal and Chat (togglePlace.ts): the chat's prompts and the one whose turn is in
       /// view, and the placement at prompt `at`'s turn (null: the latest message) before it shows,
       /// skipped past `until` (ms since 1970): the swap showed the chat without it, so it would jump.
       togglePlace?(): TogglePlace;
       placeToggle?(at: number | null, until?: number): boolean;
+      /// The composer's draft for a swap to the terminal, taken once pasted, and a terminal's draft put in an empty
+      /// composer (toggleDraft.ts); a write past `until` does nothing.
+      toggleDraft?(): string | null;
+      takeToggleDraft?(text: string, until?: number): boolean;
+      putToggleDraft?(text: string, until?: number): boolean;
       /// A dictation change from the host (CmuxNextAgentPane AgentPaneDictation), spliced at the prompt's cursor.
       dictation?(update: DictationUpdate): void;
       /// A design mode highlight from a browser pane (CmuxNextAgentPane AgentPaneDesignSelection):
       /// its chips join the composer and go with the next message (designSelection.ts).
       designSelection?(selection: unknown): void;
+      /// A viewer's change to one of its annotations (the app's `annotations` event): it joins the
+      /// chat's annotation draft (annotations/viewerAnnotationBridge.ts).
+      annotations?(change: unknown): void;
       /// `cmux app chat perf` (the app's `agent.chat.perf`, every build): frames, long tasks,
       /// layout shift and each arriving record's time to paint for `seconds` (chatPerfCapture.ts).
       perfCapture?(options: { seconds?: unknown }): Promise<Record<string, unknown>>;

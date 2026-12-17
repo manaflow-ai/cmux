@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 @testable import CmuxNextApp
 import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild-ass
+/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild
 /// layout shifts ... Already cached things just load immediately." A parked workspace keeps its size
 /// while hidden; when the window or the sidebar changed meanwhile, its chats showed their last
 /// frames at the old size on the first frame back, then jumped to the new one. The window keeps the
@@ -24,6 +25,33 @@ import Testing
         }
 
         func redraw() {
+            let callbacks = waiting
+            waiting = []
+            callbacks.forEach { $0() }
+        }
+    }
+
+    /// A terminal's surface (`TerminalSurfaceView`, ask-c98cbfb7bb): it learns its new size from the reveal's layout,
+    /// and answers after it, at once when its frame at that size already shows, else when that frame lands.
+    final class LaidOutPage: NSView, WorkspacePageRedrawing {
+        var hasDrawnFrame = true
+        /// A size went to Ghostty with the reveal's layout and its frame has not shown yet.
+        var framePending = false
+        private var waiting: [() -> Void] = []
+        private(set) var asked = 0
+        func whenRedrawn(_ body: @escaping () -> Void) {
+            asked += 1
+            waiting.append(body)
+        }
+
+        func revealLayoutDone() { if !framePending { answer() } }
+
+        func land() {
+            framePending = false
+            answer()
+        }
+
+        private func answer() {
             let callbacks = waiting
             waiting = []
             callbacks.forEach { $0() }
@@ -57,8 +85,23 @@ import Testing
     }
 
     /// Shows `view` and lets the window lay it out, its page filling it.
+    ///
+    /// A workspace shown for the first time is made at the main pane's size first, as the app makes one for its window:
+    /// since #75150 a first show at another size than the pane's waits for its drawn pages to redraw there too
+    /// (`WorkspaceContentView.awaitsFirstPaint`), and these fixtures' pages redraw only when a test says so. The one
+    /// hold each test reads is then the one it sets up: a parked workspace shown again after the window changed size.
     static func show(_ view: WorkspaceContentView, in root: WindowRootView) {
+        let first = view.superview == nil
+        if first {
+            view.frame = root.contentHost.bounds
+            view.layoutView.frame = view.bounds
+            view.layoutView.subviews.first?.frame = view.layoutView.bounds
+            #expect(view.frame.width >= 1 && view.frame.height >= 1, "the main pane has no size yet: \(view.frame)")
+        }
         root.show(view)
+        // The guard: a first show at the pane's size swaps at once, so no hold of the fixture's own making stands under
+        // a test's reads (base red until this fixture sized its workspaces: every read ran on a held first show).
+        if first { #expect(root.paintHold.kept == nil, "a first show at the pane's size held the switch") }
         settle(root)
         // The shown workspace fills the main pane, as a window's later passes leave it.
         if let host = view.superview { view.frame = host.bounds }
@@ -115,6 +158,44 @@ import Testing
         root.show(a)
         // Its own loading state covers it at its final size (AgentPaneLoadingView).
         #expect(a.alphaValue == 1)
+        #expect(b.isHidden)
+    }
+
+    /// Leo 2026-11-29: "i leave a tab then resize another tab and then i go back and then it re-renders instead of
+    /// simply already being at hte new position". A terminal's workspace shown again at another size: the window keeps
+    /// the outgoing workspace until the terminal's frame at the new size lands, and no frame shows its old one.
+    @Test func aTerminalShownAgainAtAnotherSizeShowsOnceItsFrameAtThatSizeLands() {
+        let (window, root) = Self.root()
+        defer { window.close() }
+        let terminal = LaidOutPage(), other = DrawnPage()
+        terminal.framePending = true
+        let a = Self.workspace(terminal), b = Self.workspace(other)
+        Self.show(a, in: root)
+        Self.show(b, in: root)
+        window.setContentSize(NSSize(width: 1240, height: 700))
+        root.layoutSubtreeIfNeeded()
+        root.show(a)
+        #expect(terminal.asked == 1, "A's terminal is asked to draw at the new size")
+        #expect(a.alphaValue == 0, "A stays out of sight while its terminal's frame at the new size is not drawn")
+        #expect(!b.isHidden, "B stays on screen meanwhile: no frame of A's terminal at its old size")
+        terminal.land()
+        #expect(a.alphaValue == 1)
+        #expect(b.isHidden)
+    }
+
+    /// A terminal already at its size once the reveal laid it out holds nothing: the switch shows in the same turn.
+    @Test func aTerminalAtItsSizeAfterTheRevealsLayoutShowsAtOnce() {
+        let (window, root) = Self.root()
+        defer { window.close() }
+        let terminal = LaidOutPage(), other = DrawnPage()
+        let a = Self.workspace(terminal), b = Self.workspace(other)
+        Self.show(a, in: root)
+        Self.show(b, in: root)
+        window.setContentSize(NSSize(width: 1240, height: 700))
+        root.layoutSubtreeIfNeeded()
+        root.show(a)
+        #expect(terminal.asked == 1)
+        #expect(a.alphaValue == 1, "no frame to wait for: A shows in the switch's own turn")
         #expect(b.isHidden)
     }
 }

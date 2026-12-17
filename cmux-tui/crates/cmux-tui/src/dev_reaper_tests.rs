@@ -193,12 +193,12 @@ impl Table for Fake {
     }
     fn signal(&mut self, pid: i32, signal: i32) {
         self.signals.push((pid, signal));
-        if signal == libc::SIGKILL || !self.stubborn.contains(&pid) {
-            if self.processes.remove(&pid).is_some() && pid == 110 {
-                if let Some(next) = self.respawn.take() {
-                    self.processes.insert(next.pid, next);
-                }
-            }
+        if (signal == libc::SIGKILL || !self.stubborn.contains(&pid))
+            && self.processes.remove(&pid).is_some()
+            && pid == 110
+            && let Some(next) = self.respawn.take()
+        {
+            self.processes.insert(next.pid, next);
         }
     }
     fn alive(&mut self, pid: i32) -> bool {

@@ -11,6 +11,8 @@ fn req(action: GithubAction) -> GithubActionParams {
         title: None,
         body: None,
         permissions: None,
+        private: None,
+        leak_words: None,
         deadline_ms: None,
     }
 }
@@ -28,6 +30,15 @@ fn each_action_takes_exactly_its_own_fields() {
     let mut r = req(GithubAction::Read);
     r.body = Some("x".into());
     assert!(validate(&r).is_err());
+
+    let mut r = req(GithubAction::PrCreate);
+    r.branch = Some("agent/x".into());
+    r.title = Some("title".into());
+    r.private = Some(true);
+    r.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&r).is_ok());
+    r.issue = Some(1);
+    assert!(validate(&r).is_err(), "a PR create has no issue");
 }
 
 #[test]
@@ -72,6 +83,49 @@ fn every_action_is_one_fixed_gh_command() {
     view.issue = Some(3);
     assert_eq!(gh_args(&view)[..3], ["pr", "view", "3"]);
     assert_eq!(gh_args(&view).last().unwrap(), "--repo=o/r");
+
+    let mut create = req(GithubAction::PrCreate);
+    create.branch = Some("agent/x".into());
+    create.base = Some("feat-cmux-next".into());
+    create.title = Some("--repo=evil/x".into());
+    create.body = Some("body".into());
+    assert_eq!(
+        gh_args(&create),
+        [
+            "pr",
+            "create",
+            "--head=agent/x",
+            "--title=--repo=evil/x",
+            "--body=body",
+            "--base=feat-cmux-next",
+            "--repo=o/r"
+        ]
+    );
+}
+
+#[test]
+fn write_leak_metadata_is_bounded_and_write_only() {
+    let mut issue = req(GithubAction::Issue);
+    issue.title = Some("title".into());
+    issue.private = Some(true);
+    issue.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&issue).is_ok());
+
+    issue.leak_words = Some(Vec::new());
+    assert!(validate(&issue).is_err(), "an explicitly empty leak list is not useful");
+    issue.leak_words = Some(vec!["x".repeat(257)]);
+    assert!(validate(&issue).is_err());
+    issue.leak_words = Some(vec!["x\0host".into()]);
+    assert!(validate(&issue).is_err());
+    issue.leak_words = Some((0..65).map(|n| format!("private-{n:02}")).collect());
+    assert!(validate(&issue).is_err());
+
+    let mut read = req(GithubAction::Read);
+    read.private = Some(true);
+    assert!(validate(&read).is_err());
+    read.private = None;
+    read.leak_words = Some(vec!["private-host".into()]);
+    assert!(validate(&read).is_err());
 }
 
 #[test]
@@ -92,11 +146,14 @@ fn output_limit_never_splits_utf8() {
 
 #[tokio::test]
 async fn the_mac_lends_nothing_to_a_peer_it_is_off_for() {
-    let slots = Arc::new(tokio::sync::Semaphore::new(1));
-    let e = admit_owner("box", false, &slots).unwrap_err();
+    let slots = Arc::new(OwnerSlots::new());
+    let read = json!({"action": "read", "repo": "o/r"});
+    let e = admit_owner("box", false, &slots, &read).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.denied");
-    let held = admit_owner("box", true, &slots).unwrap();
-    let e = admit_owner("box", true, &slots).unwrap_err();
+    let held: Vec<_> = (0..OWNER_SLOTS)
+        .map(|_| admit_owner("box", true, &slots, &json!({"action": "token"})).unwrap())
+        .collect();
+    let e = admit_owner("box", true, &slots, &read).unwrap_err();
     assert_eq!(e.data.unwrap()["reason"], "github.busy");
     drop(held);
     // Whatever the peer sends is checked again on the Mac.
@@ -117,6 +174,17 @@ fn every_github_token_is_cut_out_whole_or_cut_off() {
     assert_eq!(redact_github_tokens(text), want);
     assert_eq!(redact_github_tokens("xghp_kept é ok"), "xghp_kept é ok");
     assert_eq!(redact_github_tokens("(ghp_q)…"), "([redacted])…");
+}
+
+/// GitHub's newer installation tokens are about 390 bytes and carry `-` and `.` (cmux#66109):
+/// the whole token goes, not only its part before the first `-` or `.`; a full stop after it stays.
+#[test]
+fn a_newer_installation_token_with_dashes_and_dots_is_cut_out_whole() {
+    let tail = "AbC_12-xy.Z9-".repeat(29) + "end";
+    let text = format!("token=ghs_{tail}. next ghs_a-b.c\nok");
+    let got = redact_github_tokens(&text);
+    assert_eq!(got, "token=[redacted]. next [redacted]\nok");
+    assert!(!got.contains("xy.Z9") && !got.contains("end"), "no piece of the token stays");
 }
 
 /// The review of the lane part at 1ea8bb6: a request held up on a stalled or sleeping link
@@ -194,4 +262,63 @@ fn every_failed_action_says_which_login_it_ran_with() {
     let data = with_source(coded, Some("keyring")).data.unwrap();
     assert_eq!(data, json!({"reason": "github.app_token", "source": "keyring"}));
     assert_eq!(with_source(RpcError::internal("x"), None).data, None);
+}
+
+/// Reads in a loop never keep an action that lands work from starting: with every read slot
+/// held, a `token` (a push), an issue or a comment still gets in, and another read does not.
+#[test]
+fn reads_never_fill_the_slots_a_push_needs() {
+    let slots = Arc::new(OwnerSlots::new());
+    let read = json!({"action": "read", "repo": "o/r"});
+    let reads: Vec<_> =
+        (0..READ_SLOTS).map(|_| admit_owner("box", true, &slots, &read).unwrap()).collect();
+    let e = admit_owner("box", true, &slots, &read).unwrap_err();
+    assert_eq!(e.data.unwrap()["reason"], "github.busy");
+    let push = admit_owner("box", true, &slots, &json!({"action": "token"})).unwrap();
+    assert_eq!(slots.available_permits(), OWNER_SLOTS - READ_SLOTS - 1);
+    drop(push);
+    // Unparseable or unknown counts as a read: the stricter lane.
+    assert!(admit_owner("box", true, &slots, &json!({})).is_err());
+    drop(reads);
+    assert_eq!(slots.available_permits(), OWNER_SLOTS);
+    assert!(is_read(&json!({"action": "merge"})));
+    assert!(!is_read(&json!({"action": "draft_pr"})));
+    assert!(!is_read(&json!({"action": "pr_create"})));
+}
+
+#[test]
+fn a_graphql_read_has_a_rest_form_on_the_core_pool_with_the_same_fields() {
+    use crate::github_pool::{Pool, pool_of};
+    let mut view = req(GithubAction::Read);
+    assert_eq!(pool_of(&gh_args(&view)), Pool::Graphql);
+    let rest = rest_read_args(&view).unwrap();
+    assert_eq!(rest[..2], ["api", "repos/o/r"]);
+    assert_eq!(pool_of(&rest), Pool::Core);
+    view.issue = Some(3);
+    assert_eq!(pool_of(&gh_args(&view)), Pool::Graphql);
+    let rest = rest_read_args(&view).unwrap();
+    assert_eq!(rest[..2], ["api", "repos/o/r/pulls/3"]);
+    assert_eq!(pool_of(&rest), Pool::Core);
+    // Every field the `--json` view prints, the REST form prints under the same name.
+    let fields = gh_args(&view).iter().find_map(|a| a.strip_prefix("--json=").map(String::from));
+    for field in fields.unwrap().split(',') {
+        assert!(rest[2].contains(field), "{field} missing from {}", rest[2]);
+    }
+    let mut write = req(GithubAction::Comment);
+    write.issue = Some(3);
+    write.body = Some("b".into());
+    assert_eq!(rest_read_args(&write), None, "only reads fall back");
+}
+
+#[test]
+fn only_a_whole_pool_refusal_falls_back() {
+    for whole in ["github.budget.pool", "github.budget.floor"] {
+        let e = RpcError::new(-32044, "x").with_data(json!({"reason": whole}));
+        assert!(pool_refusal(&e), "{whole}");
+    }
+    for other in ["github.budget.caller", "github.budget.pace", "github.command_failed"] {
+        let e = RpcError::new(-32044, "x").with_data(json!({"reason": other}));
+        assert!(!pool_refusal(&e), "{other}");
+    }
+    assert!(!pool_refusal(&RpcError::new(-32044, "x")));
 }

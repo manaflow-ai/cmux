@@ -76,10 +76,10 @@ public final class CEFEngine: BrowserEngine {
         return .available
     }
 
-    /// Why Chromium cannot open a tab now, nil when it can (or may still
-    /// start: idle or loading).
+    /// Why Chromium cannot open a tab now, nil when it can (or may still start: idle or loading). A second copy
+    /// (`CEFSecondCopy`) says `.profileInUse` first, never "downloading", which would open its tabs in WebKit.
     public var unavailableReason: CEFUnavailableReason? {
-        if let pending = runtimeSource.unavailableReason { return pending }
+        if let pending = CEFRuntime.shared.refusedAsSecondCopy ? .profileInUse : runtimeSource.unavailableReason { return pending }
         switch CEFRuntime.shared.state {
         case .failed(let message): return .startFailed(message)
         case .shutDown: return .shutDown
@@ -209,15 +209,11 @@ public final class CEFEngine: BrowserEngine {
     /// The timed steps of Chromium's start in this process (`debug.cef`).
     public var startMarks: [CEFStartMark] { CEFStartSteps.shared.marks }
 
-    /// `startReport.launchMarks(now:)` plus the start's points before `CefInitialize` as `cef.step.<name>`
-    /// (`start_called`, `map_waited_first_frame`, `map_done`, `keychain_done`, `launch_prep_read`, `first_frame_waited`),
-    /// each once, to see which step holds `cef.initialize_start` back; and the first window's steps (see below).
-    ///
-    /// - Parameter now: Seconds since the process started, on the caller's clock.
-    /// - Returns: Each mark's name and its offset from now.
+    /// Chromium startup and first-window points, each named and offset from now on the caller's clock.
     public func launchMarks(now: Double) -> [(name: String, offset: Double)] {
         let uptime = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
-        let steps: Set = ["start_called", "map_waited_first_frame", "map_done", "keychain_done", "launch_prep_read", "first_frame_waited"]
+        let steps: Set = ["start_called", "map_waited_first_frame", "map_done", "keychain_scheduled",
+                          "keychain_started", "keychain_prepared", "keychain_done", "launch_prep_read", "first_frame_waited"]
         let marks = CEFStartSteps.shared.marks
         let points = marks.filter { $0.milliseconds == 0 && steps.contains($0.name) }
         let at: (CEFStartMark) -> Double = { Double($0.startUptimeNanos) / 1e9 - uptime }
@@ -312,6 +308,21 @@ public final class CEFEngine: BrowserEngine {
 
     /// What the fork's page tracker read from host views (for `debug.cef`).
     @MainActor public var trackerStats: CEFTrackerStats { CEFHostView.trackerStats.with(hostedPages: hostedPageFields) }
+    /// The page work a divider drag's frame-timing work line reports (`TransitionFrameLog.workCounts`): running totals of
+    /// page window detaches and attaches and of resize fences made, joined, presented, missed and expired (goal
+    /// instant-splits, gap row 1), and the main-thread microseconds of the detach and attach calls and of the fence joins
+    /// (`detach_us`, `attach_us`, `fence_join_us`). Integer reads only: no hosted page fields.
+    @MainActor public static var dragWorkCounts: [(String, Int)] {
+        let stats = CEFHostView.trackerStats
+        return [("detaches", stats.detaches), ("attaches", stats.attaches), ("fences", stats.resizeFences),
+                ("fence_joined", stats.resizeFenceJoined), ("fence_presented", stats.resizeFencePresented),
+                ("fence_missed", stats.resizeFenceMissed), ("fences_expired", stats.resizeFencesExpired),
+                ("detach_us", micros(stats.detachSeconds)), ("attach_us", micros(stats.attachSeconds)),
+                ("fence_join_us", micros(stats.resizeFenceJoinSeconds))]
+    }
+
+    /// Whole microseconds of `seconds`, for the drag work line's integer deltas.
+    static func micros(_ seconds: Double) -> Int { Int((seconds * 1_000_000).rounded()) }
 
     /// Chromium asked for a window (a link, `window.open`,
     /// `chrome.windows.create`) and no Chromium window of its profile exists:
@@ -325,6 +336,9 @@ public final class CEFEngine: BrowserEngine {
 
     /// Asks the person for files when a page's chooser reaches the app with no agent offer for its tab
     /// (`CEFRuntime+FileDialogs`): the App's made-ahead panel.
+    /// Page file choosers that reached the app (`debug.cef` `file_dialogs`).
+    public var fileDialogReport: [String: String] { CEFRuntime.shared.fileDialogTrace.reportFields }
+
     public var fileInput: (any WebFileInputAnswering)? {
         get { CEFRuntime.shared.fileInput }
         set { CEFRuntime.shared.fileInput = newValue }
@@ -417,7 +431,7 @@ public final class CEFEngine: BrowserEngine {
            shim.navigationRestoreSupported() == 1, shim.forkAPIVersion() >= CEFTab.navigationRestoreForkAPI {
             tab.pendingRestore = state
         }
-        if let url = configuration.initialURL { tab.load(url) }
+        if let url = configuration.initialURL { tab.load(url) }; if configuration.startsInBackground { CEFBackgroundLoad.start(tab) }
         return tab
     }
 

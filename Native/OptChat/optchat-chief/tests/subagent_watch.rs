@@ -11,6 +11,12 @@
 //! - #16: a restart of an agent in a live wait does not kill the wait, and a
 //!   forced one tells it which fleet runs to wait on again.
 //! - #20: an acknowledgement of a Chief message starts no Chief turn.
+//! - a85, a100, a101 (2026-12-13): a session made whose task was never sent
+//!   did nothing for 81-277 minutes and no watch saw it; the Chief hears of
+//!   it after `TASK_UNSENT_AFTER`.
+//! - a89-a101 (2026-12-13): a spawn asked for a folder that did not exist,
+//!   or an empty one, and its agents ran in the scratch folder instead; it
+//!   now starts nothing and says why.
 
 mod common;
 
@@ -238,6 +244,19 @@ impl Setup {
         .unwrap()
     }
 
+    /// `control <action>` with no id (the summary).
+    fn control_all(&mut self, action: &str) -> String {
+        let a = self.sp.clone();
+        let action = action.to_owned();
+        run(&mut self.h, move || {
+            a.control(ControlCall {
+                action,
+                ..ControlCall::default()
+            })
+        })
+        .unwrap()
+    }
+
     fn sub(&self) -> optchat_chief::state::SubRecord {
         self.h.brain.state().sub("a1").unwrap().1.clone()
     }
@@ -382,6 +401,36 @@ fn status_names_the_task_the_work_and_the_pushes() {
 }
 
 #[test]
+fn the_summary_reads_the_same_heartbeats_as_per_id_status() {
+    // 2026-11-27 13:30 PT (acp-chief-issues.md): `control status` with no id marked all 10 subagents
+    // [stalled] while per-id status showed them running-tool, a heartbeat under 30 s ago. The summary read
+    // each watch as the last per-id read (or tick) left it, never folding in the events since.
+    let t0 = now_ms();
+    let mut s = setup(vec![
+        prompt("optchat-sub:a1", t0),
+        started(t0),
+        bash("t", "cargo test -p optchat-chief", t0 + 1000),
+        beat("t", t0 + 60_000),
+    ]);
+    s.at(t0 + 70_000);
+    // A per-id read makes the watch, as a tick does.
+    let first = s.control("status", None);
+    assert!(first.contains("[running-tool]"), "{first}");
+    // The tool beats on every 30 s for 40 minutes, well past STALL_AFTER since that read.
+    let beats: Vec<Value> = (1..=80)
+        .map(|i| beat("t", t0 + 60_000 + i * 30_000))
+        .collect();
+    s.h.agents.append_events(&s.session, beats);
+    s.at(t0 + 60_000 + 80 * 30_000 + 5_000);
+    let summary = s.control_all("status");
+    assert!(summary.contains("a1 [running-tool]"), "{summary}");
+    assert!(summary.contains("1 running-tool"), "{summary}");
+    assert!(!summary.contains("stalled"), "{summary}");
+    let one = s.control("status", None);
+    assert!(one.contains("[running-tool]"), "{one}");
+}
+
+#[test]
 fn an_idle_session_without_a_turn_end_is_done_not_at_work() {
     // a51, a60, a62: idle in acpmux for 15 h, "running" for the host.
     let t0 = now_ms();
@@ -511,4 +560,78 @@ fn a_stopped_report_stays_quiet_in_home() {
             }),
         "a stopped report stays quiet in Home"
     );
+}
+
+#[test]
+fn a_session_whose_task_never_went_is_reported_after_twenty_minutes() {
+    // a100, a101 (2026-12-13): their session was made, their brief was not
+    // sent, and for 81 minutes nothing read them: sub_tick skips a subagent
+    // that awaits its task, and its tells wait behind that task.
+    let t0 = now_ms();
+    let mut s = setup(vec![
+        prompt("optchat-sub:a1", t0),
+        say("Working.", t0 + 1000),
+    ]);
+    // Its session exists again and its first prompt never goes out.
+    s.h.brain
+        .step(optchat_chief::brain::Input::SubagentStarted {
+            id: "a1".into(),
+            session_id: s.session.clone(),
+            policy: None,
+            harness: None,
+            made: None,
+            goal: false,
+            brief: None,
+        });
+    settle(&mut s.h);
+    assert!(s.sub().awaiting_task);
+    s.at(t0 + 10 * MIN);
+    s.tick();
+    assert!(s.trace("subagent.stuck").is_empty(), "not yet");
+    s.at(t0 + 21 * MIN);
+    s.tick();
+    let stuck = s.trace("subagent.stuck");
+    assert_eq!(stuck.len(), 1, "{stuck:?}");
+    assert!(
+        stuck[0]["task_unsent_ms"].as_u64().unwrap() >= 20 * MIN,
+        "{stuck:?}"
+    );
+    assert_eq!(stuck[0]["id"], json!("a1"));
+    // Once only.
+    s.at(t0 + 40 * MIN);
+    s.tick();
+    assert_eq!(s.trace("subagent.stuck").len(), 1);
+}
+
+#[test]
+fn a_spawn_into_a_missing_or_empty_folder_starts_nothing_and_says_why() {
+    // a92, a98, a99 asked for ~/Projects/cmux-infra (missing) and a93-a97,
+    // a100, a101 for ~/Projects/checkouts/cmux-infra (an empty folder): all
+    // started in the scratch folder, and found no repository there.
+    for empty in [false, true] {
+        let sub = Arc::new(Mutex::new(vec![]));
+        let mut h = Harness::new(script(sub));
+        let dir = h.dir.path().join("checkouts/cmux-infra");
+        if empty {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let sp = spawner(&h);
+        let asked = dir.display().to_string();
+        let answer = run(&mut h, move || sp.spawn(vec![TASK.into()], Some(asked)));
+        let text = match answer {
+            Ok(t) | Err(t) => t,
+        };
+        let why = if empty { "is empty" } else { "does not exist" };
+        assert!(text.contains(why), "{text}");
+        assert!(text.contains("wt new"), "{text}");
+        assert!(!text.contains("so they run in"), "{text}");
+        settle(&mut h);
+        let inner = h.agents.inner.lock().unwrap();
+        assert!(
+            !inner.prompts.iter().any(|b| serde_json::to_string(b)
+                .unwrap()
+                .contains("Do the watched work")),
+            "its task went to an agent"
+        );
+    }
 }

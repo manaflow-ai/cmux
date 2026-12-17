@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  authBlocksSend,
-  authChipText,
-  canSessionLogin,
-  useRouteAuthSwitch,
-  readSessionAuth,
-} from "../src/agent-session/acpmux/sessionAuth";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { authBlocksSend, authChipText, canSessionLogin, useRouteAuthSwitch, readSessionAuth } = await importWithDom(
+  () => import("../src/agent-session/acpmux/sessionAuth"),
+);
 
 test("pre-send recovery distinguishes first login from an expired or failed login", () => {
   for (const [state, source, label] of [
@@ -99,7 +97,9 @@ test("local login uses only the daemon's exact command and this chat's cwd", asy
       "/Users/you/app",
     ),
   ).toBeUndefined();
-  expect(calls).toEqual([{ kind: "terminal", text: "codex login", cwd: "/Users/you/app", run: true }]);
+  expect(calls).toEqual([
+    { kind: "terminal", text: "codex login", cwd: "/Users/you/app", run: true, keep: true, beside: true },
+  ]);
 });
 
 test("local recovery requires an explicit local host, never an omitted identity", () => {

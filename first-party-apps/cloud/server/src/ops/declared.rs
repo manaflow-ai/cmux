@@ -12,6 +12,7 @@ const READ: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "selector.not_found",
     "validation.invalid",
@@ -25,6 +26,7 @@ const MUTATION: &[&str] = &[
     "auth.unauthenticated",
     "client.too_old",
     "idempotency.conflict",
+    "owner.timed_out",
     "owner.unreachable",
     "revision.conflict",
     "validation.invalid",
@@ -36,6 +38,7 @@ const LINK_TOKEN: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "validation.invalid",
 ];
@@ -50,6 +53,7 @@ const PROVIDER: &[&str] = &["cloud.provider.unavailable", "mutation.indeterminat
 /// `(op, class base, the op's own codes)`.
 const OPS: &[(&str, &[&str], &[&str])] = &[
     ("cloud.machine.list", READ, &[]),
+    ("cloud.machine.board", READ, &[]),
     ("cloud.machine.get", READ, &["cloud.machine.not_found"]),
     (
         "cloud.machine.create",
@@ -191,6 +195,8 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
         ],
     ),
     ("cloud.plan.get", READ, &[]),
+    ("cloud.allotment.get", READ, &["cloud.allotment.off"]),
+    ("cloud.allotment.set", MUTATION, &["cloud.allotment.off"]),
     ("cloud.usage.current", READ, &[]),
     ("cloud.billing.checkout", MUTATION, &["cloud.billing.off"]),
     ("cloud.shell.open", MUTATION, &["cloud.machine.not_found", "cloud.machine.paused"]),
@@ -217,6 +223,12 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
     // `cmux machine request` from the agent on the machine (agent-work-placement RFD 9, 13).
     (
         "cloud.vm.machine.request",
+        VM_SELF,
+        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
+    ),
+    // `cmux machine keep-warm` from the agent on the machine (RFD 0214 sections 9, 13).
+    (
+        "cloud.vm.machine.keep_warm",
         VM_SELF,
         &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
     ),

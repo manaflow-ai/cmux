@@ -25,7 +25,7 @@ import { rowIconSize } from "../icons/iconSize";
 import { openCommand } from "../processTerminal";
 import { useNow } from "../subagents/subagentGroupModel";
 import type { SummaryWakeup } from "../summary/sessionSummary";
-import { arrivalKey, sendLabel, splitCommands, type BackgroundCommand } from "./processes";
+import { arrivalKey, sendLabel, splitCommands, stopId, type BackgroundCommand } from "./processes";
 import { scheduledTrailing, splitScheduled, useScheduledClock, type ScheduledEntry } from "./scheduled";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { TASK_ICONS } from "./taskIcons";
@@ -65,6 +65,7 @@ export function TasksSection({
   const [showFinished, setShowFinished] = useState(false);
   // The finished row opens its list as one motion with the sections under it (foldMotion.ts).
   const finishedFold = useFoldMotion<HTMLDivElement>(showFinished, () => 0);
+  const { ref: finishedFoldRef } = finishedFold;
   const { running, finished } = splitCommands(commands);
   const now = useNow(running.length > 0);
   // Moves once, when the earliest wakeup or cron job still ahead ends (no per-second poll).
@@ -106,17 +107,22 @@ export function TasksSection({
           disabled={why !== undefined}
           aria-description={why && t(why)}
           onClick={() => {
-            if (local && openTasks && toolCallId) openTasks(toolCallId);
-            else void openCommand(toolCallId, { local, showCall: onShowCall });
+            if (local && openTasks && (toolCallId || command.processId || command.id)) {
+              openTasks({ toolCallId, processId: command.processId, id: command.id });
+            } else {
+              void openCommand(toolCallId, { local, showCall: onShowCall });
+            }
           }}
         >
           <Icon name={TASK_ICONS.command.web} size={ROW_ICON} row fit className="acpmux-row-glyph" />
           <span className="acpmux-session-info-task__command">{sendLabel(t, command) ?? command.command}</span>
-          {time !== undefined && <Clock className="acpmux-session-info-task__time" text={time} />}
+          {time !== undefined && (
+            <Clock className="acpmux-session-info-task__time" text={time} size={runningClockSize(time)} />
+          )}
           {state !== undefined && <span className="acpmux-session-info-task__state">{state}</span>}
         </button>
-        {command.state === "running" && command.processId && onStop && (
-          <StopButton id={command.processId} name={command.command} stop={onStop} solid />
+        {command.state === "running" && stopId(command) && onStop && (
+          <StopButton id={stopId(command)!} name={command.command} stop={onStop} solid />
         )}
       </li>
     );
@@ -180,7 +186,7 @@ export function TasksSection({
               command,
               // A task only the transcript knows may not say when it started.
               command.startedAt !== undefined
-                ? formatDuration(Math.max(0, now - command.startedAt))
+                ? runningTime(Math.max(0, now - command.startedAt))
                 : t(COMMAND_STATE.running),
               undefined,
               arrived.has(arrivalKey(command)),
@@ -196,7 +202,7 @@ export function TasksSection({
             {t("rail.finished", { count: finishedRows.length })}
           </SessionInfoFold>
           {finishedFold.drawn && (
-            <div ref={finishedFold.ref} className="acpmux-session-info-fold-box">
+            <div ref={finishedFoldRef} className="acpmux-session-info-fold-box">
               <ul className="acpmux-session-info-list" data-finished="">
                 {/* However many ended, the open draws the rows that can show (WindowedRows). */}
                 <WindowedRows
@@ -261,4 +267,22 @@ export function StopButton({
       <Icon name="action.stop" size={12} selected={solid} />
     </button>
   );
+}
+
+/// A running command's time: as `formatDuration` under an hour ("5m 41s"), to the minute past it
+/// ("1h 2m"). Seconds on an hour-long watch say nothing, and their reserve ("00h 00m 00s") cut the
+/// command it times: at 420 px "bun test test/session-info-tasks.test.tsx --watch"
+/// read "bun test …tsx …" beside "1h 2m 1s" and a third of a box of nothing
+/// (TaskRowReason.gallery.tsx, `commandKeepsTheRow`).
+export function runningTime(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  if (total < 3600) return formatDuration(ms);
+  return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
+}
+
+/// The box a running command's time keeps: under an hour the steady "00m 00s" `Clock` reserves
+/// itself, so a ticking count never moves the command's end; past it the time's own digits, which
+/// change width once in ten minutes at most, so the hour form reserves no room it does not show.
+function runningClockSize(time: string): string | undefined {
+  return /^\d+h \d+m$/.test(time) ? time.replace(/\d/g, "0") : undefined;
 }

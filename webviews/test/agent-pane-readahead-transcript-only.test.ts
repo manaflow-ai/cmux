@@ -11,8 +11,11 @@
 // minute with 12 chats whose rows move every 10 s, for the PR's Performance table.
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
+import { keptTail, rememberTail } from "../src/agent-session/acpmux/tailCache";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -61,8 +64,12 @@ class Daemon {
   onclose: (() => void) | null = null;
   onmessage: ((message: { data: string }) => void) | null = null;
   reads: string[] = [];
+  /// Each read-ahead page asked: the newest page, or the records after a seq, and its reply's bytes.
+  pages: { sessionId: string; afterSeq?: number; bytes: number }[] = [];
   /// Chats whose next read-ahead page fails (acpmux answers an error).
   failing = new Set<string>();
+  /// Chats whose newest page holds no record a tail draws (a pending agent start's log).
+  empty = new Set<string>();
   bytes = 0;
 
   constructor() {
@@ -102,7 +109,21 @@ class Daemon {
         },
         { sessionId, seq: 3, at: START + 2, dir: "mux", kind: "turn_result", msg: { status: "completed" } },
       ];
-      result = { events, hasMore: false, lastSeq: row.lastSeq };
+      result = { events: this.empty.has(sessionId) ? [] : events, hasMore: false, lastSeq: row.lastSeq };
+      this.reads.push(sessionId);
+    } else if (message.method === "_acpmux/events" && row && typeof params.afterSeq === "number") {
+      // A forward page: the records the chat logged after `afterSeq`, each a short reply.
+      const sessionId = row.sessionId;
+      const after: number = params.afterSeq;
+      const events = Array.from({ length: Math.max(0, row.lastSeq - after) }, (_, index) => ({
+        sessionId,
+        seq: after + 1 + index,
+        at: START + after + 1 + index,
+        dir: "mux",
+        kind: "turn_result",
+        msg: { status: "completed" },
+      }));
+      result = { events, hasMore: false, lastSeq: row.lastSeq, pageThrough: row.lastSeq };
       this.reads.push(sessionId);
     } else if (message.method === "_acpmux/events") result = { events: [], hasMore: false, lastSeq: 0 };
     const failed = message.method === "_acpmux/events" && row !== undefined && this.failing.delete(row.sessionId);
@@ -111,7 +132,15 @@ class Daemon {
         ? { jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "busy" } }
         : { jsonrpc: "2.0", id: message.id, result },
     );
-    if (message.method === "_acpmux/events" && params.beforeSeq === Number.MAX_SAFE_INTEGER) this.bytes += reply.length;
+    const afterSeq = typeof params.afterSeq === "number" ? params.afterSeq : undefined;
+    if (
+      message.method === "_acpmux/events" &&
+      row &&
+      (params.beforeSeq === Number.MAX_SAFE_INTEGER || afterSeq !== undefined)
+    ) {
+      this.bytes += reply.length;
+      this.pages.push({ sessionId: row.sessionId, afterSeq, bytes: reply.length });
+    }
     queueMicrotask(() => this.onmessage?.({ data: reply }));
   }
 
@@ -284,6 +313,202 @@ test("a chat whose turn runs is read again once, when the turn ends", async () =
     // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
     await settle();
     expect(daemon.reads.slice(first.reads + busy.reads)).toEqual([done.sessionId]);
+  } finally {
+    client.close();
+  }
+}, 30_000);
+
+/// The brief, measured on the user's Mac: acpmux sent an idle app about 1 MB/s on loopback, "find
+/// which stream on :47811 carries about 1 MB/s to an idle app (full snapshots instead of deltas,
+/// replays, or a redraw loop)". A shown pane's read ahead was most of it: each chat that ran on was
+/// read again as its newest 128 KiB page, for the few records it had logged since. Now a chat the
+/// pane already read ahead is read from where its read stopped, and what came is added to its tail.
+test("a chat that ran on is read from where its read stopped, not as a whole page again", async () => {
+  prefix = "0190e000";
+  rows = makeRows();
+  let now = START;
+  setSystemTime(new Date(now));
+  const daemon = new Daemon();
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://readahead-forward.invalid/",
+      token: "t",
+      sessionId: id(0),
+    },
+    () => {},
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  try {
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.pages.length).toBe(RECENT);
+    const whole = daemon.pages[0]!.bytes;
+
+    // Two turns end in one chat, a minute apart: each read asks only for the records after the last.
+    const ran = rows[5]!;
+    const forward: { afterSeq?: number; bytes: number }[] = [];
+    for (let turn = 1; turn <= 2; turn += 1) {
+      const from = daemon.pages.length;
+      now += 60_000;
+      setSystemTime(new Date(now));
+      const through = ran.lastSeq;
+      ran.updatedAt = now;
+      ran.lastSeq += 2;
+      ran.transcriptSeq = ran.lastSeq;
+      daemon.changed("turn_result", { ...ran });
+      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+      await settle();
+      const pages = daemon.pages.slice(from);
+      expect(pages.map((page) => [page.sessionId, page.afterSeq])).toEqual([[ran.sessionId, through]]);
+      forward.push(pages[0]!);
+      // The tail holds the page it read first and every record after it, in order.
+      const events = keptTail(ran.sessionId)!.events;
+      expect(events.map((event) => event.seq)).toEqual([...Array(ran.lastSeq).keys()].map((at) => at + 1));
+      expect(events[1]!.kind).toBe("agent_message_chunk");
+    }
+    console.log(
+      `agent-pane-readahead: a chat that ran on, read again: before ${whole} bytes (its newest page), ` +
+        `after ${forward[0]!.bytes} bytes (the records after its last read)`,
+    );
+    expect(forward[0]!.bytes * 20).toBeLessThan(whole);
+
+    // Its log goes back (a peer restored from an older copy): the newest page is read whole again.
+    const from = daemon.pages.length;
+    now += 60_000;
+    setSystemTime(new Date(now));
+    ran.updatedAt = now;
+    ran.transcriptSeq = 2;
+    daemon.changed("status", { ...ran });
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.pages.slice(from).map((page) => [page.sessionId, page.afterSeq])).toEqual([
+      [ran.sessionId, undefined],
+    ]);
+  } finally {
+    client.close();
+  }
+}, 30_000);
+
+/// Leo, 2026-11-19 (ask-8477f4ea5d): "we could use this as an opportunity to audit claude desktop's
+/// ram cpu gpu usage network usage if we havent already?" At idle, acpmux sent his app about 3.5 MB/s.
+/// A recent chat whose newest page holds nothing a tail draws (a pending agent start logs only
+/// `agent_start_waiting`, every 10 s) kept no tail, so every change in the list read it again: each
+/// tick re-asked its page while its transcript never moved. Asked once, then again only once it does.
+test("a chat whose page holds nothing to keep is not read again until its transcript moves", async () => {
+  prefix = "0190f000";
+  rows = makeRows();
+  const pending = rows.slice(1, 4);
+  for (const row of pending) row.transcriptSeq = 0;
+  let now = START;
+  setSystemTime(new Date(now));
+  const daemon = new Daemon();
+  for (const row of pending) daemon.empty.add(row.sessionId);
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://readahead-empty.invalid/",
+      token: "t",
+      sessionId: id(0),
+    },
+    () => {},
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  try {
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.reads.length).toBe(RECENT);
+    const first = daemon.reads.length;
+
+    // One minute of the pending starts' `agent_start_waiting` every 10 s: rows move, transcripts do not.
+    for (let tick = 1; tick <= 60_000 / TICK_MS; tick += 1) {
+      now += TICK_MS;
+      setSystemTime(new Date(now));
+      for (const row of pending) {
+        row.updatedAt = now;
+        row.lastSeq += 1;
+        daemon.changed("agent_start_waiting", { ...row });
+      }
+      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+      await settle();
+    }
+    const idle = daemon.reads.length - first;
+    console.log(`agent-pane-readahead: ${pending.length} pending chats, rows moved every 10 s: ${idle} reads/min`);
+    expect(idle).toBe(0);
+
+    // The agent starts and the chat gets its first transcript record: read once.
+    now += TICK_MS;
+    setSystemTime(new Date(now));
+    const started = pending[0]!;
+    daemon.empty.delete(started.sessionId);
+    started.updatedAt = now;
+    started.lastSeq += 1;
+    started.transcriptSeq = started.lastSeq;
+    daemon.changed("turn_result", { ...started });
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.reads.slice(first)).toEqual([started.sessionId]);
+  } finally {
+    client.close();
+  }
+}, 30_000);
+
+/// A Mac with many chats, its reader moving between them: a chat read ahead, then opened, then left,
+/// keeps the tail its open read (tailCache.ts `keptTails`), which a read ahead never replaces. It still
+/// had a read-ahead mark, so each transcript move re-read its whole newest page, then dropped it. The
+/// log prints bytes per minute for N such chats whose transcripts move, before and after.
+test("a chat this page opened is not read ahead again: its newest page would be dropped", async () => {
+  prefix = "01910000";
+  rows = makeRows();
+  let now = START;
+  setSystemTime(new Date(now));
+  const daemon = new Daemon();
+  const client = await AcpmuxDirectClient.connect(
+    {
+      protocolVersion: 1,
+      transport: "acpmux-websocket",
+      endpoint: "ws://readahead-opened.invalid/",
+      token: "t",
+      sessionId: id(0),
+    },
+    () => {},
+    undefined,
+    () => daemon as unknown as WebSocket,
+  );
+  try {
+    // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+    await settle();
+    expect(daemon.reads.length).toBe(RECENT);
+    const whole = daemon.pages[0]!.bytes;
+    // Every recent chat was opened since (a switch keeps its tail for this page), then left.
+    const opened = rows.slice(1);
+    for (const row of opened) rememberTail(row.sessionId, { ...keptTail(row.sessionId)! }, true, false);
+    const first = { reads: daemon.reads.length, bytes: daemon.bytes };
+
+    // One minute: each opened chat's transcript moves every 10 s (a turn ends, a reply lands).
+    for (let tick = 1; tick <= 60_000 / TICK_MS; tick += 1) {
+      now += TICK_MS;
+      setSystemTime(new Date(now));
+      for (const row of opened) {
+        row.updatedAt = now;
+        row.lastSeq += 1;
+        row.transcriptSeq = row.lastSeq;
+        daemon.changed("turn_result", { ...row });
+      }
+      // fixed-wait: past the read-ahead's idle timer, so a read it would send has gone out.
+      await settle();
+    }
+    const moved = { reads: daemon.reads.length - first.reads, bytes: daemon.bytes - first.bytes };
+    console.log(
+      `agent-pane-readahead: ${opened.length} opened chats, transcripts moved every ${TICK_MS / 1000} s: ` +
+        `before ${opened.length * (60_000 / TICK_MS) * whole} bytes/min (a newest page each), ` +
+        `after ${moved.bytes} bytes/min, ${moved.reads} reads/min`,
+    );
+    expect(moved.reads).toBe(0);
   } finally {
     client.close();
   }

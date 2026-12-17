@@ -104,7 +104,7 @@ public nonisolated struct SidebarLayoutDocument: Hashable, Sendable, Codable {
     /// amendment 2, Lawrence 2026-10-07). Pinned
     /// sections use the built-in look and draw no header. Stored layouts
     /// still equal to an older default move to this one
-    /// (`sectionsMigrationOps`).
+    /// (`layoutMigrationOps`).
     public static let defaults = SidebarLayoutDocument(sections: [
         LayoutSection(id: topSectionID, region: .top, look: .builtIn,
                       items: [LayoutItem(id: LayoutItemID("itm_home"), ref: .app("cmux/home")),
@@ -141,14 +141,5 @@ public nonisolated struct SidebarLayoutDocument: Hashable, Sendable, Codable {
     public func firstItem(with ref: LayoutItemRef) -> LayoutItem? {
         for section in sections { if let item = section.items.first(where: { $0.ref == ref }) { return item } }
         return nil
-    }
-
-    /// The Home item is in the sidebar, so it stands for the home workspace and that workspace's own row is hidden.
-    public var hidesHome: Bool { firstItem(with: Self.homeRef) != nil }
-
-    /// The first item of the first top-region section shown in `room`
-    /// (what Cmd-1 runs), or nil when the top region is empty.
-    public func firstTopItem(room: String?) -> LayoutItem? {
-        sections(in: .top, room: room).lazy.compactMap(\.items.first).first
     }
 }

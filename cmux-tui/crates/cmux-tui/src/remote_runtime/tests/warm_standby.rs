@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::remote_runtime::warm_standby::{
     ATTEMPT_FLOOR, ATTEMPT_UNKNOWN_RTT, Armed, FAILED_ROUTE_COOLDOWN, MAX_AGE, REFRESH,
-    REFRESH_LEAD, WarmStandby, arm_standby, attempt_timeout, next_warm_route, standby_route,
-    take_standby, trusted_for,
+    REFRESH_LEAD, RouteDial, WarmStandby, arm_standby, attempt_timeout, next_warm_route,
+    standby_route, take_standby, trusted_for,
 };
 
 /// Route `index` answers after `delay` with `(index, dial number)`, or fails when `down`.
@@ -40,7 +40,7 @@ impl ReconnectRouteAttempt<(usize, usize)> for CountingDials {
         self.standby_hints
             .lock()
             .unwrap()
-            .push(request.routing.get(cmux_remote::provider::ROUTING_STANDBY).is_some());
+            .push(request.routing.contains_key(cmux_remote::provider::ROUTING_STANDBY));
         let serial = {
             let mut dials = self.dials.lock().unwrap();
             dials.push(index);
@@ -87,10 +87,7 @@ async fn arm_with_hold(
     arm_standby(
         standby,
         next,
-        routes,
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
+        dial(routes),
         attempt,
         |_: &(usize, usize)| true,
         |_| {
@@ -99,6 +96,16 @@ async fn arm_with_hold(
         },
     )
     .await
+}
+
+/// The dial every test standby and reconnect goes by.
+fn dial(routes: &[ResolvedRouteCandidate]) -> RouteDial<'_> {
+    RouteDial {
+        routes,
+        session: SESSION,
+        lane_policy: LanePolicy::Single,
+        auth: AuthKind::Enrolled,
+    }
 }
 
 async fn reconnect(
@@ -110,11 +117,8 @@ async fn reconnect(
     next_warm_route(
         standby,
         next,
-        routes,
+        dial(routes),
         Some(RouteRace::after(None)),
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
         attempt,
         |_: &(usize, usize)| true,
     )
@@ -255,11 +259,8 @@ async fn a_closed_standby_is_never_used() {
     let (group, stale) = next_warm_route(
         &standby,
         &next,
-        &routes,
+        dial(&routes),
         Some(RouteRace::after(None)),
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
         &attempt,
         closed,
     )
@@ -270,19 +271,10 @@ async fn a_closed_standby_is_never_used() {
 
     // The keeper's look re-arms over a closed one at once, however young it is.
     arm(&standby, &next, &routes, &attempt).await.unwrap();
-    let rearmed = arm_standby(
-        &standby,
-        &next,
-        &routes,
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
-        &attempt,
-        closed,
-        |_| std::future::ready(None),
-    )
-    .await
-    .unwrap();
+    let rearmed =
+        arm_standby(&standby, &next, dial(&routes), &attempt, closed, |_| std::future::ready(None))
+            .await
+            .unwrap();
     assert!(matches!(rearmed, Armed::Dialed { retired: Some(_) }));
 }
 
@@ -462,4 +454,26 @@ async fn the_pass_behind_a_taken_standby_skips_the_route_that_died() {
     // The next pass (no standby held) races both again.
     let (_, _) = reconnect(&standby, &next, &routes, &attempt).await.unwrap();
     assert_eq!(attempt.dials(), [1, 1, 0, 1]);
+}
+
+/// A pass dropped while it dials (a network change during a raced redial) does not move the
+/// rotation: the pass asked next starts on the same route. Before, each dropped pass skipped
+/// one, so a redial interrupted once took the route after the best one (on the routes bench,
+/// the relay in place of iroh: about 100 ms more to recover).
+#[tokio::test(start_paused = true)]
+async fn a_dropped_pass_does_not_skip_a_route() {
+    let routes = three_routes();
+    let attempt = CountingDials::new(Duration::from_millis(50), Vec::new());
+    let standby = WarmStandby::new(0);
+    let next = AtomicUsize::new(1);
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(10),
+        reconnect(&standby, &next, &routes, &attempt),
+    )
+    .await;
+    assert!(dropped.is_err(), "the pass ended before it was dropped");
+    assert_eq!(next.load(Ordering::Relaxed), 1, "a dropped pass moved the rotation");
+    let (group, _) = reconnect(&standby, &next, &routes, &attempt).await.unwrap();
+    assert_eq!(group.0, 1, "the next pass started on another route");
+    assert_eq!(next.load(Ordering::Relaxed), 2);
 }

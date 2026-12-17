@@ -1,6 +1,6 @@
 // Nothing animates out of the view (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1:
 // "inside the view only"; hq#18682). Leo, 2026-11-22: "your chat folds or whatever, i scroll down,
-// some bullshit ABOVE folds...? and plays an animation!? so there's some bullshit animation where i
+// some nonsense ABOVE folds...? and plays an animation!? so there's some nonsense animation where i
 // dont expect it to be, which is horrendous."
 //
 // The transcript's overscan mounts up to four viewports of rows the reader cannot see, and each row's
@@ -15,6 +15,7 @@
 // here. What is asserted is which motions were finished, never any timing.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { endOffscreenMotion, outOfView } from "../src/agent-session/acpmux/conversation/offscreenMotion";
 
 /// A stand-in for one of the engine's animations: everything offscreenMotion.ts reads of it, and a
@@ -125,9 +126,10 @@ function page(view: { top: number; height: number }) {
   const loop = () => new CssAnimation([{ opacity: 0 }, { opacity: 1 }], Infinity);
   /// A WAAPI motion, which is not one of the engine's CSS animation classes.
   const waapi = () => new Motion([{ translate: "0 10px" }], 200);
-  /// The mutation observer delivers in the microtask after the commit: one turn of the event loop
-  /// runs it, with nothing timed.
-  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  /// The mutation observer delivers in the microtask after the commit and judges in the next animation
+  /// frame: one turn of the event loop, then that frame, runs it, with nothing timed.
+  const flush = () =>
+    new Promise<void>((resolve) => setTimeout(() => window.requestAnimationFrame(() => setTimeout(resolve, 0)), 0));
   const close = () => {
     if (hadElement) globals.Element = priorElement;
     else delete globals.Element;
@@ -359,6 +361,244 @@ test("a scroller with no height yet has not been laid out: nothing in it is ende
     await sheet.flush();
     expect(row.finished).toBe(0);
   } finally {
+    stop();
+    sheet.close();
+  }
+});
+
+test("a row the intersection observer saw wholly in view costs no box read per token", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  // jsdom has no IntersectionObserver: a stand-in the test drives, as the engine would after layout.
+  const observers: Array<{ fire: (target: Element, ratio: number) => void; watched: Set<Element> }> = [];
+  class FakeIntersection {
+    watched = new Set<Element>();
+    constructor(private readonly callback: (entries: Array<Partial<IntersectionObserverEntry>>) => void) {
+      observers.push({
+        fire: (target, ratio) => this.callback([{ target, isIntersecting: ratio > 0, intersectionRatio: ratio }]),
+        watched: this.watched,
+      });
+    }
+    observe(target: Element) {
+      this.watched.add(target);
+    }
+    unobserve(target: Element) {
+      this.watched.delete(target);
+    }
+    disconnect() {
+      this.watched.clear();
+    }
+  }
+  (sheet.window as unknown as { IntersectionObserver: unknown }).IntersectionObserver = FakeIntersection;
+  const live = sheet.add(sheet.scroller, "acpmux-row", { top: 100, height: 60 });
+  const stop = endOffscreenMotion(sheet.scroller);
+  const proto = sheet.window.HTMLElement.prototype;
+  const read = proto.getBoundingClientRect;
+  let reads = 0;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    reads += 1;
+    return read.call(this);
+  };
+  try {
+    const [io] = observers;
+    expect(io?.watched.has(live)).toBe(true);
+    io!.fire(live, 1);
+    // A streamed token: a word appended in the live row, whose fade plays.
+    for (let token = 0; token < 5; token += 1)
+      sheet.plays(sheet.add(live, "acpmux-word", { top: 120, height: 20 }), sheet.fade());
+    await sheet.flush();
+    expect(reads).toBe(0);
+    // The row grows past the view's edge: the observer says so and the box reads return.
+    io!.fire(live, 0.8);
+    const below = sheet.plays(sheet.add(live, "acpmux-word", { top: 400, height: 20 }), sheet.fade());
+    await sheet.flush();
+    expect(reads).toBeGreaterThan(0);
+    expect(below.finished).toBe(1);
+    // A removed row is unobserved.
+    live.remove();
+    await sheet.flush();
+    expect(io!.watched.has(live)).toBe(false);
+  } finally {
+    proto.getBoundingClientRect = read;
+    stop();
+    sheet.close();
+  }
+});
+
+test("a page of rows with no motion mounts with no box read; one with a motion is still ended", async () => {
+  // A fling up mounts a page of older rows every frame, none of them moving: a box read there is a forced
+  // layout of the whole page after React's writes (a 100k-row chat's fling paid 10.8 ms a frame in it).
+  const sheet = page({ top: 0, height: 300 });
+  const stop = endOffscreenMotion(sheet.scroller);
+  const proto = sheet.window.HTMLElement.prototype;
+  const read = proto.getBoundingClientRect;
+  let reads = 0;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    reads += 1;
+    return read.call(this);
+  };
+  try {
+    for (let at = 0; at < 40; at += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -4000 + at * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -4000 + at * 60, height: 20 });
+    }
+    // A spinner and a finished motion are none to end either.
+    const spinner = sheet.plays(sheet.add(sheet.scroller, "acpmux-row", { top: -500, height: 60 }), sheet.loop());
+    const done = sheet.fade();
+    done.finish();
+    sheet.plays(sheet.add(sheet.scroller, "acpmux-row", { top: -600, height: 60 }), done);
+    await sheet.flush();
+    expect(reads).toBe(0);
+    expect(spinner.finished).toBe(0);
+    // A row with an entrance among them is read and ended as before.
+    const moving = sheet.plays(sheet.add(sheet.scroller, "acpmux-row", { top: -700, height: 60 }), sheet.fade());
+    sheet.add(sheet.scroller, "acpmux-row", { top: -760, height: 60 });
+    await sheet.flush();
+    expect(moving.finished).toBe(1);
+    expect(reads).toBe(2);
+  } finally {
+    proto.getBoundingClientRect = read;
+    stop();
+    sheet.close();
+  }
+});
+
+test("the commits of one frame have their motions read once, in that frame, not once a commit", async () => {
+  // `getAnimations` brings style and layout up to date: read in each commit's microtask, a fling up (many
+  // commits a frame, each mounting older rows) paid a whole style and layout pass per commit, 12 a frame in a
+  // 100k-row chat (bench/transcript-scroll-up.bench.ts RESTYLE=1, `cssOf <- observer`).
+  const sheet = page({ top: 0, height: 300 });
+  const stop = endOffscreenMotion(sheet.scroller);
+  const proto = sheet.window.Element.prototype;
+  const motionsOf = proto.getAnimations;
+  let reads = 0;
+  proto.getAnimations = function (this: Element, options?: GetAnimationsOptions) {
+    reads += 1;
+    return motionsOf.call(this, options);
+  };
+  try {
+    const rows: HTMLElement[] = [];
+    const moving: { finished: number }[] = [];
+    // Ten commits before the frame, each mounting a row out of the view and re-classing the first.
+    for (let at = 0; at < 10; at += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -4000 + at * 60, height: 60 });
+      moving.push(sheet.plays(row, sheet.fade()));
+      rows.push(row);
+      rows[0]!.className = `acpmux-row commit-${at}`;
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(reads).toBe(0);
+    await sheet.flush();
+    // Once per row the frame's commits touched, and every entrance is still ended before it is drawn.
+    expect(reads).toBe(10);
+    expect(moving.every((motion) => motion.finished === 1)).toBe(true);
+    // A row the commits mounted and the next one took away before the frame is not read.
+    const gone = sheet.add(sheet.scroller, "acpmux-row", { top: -500, height: 60 });
+    await Promise.resolve();
+    gone.remove();
+    await sheet.flush();
+    expect(reads).toBe(10);
+  } finally {
+    proto.getAnimations = motionsOf;
+    stop();
+    sheet.close();
+  }
+});
+
+test("historical rows matching no finite stylesheet animation skip getAnimations; animated mounts and class changes still finish", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const style = sheet.window.document.createElement("style");
+  style.textContent = `
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+    .cv-fade-word { animation-name: word-in; animation-duration: ${MOTION_MS.micro}ms; }
+    .cv-spinner { animation: spin 800ms linear infinite; }
+  `;
+  sheet.window.document.head.append(style);
+
+  const doc = sheet.window.document;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  let docReads = 0;
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+  let elReads = 0;
+  const origElGet = sheet.window.Element.prototype.getAnimations;
+  sheet.window.Element.prototype.getAnimations = function (this: Element, opts?: GetAnimationsOptions) {
+    elReads += 1;
+    return origElGet.call(this, opts);
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // Mounting 20 plain historical rows and an infinite spinner triggers zero getAnimations calls.
+    for (let i = 0; i < 20; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -3000 + i * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -3000 + i * 60, height: 20 });
+    }
+    const spinRow = sheet.add(sheet.scroller, "acpmux-row", { top: -800, height: 60 });
+    const spinner = sheet.add(spinRow, "cv-spinner", { top: -800, height: 20 });
+    active.push({ animation: sheet.loop(), target: spinner });
+    await sheet.flush();
+    expect(docReads).toBe(0);
+    expect(elReads).toBe(0);
+
+    // A row with a stylesheet finite animation still triggers one document.getAnimations() scan and finishes.
+    const entering = sheet.add(sheet.scroller, "acpmux-row acpmux-row--enter", { top: -600, height: 60 });
+    const enterAnim = sheet.fade();
+    active.push({ animation: enterAnim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+    expect(elReads).toBe(0);
+    expect(enterAnim.finished).toBe(1);
+
+    // A descendant matching a stylesheet finite animation finishes too.
+    const hostRow = sheet.add(sheet.scroller, "acpmux-row", { top: -500, height: 60 });
+    const word = sheet.add(hostRow, "cv-fade-word", { top: -500, height: 20 });
+    const wordAnim = sheet.fade();
+    active.push({ animation: wordAnim, target: word });
+    await sheet.flush();
+    expect(wordAnim.finished).toBe(1);
+
+    // Inline style animation still finishes.
+    const inlineRow = sheet.add(sheet.scroller, "acpmux-row", { top: -400, height: 60 });
+    inlineRow.setAttribute("style", "top: -400px; height: 60px; animation: fade 200ms");
+    const inlineAnim = sheet.fade();
+    active.push({ animation: inlineAnim, target: inlineRow });
+    await sheet.flush();
+    expect(inlineAnim.finished).toBe(1);
+
+    // A class mutation starting a CSS transition on an existing row is never skipped.
+    const plainRow = sheet.add(sheet.scroller, "acpmux-row", { top: -300, height: 60 });
+    await sheet.flush();
+    const readsBeforeClass = docReads;
+    const rollAnim = sheet.roll();
+    active.push({ animation: rollAnim, target: plainRow });
+    plainRow.classList.add("acpmux-row--working");
+    await sheet.flush();
+    expect(docReads).toBe(readsBeforeClass + 1);
+    expect(rollAnim.finished).toBe(1);
+
+    // An infinite animation firing animationstart forces zero getBoundingClientRect calls.
+    const proto = sheet.window.HTMLElement.prototype;
+    const origRect = proto.getBoundingClientRect;
+    let rectReads = 0;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      rectReads += 1;
+      return origRect.call(this);
+    };
+    try {
+      sheet.plays(spinner, sheet.loop());
+      spinner.dispatchEvent(new sheet.window.Event("animationstart", { bubbles: true }));
+      expect(rectReads).toBe(0);
+    } finally {
+      proto.getBoundingClientRect = origRect;
+    }
+  } finally {
+    sheet.window.Element.prototype.getAnimations = origElGet;
     stop();
     sheet.close();
   }

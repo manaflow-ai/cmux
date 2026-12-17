@@ -15,6 +15,8 @@ export class FakeHost {
   readonly logs: Array<[string, string]> = []
   readonly calls: Array<{ name: string; params: any; options: any }> = []
   readonly subscriptions = new Map<number, { stream: string; filter: any }>()
+  /** Open streams (`openStream`): the open's op, params and options; `item`/`end` deliver to them. */
+  readonly streams = new Map<number, { name: string; params: any; options: any }>()
   readonly timers = new Map<number, { ms: number; repeat: boolean }>()
   readonly commandResults = new Map<number, { ok: boolean; body: any }>()
   readonly paletteBatches: PaletteBatch[] = []
@@ -29,6 +31,8 @@ export class FakeHost {
   /** The daemon signals cache's watches (`daemonWatch` hosts only), and refresh asks. */
   readonly watches = new Map<number, { name: string; params: any; mount: string; everySeconds: number }>()
   readonly watchRefreshes: number[] = []
+  /** Every `keepState` object the runtime sent (`cmux.state`), oldest first. */
+  readonly keptStates: Array<Record<string, unknown>> = []
   private nextSub = 1
   private nextTimer = 1
 
@@ -58,6 +62,16 @@ export class FakeHost {
       },
       unsubscribe(id: number) {
         host.subscriptions.delete(id)
+        host.streams.delete(id)
+      },
+      openStream(name: string, paramsJSON: string, optionsJSON: string, cbId: number) {
+        const id = host.nextSub++
+        const params = JSON.parse(paramsJSON)
+        const options = JSON.parse(optionsJSON)
+        host.streams.set(id, { name, params, options })
+        // The open is answered like a call (`handlers[name]`).
+        native.call(name, paramsJSON, optionsJSON, cbId)
+        return id
       },
       scene(mountId: string, opsJSON: string) {
         const list = host.scenes.get(mountId) ?? []
@@ -74,6 +88,9 @@ export class FakeHost {
       },
       log(level: string, message: string) {
         host.logs.push([level, message])
+      },
+      keepState(json: string) {
+        host.keptStates.push(JSON.parse(json))
       },
       commandDone(cbId: number, ok: boolean, json: string) {
         const body = JSON.parse(json)
@@ -203,6 +220,17 @@ export class FakeHost {
 
   batchesFor(reqId: number): PaletteBatch[] {
     return this.paletteBatches.filter((b) => b.reqId === reqId)
+  }
+
+  /** Delivers one item to open stream `sub`, as the host's `event {sub, body: {item}}`. */
+  item(sub: number, item: unknown) {
+    if (this.streams.has(sub)) this.global.__cmuxAppEvent(sub, JSON.stringify({ item }))
+  }
+
+  /** Ends open stream `sub` (`{end}`). */
+  end(sub: number, end: unknown = { reason: "closed" }) {
+    if (!this.streams.delete(sub)) return
+    this.global.__cmuxAppEvent(sub, JSON.stringify({ end }))
   }
 
   emit(stream: string, payload: unknown = {}) {

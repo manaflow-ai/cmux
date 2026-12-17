@@ -1,78 +1,90 @@
 //! The `compose` area's ops: who a new message goes to and how a send is routed. The Swift files under
 //! `CmuxNextHome/NewMessage/`, `HomeMessageRouting`, `HomeMentions`, `HomeDirectory`, `HomeGroupActions`,
-//! `HomeGroupCreation`, `HomeTeamInviteRun`, `HomeComposerCheck` and `HomeTeamSeatImpact` keep the I/O
-//! and the words; the rules are here.
+//! `HomeGroupCreation`, `HomeTeamInviteRun`, `HomeComposerCheck`, `HomeTeamSeatImpact` and
+//! `HomeClipboardLog` keep the I/O and the words; the rules are here.
 
+pub mod clipboard;
 pub mod directory;
+pub mod directory_flow;
 pub mod draft;
 pub mod field;
 pub mod group;
+pub mod layout;
+pub mod mcp_connect;
 pub mod routing;
 pub mod text;
 pub mod types;
 
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// This area's op names (without the `compose.` prefix).
-pub const OPS: &[&str] = &[
-    "address.parse",
-    "draft.state",
-    "draft.add",
-    "draft.commit",
-    "draft.deleteBackward",
-    "draft.remove",
-    "draft.resolve",
-    "draft.suggestions",
-    "draft.chiefShortcuts",
-    "draft.idleSuggestions",
-    "draft.existingConversation",
-    "field.idleRows",
-    "field.typedRows",
-    "field.browseRows",
-    "field.step",
-    "list.show",
-    "list.move",
-    "list.lines",
-    "list.detailKind",
-    "routing.chiefConversation",
-    "routing.recipients",
-    "routing.resolve",
-    "routing.compose",
-    "routing.quoted",
-    "routing.mention",
-    "routing.suggestions",
-    "mentions.runs",
-    "composerCheck.problem",
-    "composerSource.submit",
-    "composerSource.snapshot",
-    "directory.chiefNamed",
-    "directory.members",
-    "directory.replyValue",
-    "directory.renameFailure",
-    "directory.archiveOutcome",
-    "directory.needsEnsure",
-    "directory.sessionScope",
-    "directory.channelPlan",
-    "directory.makePrimary",
-    "group.names",
-    "group.member",
-    "group.contact",
-    "group.info",
-    "group.addable",
-    "group.namedPeople",
-    "group.outcome",
-    "group.gate",
-    "group.settle",
-    "group.removeNamed",
-    "group.removalNaming",
-    "group.muteGate",
-    "group.createSetsReplies",
-    "team.seatImpact",
-    "team.inviteEmail",
-    "team.inviteOutcome",
-    "team.inviteAnswer",
+pub const OPS: &[Op] = &[
+    op("address.parse", Constant),
+    op("draft.state", Derived),
+    op("draft.add", Derived),
+    op("draft.commit", Derived),
+    op("draft.deleteBackward", Derived),
+    op("draft.remove", Derived),
+    op("draft.resolve", Derived),
+    op("draft.suggestions", Derived),
+    op("draft.chiefShortcuts", Derived),
+    op("draft.idleSuggestions", Derived),
+    op("draft.existingConversation", Derived),
+    op("field.idleRows", Derived),
+    op("field.typedRows", Derived),
+    op("field.browseRows", Derived),
+    op("field.step", Derived),
+    op("field.arrange", Derived),
+    op("list.show", Derived),
+    op("list.move", Derived),
+    op("list.lines", Derived),
+    op("list.detailKind", Derived),
+    op("list.preferredHeight", Derived),
+    op("routing.chiefConversation", Derived),
+    op("routing.recipients", Derived),
+    op("routing.resolve", Derived),
+    op("routing.compose", Derived),
+    op("routing.quoted", Derived),
+    op("routing.mention", Derived),
+    op("routing.suggestions", Derived),
+    op("mentions.runs", Derived),
+    op("composerCheck.problem", Derived),
+    op("composerSource.submit", Derived),
+    op("composerSource.snapshot", Derived),
+    op("clipboard.record", Derived),
+    op("clipboard.readsWithoutAsking", Constant),
+    op("directory.chiefNamed", Derived),
+    op("directory.members", Derived),
+    op("directory.replyValue", Derived),
+    op("directory.renameFailure", Derived),
+    op("directory.archiveOutcome", Derived),
+    op("directory.needsEnsure", Derived),
+    op("directory.sessionScope", Derived),
+    op("directory.channelPlan", Derived),
+    op("directory.makePrimary", Derived),
+    op("directory.step", Derived),
+    op("group.names", Derived),
+    op("group.member", Derived),
+    op("group.contact", Derived),
+    op("group.info", Derived),
+    op("group.addable", Derived),
+    op("group.namedPeople", Derived),
+    op("group.outcome", Derived),
+    op("group.gate", Derived),
+    op("group.settle", Derived),
+    op("group.removeNamed", Derived),
+    op("group.removalNaming", Derived),
+    op("group.muteGate", Derived),
+    op("group.createSetsReplies", Derived),
+    op("team.seatImpact", Derived),
+    op("team.inviteEmail", Derived),
+    op("team.inviteOutcome", Derived),
+    op("team.inviteAnswer", Derived),
+    op("mcpConnect.step", Derived),
 ];
 
 const SUGGESTION_LIMIT: usize = 8;
@@ -166,6 +178,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             list.moved(r.offset);
             reply(&list)
         }
+        "field.arrange" => reply(&layout::arrange(&parse::<layout::ArrangeRequest>(request)?)),
+        "list.preferredHeight" => {
+            reply(&layout::preferred_height(&parse::<layout::HeightRequest>(request)?.list))
+        }
         "list.lines" => reply(&field::lines(&parse::<field::LinesRequest>(request)?.rows)),
         "list.detailKind" => {
             reply(&field::detail_kind(&parse::<field::DetailRequest>(request)?.recipient))
@@ -222,6 +238,8 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
 
 fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
+        "clipboard.record" => reply(&clipboard::record(&parse(request)?)),
+        "clipboard.readsWithoutAsking" => reply(&clipboard::reads_without_asking(parse(request)?)),
         "directory.chiefNamed" => {
             let r: directory::ChiefRequest = parse(request)?;
             reply(&directory::chief_named(&r.chiefs, &r.text))
@@ -259,6 +277,7 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
                 &r.conversation,
             ))
         }
+        "directory.step" => reply(&directory_flow::step(parse(request)?)),
         "directory.makePrimary" => reply(&directory::make_primary_sends(
             parse::<directory::PrimaryRequest>(request)?.is_default,
         )),
@@ -298,13 +317,13 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "group.gate" => {
             let r: group::GateRequest = parse(request)?;
-            reply(&group::gate(
-                &r.book,
-                r.change,
-                &r.conversation,
-                r.text.as_deref(),
-                r.person.as_deref(),
-            ))
+            let input = group::GateInput {
+                text: r.text.as_deref(),
+                person: r.person.as_deref(),
+                people: r.people.as_deref(),
+                waiting: r.waiting,
+            };
+            reply(&group::gate(&r.book, r.change, &r.conversation, input))
         }
         "group.settle" => {
             let r: group::SettleRequest = parse(request)?;
@@ -343,6 +362,10 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         "team.inviteAnswer" => {
             let r: directory::AnswerRequest = parse(request)?;
             Ok(directory::invite_answer(r.sent.as_deref(), r.by_person, &r.team))
+        }
+        "mcpConnect.step" => {
+            let r: mcp_connect::StepRequest = parse(request)?;
+            reply(&mcp_connect::step(r.phase, r.scope, r.auth, r.event))
         }
         _ => Err(OpError::Unknown),
     }

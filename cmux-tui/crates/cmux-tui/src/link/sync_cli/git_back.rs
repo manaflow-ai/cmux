@@ -24,9 +24,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context as _, bail};
+use cmux_projection::git_swap::SWAP_MARKER;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use self::git_read::bounded;
 use super::remote::Remote;
 use super::{Manifest, names};
 
@@ -44,14 +46,33 @@ pub(super) struct GitBase {
     pub staged: String,
 }
 
-/// The git state of the working copy at `folder`.
+/// The git state of the working copy at `folder`, read by [`git_read::bounded`] gits: never a
+/// lazy fetch, each one stopped after [`git_read::READ_DEADLINE`].
 pub(super) fn base_of(folder: &Path) -> anyhow::Result<GitBase> {
-    let head_ref = output(local(folder).args(["symbolic-ref", "-q", "HEAD"]))?
-        .map(|text| text.trim().to_string());
-    let head = output(local(folder).args(["rev-parse", "-q", "--verify", "HEAD^{commit}"]))?
-        .map(|text| text.trim().to_string());
-    let mut staged_file = tempfile::tempfile().context("cannot create staged index scratch")?;
-    checked_to_file(local(folder).args(["ls-files", "--stage", "-z"]), &staged_file)?;
+    let text = |file: File| -> anyhow::Result<String> {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(file, 64 * 1024), &mut text)?;
+        Ok(text.trim().to_string())
+    };
+    let head_ref = match bounded(folder, &["symbolic-ref", "-q", "HEAD"])? {
+        (0, out) => Some(text(out)?),
+        (1, _) => None,
+        (_, err) => bail!("git symbolic-ref: {}", text(err)?),
+    };
+    let head = match bounded(folder, &["rev-parse", "-q", "--verify", "HEAD^{commit}"])? {
+        (0, out) => Some(text(out)?),
+        // No commit: before the first one, or HEAD names one this repository lacks (a partial
+        // clone's, never fetched here), which is no base at all.
+        (1, _) => match bounded(folder, &["rev-parse", "-q", "--verify", "HEAD"])? {
+            (0, out) => bail!("HEAD's commit {} is not in this repository", text(out)?),
+            _ => None,
+        },
+        (_, err) => bail!("git rev-parse: {}", text(err)?),
+    };
+    let mut staged_file = match bounded(folder, &["ls-files", "--stage", "-z"])? {
+        (0, out) => out,
+        (_, err) => bail!("git ls-files: {}", text(err)?),
+    };
     staged_file.seek(SeekFrom::Start(0))?;
     let staged = digest_reader(&mut staged_file)?;
     Ok(GitBase { head_ref, head, staged })
@@ -377,6 +398,13 @@ fn index_file(folder: &Path) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(path.trim_end_matches('\n')))
 }
 
+/// The most nested repositories [`nested_bases`] reads at once.
+const NESTED_AT_ONCE: usize = 4;
+
+/// How long [`nested_bases`] goes on starting reads; the repositories left
+/// after it have no base, as a repository git cannot read has none.
+const NESTED_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The git state of each repository inside `folder` whose own files a listing of it holds
 /// (`paths`, relative to it: a `NAME/.git/HEAD` for the repository at `NAME`), by its folder: what
 /// a pull of a folder of repositories compares each one's branch and staged changes with (RFD
@@ -393,7 +421,12 @@ pub(super) fn nested_bases<'a>(
             std::fs::symlink_metadata(folder.join(dir).join(".git")).is_ok_and(|meta| meta.is_dir())
         })
         .collect();
-    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(8);
+    // At most [`NESTED_AT_ONCE`] gits at a time, and none started past [`NESTED_BUDGET`]: one
+    // per nested repository, all at once, held the Mac's memory while each ran.
+    let threads = std::thread::available_parallelism()
+        .map_or(NESTED_AT_ONCE, std::num::NonZero::get)
+        .min(NESTED_AT_ONCE);
+    let started = std::time::Instant::now();
     let per = dirs.len().div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         let parts: Vec<_> = dirs
@@ -401,6 +434,7 @@ pub(super) fn nested_bases<'a>(
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
+                        .take_while(|_| started.elapsed() < NESTED_BUDGET)
                         .filter_map(|dir| {
                             let at = folder.join(dir);
                             let own = matches!(super::local::GitDirs::of(&at), Ok(Some(_)));
@@ -489,8 +523,14 @@ pub(super) fn plan_from_layer(
     let Where { folder, common_dir, staging } = *at;
     let here = base_of(folder)?;
     let own_dir = local_git_dir(folder)?;
+    let machine_complete = machine_git.join(SWAP_MARKER).is_file();
     let read_either = |relative: &str| -> anyhow::Result<Option<Vec<u8>>> {
-        for dir in [machine_git, own_dir.as_path(), common_dir] {
+        let dirs: &[&Path] = if machine_complete {
+            &[machine_git]
+        } else {
+            &[machine_git, own_dir.as_path(), common_dir]
+        };
+        for dir in dirs {
             match std::fs::read(dir.join(relative)) {
                 Ok(bytes) => return Ok(Some(bytes)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -503,8 +543,11 @@ pub(super) fn plan_from_layer(
     let quarantine = staging.join("quarantine.git");
     quarantined(&quarantine, common_dir)?;
     copy_layer_objects(machine_git, &quarantine)?;
-    let vm_index =
-        [machine_git.join("index"), own_dir.join("index")].into_iter().find(|path| path.is_file());
+    let vm_index = if machine_complete {
+        machine_git.join("index").is_file().then(|| machine_git.join("index"))
+    } else {
+        [machine_git.join("index"), own_dir.join("index")].into_iter().find(|path| path.is_file())
+    };
     let staged_path = quarantine.join("machine-staged");
     let staged_file = File::create(&staged_path)?;
     let mut list = quarantine_git(&quarantine);
@@ -699,6 +742,36 @@ fn staged_commit(quarantine: &Path, entries: &Path) -> anyhow::Result<Option<Str
     Ok(Some(String::from_utf8_lossy(&commit).trim().to_string()))
 }
 
+/// Where [`keep`] keeps the machine's commits for the workspace `name`: outside `refs/heads`, so no
+/// branch, checkout or `git branch` shows it.
+pub(super) fn kept_ref(name: &str) -> String {
+    format!("refs/cmux/bring-back/{name}")
+}
+
+/// Keeps the machine's commit `head` (in `quarantine`, the pull's quarantine repository) in the
+/// working copy at `folder` as [`kept_ref`]: fetched with every object checked, replacing what an
+/// earlier pull kept there. A pull that can't move the branch (both sides committed, a rewritten
+/// history) loses none of the machine's commits; nothing else here changes.
+pub(super) fn keep(
+    folder: &Path,
+    quarantine: &Path,
+    head: &str,
+    name: &str,
+) -> anyhow::Result<String> {
+    let kept = kept_ref(name);
+    set_ref(quarantine, "refs/cmux-sync/kept", head)?;
+    checked(
+        local(folder)
+            .args(["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"])
+            .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
+            .args(["--no-recurse-submodules", "--no-auto-gc"])
+            .arg(quarantine)
+            .arg(format!("+refs/cmux-sync/kept:{kept}")),
+    )
+    .context("cannot keep the machine's commits")?;
+    Ok(kept)
+}
+
 fn set_ref(quarantine: &Path, name: &str, id: &str) -> anyhow::Result<()> {
     checked(quarantine_git(quarantine).args(["update-ref", name, id]))?;
     Ok(())
@@ -768,16 +841,9 @@ fn digest_reader(reader: &mut dyn std::io::Read) -> anyhow::Result<String> {
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Redirect large index output straight to disk; only diagnostics are captured.
-fn checked_to_file(command: &mut Command, file: &File) -> anyhow::Result<()> {
-    command.stdout(Stdio::from(file.try_clone()?));
-    let output = {
-        let name = crate::link::spans::git_name(command.get_args());
-        crate::link::spans::time(&name, || command.output())
-    }
-    .context("cannot run git")?;
-    if !output.status.success() {
-        bail!("git: {}", String::from_utf8_lossy(&output.stderr).trim());
-    }
-    Ok(())
-}
+#[path = "git_read.rs"]
+pub(super) mod git_read;
+
+#[cfg(test)]
+#[path = "git_back_tests.rs"]
+mod tests;

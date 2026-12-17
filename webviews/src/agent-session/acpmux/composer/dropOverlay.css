@@ -5,7 +5,7 @@
    it). The chat behind stays fully readable: no tint, no blur. Phases (data-phase): armed (the drag
    is over the pane, not the chat: a faint ring), over (the full ring and a soft glow), refused (the
    danger color, and one plain line with the reason over the composer), landing (the ring fades as
-   the chips land, then hides on animationend). DropOverlay.tsx measures the composer's box into
+   the chips land, then hides on animationend, or at its deadline when the fade never ends). DropOverlay.tsx measures the composer's box into
    --acpmux-drop-ring-x/y/w/h (and its corner radius into --acpmux-drop-ring-radius) and sets
    data-target="composer"; without a box the ring goes around the
    chat column. Only opacity animates, so a drag never relayouts the transcript. */
@@ -13,6 +13,8 @@
   --acpmux-drop-accent: var(--cmux-accent, var(--agent-accent));
   --acpmux-drop-tone: var(--acpmux-drop-accent);
   --acpmux-drop-in: var(--cmux-motion-micro, 120ms);
+  /* With no composer box the ring goes around the chat column at 18 (16 plus a half step). */
+  --acpmux-drop-column-radius: calc(var(--ds-radius-2xl) + var(--grid-half-step));
   position: absolute;
   inset: 0;
   z-index: var(--layer-overlay);
@@ -26,7 +28,7 @@
 .acpmux-drop-sheet {
   position: absolute;
   inset: var(--ds-space-2);
-  border-radius: var(--acpmux-drop-ring-radius, var(--ds-radius-composer));
+  border-radius: var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius));
   animation: acpmux-drop-in var(--acpmux-drop-in) var(--cmux-ease-out, ease-out) backwards;
 }
 .acpmux-drop-overlay[data-target="composer"] .acpmux-drop-sheet {
@@ -41,7 +43,7 @@
 .acpmux-drop-ring {
   position: absolute;
   inset: -2px;
-  border-radius: calc(var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) + 2px);
+  border-radius: calc(var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius)) + var(--grid-half-step));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--acpmux-drop-tone) 35%, transparent);
   transition: box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }

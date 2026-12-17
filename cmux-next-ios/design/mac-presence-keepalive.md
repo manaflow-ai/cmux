@@ -2,7 +2,7 @@
 
 Leo, 2026-11-21: "isn't there some sort of like, you know, ultra light keep alive that we can have
 on our own servers, right? ... Or I mean, of course like barring that, of course, it's just like,
-well just connect the fucking shit from iOS to Mac. Like just do it well, do it properly"
+well just connect the stuff from iOS to Mac. Like just do it well, do it properly"
 
 The goal: within about 1 s of opening the app, the phone knows whether its Mac is up, and it has
 a fresh route before the person taps. Direct iPhone to Mac when it can reach it, relay otherwise.

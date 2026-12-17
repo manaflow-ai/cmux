@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cmux_next_step_text import step_run  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("fleet_fast_tier_result", ROOT / "scripts/ci/fleet_fast_tier_result.py")
 m = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(m)
@@ -146,6 +148,23 @@ class Read(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    def test_batch_registry_selects_every_swift_suite_and_rejects_partial_coverage(self):
+        home, app = "Packages/Shared/CmuxHomeRender", "Packages/macOS/CmuxNext"
+        entries = [{"kind": "swift", "package": app, "filter": "OneTests"},
+                   {"kind": "script"}, {"kind": "swift", "package": home, "filter": "TwoTests"},
+                   {"kind": "swift", "package": app, "filter": "ThreeTests"}]
+        self.assertEqual(m.registry_suites(entries), {app: "OneTests,ThreeTests", home: "TwoTests"})
+        for unsupported in (entries[:1], entries + [{"kind": "swift", "package": "New", "filter": "FourTests"}]):
+            with self.assertRaises(ValueError):
+                m.registry_suites(unsupported)
+
+    def test_batch_does_not_accept_another_suite_set_at_the_same_sha(self):
+        steps = [step("Packages/macOS/CmuxNext", "pass"), step("Packages/Shared/CmuxHomeRender", "pass")]
+        expected = {s["package"]: s["suites"] for s in steps}
+        self.assertEqual(run([(200, record("pass", steps))], expected_suites=expected)[0], "pass")
+        steps[0]["suites"] = "OtherTests"
+        self.assertEqual(run([(200, record("pass", steps))], expected_suites=expected)[0], "unavailable")
+
     def test_bad_args_print_unavailable(self):
         import contextlib
         import io
@@ -165,30 +184,33 @@ class Workflow(unittest.TestCase):
     def test_fast_tier_fleet_runs_on_linux_and_reads_the_verdict(self):
         job = self.jobs["fast-tier-fleet"]
         self.assertEqual(job["name"], "cmux-next fast tier (build fleet)")
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        # cmux#79936: manaflow-ai runs it on its CI_LINUX_SPLIT label, else cmux-linux; forks on ubuntu-24.04.
+        runs_on = job["runs-on"]
+        self.assertTrue(runs_on.startswith("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "), runs_on)
+        self.assertIn("fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/fast-tier-fleet']", runs_on)
+        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
         self.assertIn("verdict", job["outputs"])
-        text = "\n".join(s.get("run", "") for s in job["steps"])
+        text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("fleet_fast_tier_result.py", text)
         self.assertNotIn("gateway_runner", str(job.get("if", "")))
 
     def test_mac_fallback_runs_only_on_unavailable(self):
-        job = self.jobs["fast-tier-fleet-mac"]
+        job = self.jobs["fast-tier-mac-fleet"]
         self.assertNotEqual(job["name"], "cmux-next fast tier (build fleet)")
         self.assertIn("fast-tier-fleet", job["needs"])
         self.assertIn("needs.fast-tier-fleet.outputs.verdict == 'unavailable'", job["if"])
-        self.assertIn("gateway_runner", str(job["runs-on"]))
-        text = "\n".join(s.get("run", "") for s in job["steps"])
+        # cmux#78954: the thin gateway client runs on the RFD 0030 packed controller slot, in a container.
+        self.assertTrue(str(job["runs-on"]).endswith("|| 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertEqual(job.get("container"), "ubuntu:24.04")
+        text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("::warning title=mac fallback::", text)
         self.assertIn("verdict", job["outputs"])
 
     def test_consumers_read_the_combined_verdict(self):
-        for name in ("fast-tier-handback-placement",):
-            self.assertIn("fast-tier-fleet-mac", self.jobs[name]["needs"])
-            self.assertIn("needs.fast-tier-fleet-mac.outputs.verdict", str(self.jobs[name]))
         consumer = [j for j in self.jobs.values() if j.get("name") == "cmux-next fast tier"]
         self.assertEqual(len(consumer), 1)
-        self.assertIn("fast-tier-fleet-mac", consumer[0]["needs"])
-        self.assertIn("needs.fast-tier-fleet-mac.outputs.verdict", str(consumer[0]))
+        self.assertIn("fast-tier-mac-fleet", consumer[0]["needs"])
+        self.assertIn("needs.fast-tier-mac-fleet.outputs.verdict", str(consumer[0]))
 
 
 if __name__ == "__main__":

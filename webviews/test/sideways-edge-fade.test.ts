@@ -6,7 +6,9 @@
 // mask in conversation.css and the Markdown viewer's styles.css.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { watchSideways } from "../src/agent-session/acpmux/conversation/sideways";
+import { importWithDom } from "./support/importWithDom";
+
+const { watchSideways } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/sideways"));
 
 let window: JSDOM["window"];
 
@@ -56,4 +58,71 @@ test("a table that fits marks neither edge", () => {
   const stop = watchSideways(element);
   expect(edges(element)).toEqual({ left: false, right: false });
   stop();
+});
+
+test("watchSideways reads all boxes before writing any attribute and skips no-op scroll writes", () => {
+  const host = window.document.createElement("div");
+  window.document.body.append(host);
+  const events: string[] = [];
+  const makeCode = (name: string, contentWidth: number, contentHeight: number) => {
+    const el = window.document.createElement("div");
+    el.setAttribute("data-code", "");
+    let left = 0;
+    Object.defineProperties(el, {
+      clientWidth: {
+        get: () => {
+          events.push(`read:${name}`);
+          return 300;
+        },
+      },
+      scrollWidth: { get: () => contentWidth },
+      scrollLeft: {
+        get: () => left,
+        set: (value: number) => (left = Math.max(0, Math.min(contentWidth - 300, value))),
+      },
+      clientHeight: { get: () => 120 },
+      scrollHeight: { get: () => contentHeight },
+      scrollTop: { get: () => 0 },
+    });
+    const origToggle = el.toggleAttribute.bind(el);
+    el.toggleAttribute = (attr: string, force?: boolean) => {
+      events.push(`write:${name}:${attr}`);
+      return origToggle(attr, force);
+    };
+    host.append(el);
+    return el;
+  };
+  const a = makeCode("a", 900, 400);
+  const b = makeCode("b", 900, 400);
+  const c = makeCode("c", 900, 400);
+
+  const stop = watchSideways(host);
+  try {
+    // Every layout read across all three boxes precedes the first attribute write (zero R-W-R thrash).
+    const firstWrite = events.findIndex((entry) => entry.startsWith("write:"));
+    let lastRead = -1;
+    for (let i = events.length - 1; i >= 0; i -= 1)
+      if (events[i]!.startsWith("read:")) {
+        lastRead = i;
+        break;
+      }
+    expect(firstWrite).toBeGreaterThan(0);
+    expect(lastRead).toBeLessThan(firstWrite);
+    for (const el of [a, b, c]) {
+      expect(el.hasAttribute("data-more-right")).toBe(true);
+      expect(el.hasAttribute("data-cmux-sideways")).toBe(true);
+      expect(el.hasAttribute("data-more-below")).toBe(true);
+    }
+
+    // Mid-scroll events that do not change edge states perform zero attribute writes.
+    a.scrollLeft = 100;
+    a.dispatchEvent(new window.Event("scroll"));
+    events.length = 0;
+    a.scrollLeft = 140;
+    a.dispatchEvent(new window.Event("scroll"));
+    expect(events.filter((entry) => entry.startsWith("write:"))).toEqual([]);
+  } finally {
+    stop();
+    host.remove();
+  }
 });

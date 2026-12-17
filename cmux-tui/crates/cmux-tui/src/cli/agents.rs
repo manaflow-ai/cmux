@@ -34,7 +34,7 @@ pub(super) use wait::{
     DEFAULT_TIMEOUT_SECONDS as DEFAULT_WAIT_SECONDS, MAX_TIMEOUT_SECONDS as MAX_WAIT_SECONDS,
 };
 
-const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
+const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents chat set-model <chat> <model>\n  cmux agents chat set-mode <chat> <mode>\n  cmux agents chat set-effort <chat> <effort>\n  cmux agents chat set-config <chat> <config> <value>\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
 
 /// Handles the `agents` namespace before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
@@ -467,10 +467,28 @@ fn follow_app_focus<B: Backend>(
     let Some(id) = app_focus::reply_id(&result) else { return Ok(result) };
     let params = app_focus::focus_params(&focus, &id);
     match backend.app("action.run", params, app::WAITING_RUN_TIMEOUT, None, true) {
-        Ok(_) => Ok(result),
-        Err(failure) if app_focus::is_not_found(&failure.error) || no_app(&failure) => Ok(result),
+        Ok(_) => Ok(app_shown(result, None)),
+        // The daemon moved its focus; no window shows it, which is not a failure (a headless
+        // session, an app on another session). Say so in the result, so a caller that needs a
+        // window (a probe watching the app) can tell instead of reading exit 0 as shown.
+        Err(failure) if app_focus::is_not_found(&failure.error) || no_app(&failure) => {
+            Ok(app_shown(result, Some(&failure.error)))
+        }
         Err(failure) => Err(AgentFailure::Owner(failure)),
     }
+}
+
+/// `result` with `app_shown`: whether a cmux window now shows the selected object, and when not,
+/// `app_not_shown`, the app's error code (`not_found`: the app has no such object; `app.not_found`
+/// or `app.unreachable`: no app answered).
+fn app_shown(mut result: Value, error: Option<&Value>) -> Value {
+    if let Some(object) = result.as_object_mut() {
+        object.insert("app_shown".into(), Value::Bool(error.is_none()));
+        if let Some(code) = error.and_then(|e| e.get("code")).cloned() {
+            object.insert("app_not_shown".into(), code);
+        }
+    }
+    result
 }
 
 /// No app answers on its control socket, so no window follows.

@@ -24,10 +24,20 @@
 //! text area reports are answered here in host cells
 //! ([`Projection::take_replies`]).
 
+#[cfg(test)]
+mod feed_differential_tests;
+/// [`Projection::feed`] as it was, a byte at a time: the oracle of the differential tests and
+/// fuzz targets.
+#[cfg(any(test, feature = "reference"))]
+pub mod feed_reference;
+#[cfg(test)]
+mod feed_worst_case_bench;
 pub mod fit_policy;
 pub mod held;
+mod line_runs;
 pub mod project;
 pub mod relayout;
+pub mod resize_rows;
 pub mod style;
 pub mod sync;
 pub mod terminal;
@@ -141,7 +151,7 @@ impl Projection {
         // The grid it resizes from: the phone's, or the host's at first.
         let old = match &self.view {
             Some(old) => Some((old.cols, old.rows, old.rows_below)),
-            None => project::host_rows_below(&self.term)
+            None => resize_rows::host_rows_below(&self.term)
                 .map(|below| (self.term.cols, self.term.rows, below)),
         };
         self.set_viewport_from(cols, rows, old)
@@ -159,7 +169,7 @@ impl Projection {
         view.compact = self.compact;
         view.set_rows_below(
             old.and_then(|old| {
-                project::rows_below_after_resize(&self.term, self.compact, old, (cols, rows))
+                resize_rows::rows_below_after_resize(&self.term, self.compact, old, (cols, rows))
             }),
             self.term.screen_cleared,
         );
@@ -264,7 +274,17 @@ impl Projection {
             }
         }
         let mut raw_start: Option<usize> = self.term.is_alternate().then_some(0);
-        for (i, &byte) in bytes.iter().enumerate() {
+        let mut next = 0;
+        while let Some(rest) = bytes.get(next..).filter(|rest| !rest.is_empty()) {
+            // Printable ASCII (most output) a run at a time: it never
+            // switches screens.
+            let run = self.term.print_ascii(rest);
+            if run > 0 {
+                next += run;
+                continue;
+            }
+            let (i, byte) = (next, rest.first().copied().unwrap_or_default());
+            next += 1;
             let was = self.term.is_alternate();
             self.term.advance(byte);
             let now = self.term.is_alternate();
@@ -458,6 +478,19 @@ impl Projection {
     pub fn locate(&self, host_from_bottom: usize, host_column: usize) -> Option<project::Located> {
         let cols = self.viewport()?.0;
         project::locate(&self.term, cols, self.compact, host_from_bottom, host_column)
+    }
+
+    /// The host cell under a phone cell (`phone_from_bottom`: 1 is the
+    /// phone's last re-wrapped row) ([`project::host_cell`]), as host rows
+    /// from the bottom and a host column. None: no viewport, or the model
+    /// does not hold that row.
+    pub fn host_cell(
+        &self,
+        phone_from_bottom: usize,
+        phone_column: usize,
+    ) -> Option<(usize, usize)> {
+        let cols = self.viewport()?.0;
+        project::host_cell(&self.term, cols, self.compact, phone_from_bottom, phone_column)
     }
 
     /// On the alternate screen with rows held: the held rows and the app's

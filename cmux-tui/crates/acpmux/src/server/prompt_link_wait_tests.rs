@@ -61,7 +61,8 @@ async fn send_as(
     input.send(Message::request(2, method::SESSION_PROMPT, params).to_line()).await.unwrap();
     let mut accepted = Vec::new();
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(600), outgoing.recv()).await;
+        // Past the longest wait a prompt may declare (10 min), so a capped wait ends on its own.
+        let line = tokio::time::timeout(Duration::from_secs(3600), outgoing.recv()).await;
         let reply: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
         if reply.get("method") == Some(&json!(method::MUX_PROMPT_ACCEPTED)) {
             accepted.push(reply["params"].clone());
@@ -204,6 +205,49 @@ async fn the_apps_prompt_waits_on_its_request_through_a_minute_long_outage() {
     assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent twice");
 }
 
+/// (2d) `acpmux run`, which reads the reply under its own `--timeout`, says how long it waits
+/// (`_meta.acpmux.linkWaitMs`): its prompt waits for the link that long, not the 8 s a sender
+/// that keeps a refused send gets. The remote-ssh-reconnect probe (2026-12-14): after a 150 s
+/// ssh drop the chat sent at network back was refused at 8.0 s while the link came back at
+/// 12.3 s, and its `run --timeout 60` exited 1 with time to spare.
+#[tokio::test(start_paused = true)]
+async fn a_cli_run_waits_for_the_link_as_long_as_it_waits_for_the_reply() {
+    let (hub, peer) = hub_with_peer();
+    let back = link_back_after(&hub, &peer, Duration::from_secs(12));
+    let mut params = prompt("prompt-cli-run");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(60_000);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    let reply = reply.expect("refused while the link came back within the run's own wait");
+    assert_eq!(reply["stopReason"], "end_turn", "{reply}");
+    assert!(took >= Duration::from_secs(12) && took < Duration::from_secs(60), "{took:?}");
+    let line = back.await.unwrap();
+    assert_eq!(line.pointer("/params/_meta/acpmux/promptId"), Some(&json!("prompt-cli-run")));
+    assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent twice");
+}
+
+/// (2e) A declared wait still ends: a link that stays down past it refuses the run's prompt as
+/// unreachable at its end (retryable, nothing sent), and a wait longer than the cap is held to it.
+#[tokio::test(start_paused = true)]
+async fn a_cli_runs_declared_link_wait_ends_and_is_capped() {
+    let (hub, peer) = hub_with_peer();
+    let mut params = prompt("prompt-cli-run-down");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(20_000);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    let e = reply.expect_err("a link down past the declared wait took the prompt");
+    assert_eq!(reason(&e), Some("peer_unreachable"), "{e}");
+    assert_eq!(e.pointer("/data/retryable"), Some(&json!(true)), "{e}");
+    assert!(took >= Duration::from_secs(20) && took < Duration::from_secs(21), "{took:?}");
+    let mut params = prompt("prompt-cli-run-cap");
+    params["_meta"]["acpmux"]["linkWaitMs"] = json!(u64::MAX);
+    let (reply, took, _) = send_as(&hub, Origin::Local, cli_hello(), params).await;
+    assert_eq!(reason(&reply.expect_err("took the prompt")), Some("peer_unreachable"));
+    let cap = Duration::from_secs(10 * 60);
+    assert!(took >= cap && took < cap + Duration::from_secs(1), "{took:?}");
+    link_up(&hub, &peer).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(peer.queued_for_tests(method::SESSION_PROMPT).await, 0, "sent after its refusal");
+}
+
 /// (3) A peer that is removed while a prompt waits for it refuses at once: no wait out.
 #[tokio::test(start_paused = true)]
 async fn a_removed_peer_refuses_a_waiting_prompt_at_once() {
@@ -310,4 +354,96 @@ async fn duress_table_prompt_through_a_cut_link() {
         ));
     }
     println!("{table}");
+}
+
+/// `count` prompts for the one chat, each on its own connection of `origin`, sent `gap` apart
+/// while the link is down, and the link back `after` from the first: the prompt ids in the order
+/// the far daemon took them.
+async fn order_through_a_cut(
+    origin: Origin,
+    count: usize,
+    gap: Duration,
+    after: Duration,
+) -> Vec<String> {
+    let (hub, peer) = hub_with_peer();
+    let mut sends = Vec::new();
+    for n in 0..count {
+        let hub = hub.clone();
+        sends.push(tokio::spawn(async move {
+            tokio::time::sleep(gap * n as u32).await;
+            let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+            send_as(&hub, origin, hello, prompt(&format!("in-order-{n:02}"))).await
+        }));
+    }
+    tokio::time::sleep(after).await;
+    link_up(&hub, &peer).await;
+    let mut taken = Vec::new();
+    for _ in 0..count {
+        let line =
+            peer.answer_until_for_tests(method::SESSION_PROMPT, json!({"stopReason": "end_turn"}));
+        let line = tokio::time::timeout(Duration::from_secs(120), line)
+            .await
+            .expect("a prompt never came");
+        let id = line.pointer("/params/_meta/acpmux/promptId").and_then(Value::as_str);
+        taken.push(id.expect("a prompt with no id").to_owned());
+    }
+    for send in sends {
+        send.abort();
+    }
+    taken
+}
+
+fn in_sent_order(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("in-order-{n:02}")).collect()
+}
+
+/// (4) Several prompts to one chat sent during one cut reach the far daemon in the order they
+/// were sent, not in the order their waits happen to wake (review of cmux#53265: "two prompts to
+/// the same chat during one cut can arrive out of order"): on the live wait (a 3 s cut) and on
+/// the app's held request (a minute's cut).
+#[tokio::test(start_paused = true)]
+async fn prompts_sent_during_one_cut_reach_the_chat_in_the_order_sent() {
+    let taken =
+        order_through_a_cut(Origin::Local, 8, Duration::from_millis(40), Duration::from_secs(3))
+            .await;
+    assert_eq!(taken, in_sent_order(8), "live wait");
+    let taken = order_through_a_cut(
+        Origin::LocalApp,
+        8,
+        Duration::from_millis(40),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert_eq!(taken, in_sent_order(8), "held request");
+}
+
+/// The duress number for the ordering: 20 runs of 8 prompts through a 3 s cut, each run's gap
+/// between sends and its cut seeded-jittered: how many runs reached the chat out of order.
+/// Asserts nothing: it prints the order off (before) and on (after), from one build.
+#[tokio::test(start_paused = true)]
+async fn duress_table_prompt_order_through_a_cut() {
+    let mut seed: u64 = 0x0dde_0001;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let runs = 20;
+    let mut rows = String::new();
+    for (label, unordered) in
+        [("before (each prompt wakes on its own)", true), ("after (the chat's turn)", false)]
+    {
+        super::prompt_order::unordered_for_tests(unordered);
+        let mut out_of_order = 0;
+        for _ in 0..runs {
+            let gap = Duration::from_millis(1 + next() % 60);
+            let cut = Duration::from_secs(3) + Duration::from_millis(next() % 250);
+            let taken = order_through_a_cut(Origin::Local, 8, gap, cut).await;
+            out_of_order += usize::from(taken != in_sent_order(8));
+        }
+        rows += &format!("| {label} | 8 | {runs} | {out_of_order}/{runs} |\n");
+    }
+    super::prompt_order::unordered_for_tests(false);
+    println!("| build | prompts per cut | runs | out of order |\n|---|---|---|---|\n{rows}");
 }

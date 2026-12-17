@@ -164,12 +164,37 @@ const NOTICE_KINDS: &[&str] = &[
     // (`hub/auto_resume/capacity_failover.rs`).
     "capacity_failover",
     "capacity_restored",
+    // A capacity cut retrying the same model (`hub/auto_resume.rs` CAPACITY_RETRY_RECORD).
+    "capacity_retry",
     "policy_unenforced",
     "recap",
     "stopping",
     "stopped",
     "exited",
 ];
+
+/// Consumer of patches emitted while folding records into a [`RowTable`].
+pub(super) trait PatchSink {
+    fn wants_patches(&self) -> bool {
+        true
+    }
+    fn push(&mut self, patch: Patch);
+}
+
+impl PatchSink for Vec<Patch> {
+    fn push(&mut self, patch: Patch) {
+        Vec::push(self, patch);
+    }
+}
+
+struct DiscardPatches;
+
+impl PatchSink for DiscardPatches {
+    fn wants_patches(&self) -> bool {
+        false
+    }
+    fn push(&mut self, _patch: Patch) {}
+}
 
 /// The rows of one chat and what the fold needs to place the next record.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -252,13 +277,12 @@ impl RowTable {
         Self::default()
     }
 
-    /// `fold(events)`: the table of `records`, folded from empty.
+    /// `fold(events)`: the table of `records`, folded from empty without allocating patches.
     pub fn fold<'a>(records: impl IntoIterator<Item = &'a EventRecord>) -> Self {
         let mut table = Self::new();
-        let mut sink = Vec::new();
+        let mut sink = DiscardPatches;
         for rec in records {
-            table.apply(rec, &mut sink);
-            sink.clear();
+            table.apply_into(rec, &mut sink);
         }
         table
     }
@@ -282,6 +306,11 @@ impl RowTable {
     /// Folds one record, pushing the patches it makes onto `out`. A record at or before the
     /// newest folded one changes nothing (a page read twice, a live record also paged).
     pub fn apply(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+        self.apply_into(rec, out);
+    }
+
+    /// Folds one record, streaming any emitted patches into `out`.
+    pub(super) fn apply_into(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         if rec.seq <= self.last_seq && self.last_seq > 0 {
             return;
         }
@@ -293,7 +322,7 @@ impl RowTable {
         }
     }
 
-    fn agent(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn agent(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or(rec.kind.as_str());
         // An old log's agent to-do list (`plan`) is read past: cmux shows none (`todo_tools.rs`).
         if SEGMENT_QUIET_UPDATES.contains(&kind) || kind == "plan" {
@@ -321,7 +350,7 @@ impl RowTable {
         }
     }
 
-    fn mux(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn mux(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         match rec.kind.as_str() {
             "user_message" => {
@@ -373,13 +402,11 @@ impl RowTable {
         self.segments = 0;
     }
 
-    fn prompt(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn prompt(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         let steer = msg.get("steer").and_then(Value::as_bool) == Some(true);
-        if !steer {
-            if let Some(turn) = owned(msg, "turnId") {
-                self.open_turn(turn);
-            }
+        if !steer && let Some(turn) = owned(msg, "turnId") {
+            self.open_turn(turn);
         }
         let prompt_id = owned(msg, "promptId");
         let text = msg.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -412,7 +439,7 @@ impl RowTable {
         }
     }
 
-    fn turn_end(&mut self, rec: &EventRecord, out: &mut Vec<Patch>) {
+    fn turn_end(&mut self, rec: &EventRecord, out: &mut impl PatchSink) {
         let msg = &rec.msg;
         let turn = owned(msg, "turnId").or_else(|| self.turn.clone());
         let id =
@@ -435,7 +462,7 @@ impl RowTable {
         self.segments = 0;
     }
 
-    fn reply(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn reply(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let text = text_of(update.get("content"));
         if text.is_empty() {
             return;
@@ -452,12 +479,23 @@ impl RowTable {
             (Some(segment), Some((open, _))) => {
                 self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| at == open)
             }
-            (Some(_), None) => None,
+            // A record that draws no row came between (a hook run, a background task's note, a
+            // running call's update): acpmux kept the segment (`hub/stream.rs` `cuts_reply`), and
+            // the pane keeps the text in its row, so the reply's row takes it while it is still the
+            // last row and streams the same message. A segment id seen again after a row came
+            // between is another reply (a restart's count).
+            (Some(segment), None) => {
+                self.by_id.get(&format!("reply:{segment}")).copied().filter(|at| {
+                    at + 1 == self.rows.len()
+                        && self.rows.get(*at).is_some_and(|row| row.head.message_id == message_id)
+                })
+            }
             // Counted as `hub/stream.rs` does: the same message, nothing between.
             (None, Some((at, open))) if *open == message_id => Some(*at),
             (None, _) => None,
         };
         if let Some(at) = goes_on {
+            self.change(at, out, |h| !std::mem::replace(&mut h.streaming, true));
             self.open_reply = Some((at, message_id));
             self.append(at, &text, out);
             return;
@@ -484,7 +522,7 @@ impl RowTable {
         self.open_reply = Some((at, message_id));
     }
 
-    fn thought(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn thought(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let text = text_of(update.get("content"));
         if text.is_empty() {
             return;
@@ -497,7 +535,7 @@ impl RowTable {
         self.open_thought = Some(self.insert(RowHead { streaming: true, ..head }, text, out));
     }
 
-    fn tool(&mut self, rec: &EventRecord, update: &Value, starts: bool, out: &mut Vec<Patch>) {
+    fn tool(&mut self, rec: &EventRecord, update: &Value, starts: bool, out: &mut impl PatchSink) {
         let call = owned(update, "toolCallId").unwrap_or_else(|| format!("@{}", rec.seq));
         let status = owned(update, "status");
         let ended = |s: Option<&str>| matches!(s, Some("completed" | "failed"));
@@ -558,7 +596,7 @@ impl RowTable {
         }
     }
 
-    fn compaction(&mut self, rec: &EventRecord, update: &Value, out: &mut Vec<Patch>) {
+    fn compaction(&mut self, rec: &EventRecord, update: &Value, out: &mut impl PatchSink) {
         let state = owned(update, "state").or_else(|| owned(update, "status"));
         let running = state.as_deref().is_none_or(|s| s == "running");
         if let Some(at) = self.compaction {
@@ -581,13 +619,13 @@ impl RowTable {
         }
     }
 
-    fn end_reply(&mut self, out: &mut Vec<Patch>) {
+    fn end_reply(&mut self, out: &mut impl PatchSink) {
         if let Some((at, _)) = self.open_reply.take() {
             self.change(at, out, |h| std::mem::replace(&mut h.streaming, false));
         }
     }
 
-    fn end_thought(&mut self, out: &mut Vec<Patch>) {
+    fn end_thought(&mut self, out: &mut impl PatchSink) {
         if let Some(at) = self.open_thought.take() {
             self.change(at, out, |h| std::mem::replace(&mut h.streaming, false));
         }
@@ -623,47 +661,66 @@ impl RowTable {
         self.version
     }
 
-    fn insert(&mut self, head: RowHead, text: String, out: &mut Vec<Patch>) -> usize {
+    fn insert(&mut self, head: RowHead, text: String, out: &mut impl PatchSink) -> usize {
         let at = self.rows.len();
         self.by_id.insert(head.id.clone(), at);
         let row = Row { head, text };
         let v = self.next_version();
-        out.push(Patch::Insert { v, row: row.clone() });
+        if out.wants_patches() {
+            out.push(Patch::Insert { v, row: row.clone() });
+        }
         self.rows.push(row);
         at
     }
 
     /// Changes row `at`'s head with `edit`, which says whether it changed anything; a change is
     /// one `Head` patch.
-    fn change(&mut self, at: usize, out: &mut Vec<Patch>, edit: impl FnOnce(&mut RowHead) -> bool) {
+    fn change(
+        &mut self,
+        at: usize,
+        out: &mut impl PatchSink,
+        edit: impl FnOnce(&mut RowHead) -> bool,
+    ) {
         let Some(row) = self.rows.get_mut(at) else { return };
         let head = &mut row.head;
         if !edit(head) {
             return;
         }
         head.rev = head.rev.saturating_add(1);
-        let head = head.clone();
+        let head = out.wants_patches().then(|| head.clone());
         let v = self.next_version();
-        out.push(Patch::Head { v, head });
+        if let Some(head) = head {
+            out.push(Patch::Head { v, head });
+        }
     }
 
     /// `text` onto the end of row `at`'s text: costs `text`'s length, whatever the table holds.
-    fn append(&mut self, at: usize, text: &str, out: &mut Vec<Patch>) {
+    fn append(&mut self, at: usize, text: &str, out: &mut impl PatchSink) {
         let Some(row) = self.rows.get_mut(at) else { return };
         row.text.push_str(text);
         row.head.rev = row.head.rev.saturating_add(1);
         let (index, rev) = (row.head.index, row.head.rev);
         let v = self.next_version();
-        out.push(Patch::Append { v, index, rev, text: text.to_owned() });
+        if out.wants_patches() {
+            out.push(Patch::Append { v, index, rev, text: text.to_owned() });
+        }
     }
 
-    fn set_text(&mut self, at: usize, text: String, out: &mut Vec<Patch>) {
+    fn set_text(&mut self, at: usize, text: String, out: &mut impl PatchSink) {
         let Some(row) = self.rows.get_mut(at) else { return };
-        row.text.clone_from(&text);
         row.head.rev = row.head.rev.saturating_add(1);
         let (index, rev) = (row.head.index, row.head.rev);
+        let patch_text = if out.wants_patches() {
+            row.text.clone_from(&text);
+            Some(text)
+        } else {
+            row.text = text;
+            None
+        };
         let v = self.next_version();
-        out.push(Patch::Text { v, index, rev, text });
+        if let Some(text) = patch_text {
+            out.push(Patch::Text { v, index, rev, text });
+        }
     }
 }
 

@@ -9,7 +9,7 @@
 //! writer lock (`apply_peer_notice_rows`, `trim_closed_peer_rows`, ...), while every lookup of a
 //! peer by name anywhere in the daemon (an outbox attempt, a key route, a read ahead) waited
 //! behind them. Outbox deliveries got no answer within 120 s, hellos none within 10 s. Leo:
-//! "wtf is not sent: no answer from cmux on Mango!? HELP".
+//! "what is not sent: no answer from cmux on Mango!? HELP".
 //!
 //! The lock is still the ordering fence it was for a change of the registry (lock order:
 //! `peer_leases`, then `peers`, then the rows writer lock), and a change is published before
@@ -91,6 +91,7 @@ impl PeerGuard<'_> {
         self.change(|m| m.remove(name))
     }
 
+    #[cfg(test)]
     pub(crate) fn clear(&mut self) {
         self.change(HashMap::clear);
     }
@@ -103,21 +104,6 @@ impl std::ops::Deref for PeerGuard<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wedge_a_lookup_never_waits_on_a_held_writer_and_sees_each_change_at_once() {
-        let table = Arc::new(PeerTable::default());
-        let mut guard = table.lock().unwrap();
-        // Another thread's lookup while the writer is held: answered, not parked.
-        let t = table.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tx.send(t.get("a").is_none()).unwrap());
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
-        guard.clear();
-        assert!(table.load().is_empty());
-        drop(guard);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "peer_table_tests.rs"]
+mod tests;

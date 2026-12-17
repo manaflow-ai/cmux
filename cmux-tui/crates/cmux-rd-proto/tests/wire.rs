@@ -1,6 +1,6 @@
 use cmux_rd_proto::{
     Arrival, DatagramHeader, DatagramKind, DecodeError, Feedback, FrameBody, HEADER_LEN,
-    INPUT_PACKET_PREFIX_LEN, InputEvent, InputPacket, Nack, REF_NONE, flags,
+    INPUT_PACKET_PREFIX_LEN, InputEvent, InputPacket, MAX_ARRIVALS, Nack, REF_NONE, flags,
 };
 use proptest::prelude::*;
 
@@ -59,10 +59,40 @@ fn header_rejects_bad_input() {
 
 #[test]
 fn frame_body_ignores_padding() {
-    let body =
-        FrameBody { t_capture_us: 42, ref_frame: REF_NONE, access_unit: vec![0, 0, 0, 1, 0x65] };
+    let body = FrameBody {
+        t_capture_us: 42,
+        ref_frame: REF_NONE,
+        ltr_token: None,
+        access_unit: vec![0, 0, 0, 1, 0x65],
+    };
     let mut bytes = body.encode();
     bytes.resize(bytes.len() + 100, 0);
+    assert_eq!(FrameBody::decode(&bytes).expect("decode"), body);
+}
+
+#[test]
+fn a_tokenless_frame_whose_access_unit_starts_with_a_short_nal_keeps_every_byte() {
+    // A 4-byte PPS then a slice: bytes 8..12 of the access unit are a start code, which
+    // the old decoder took for a token's end and so stripped the PPS. With LTR off.
+    let access_unit = vec![0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00];
+    let body = FrameBody { t_capture_us: 7, ref_frame: 3, ltr_token: None, access_unit };
+    let mut bytes = body.encode();
+    assert_eq!(bytes.len(), cmux_rd_proto::FRAME_PREFIX_LEN + 16, "version-1 layout");
+    bytes.resize(bytes.len() + 64, 0);
+    assert_eq!(FrameBody::decode(&bytes).expect("decode"), body);
+}
+
+#[test]
+fn a_frame_with_an_ltr_token_round_trips_padded() {
+    let body = FrameBody {
+        t_capture_us: 9,
+        ref_frame: 2,
+        ltr_token: Some(0x0102_0304_0506_0708),
+        access_unit: vec![0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x41, 0x9a],
+    };
+    let mut bytes = body.encode();
+    assert_eq!(bytes.len(), body.encoded_len());
+    bytes.resize(bytes.len() + 64, 0);
     assert_eq!(FrameBody::decode(&bytes).expect("decode"), body);
 }
 
@@ -83,6 +113,15 @@ fn event() -> impl Strategy<Value = InputEvent> {
         (any::<u8>(), any::<bool>()).prop_map(|(button, down)| InputEvent::Button { button, down }),
         (any::<i32>(), any::<i32>(), any::<bool>())
             .prop_map(|(dx, dy, precise)| InputEvent::Scroll { dx, dy, precise }),
+        (any::<i32>(), any::<i32>(), any::<bool>(), 0u8..=0x3f, 0u8..=0x3f).prop_map(
+            |(dx, dy, precise, phase, momentum)| InputEvent::ScrollPhased {
+                dx,
+                dy,
+                precise,
+                phase,
+                momentum
+            }
+        ),
         "[a-zA-Z0-9 é]{0,300}".prop_map(InputEvent::Text),
         (any::<bool>(), proptest::collection::vec(any::<u8>(), 0..64))
             .prop_map(|(must_deliver, bytes)| InputEvent::Service { must_deliver, bytes }),
@@ -121,13 +160,15 @@ proptest! {
         acked in any::<u32>(),
         decode_us in any::<u32>(),
         need in any::<bool>(),
-        arrivals in proptest::collection::vec((any::<u16>(), any::<u32>()), 0..50),
+        arrivals in proptest::collection::vec((any::<u16>(), any::<u32>()), 0..=MAX_ARRIVALS),
+        tokens in proptest::collection::vec(any::<u64>(), 0..=16),
         nacks in proptest::collection::vec((any::<u32>(), proptest::collection::vec(any::<u16>(), 0..10)), 0..4),
     ) {
         let feedback = Feedback {
             acked_frame: acked,
             decode_us,
             need_recovery: need,
+            acked_ltr_tokens: tokens,
             arrivals: arrivals.into_iter().map(|(transport_seq, arrival_us)| Arrival { transport_seq, arrival_us }).collect(),
             nacks: nacks.into_iter().map(|(frame, indexes)| Nack { frame, indexes }).collect(),
         };
@@ -141,6 +182,22 @@ proptest! {
         let _ = Feedback::decode(&bytes);
         let _ = FrameBody::decode(&bytes);
     }
+}
+
+#[test]
+fn feedback_with_128_arrivals_keeps_its_version_1_layout_and_round_trips_with_ltr_tokens() {
+    // 128 arrivals encode their count as 0x80 0x00. A decoder that read a high-bit first byte
+    // as an LTR marker lost every arrival of a full chunk (cmux#44354).
+    let arrivals: Vec<Arrival> = (0..MAX_ARRIVALS as u16)
+        .map(|seq| Arrival { transport_seq: seq, arrival_us: u32::from(seq) * 10 })
+        .collect();
+    let legacy = Feedback { acked_frame: 7, arrivals, ..Feedback::default() };
+    let bytes = legacy.encode();
+    assert_eq!(&bytes[9..11], &[0x80, 0x00], "the arrival count stays where version 1 put it");
+    assert_eq!(Feedback::decode(&bytes).expect("decode"), legacy);
+
+    let with_tokens = Feedback { acked_ltr_tokens: vec![1, u64::MAX], ..legacy };
+    assert_eq!(Feedback::decode(&with_tokens.encode()).expect("decode"), with_tokens);
 }
 
 #[test]
@@ -268,6 +325,37 @@ fn service_events_have_tag_0x80_and_refuse_unknown_flag_bits() {
     too_long.extend_from_slice(&(cmux_rd_proto::MAX_SERVICE_BYTES as u16 + 1).to_le_bytes());
     too_long.extend(std::iter::repeat_n(0u8, cmux_rd_proto::MAX_SERVICE_BYTES + 1));
     assert!(InputPacket::decode(&too_long).is_err());
+}
+
+#[test]
+fn phased_scroll_events_have_tag_6_and_refuse_unknown_phase_bits() {
+    use cmux_rd_proto::scroll_phase;
+    let packet = InputPacket {
+        first_seq: 5,
+        events: vec![InputEvent::ScrollPhased {
+            dx: -150,
+            dy: 300,
+            precise: true,
+            phase: scroll_phase::BEGAN,
+            momentum: 0,
+        }],
+    };
+    let bytes = packet.encode();
+    // u32 first_seq, u8 n, then tag, i32 dx, i32 dy, u8 precise, u8 phase, u8 momentum.
+    assert_eq!(bytes, vec![5, 0, 0, 0, 1, 6, 0x6a, 0xff, 0xff, 0xff, 0x2c, 0x01, 0, 0, 1, 1, 0]);
+    assert_eq!(packet.events[0].encoded_len(), 12);
+    assert_eq!(InputPacket::decode(&bytes).expect("decode"), packet);
+    // Every AppKit bit decodes, in both bytes; a bit AppKit does not define is refused.
+    let mut all = bytes.clone();
+    all[15] = scroll_phase::ALL;
+    all[16] = scroll_phase::ALL;
+    assert!(InputPacket::decode(&all).is_ok());
+    for (at, value) in [(15, 0x40), (16, 0x80), (14, 2)] {
+        let mut bad = bytes.clone();
+        bad[at] = value;
+        assert!(InputPacket::decode(&bad).is_err(), "byte {at} = {value:#x}");
+    }
+    assert!(InputPacket::decode(&bytes[..bytes.len() - 1]).is_err(), "short event");
 }
 
 /// Bulk chunks (rd change C5): stream frame type 3, `u64 transfer`, `u64

@@ -8,6 +8,9 @@
 //! - **released** ([`Released`]): the chat was archived or deleted, so nothing will ever bring its
 //!   edits back.
 //!
+//! A **detached** projection ([`Detached`]: the folder was removed from its chat) is no longer
+//! mounted, and its upper layer stays while the chat that removed it lives.
+//!
 //! Without one of the two, or a chat list that has no live chat for the folder ([`crate::reap`]),
 //! the upper layer stays: it is the only copy of what the agent wrote.
 
@@ -38,6 +41,18 @@ pub struct Record {
     pub brought_back: Option<BroughtBack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<Released>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached: Option<Detached>,
+}
+
+/// The folder was removed from its chat (`projection.detach`): unmounted, its upper layer kept
+/// for Bring Back or Discard.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detached {
+    pub ms: u64,
+    /// The notification recipient, when the Mac named one. Its lifetime only governs empty layers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 /// Bring Back carried the upper layer to the Mac.
@@ -115,16 +130,44 @@ pub fn update(state: &Path, at: &Path, change: impl FnOnce(&mut Record)) -> io::
 
 /// What the agent wrote, as one value: a hash of every path in `upper/` (its kind, size, mode,
 /// inode, modification and change times) and of the `whiteouts` file. Any write, new file,
-/// delete, rename or `chmod` changes it. O(edits): only the upper layer is walked, never the
-/// projected folder. A path that cannot be read fails it, so nothing is freed on a guess.
+/// delete, rename or `chmod` changes it. Walks the upper layer and the swapped local git
+/// repository, never the projected folder. A disappearing path restarts the whole scan, up to
+/// three attempts. Persistent churn or an unreadable path fails it, so nothing is freed on a guess.
 ///
 /// # Errors
 /// When the upper layer cannot be read.
 pub fn mark(state: &Path) -> io::Result<String> {
+    mark_with_metadata(state, &mut |path| fs::symlink_metadata(path))
+}
+
+fn mark_with_metadata(
+    state: &Path,
+    metadata: &mut impl FnMut(&Path) -> io::Result<fs::Metadata>,
+) -> io::Result<String> {
+    // Git maintenance removes temporary locks after read_dir has listed them. Restart from
+    // an empty hash rather than skipping that entry: earlier paths may have changed too.
+    for _ in 0..2 {
+        match mark_once(state, metadata) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            result => return result,
+        }
+    }
+    mark_once(state, metadata)
+}
+
+fn mark_once(
+    state: &Path,
+    metadata: &mut impl FnMut(&Path) -> io::Result<fs::Metadata>,
+) -> io::Result<String> {
     let mut hash = Fnv::default();
     let upper = state.join("upper");
     if fs::symlink_metadata(&upper).is_ok_and(|meta| meta.is_dir()) {
-        walk(&upper, "", &mut hash)?;
+        walk(&upper, "", &mut hash, metadata)?;
+        // Writes after the swap bypass FUSE and land in this owned repository. Include
+        // them so Bring Back cannot free commits made after it took its transfer mark.
+        if let Some(git) = crate::git_swap::swapped_repository(state)? {
+            walk(&git, "/.git", &mut hash, metadata)?;
+        }
     }
     match fs::read(state.join("whiteouts")) {
         Ok(bytes) => {
@@ -137,14 +180,24 @@ pub fn mark(state: &Path) -> io::Result<String> {
     Ok(format!("{:016x}", hash.0))
 }
 
-fn walk(folder: &Path, relative: &str, hash: &mut Fnv) -> io::Result<()> {
-    let mut names: Vec<_> = fs::read_dir(folder)?
+fn walk(
+    folder: &Path,
+    relative: &str,
+    hash: &mut Fnv,
+    metadata: &mut impl FnMut(&Path) -> io::Result<fs::Metadata>,
+) -> io::Result<()> {
+    let context = |path: &Path, error: io::Error| {
+        io::Error::new(error.kind(), format!("mark {}: {error}", path.display()))
+    };
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .map_err(|error| context(folder, error))?
         .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<_, _>>()
+        .map_err(|error| context(folder, error))?;
     names.sort();
     for name in names {
         let path = folder.join(&name);
-        let meta = fs::symlink_metadata(&path)?;
+        let meta = metadata(&path).map_err(|error| context(&path, error))?;
         let child = format!("{relative}/{}", name.to_string_lossy());
         hash.add(child.as_bytes());
         hash.add(&[0]);
@@ -155,7 +208,7 @@ fn walk(folder: &Path, relative: &str, hash: &mut Fnv) -> io::Result<()> {
             hash.add(&time.to_le_bytes());
         }
         if meta.is_dir() {
-            walk(&path, &child, hash)?;
+            walk(&path, &child, hash, metadata)?;
         }
     }
     Ok(())
@@ -177,3 +230,7 @@ impl Fnv {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

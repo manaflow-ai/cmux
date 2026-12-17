@@ -2,9 +2,9 @@
 
 Moved here from the root CLAUDE.md on 2026-11-19 (docs audit); the root keeps a one-line pointer.
 
-Before every push, run `python3 scripts/cmux-next/prepush-gate.py` (the pre-push hook runs it
+Before every local push, run `python3 scripts/cmux-next/prepush-gate.py` (the pre-push hook runs it
 too): a few seconds of static checks, no build, refusing only violations your commits add.
-Swift/Rust builds and tests stay on the fleet. If it warns that this clone's installed hook copy
+Swift/Rust builds and tests stay on the fleet. Contributors with no local checkout or toolchain use the [CI-only contributor path](../../../docs/contributor-verification.md#ci-only-contributors); the failed-push retry rules below are unchanged. If it warns that this clone's installed hook copy
 is not `origin/feat-cmux-next`'s, run `scripts/install-git-hooks.sh` once from a checkout at
 `origin/feat-cmux-next` (a fresh worktree is one); rebase and fetch do not refresh it. What it runs and how the hooks install:
 [hooks and lints](hooks-and-lints.md).

@@ -60,11 +60,32 @@ fn a_folder_outside_home_or_a_relative_target_home_is_refused() {
 }
 
 #[test]
-fn a_detached_or_dirty_checkout_is_refused() {
+fn a_detached_checkout_moves_as_a_snapshot_and_a_dirty_checkout_is_refused() {
     let home = Path::new("/Users/me");
     let cwd = Path::new("/Users/me/w");
-    let e = plan_folder(cwd, home, Some(&checkout("/Users/me/w", None, false)), "/h", false, None);
-    assert!(e.unwrap_err().contains("detached HEAD"));
+    let detached = checkout("/Users/me/w", None, false);
+    assert_eq!(
+        plan_folder(cwd, home, Some(&detached), "/h", false, None).unwrap(),
+        Folder::Worktree {
+            repo: "manaflow-ai/cmux".into(),
+            url: "git@github.com:manaflow-ai/cmux.git".into(),
+            branch: String::new(),
+            subdir: String::new(),
+            dirty: false,
+            snapshot: true,
+        }
+    );
+    let mut detached_local = detached.clone();
+    detached_local.origin = None;
+    assert_eq!(
+        plan_folder(cwd, home, Some(&detached_local), "/h", false, None).unwrap(),
+        Folder::Bundle {
+            top: "/h/w".into(),
+            branch: String::new(),
+            subdir: String::new(),
+            dirty: false,
+        }
+    );
     let dirty = checkout("/Users/me/w", Some("b"), true);
     let e = plan_folder(cwd, home, Some(&dirty), "/h", false, None).unwrap_err();
     assert!(e.contains("uncommitted changes") && e.contains("--leave-dirty"), "{e}");
@@ -172,4 +193,53 @@ fn a_checkout_with_no_origin_moves_as_a_bundle_at_the_same_path() {
     let outside = Checkout { top: "/srv/demo".into(), ..none.clone() };
     let e = plan_folder(Path::new("/srv/demo"), home, Some(&outside), "/h", true, None);
     assert!(e.unwrap_err().contains("outside this machine's home"));
+}
+
+/// A checkout whose `origin` is not an owner/name remote (a local path, a `file://` URL, a nested
+/// group) moves as one with no origin does, as a bundle, instead of failing once a fresh Cloud
+/// machine runs ("origin of PATH is not an owner/name remote").
+#[test]
+fn a_checkout_whose_origin_is_not_owner_name_moves_as_a_bundle() {
+    let home = Path::new("/Users/me");
+    let cwd = Path::new("/Users/me/scratch/demo");
+    for origin in ["/Users/me/bare/demo.git", "file:///Users/me/bare/demo.git", "../demo.git"] {
+        let mut c = checkout("/Users/me/scratch/demo", Some("main"), true);
+        c.origin = Some(origin.into());
+        let f = plan_folder(cwd, home, Some(&c), "/home/cmux", true, None).unwrap();
+        assert_eq!(
+            f,
+            Folder::Bundle {
+                top: "/home/cmux/scratch/demo".into(),
+                branch: "main".into(),
+                subdir: String::new(),
+                dirty: true,
+            },
+            "{origin}"
+        );
+    }
+}
+
+/// RFD 0181 B7: the folder plan names the target's folder the chat's own only when it is the
+/// same checkout with nothing left behind, or a plain folder whose files go with it.
+#[test]
+fn the_folder_is_the_chats_own_only_when_nothing_stays_behind() {
+    let tree = |dirty| Folder::Worktree {
+        repo: "o/n".into(),
+        url: "https://github.com/o/n".into(),
+        branch: "feat".into(),
+        subdir: String::new(),
+        dirty,
+        snapshot: false,
+    };
+    let bundle =
+        |dirty| Folder::Bundle { top: "/h/w".into(), branch: "b".into(), subdir: "".into(), dirty };
+    let plain = Folder::Plain { cwd: "/h/notes".into() };
+    assert!(same_folder(&tree(false), false, false, false));
+    assert!(same_folder(&bundle(false), false, false, false));
+    assert!(same_folder(&tree(true), false, false, true), "--carry-changes brings them");
+    assert!(!same_folder(&tree(true), false, false, false), "--leave-dirty leaves them");
+    assert!(!same_folder(&bundle(true), false, false, false));
+    assert!(same_folder(&plain, false, true, false), "its files went");
+    assert!(!same_folder(&plain, false, false, false), "made empty there");
+    assert!(!same_folder(&plain, true, true, false), "--cwd names a folder as it is there");
 }

@@ -107,7 +107,7 @@ fn a_preview_lasts_while_the_process_runs() {
 
 /// A hub with one chat on the fake agent.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -151,7 +151,7 @@ async fn an_adopted_hosts_running_server_is_watched_again() {
     hub.note_process(&session, &rec, file.to_str());
     assert!(session.processes.lock().unwrap().watching.is_empty());
 
-    hub.recover_processes(&session);
+    hub.recover_processes(&session, None);
     assert_eq!(
         listed_preview(&hub, &session).await,
         json!({"url": format!("http://127.0.0.1:{port}/"), "port": port})

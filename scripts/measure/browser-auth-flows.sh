@@ -1,6 +1,6 @@
 # Login flows in cmux NEXT's in-app browser (Chromium, WebKit) on a fleet Mac with a console session, no
 # credentials. Leo 2026-11-24 (after cmux#53071): "> this is fixable. I feel like there is similar thing maybe with
-# probably logins and redirects and popups and whatnot... things to examine and shit". The NIGHTLY DMG (or a build)
+# probably logins and redirects and popups and whatnot... things to examine and stuff". The NIGHTLY DMG (or a build)
 # is copied into a side instance, as meet-browser.sh does, and two things run against it:
 #   1. scripts/cmux-next/browser-auth-flows-live.py: the local fixture provider (popup + postMessage, window.close,
 #      popup blocker, cross-host redirect, SameSite cookies, third-party iframe), once per engine the script knows
@@ -107,7 +107,9 @@ version="" build=""
 [[ -f "$plist" ]] && build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist" 2>/dev/null || true)"
 status=0
 if [[ "$skip" != fixture ]]; then
-  "$side" launch "$name" --front >&2 || exit 3
+  mkdir -p "$work/downloads"  # its downloads stay in this run (Debug builds), off the ~/Downloads access prompt
+  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
+  CMUX_NEXT_DOWNLOADS_DIR="$work/downloads" "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
   sock="$("$side" socket "$name")"
   for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
   sleep 10
@@ -120,6 +122,7 @@ if [[ "$skip" != fixture ]]; then
     echo "BROWSER_AUTH fixture engine=$eng"
     engflag=(); [[ $eng == default ]] || engflag=(--engine "$eng")
     PATH="$work/bin:$PATH" python3 scripts/cmux-next/browser-auth-flows-live.py --socket "$sock" \
+      --app-pid "$(cat "$CMUX_SIDE_ROOT/$name/pid" 2>/dev/null || echo 0)" --diag-dir "$out/$eng" \
       ${engflag[@]+"${engflag[@]}"} 2>&1 | tee "$out/fixture-$eng.log"
     [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
   done

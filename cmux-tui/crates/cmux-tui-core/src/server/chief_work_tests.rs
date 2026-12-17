@@ -126,7 +126,7 @@ fn chief_work_admits_the_owner_channels_page_and_refuses_other_devices_and_agent
             outbound: Arc::new(BoundedOutbound::default()),
             control: None,
         });
-        mux.control_clients.register(transport, writer)
+        mux.control_clients().register(transport, writer)
     };
     let local = connect(ClientTransport::Unix);
     assert!(reader(&mux, local));
@@ -134,7 +134,7 @@ fn chief_work_admits_the_owner_channels_page_and_refuses_other_devices_and_agent
     set_scoped_page(&mux, page, "home-channels".to_owned());
     assert!(reader(&mux, page));
     let paired = connect(ClientTransport::WebSocket);
-    mux.control_clients.mark_person(paired);
+    mux.control_clients().mark_person(paired);
     set_page(&mux, paired, "home-channels".to_owned());
     assert!(!reader(&mux, paired));
     let other = connect(ClientTransport::WebSocket);
@@ -276,7 +276,7 @@ fn chief_work_finds_the_same_chats_through_the_v2_list_but_a_closed_root() {
 fn chief_work_carries_each_chats_plan_from_its_row_with_no_extra_read() {
     let list = json!({"source": "agent", "done": 2, "total": 5, "current": "Wire the panel", "next": "Write tests", "updatedAt": 7});
     let mut child = session("child", json!({"mux.parent": "optchat-chief:12345678"}));
-    child["taskList"] = list.clone();
+    child["taskList"] = list;
     let mut root = session("turn", json!({"cmux.chief": "12345678"}));
     root["taskList"] =
         json!({"source": "chief", "done": 9, "total": 4, "current": "", "updatedAt": 8});

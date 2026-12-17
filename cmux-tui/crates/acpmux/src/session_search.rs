@@ -74,6 +74,8 @@ impl Projector {
             return;
         }
         match rec.kind.as_str() {
+            // A line the harness wrote into a turn: not the person's words.
+            "user_message" if crate::adopt_replay::harness_row(&rec.msg) => {}
             "user_message" => {
                 self.open = None;
                 if let Some(text) = rec.msg.get("text").and_then(Value::as_str) {
@@ -226,6 +228,8 @@ pub(crate) struct MessageHits {
     pub hits: Vec<MessageHit>,
     entries: u64,
     took_ms: u64,
+    #[serde(skip)]
+    pub matched_entries: usize,
 }
 
 /// Cross-session search includes prompts and replies and identifies their enclosing turn.
@@ -240,6 +244,7 @@ pub(crate) fn search_messages(
     // a search holds at most `limit` snippets however many messages match.
     let mut hits = std::collections::VecDeque::new();
     let mut entries = 0_u64;
+    let mut matched_entries = 0_usize;
     let mut turn_at = None;
     let mut visit = |entry: Entry| {
         entries = entries.saturating_add(1);
@@ -254,13 +259,18 @@ pub(crate) fn search_messages(
         {
             return;
         }
+        // A peer's text is matched as masked: the mask's labels are words too.
         let text = if view == TextView::PeerConversation {
             crate::secret_scan::mask(&entry.text)
         } else {
             entry.text
         };
+        if !query.needle.may_match(&text) {
+            return;
+        }
         let flat = flatten(&text);
         if let Some(at) = query.needle.find(&flat) {
+            matched_entries = matched_entries.saturating_add(1);
             if hits.len() >= query.limit {
                 hits.pop_front();
             }
@@ -285,9 +295,14 @@ pub(crate) fn search_messages(
         hits: hits.into_iter().rev().collect(),
         entries,
         took_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        matched_entries,
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_search_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "session_search_bench_tests.rs"]
+mod bench_tests;

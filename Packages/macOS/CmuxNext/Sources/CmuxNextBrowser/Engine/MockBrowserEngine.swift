@@ -86,6 +86,8 @@ public final class MockBrowserTab: BrowserTab {
         stateReads += 1
         return machine.state
     }
+
+    public var loadProgress: Double { machine.loadProgress }
     /// How many times `state` was read (tests count the work a path does per page).
     @ObservationIgnored public private(set) var stateReads = 0
     public var favicon: NSImage?
@@ -132,7 +134,7 @@ public final class MockBrowserTab: BrowserTab {
         profile: profileID, backend: extensionBackend
     )
 
-    private var machine = BrowserTabStateMachine()
+    @ObservationIgnored private let machine = ObservableBrowserTabState()
     /// The current back/forward list entry. Updated when a navigation
     /// starts, which is enough for a fake.
     private var committedURL: URL?
@@ -290,6 +292,8 @@ public final class MockBrowserTab: BrowserTab {
 
     public func showDevTools() { commands.append(.showDevTools) }
     public private(set) var isAgentDriven = false
+    public private(set) var agentSessionID: String?
+    public func noteAgentSession(_ session: String) { agentSessionID = session }
     /// Tests set it: the page is an extension's own window (``BrowserTab/isExtensionWindow``).
     public var isExtensionWindow = false
     public func markAgentDriven() {

@@ -55,9 +55,14 @@ export function draftShapeOf(file: File, video: boolean): LocalDraftShape {
         return () => {};
       }
       paints.add(paint);
-      // Videos can keep a square when the header misses the first paint. The sent image shows
-      // the full picture, so allow its short header read three frames to preserve that aspect.
-      let frames = video ? 1 : 3;
+      // A video's header read is bounded by its own deadline (videoShape.ts VIDEO_HEADER_WAIT_MS),
+      // and its tile stays unseen until then: cut short at a frame, a recording whose `moov` follows
+      // its media drew a square chip while its sent tile is its 16:9 (Leo, 2026-11-10: "the preview
+      // placeholder boxes are incongruent ... and the chat attachment itself").
+      if (video) return () => paints.delete(paint);
+      // The sent image shows the full picture, so allow its short header read three frames to
+      // preserve that aspect.
+      let frames = 3;
       let frame = requestAnimationFrame(function tick() {
         if (ratio) return;
         if (--frames) frame = requestAnimationFrame(tick);

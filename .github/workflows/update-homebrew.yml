@@ -19,8 +19,8 @@ permissions:
   actions: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The file that must carry the display name in the trigger above. Renaming a
   # workflow silently stops every `workflow_run` consumer of it, so
   # tests/test_ci_workflow_run_sources.py derives the expected name from this
@@ -59,7 +59,7 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository &&
         contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
       ) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
@@ -80,8 +80,8 @@ jobs:
           fi
           conclusion="$(gh api \
             "repos/$REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '[.jobs[] | select(.name == "build-sign-notarize") | .conclusion] | first // ""')"
-          echo "build-sign-notarize concluded: ${conclusion:-<not present>}"
+            --jq '[.jobs[] | select(.name == "publish-release" or .name == "build-sign-notarize") | .conclusion] | first // ""')"
+          echo "publish-release concluded: ${conclusion:-<not present>}"
           if [ "$conclusion" = "success" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           else
@@ -94,7 +94,7 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: gate
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     if: ${{ needs.gate.outputs.proceed == 'true' }}
     steps:
@@ -138,29 +138,55 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          URL="https://github.com/manaflow-ai/cmux/releases/download/v${VERSION}/cmux-macos.dmg"
+          set -euo pipefail
+          BASE="https://github.com/manaflow-ai/cmux/releases/download/v${VERSION}"
+          download_dmg() {
+            local url="$1" out="$2"
+            local http_code size
+            http_code=$(curl -sL -w '%{http_code}' "$url" -o "$out")
+            size=$(stat --printf="%s" "$out" 2>/dev/null || stat -f%z "$out" 2>/dev/null || echo 0)
+            if [ "$http_code" = "200" ] && [ "$size" -gt 1000000 ]; then
+              echo "Download OK ($out): HTTP $http_code, size $size bytes"
+              return 0
+            fi
+            echo "Fetch ($out): HTTP $http_code, size ${size:-0} bytes"
+            rm -f "$out"
+            return 1
+          }
           MAX_RETRIES=5
+          MODE=""
           for i in $(seq 1 $MAX_RETRIES); do
-            HTTP_CODE=$(curl -sL -w '%{http_code}' "$URL" -o cmux.dmg)
-            FILE_SIZE=$(stat --printf="%s" cmux.dmg 2>/dev/null || stat -f%z cmux.dmg)
-            if [ "$HTTP_CODE" = "200" ] && [ "$FILE_SIZE" -gt 1000000 ]; then
-              echo "Download OK: HTTP $HTTP_CODE, size $FILE_SIZE bytes"
+            if download_dmg "${BASE}/cmux-macos-arm64.dmg" cmux-arm64.dmg \
+               && download_dmg "${BASE}/cmux-macos-x86_64.dmg" cmux-x86_64.dmg; then
+              MODE="split"
               break
             fi
-            echo "Attempt $i/$MAX_RETRIES: HTTP $HTTP_CODE, size ${FILE_SIZE:-0} bytes"
+            if download_dmg "${BASE}/cmux-macos.dmg" cmux.dmg; then
+              MODE="universal"
+              break
+            fi
             if [ "$i" -eq "$MAX_RETRIES" ]; then
-              echo "Failed to download DMG after $MAX_RETRIES attempts" >&2
+              echo "Failed to download split or universal DMG after $MAX_RETRIES attempts" >&2
               exit 1
             fi
             sleep 30
           done
-          SHA256=$(shasum -a 256 cmux.dmg | cut -d' ' -f1)
-          echo "sha256=$SHA256" >> $GITHUB_OUTPUT
-          echo "DMG SHA256: $SHA256"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          if [ "$MODE" = "split" ]; then
+            SHA256_ARM64=$(shasum -a 256 cmux-arm64.dmg | cut -d' ' -f1)
+            SHA256_X86_64=$(shasum -a 256 cmux-x86_64.dmg | cut -d' ' -f1)
+            echo "sha256_arm64=$SHA256_ARM64" >> "$GITHUB_OUTPUT"
+            echo "sha256_x86_64=$SHA256_X86_64" >> "$GITHUB_OUTPUT"
+            echo "Split DMG SHA256: arm64=$SHA256_ARM64 x86_64=$SHA256_X86_64"
+          else
+            SHA256=$(shasum -a 256 cmux.dmg | cut -d' ' -f1)
+            echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+            echo "Universal DMG SHA256: $SHA256"
+          fi
 
       - name: Checkout homebrew-cmux
         if: steps.version.outputs.skip != 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: manaflow-ai/homebrew-cmux
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -170,14 +196,32 @@ jobs:
         if: steps.version.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          MODE: ${{ steps.sha.outputs.mode }}
           SHA256: ${{ steps.sha.outputs.sha256 }}
+          SHA256_ARM64: ${{ steps.sha.outputs.sha256_arm64 }}
+          SHA256_X86_64: ${{ steps.sha.outputs.sha256_x86_64 }}
         run: |
-          cat > homebrew-cmux/Casks/cmux.rb << CASKEOF
+          if [ "$MODE" = "split" ]; then
+            cat > homebrew-cmux/Casks/cmux.rb << CASKEOF
+          cask "cmux" do
+            arch arm: "arm64", intel: "x86_64"
+
+            version "${VERSION}"
+            sha256 arm:   "${SHA256_ARM64}",
+                   intel: "${SHA256_X86_64}"
+
+            url "https://github.com/manaflow-ai/cmux/releases/download/v#{version}/cmux-macos-#{arch}.dmg"
+          CASKEOF
+          else
+            cat > homebrew-cmux/Casks/cmux.rb << CASKEOF
           cask "cmux" do
             version "${VERSION}"
             sha256 "${SHA256}"
 
             url "https://github.com/manaflow-ai/cmux/releases/download/v#{version}/cmux-macos.dmg"
+          CASKEOF
+          fi
+          cat >> homebrew-cmux/Casks/cmux.rb << 'CASKEOF'
             name "cmux"
             desc "Lightweight native macOS terminal with vertical tabs for AI coding agents"
             homepage "https://cmux.com/"
@@ -205,14 +249,29 @@ jobs:
 
       - name: Verify cask SHA matches DMG
         if: steps.version.outputs.skip != 'true'
+        env:
+          MODE: ${{ steps.sha.outputs.mode }}
         run: |
-          CASK_SHA=$(grep 'sha256' homebrew-cmux/Casks/cmux.rb | sed 's/.*"\(.*\)".*/\1/')
-          ACTUAL_SHA=$(shasum -a 256 cmux.dmg | cut -d' ' -f1)
-          if [ "$CASK_SHA" != "$ACTUAL_SHA" ]; then
-            echo "SHA mismatch! Cask: $CASK_SHA, Actual: $ACTUAL_SHA" >&2
-            exit 1
+          set -euo pipefail
+          if [ "$MODE" = "split" ]; then
+            CASK_ARM64=$(grep 'sha256 arm:' homebrew-cmux/Casks/cmux.rb | sed 's/.*"\(.*\)".*/\1/')
+            CASK_X86_64=$(grep 'intel:' homebrew-cmux/Casks/cmux.rb | tail -n 1 | sed 's/.*"\(.*\)".*/\1/')
+            ACTUAL_ARM64=$(shasum -a 256 cmux-arm64.dmg | cut -d' ' -f1)
+            ACTUAL_X86_64=$(shasum -a 256 cmux-x86_64.dmg | cut -d' ' -f1)
+            if [ "$CASK_ARM64" != "$ACTUAL_ARM64" ] || [ "$CASK_X86_64" != "$ACTUAL_X86_64" ]; then
+              echo "SHA mismatch! arm64 cask=$CASK_ARM64 actual=$ACTUAL_ARM64; x86_64 cask=$CASK_X86_64 actual=$ACTUAL_X86_64" >&2
+              exit 1
+            fi
+            echo "Split SHA verification passed: arm64=$CASK_ARM64 x86_64=$CASK_X86_64"
+          else
+            CASK_SHA=$(grep 'sha256' homebrew-cmux/Casks/cmux.rb | sed 's/.*"\(.*\)".*/\1/')
+            ACTUAL_SHA=$(shasum -a 256 cmux.dmg | cut -d' ' -f1)
+            if [ "$CASK_SHA" != "$ACTUAL_SHA" ]; then
+              echo "SHA mismatch! Cask: $CASK_SHA, Actual: $ACTUAL_SHA" >&2
+              exit 1
+            fi
+            echo "SHA verification passed: $CASK_SHA"
           fi
-          echo "SHA verification passed: $CASK_SHA"
 
       - name: Commit and push
         if: steps.version.outputs.skip != 'true'

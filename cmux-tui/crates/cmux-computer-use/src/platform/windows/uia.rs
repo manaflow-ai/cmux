@@ -167,26 +167,43 @@ impl Uia {
         late: impl FnOnce() -> DResult<T>,
         job: impl FnOnce(&mut State) -> DResult<T> + Send + 'static,
     ) -> DResult<T> {
-        let (serial, tx) = {
-            let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
-            match worker.as_ref() {
-                Some((serial, tx)) => (*serial, tx.clone()),
-                None => {
-                    let tx = start().map_err(DesktopError::Failed)?;
-                    let serial = self.serial.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    *worker = Some((serial, tx.clone()));
-                    (serial, tx)
+        let (done_tx, done_rx) = mpsc::channel();
+        let mut job: Job = Box::new(move |state: &mut State| {
+            let _ = done_tx.send(job(state));
+        });
+        // A thread that stopped gets the job back unrun (a failed send never
+        // ran it), so it is started afresh once and handed the same job.
+        let mut tries = 0;
+        let serial = loop {
+            let (serial, tx) = {
+                let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+                match worker.as_ref() {
+                    Some((serial, tx)) => (*serial, tx.clone()),
+                    None => {
+                        let tx = start().map_err(DesktopError::Failed)?;
+                        let serial = self.serial.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        *worker = Some((serial, tx.clone()));
+                        (serial, tx)
+                    }
+                }
+            };
+            match tx.send(job) {
+                Ok(()) => break serial,
+                Err(mpsc::SendError(unrun)) => {
+                    let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+                    if worker.as_ref().is_some_and(|(s, _)| *s == serial) {
+                        *worker = None;
+                    }
+                    tries += 1;
+                    if tries >= 2 {
+                        return Err(DesktopError::Failed(
+                            "the UI Automation thread stopped right after it was started again, so nothing was done (UI Automation may be failing on this desktop)".into(),
+                        ));
+                    }
+                    job = unrun;
                 }
             }
         };
-        let (done_tx, done_rx) = mpsc::channel();
-        let sent = tx.send(Box::new(move |state: &mut State| {
-            let _ = done_tx.send(job(state));
-        }));
-        if sent.is_err() {
-            *self.worker.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            return Err(DesktopError::Failed("the UI Automation thread stopped; try again".into()));
-        }
         match done_rx.recv_timeout(deadline) {
             Ok(result) => result,
             Err(_) => {
@@ -391,7 +408,27 @@ unsafe fn runtime_identity(el: &IUIAutomationElement) -> Option<u64> {
     }
 }
 
+/// At a traversal limit we only need to know whether another element
+/// exists. Building its property and pattern cache would be wasted work.
+fn walk_next<T>(
+    limited: bool,
+    truncated: &mut bool,
+    exists: impl FnOnce() -> bool,
+    cached: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if limited {
+        *truncated |= exists();
+        None
+    } else {
+        cached()
+    }
+}
+
 impl Walk<'_> {
+    fn at_limit(&self) -> bool {
+        self.elements.len() >= self.options.max_nodes || Instant::now() >= self.deadline
+    }
+
     fn node(&mut self, el: &IUIAutomationElement, depth: usize) -> Element {
         let index = self.elements.len();
         self.elements.push(el.clone());
@@ -431,29 +468,36 @@ impl Walk<'_> {
             identity,
             ..Element::default()
         };
-        if depth + 1 >= self.options.max_depth {
-            // SAFETY: a COM call on this thread's objects.
-            if unsafe { self.state.walker.GetFirstChildElementBuildCache(el, &self.state.cache) }
-                .is_ok()
-            {
-                self.truncated = true;
-            }
-            return node;
-        }
-        // SAFETY: COM calls on this thread's objects.
-        let mut child =
-            unsafe { self.state.walker.GetFirstChildElementBuildCache(el, &self.state.cache) }.ok();
+        let state = self.state;
+        let walker = &state.walker;
+        let cache = &state.cache;
+        let limited = depth + 1 >= self.options.max_depth || self.at_limit();
+        let mut child = walk_next(
+            limited,
+            &mut self.truncated,
+            // SAFETY: COM calls on this thread's objects.
+            || unsafe { walker.GetFirstChildElement(el) }.is_ok(),
+            || unsafe { walker.GetFirstChildElementBuildCache(el, cache) }.ok(),
+        );
         while let Some(c) = child {
-            if self.elements.len() >= self.options.max_nodes || Instant::now() >= self.deadline {
+            // The provider call may itself have consumed the remaining time.
+            if self.at_limit() {
                 self.truncated = true;
                 break;
             }
             node.children.push(self.node(&c, depth + 1));
-            // SAFETY: as above.
-            child =
-                unsafe { self.state.walker.GetNextSiblingElementBuildCache(&c, &self.state.cache) }
-                    .ok();
+            child = walk_next(
+                self.at_limit(),
+                &mut self.truncated,
+                // SAFETY: COM calls on this thread's objects.
+                || unsafe { walker.GetNextSiblingElement(&c) }.is_ok(),
+                || unsafe { walker.GetNextSiblingElementBuildCache(&c, cache) }.ok(),
+            );
         }
         node
     }
 }
+
+#[cfg(test)]
+#[path = "uia_walk_tests.rs"]
+mod walk_tests;

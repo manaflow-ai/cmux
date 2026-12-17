@@ -409,10 +409,37 @@ mod apps {
         assert_eq!(other.texts("m"), ["still here"]);
     }
 
+    /// cmuxterm-hq#15405: QuickJS's `Array.prototype.find`, interrupted between elements, frees
+    /// the element it already freed, so the array is left pointing at an object counted once
+    /// short. Freeing that engine aborted the process in `JS_RunGC`
+    /// (`gc_decref_child: JS_REF_COUNT(p) > 0`). A VM a limit stopped is dropped without freeing
+    /// its engine; one that never was is still freed.
+    #[test]
+    fn a_vm_interrupted_inside_a_builtin_drops_without_freeing_its_engine() {
+        let mut spun =
+            Harness::new(&app(r#"const o = {}; globalThis.keep = [o]; globalThis.items = [];
+               for (let i = 0; i < 1e5; i++) items.push(o);
+               return { spin: () => { for (;;) items.find(Number.isNaN) } }"#));
+        assert!(!spun.vm.engine_poisoned());
+        let error = spun.vm.run_command(1, "spin", &json!({}), None).expect_err("interrupt");
+        assert!(
+            matches!(error, VmError::Fatal { reason: FatalReason::Interrupt, .. }),
+            "{error:?}"
+        );
+        assert!(spun.vm.engine_poisoned());
+        drop(spun);
+
+        let mut healthy = Harness::new(&app(r#"return { render: () => Text("freed") }"#));
+        assert_eq!(healthy.mount("m", "render", json!({})), None);
+        assert!(!healthy.vm.engine_poisoned());
+        drop(healthy);
+    }
+
     #[test]
     fn settings_and_strings_reach_the_app() {
+        // `main`'s top level reads them too (`init` runs before it), not only a render.
         let mut h = Harness::with(
-            "",
+            "globalThis.atLoad = [cmux.app.settings().login, cmux.app.locale]",
             json!({ "settings": { "login": "octo" }, "locale": "ja", "strings": { "greeting": "こんにちは {name}" } }),
             Limits::default(),
         );
@@ -420,6 +447,7 @@ mod apps {
             h.eval(r#"[cmux.t("greeting", { name: "Ada" }), cmux.app.locale]"#),
             json!(["こんにちは Ada", "ja"])
         );
+        assert_eq!(h.eval("globalThis.atLoad"), json!(["octo", "ja"]));
         h.vm.set_settings(&json!({ "login": "hubot" })).expect("settings");
         h.pump().expect("pump");
         assert_eq!(h.eval("cmux.app.settings().login"), json!("hubot"));
@@ -498,5 +526,72 @@ mod apps {
             ),
             json!(["CmuxError", "zone.unknown"])
         );
+    }
+
+    /// `cmux.state`: init's `state` seeds the signal, a write sends the whole kept object.
+    #[test]
+    fn kept_state_seeds_from_init_and_mirrors_writes() {
+        let mut h = Harness::with(
+            &app(
+                r#"const [open, setOpen] = cmux.state("open", false); globalThis.setOpen = setOpen; return { render: () => Text(() => open() ? "open" : "closed") }"#,
+            ),
+            json!({ "state": { "open": true, "scroll": 120 } }),
+            Limits::default(),
+        );
+        assert_eq!(h.mount("m1", "render", json!({})), None);
+        assert_eq!(h.texts("m1"), vec!["open".to_string()]);
+        h.eval(r#"setOpen(false)"#);
+        assert_eq!(h.texts("m1"), vec!["closed".to_string()]);
+        assert_eq!(h.kept.last(), Some(&json!({ "open": false, "scroll": 120 })));
+    }
+
+    /// Over the key or byte cap the VM sends no `State`, only a warn line, and init drops an
+    /// over-cap seed the same way.
+    #[test]
+    fn kept_state_over_the_cap_is_refused() {
+        let mut h = Harness::new(&app("return {}"));
+        h.eval(
+            r#"(() => { for (let i = 0; i < 300; i++) cmux.state("k" + i, 0)[1](1); return 0 })()"#,
+        );
+        assert!(
+            h.kept.iter().all(|v| v.as_object().is_some_and(|m| m.len() <= 256)),
+            "{:?}",
+            h.kept.len()
+        );
+        assert!(
+            h.logs.iter().any(|(l, m)| l == "warn" && m.contains("256 key cap")),
+            "{:?}",
+            h.logs
+        );
+        let mut b = Harness::new(&app("return {}"));
+        b.eval(r#"(() => { cmux.state("big", "")[1]("x".repeat(70000)); return 0 })()"#);
+        assert!(b.kept.is_empty(), "{:?}", b.kept.len());
+        assert!(b.logs.iter().any(|(l, m)| l == "warn" && m.contains("byte cap")), "{:?}", b.logs);
+
+        let big: serde_json::Map<String, Value> =
+            (0..300).map(|i| (format!("k{i}"), json!(1))).collect();
+        let mut seeded = Harness::with(
+            &app(r#"globalThis.k0 = cmux.state("k0", 7)[0]; return {}"#),
+            json!({ "state": Value::Object(big) }),
+            Limits::default(),
+        );
+        assert_eq!(seeded.eval("k0()"), json!(7));
+        assert!(
+            seeded.logs.iter().any(|(l, m)| l == "warn" && m.contains("key cap")),
+            "{:?}",
+            seeded.logs
+        );
+    }
+
+    /// The supervisor re-checks with the same rule: an object within 256 keys and 64 KiB.
+    #[test]
+    fn kept_state_refusal_rules() {
+        use cmux_app_host::protocol::kept_state_refusal;
+        assert_eq!(kept_state_refusal(&json!({ "a": 1 }), 7), None);
+        assert!(kept_state_refusal(&json!([1]), 3).is_some());
+        let many: serde_json::Map<String, Value> =
+            (0..257).map(|i| (format!("k{i}"), json!(1))).collect();
+        assert!(kept_state_refusal(&Value::Object(many), 10).unwrap().contains("key cap"));
+        assert!(kept_state_refusal(&json!({}), 64 * 1024 + 1).unwrap().contains("byte cap"));
     }
 }

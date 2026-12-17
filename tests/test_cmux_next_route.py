@@ -25,6 +25,9 @@ from cmux_next_push_attribution import (MAX_COMMENTED_PRS, failed_jobs, bisect_h
                                          never_passed, should_comment)  # noqa: E402
 import cmux_next_route  # noqa: E402
 from cmux_next_route import MAX_PRIORITY_SUITES, outputs, route  # noqa: E402
+# The router's dependent-suite shard (cmux-infra cmux/scripts/ci/swift_dependent_suites.py), laid from ci-stable once
+# cmux-infra#8667 lands; until then the route keeps the changed suites alone and DependentSuites skips.
+DEPENDENT_SHARD = importlib.util.find_spec("swift_dependent_suites") is not None
 from cmux_next_route import matches as route_matches  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -54,11 +57,16 @@ PR_17470 = [
 EMPTY_CASE_ARM = re.compile(r"^[ \t]*[^\n#()]+\)[ \t]*;;[^\n]*$", re.MULTILINE)
 
 
+# A path under a home folder (`$HOME/.claude/...`, `{home}/.claude/...` in a fixture HOME), not the repository's.
+HOME_PATH = re.compile(r"(?:~|\$\{?(?:HOME|home)\}?|\{home\})/[^\s\"'`]*")
+
+
 def names_path(text: str, pattern: str) -> bool:
-    """Whether TEXT names a NO_APP_INPUT PATTERN's path anywhere but an empty `case` arm."""
+    """Whether TEXT names a NO_APP_INPUT PATTERN's path anywhere but an empty `case` arm or under a home folder
+    (scripts/cmux-next/migrate-journey-ci.sh seeds a throwaway HOME's `.claude/projects`)."""
     prefix = pattern.removesuffix("*")
     named = re.compile(r"(^|[^A-Za-z0-9_.-])" + re.escape(prefix) + ("" if prefix.endswith("/") else r"\b"))
-    return named.search(EMPTY_CASE_ARM.sub("", text)) is not None
+    return named.search(HOME_PATH.sub(" ", EMPTY_CASE_ARM.sub("", text))) is not None
 
 
 def call_arguments(text: str, index: int) -> str:
@@ -111,17 +119,23 @@ def call_arguments(text: str, index: int) -> str:
 
 def manifest_target_paths() -> set[str]:
     """The path of each target Package.swift declares: its own `path:` when it sets one
-    (CmuxNextTestExitTrace lives in Tests/Support), else Tests/<name> for a test target and
-    Sources/<name> otherwise."""
+    (CmuxNextTestExitTrace lives in Tests/Support), else the SwiftPM default directory."""
     manifest = (ROOT / PACKAGE / "Package.swift").read_text(encoding="utf-8")
     paths = set()
-    for start in re.finditer(r'\.(target|testTarget|executableTarget)\(\s*name:\s*"([^"]+)"', manifest):
+    # Comment lines may sit between `.testTarget(` and `name:` (CmuxScreenKitTests has three).
+    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\((?:\s*//[^\n]*)*\s*name:\s*"([^"]+)"', manifest):
         # Only the target's own top-level `path:` argument: the last target in the list must not read one further
         # down (the package dependencies' `.package(path:)` follow it since #24978), nor one in a nested call.
-        own = re.search(r'\bpath:\s*"([^"]+)"', call_arguments(manifest, start.end()))
+        arguments = call_arguments(manifest, start.end())
         kind, name = start.groups()
-        default = f"{'Tests' if kind == 'testTarget' else 'Sources'}/{name}"
-        paths.add(f"{PACKAGE}/{own.group(1) if own else default}")
+        # A target can use .plugin(name:) from a different package. Only a plugin declaration
+        # has a capability and owns a local directory.
+        if kind == "plugin" and not re.search(r"\bcapability\s*:", arguments):
+            continue
+        own = re.search(r'\bpath:\s*"([^"]+)"', arguments)
+        directory = {"testTarget": "Tests", "plugin": "Plugins"}.get(kind, "Sources")
+        path = own.group(1) if own else f"{directory}/{name}"
+        paths.add(f"{PACKAGE}/{path}")
     return paths
 
 
@@ -138,7 +152,10 @@ NATIVE_SCRIPT_SEEDS = (
     "scripts/strip-release-bundle.sh", "scripts/write-app-symbol-map.py", "scripts/thin-app-bundle.sh",
     "scripts/sign-cmux-bundle.sh", "scripts/sign-cmux-bundle-helpers.sh",
 )
+_GLOB_LITERAL = re.compile(r"""["']([A-Za-z0-9_@-]{5,}[A-Za-z0-9_.@-]*\*[A-Za-z0-9_.@*-]*\.[a-z]{2,6})["']""")
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
+_PY_SIBLING_DIR = re.compile(r"""Path\(__file__\)(?:\.resolve\(\))?\.parent\s*/\s*["']([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)["']""")
+_PY_GLOB = re.compile(r"""\.glob\(\s*["']([^"']*[*?][^"']*)["']\s*\)""")
 # Comments, docstrings and messages name files they do not read.
 _NOT_A_READ = re.compile(r"^\s*(#|//|\"\"\")|\b(echo|printf|print|warn|die|fail|log)\b[ (]")
 
@@ -158,6 +175,12 @@ NOT_A_BUILD_INPUT = {
     # local-build-cache-preflight.py (reload.sh) hashes it into the SwiftPM cache key: it picks which cache a
     # build restores, never what the build makes.
     "scripts/ci/swiftpm-cache-layout",
+    # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
+    # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
+    "scripts/ci/nightly_fallback_covers.py",
+    # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
+    # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
+    "scripts/cmux-next/hot-verify.py",
 }
 
 
@@ -194,13 +217,20 @@ def native_script_reads() -> dict[str, set[str]]:
     pending = list(NATIVE_SCRIPT_SEEDS)
     while pending:
         script = pending.pop()
-        if script in seen or not (ROOT / script).is_file():
+        # A script listed as no build input is a reader's mention, never walked: what it reads is no build input.
+        if script in seen or script in NOT_A_BUILD_INPUT or not (ROOT / script).is_file():
             continue
         seen.add(script)
         project = script.endswith(".pbxproj")
         text = (ROOT / script).read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines() if project else [line for line in text.splitlines() if not _NOT_A_READ.search(line)]
         for line in lines:
+            if not project:
+                # A glob literal (`directory.glob("swift-exports-*.bin")`) reads every file it matches beside the script.
+                for pattern in _GLOB_LITERAL.findall(line):
+                    for match in (ROOT / script).parent.rglob(pattern):
+                        if match.is_file() and (rel := match.relative_to(ROOT).as_posix()) != script:
+                            reads.setdefault(rel, set()).add(script)
             for token in _PATH_TOKEN.findall(line):
                 if not project and f"({token})" in line:
                     continue  # a citation in a message: "... (plans/cmux-next/crash-elimination.md)"
@@ -211,6 +241,24 @@ def native_script_reads() -> dict[str, set[str]]:
                 runnable = path.endswith((".sh", ".py")) or (path.startswith("scripts/") and "." not in path.rsplit("/", 1)[-1])
                 if runnable and (project or _runs(line, token, script)):
                     pending.append(path)
+        if script.endswith(".py"):
+            code = "\n".join(lines)
+            sibling_dirs = [m.group(1) for m in _PY_SIBLING_DIR.finditer(code)]
+            globs = [m.group(1) for m in _PY_GLOB.finditer(code)]
+            for rel_dir in sibling_dirs:
+                directory = (ROOT / script).parent / rel_dir
+                if not directory.is_dir():
+                    continue
+                for pattern in globs:
+                    for match in sorted(directory.glob(pattern)):
+                        if not match.is_file():
+                            continue
+                        try:
+                            rel = match.resolve().relative_to(ROOT).as_posix()
+                        except ValueError:
+                            continue
+                        if rel != script:
+                            reads.setdefault(rel, set()).add(script)
     return reads
 
 
@@ -255,7 +303,7 @@ class GraphCoversThePackage(unittest.TestCase):
         # the manifest declares is covered until then. A directory the manifest does
         # not declare still fails.
         declared = manifest_target_paths()
-        for kind in ("Sources", "Tests"):
+        for kind in ("Sources", "Tests", "Plugins"):
             for directory in sorted((ROOT / PACKAGE / kind).iterdir()):
                 # A folder with no Swift sources (a fixture another language reads) is not a target.
                 if directory.is_dir() and any(directory.rglob("*.swift")):
@@ -285,6 +333,14 @@ class GraphCoversThePackage(unittest.TestCase):
 
 
 class ManifestReader(unittest.TestCase):
+    def test_only_plugin_declarations_own_local_paths(self):
+        manifest = (
+            '.target(name: "Tool", plugins: [.plugin(name: "External", package: "Tools")]),'
+            '.plugin(name: "Policy", capability: .buildTool(), path: "Plugins/MyPolicy")'
+        )
+        with mock.patch.object(Path, "read_text", return_value=manifest):
+            self.assertEqual(manifest_target_paths(), {f"{PACKAGE}/Sources/Tool", f"{PACKAGE}/Plugins/MyPolicy"})
+
     def path_of(self, manifest: str) -> str | None:
         start = re.search(r'\.target\(\s*name:\s*"T"', manifest)
         own = re.search(r'\bpath:\s*"([^"]+)"', call_arguments(manifest, start.end()))
@@ -331,6 +387,31 @@ class GraphGenerator(unittest.TestCase):
                 self.assertEqual(generator.literal_reads(Path(directory)), ["plans/cmux-next/actions.md"])
 
 
+class CefShimInputs(unittest.TestCase):
+    """cef_shim: what only scripts/cmux-next/build-cef-shim.sh compiles (CEF_SHIM_INPUTS). #66874 merged a shim that
+    did not compile with the fleet's app compile green; the nightly was the first thing to compile it."""
+
+    def test_a_shim_compile_input_asks_for_the_mac_release_compile(self):
+        for changed in ([f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], [f"{PACKAGE}/CEFShim/src/download_state.h"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"]):
+            for labels in (set(), {"full-ci"}):
+                with self.subTest(changed=changed, labels=labels):
+                    values = outputs(route(ROOT, "pull_request", changed, labels))
+                    self.assertEqual((values["cef_shim"], values["mac_release"], values["native"], values["macos"]),
+                                     ("true", "true", "true", "true"))
+
+    def test_nothing_else_sets_it(self):
+        for changed in ([f"{PACKAGE}/CEFShim/tests/download_state_test.cpp"], [f"{PACKAGE}/Package.swift"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/CEFShimABI.swift"], ["scripts/cmux-next/ensure-cef.sh"],
+                        ["webviews/src/main.tsx"]):
+            with self.subTest(changed=changed):
+                self.assertEqual(outputs(route(ROOT, "pull_request", changed, set()))["cef_shim"], "false")
+        # The push run is as it was: its Release compile path does not read this.
+        self.assertEqual(outputs(route(ROOT, "push", [f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], set()))["cef_shim"],
+                         "false")
+
+
 class MacReleaseInputs(unittest.TestCase):
     """mac_release: what the Mac Release compile (the package through xcodebuild) sees and the fleet SwiftPM compile check does not."""
 
@@ -356,35 +437,65 @@ class MacReleaseInputs(unittest.TestCase):
         source = f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"
         self.assertEqual(outputs(route(ROOT, "pull_request", [source], {"full-ci"}))["mac_release"], "true")
 
+    def test_full_ci_runs_it_only_when_the_diff_reaches_an_app_compile(self):
+        # ready-to-land adds full-ci; a daemon-Rust- or iOS-only head reaches no app compile, so the PR skips the
+        # Release compile and the feat-cmux-next push runs it. The other full-ci tiers stay.
+        for changed in (["cmux-tui/crates/acpmux/src/hub/queue.rs"],
+                        ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileKit/Placeholder.swift"]):
+            with self.subTest(changed=changed):
+                result = route(ROOT, "pull_request", changed, {"full-ci", "ready-to-land"})
+                values = outputs(result)
+                self.assertEqual((values["native"], values["mac_release"]), ("false", "false"))
+                self.assertEqual((values["full"], values["scheme"], values["swift"]), ("true", "true", "true"))
+                self.assertIn(cmux_next_route.FULL_CI_NO_APP_COMPILE_REASON, result.reasons)
+        for changed in ([f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"], ["webviews/src/main.tsx"],
+                        ["scripts/ci/xcode-pins.txt"], ["unplaced/new-input.bin"]):
+            with self.subTest(changed=changed):
+                values = outputs(route(ROOT, "pull_request", changed, {"full-ci"}))
+                self.assertEqual((values["native"], values["mac_release"]), ("true", "true"))
+        self.assertEqual(outputs(route(ROOT, "push", ["cmux-tui/crates/acpmux/src/hub/queue.rs"], set()))["mac_release"],
+                         "true")
+
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudAPIClientRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudAPIClientRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/AgentChatJumpTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentChatJumpTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/LaunchCleanup.swift"])
+        # The changed suite runs; the suites that use LaunchCleanup's declarations run beside it (DependentSuites).
+        suites = re.fullmatch(r"\.\*\((.*)\)\\\.", result["swift_priority_filter"]).group(1).split("|")
+        self.assertIn("LaunchCleanupTests", suites)
 
     def test_nested_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(WebAuthCallbackTests)\.")
+        # The changed suite runs; the suites that use WebAuthCallback's types run beside it (DependentSuites).
+        self.assertIn("WebAuthCallbackTests",
+                      priority_suite_names([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"]))
 
     def test_isolated_suites_are_left_to_their_dedicated_steps(self):
         result = tiers([f"{PACKAGE}/Tests/CmuxNextControlTests/CLISurfaceParityTests.swift"])
         self.assertEqual(result["swift_priority_filter"], "")
 
-    def test_a_diff_past_the_cap_gets_no_priority_shard(self):
+    def test_a_diff_past_the_cap_keeps_a_capped_shard(self):
+        # On a pull request into feat-cmux-next this shard is every Swift suite the pull request runs, so a diff
+        # past the cap keeps the first MAX_PRIORITY_SUITES suites, within the fleet's env bound, and names the rest;
+        # before, it ran none at all.
         suites = sorted(path.stem for path in (ROOT / PACKAGE / "Tests/CmuxNextAppTests").glob("*Tests.swift"))
         changed = [f"{PACKAGE}/Tests/CmuxNextAppTests/{name}.swift" for name in suites]
         self.assertGreater(len(changed), MAX_PRIORITY_SUITES)
-        self.assertEqual(tiers(changed)["swift_priority_filter"], "")
-        at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
-        self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
-
-    def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
+        result = route(ROOT, "pull_request", changed, set())
+        capped = outputs(result)["swift_priority_filter"]
+        if not DEPENDENT_SHARD:  # the router before swift_dependent_suites.py: no shard past the cap
+            self.assertEqual(capped, "")
+            return
+        self.assertTrue(capped)
+        self.assertLessEqual(capped.count("|") + 1, MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(capped.encode()), 1024)
+        self.assertTrue(any("left out" in reason for reason in result.reasons), result.reasons)
+        # The changed suites come first, so a shorter diff keeps every one that fits the bounds.
+        at_cap = priority_suite_names(changed[:10])
+        self.assertLessEqual({name for name in suites[:10]} - cmux_next_route.ISOLATED_PRIORITY_SUITES, at_cap)
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -430,7 +541,8 @@ class PullRequestTiers(unittest.TestCase):
     def test_cmux_tui_runs_the_daemon_tier_without_a_mac_compile(self):
         """Rust no Swift compile reads runs the daemon tier only: no fleet Release compile (cmux-next/compile)
         and no scheme compile (#27921, #27815, #28180 held for hours on a compile that changed nothing)."""
-        for changed in (["cmux-tui/crates/cmux-app-host/src/lib.rs"],
+        # cmux-app-host is an app FFI input now (cmux-config depends on it), so a daemon-only crate stands in.
+        for changed in (["cmux-tui/crates/cmux-tui-core/src/lib.rs"],
                         ["cmux-tui/crates/acpmux/src/peer.rs", "cmux-tui/crates/acpmux/tests/durable_agents.rs"],
                         ["cmux-tui/crates/acpmux/Cargo.toml"]):
             with self.subTest(changed=changed):
@@ -465,8 +577,7 @@ class PullRequestTiers(unittest.TestCase):
     def test_a_workflow_and_its_script_only_tool_run_no_mac_compile(self):
         """#40575 changed only classic-migration-staging.yml and the classic-migrate .ts it runs with
         bun, and waited on cmux-next/compile, a compile its diff could not change."""
-        for changed in ([".github/workflows/classic-migration-staging.yml",
-                         "scripts/cmux-next/classic-migrate/staging-proof.test.ts",
+        for changed in (["scripts/cmux-next/classic-migrate/staging-proof.test.ts",
                          "scripts/cmux-next/classic-migrate/staging-proof.ts"],
                         ["scripts/cmux-next/classic-migrate/fixtures/base-cli-ledger.jsonl"],
                         ["scripts/cmux-next/proxy-demo/demo.py"], ["scripts/cmux-next/team-vm-spike/caps.sh"],
@@ -606,7 +717,10 @@ class PullRequestTiers(unittest.TestCase):
                          Loader=yaml.BaseLoader)["jobs"]
         clause = ("needs.path_route.outputs.macos == 'true' && (github.event_name != 'pull_request'"
                   " || github.event.pull_request.base.ref != 'feat-cmux-next'"
-                  " || contains(github.event.pull_request.labels.*.name, 'full-ci')"
+                  " || (contains(github.event.pull_request.labels.*.name, 'full-ci')"
+                  " && (github.event.pull_request.base.ref != 'feat-cmux-next'"
+                  " || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')"
+                  " || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
                   " || contains(github.event.pull_request.labels.*.name, 'dev-build')"
                   " || needs.path_route.outputs.mac_release == 'true'"
                   " || needs.path_route.outputs.daemon == 'true' && needs.path_route.outputs.tree_state == 'ready'"
@@ -616,8 +730,6 @@ class PullRequestTiers(unittest.TestCase):
             # Push tier only (#54763): no pull request starts them.
             "fast-tier": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
             "fast-tier-fleet": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            # The Mac fallback of the push-only fleet fast tier: it runs only after that job reports unavailable.
-            "fast-tier-fleet-mac": "needs.fast-tier-fleet.outputs.verdict == 'unavailable'",
             "swift-canary": "github.event_name != 'pull_request'",
             "swift-canary-fleet": "github.event_name != 'pull_request'",
             "daemon-test": "needs.path_route.outputs.tree_state == 'ready'",
@@ -625,12 +737,11 @@ class PullRequestTiers(unittest.TestCase):
             # The PR's Release compile fallback: the clause's mac_release.
             "release-compile": "needs.path_route.outputs.mac_release == 'true'",
             # Never on a feat-cmux-next PR (not even full-ci): other bases only.
-            "swift-test": "github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+            "swift-test": "github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))",
             # Dev-build only on a feat-cmux-next PR: the label branch of the clause.
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
             "release-compile-fast": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            "fast-tier-rerun-placement": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
         }
         consumers = sorted(name for name, job in jobs.items() if "macos-placement" in job.get("needs", []))
         self.assertEqual(consumers, sorted(gate), "a new macos-placement consumer: name its route in the clause")
@@ -654,18 +765,25 @@ class PullRequestTiers(unittest.TestCase):
 
         ci-web type-checks, lints and tests the sources and proves with build-agent-pane-web.sh --check
         that the committed bundle matches them; the bundle is a `.copy` resource, so the app takes any
-        file set without a compile.
+        file set without a compile. The daemon embeds the built bundle (webviews/ is an input of the
+        daemon-test job since #48817), so a webviews source keeps the daemon tier, and with it the placement
+        flag `macos`; no app compile or package test runs.
         """
         for changed in (
             ["webviews/src/agent-session/pane.tsx"],
-            ["webviews/src/agent-session/acpmux/composerAttachments.css",
-             f"{PACKAGE}/Sources/CmuxNextAgentPane/Resources/agent-pane/index.html"],
+            # The bundle is build output (only GENERATED.md is committed), and a file under the agent-pane
+            # resource folder is read by CmuxNextAppTests since the web pieces suites (#50159, #50760) name that
+            # folder: committing one selects those tests, so it is no longer part of a web nit.
+            ["webviews/src/agent-session/acpmux/composerAttachments.css"],
             ["Resources/markdown-viewer/webviews-app/index.js", "docs/cmux-next.md"],
         ):
             with self.subTest(changed=changed):
                 result = tiers(changed)
-                for tier in ("macos", "scheme", "native", "swift", "generated", "daemon"):
+                reaches_daemon = any(path.startswith("webviews/") for path in changed)
+                for tier in ("scheme", "native", "swift", "generated"):
                     self.assertEqual(result[tier], "false", tier)
+                for tier in ("macos", "daemon"):
+                    self.assertEqual(result[tier], "true" if reaches_daemon else "false", tier)
 
     def test_a_web_change_beside_native_code_keeps_the_mac_tiers(self):
         result = tiers(["webviews/src/agent-session/pane.tsx", f"{PACKAGE}/Sources/CmuxNextAgentPane/AgentPaneView.swift"])
@@ -688,9 +806,14 @@ class PullRequestTiers(unittest.TestCase):
         for tier in ("macos", "scheme", "native", "swift", "generated", "daemon", "full"):
             self.assertEqual(result[tier], "true", tier)
 
-        result = tiers(["scripts/ci/select_package_tests.py", "webviews/src/agent-session/pane.tsx"])
+        # A CI file that routes itself (CI_SELF) beside a file a tier reads runs every tier, and a webviews
+        # source is one the daemon tier reads, so the web nit beside it is a markdown viewer bundle source here.
+        result = tiers(["scripts/ci/select_package_tests.py", "Resources/markdown-viewer/webviews-app/index.js"])
         for tier in ("macos", "scheme", "native", "swift", "generated", "daemon", "full"):
             self.assertEqual(result[tier], "false", tier)
+        result = tiers(["scripts/ci/select_package_tests.py", "webviews/src/agent-session/pane.tsx"])
+        for tier in ("macos", "scheme", "native", "swift", "generated", "daemon", "full"):
+            self.assertEqual(result[tier], "true", tier)
 
     def test_a_checks_job_tooling_input_runs_no_mac_tier(self):
         """A file the checks job's tests read and no build reads (a CI table, a lint, a git hook) is CI-only:
@@ -757,16 +880,24 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
+        # Two scripts deep: sign-cmux-bundle.sh runs sign-cmux-bundle-helpers.sh, which runs codesign-retry.sh.
+        # (reload.sh no longer runs build-acpmux.sh: the app bundles the multi-call cmux binary.)
+        self.assertIn("scripts/sign-cmux-bundle.sh", reads["scripts/sign-cmux-bundle-helpers.sh"])
+        self.assertIn("scripts/sign-cmux-bundle-helpers.sh", reads["scripts/codesign-retry.sh"])
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
+        # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
+        # only those read, however deep (build-pages-web.sh runs scripts/ci/oops/isolate.py, which reads
+        # optional-units.json).
+        covered = {path for path in reads if in_bundle(path)}
+        grown = True
+        while grown:
+            more = {path for path, readers in reads.items() if path not in covered and readers <= covered}
+            covered |= more
+            grown = bool(more)
         misrouted = sorted(
             f"{path} (read by {', '.join(sorted(readers))})" for path, readers in reads.items()
-            # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs.
-            if not in_bundle(path) and not all(in_bundle(reader) for reader in readers)
+            if path not in covered
             and (route_module.web_fast(path) or route_module.ci_only(path)) and path not in NOT_A_BUILD_INPUT
         )
         self.assertEqual(misrouted, [], "add these to NATIVE_SCRIPT_INPUTS in scripts/ci/cmux_next_route.py")
@@ -818,7 +949,7 @@ class PullRequestTiers(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tiers([path])["generated"], "true")
         for path in (f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift",
-                     f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift",
+                     f"{PACKAGE}/Tests/CmuxNextAppTests/CommitBoundaryAppKitTests.swift",
                      f"{PACKAGE}/Tests/CmuxNextSettingsTests/OtherSettingsTests.swift"):
             with self.subTest(path=path):
                 result = route(ROOT, "pull_request", [path], set())
@@ -829,6 +960,85 @@ class PullRequestTiers(unittest.TestCase):
     def test_an_unreadable_action_closure_keeps_every_package_path_an_input(self):
         with mock.patch.object(cmux_next_route, "action_export_closure", return_value=None):
             self.assertEqual(tiers([f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift"])["generated"], "true")
+
+
+# cmux#77305 (2026-12-08, focus the front window on a nightly update relaunch): its own Swift files.
+PR_77305 = [f"{PACKAGE}/{name}" for name in (
+    "Sources/CmuxNextApp/AppDelegate.swift",
+    "Sources/CmuxNextApp/AppEnvironment.swift",
+    "Sources/CmuxNextApp/AppServices.swift",
+    "Sources/CmuxNextApp/CmuxApplication.swift",
+    "Sources/CmuxNextApp/CmuxNextApp.swift",
+    "Sources/CmuxNextApp/UpdaterService+App.swift",
+    "Sources/CmuxNextApp/Windows/WindowController.swift",
+    "Sources/CmuxNextApp/Windows/WindowManager.swift",
+    "Sources/CmuxNextApp/Windows/WindowRecordSaver.swift",
+    "Sources/CmuxNextControl/AppLaunchRecord.swift",
+    "Sources/CmuxNextDesign/Launch/LaunchShell.swift",
+    "Sources/CmuxNextDesign/Launch/LayoutCache.swift",
+    "Sources/CmuxNextDesign/WindowActivation.swift",
+    "Sources/CmuxNextDesign/Windows/LaunchDisplay.swift",
+    "Sources/CmuxNextDesign/Windows/WindowPlacementFallback.swift",
+    "Sources/CmuxNextLaunchImages/WindowLaunchImages.swift",
+    "Sources/CmuxNextPalette/RestartToUpdatePaletteRows.swift",
+    "Sources/CmuxNextUpdater/UpdateRelaunchFocus.swift",
+    "Sources/CmuxNextUpdater/UpdateWindowHandoff.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+ActionDelegate.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Flow.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+IdleInstall.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstallStatus.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstalledBuild.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Relaunch.swift",
+    "Tests/CmuxNextAppTests/UpdatePaletteRowsTests.swift",
+    "Tests/CmuxNextAppTests/UpdateRelaunchFocusTests.swift",
+    "Tests/CmuxNextDesignTests/LaunchShellTests.swift",
+    "Tests/CmuxNextDesignTests/RestoredWindowPlacementTests.swift",
+    "Tests/CmuxNextDesignTests/WindowActivationStartsBehindTests.swift",
+)]
+
+
+def priority_suite_names(changed: list[str]) -> set[str]:
+    """The suite names in a route's swift_priority_filter (`.*(A|B)\\.`)."""
+    match = re.fullmatch(r"\.\*\((.*)\)\\\.", tiers(changed)["swift_priority_filter"])
+    return set(match.group(1).split("|")) if match else set()
+
+
+@unittest.skipUnless(DEPENDENT_SHARD, "swift_dependent_suites.py is laid from ci-stable once cmux-infra#8667 lands")
+class DependentSuites(unittest.TestCase):
+    """A pull request into feat-cmux-next runs the suites that use what it changed, not only those named after its
+    files. Its Swift shard was the suites named like its changed files (`FooTests` for `Foo.swift`), so a product
+    change that broke a suite named otherwise merged green and the tip found it: cmux#77305 changed the updater,
+    and the UpdateClick suites, which reach `UpdaterService` only through UpdateStagedYieldsToNewerTests' Harness,
+    were first red on the tip (12-08, with about 130 other tests). Leo, 2026-12-14: "we canT ALWAYS BE ENCOUNTERING
+    REDS IN THE FIRST PLACE"."""
+
+    def test_cmux_77305_an_updater_change_runs_the_update_click_suites(self):
+        # 52 test files name UpdaterService, past the cap; the UpdateClick suites call `installClicked` and
+        # `prefetchForInstallClick`, which this file declares and few suites call, so they rank first.
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/UpdaterService+Flow.swift"])
+        for suite in ("UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"):
+            self.assertIn(suite, suites)
+
+    def test_a_changed_test_harness_runs_the_suites_built_on_it(self):
+        suites = priority_suite_names([f"{PACKAGE}/Tests/CmuxNextAppTests/UpdateStagedYieldsToNewerTests.swift"])
+        self.assertLessEqual({"UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"}, suites)
+
+    def test_cmux_77305_whole_diff_keeps_its_own_suites_within_the_fleet_bounds(self):
+        changed = [path for path in PR_77305 if (ROOT / path).is_file()]
+        pattern = tiers(changed)["swift_priority_filter"]
+        suites = priority_suite_names(changed)
+        self.assertLessEqual(len(suites), MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(pattern.encode()), 1024)
+        # Its own changed suites come first, so a cut never drops them for a dependent.
+        self.assertLessEqual({"LaunchShellTests", "UpdateRelaunchFocusTests", "UpdatePaletteRowsTests"}, suites)
+        self.assertGreater(len(suites), 6, "only the suites named like its files")
+
+    def test_a_product_file_no_suite_is_named_after_still_runs_its_users(self):
+        # StagedUpdateRefresh.swift has no StagedUpdateRefreshTests; UpdateClickReadAheadTests reads
+        # StagedUpdateRefresh.clickReadFreshness.
+        self.assertFalse((ROOT / PACKAGE / "Tests/CmuxNextAppTests/StagedUpdateRefreshTests.swift").exists())
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/StagedUpdateRefresh.swift"])
+        self.assertIn("UpdateClickReadAheadTests", suites)
 
 
 class EveryTier(unittest.TestCase):
@@ -873,7 +1083,7 @@ class EveryTier(unittest.TestCase):
         # push skips it (push CI is the app build).
         condition = next(line for line in swift_test.splitlines() if line.startswith("    if: "))
         self.assertNotIn("github.event.pull_request.head.repo.full_name == github.repository", condition)
-        self.assertIn("(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next'))",
+        self.assertIn("(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))",
                       condition)
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", condition)
         self.assertIn("    continue-on-error: false\n", swift_test)
@@ -1064,6 +1274,11 @@ class BundleInputs(unittest.TestCase):
     OWN_DOCUMENT = re.compile(r'loadHTMLString|registerBundledRoot|allowFixtureRoot|AgentPageTestRoot'
                               r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable')
     OPT_IN = re.compile(r"\.enabled\(if:\s*ProcessInfo\.processInfo\.environment\[")
+    # Swift's own document-start flag (PageWebView.parkedScript): reading only `globalThis.__cmuxPageParked === true`
+    # checks whether WebKit injected the native parked script, never any built-bundle JavaScript (#74061).
+    OTHER_PAGE_JS = re.compile(r"\b(?:evaluateJavaScript|WKUserScript)\b")
+    ASYNC_JS_CALL = re.compile(r"\bcallAsyncJavaScript\(")
+    NATIVE_PARKED_CHECK = re.compile(r'\bcallAsyncJavaScript\(\s*"return globalThis\.__cmuxPageParked === true;"')
 
     def test_the_bundle_targets_are_the_ones_the_bundle_build_writes_into(self):
         """BUNDLE_TARGETS is every CmuxNext target build-web-bundles.sh writes a bundle into, each taking it as
@@ -1097,7 +1312,10 @@ class BundleInputs(unittest.TestCase):
                 if not self.TALKS_TO_PAGE.search(code):
                     continue
                 talking += 1
-                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code)):
+                async_calls = self.ASYNC_JS_CALL.findall(code)
+                native_parked_only = (bool(async_calls) and not self.OTHER_PAGE_JS.search(code)
+                                      and len(self.NATIVE_PARKED_CHECK.findall(code)) == len(async_calls))
+                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code) or native_parked_only):
                     offenders.append(str(source.relative_to(ROOT)))
         self.assertGreater(talking, 5, "the scan found no suite that runs page JavaScript")
         self.assertEqual(offenders, [])
@@ -1116,6 +1334,12 @@ class BundleInputs(unittest.TestCase):
                 self.assertEqual(result["swift_targets"], "")
                 self.assertEqual(result["fast_tier"], "false")
 
+    def test_onboarding_cloud_and_usage_billing_pages_are_in_the_bundle_builder(self):
+        """The first-run, Cloud, Cloud Pricing and Usage & Billing surfaces ship as page bundles."""
+        script = (ROOT / "scripts/cmux-next/build-pages-web.sh").read_text(encoding="utf-8")
+        pages = set(re.search(r'PAGES="\n(.*?)\n"', script, re.DOTALL).group(1).split())
+        self.assertTrue({"onboarding", "cloud", "cloud-pricing", "chief-usage"} <= pages)
+
     def test_what_still_runs_swift_test(self):
         """A file a test names, a Swift bridge source and a shared fixture keep their suites."""
         cases = {
@@ -1126,6 +1350,10 @@ class BundleInputs(unittest.TestCase):
             "webviews/test/fixtures/new-tab-intents.json": "CmuxNextAppTests",
             # The dev server's entries (PageDevServerTests): a page's main.tsx.
             "webviews/src/pages/settings/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/onboarding/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud-pricing/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/chief-usage/main.tsx": "CmuxNextPagesTests",
             # Read by CmuxNextSettingsTests as well as built into the bundles.
             "schemas/settings/settings-schema.json": "CmuxNextSettingsTests",
         }
@@ -1146,7 +1374,8 @@ class BundleInputs(unittest.TestCase):
             self.assertEqual(entry["swift_targets"].split(), ["CmuxNextPagesTests"])
             inside = tiers(["webviews/src/pages/settings/components/ThemePicker.tsx",
                             "webviews/src/pages/settings/layout.css"])
-            self.assertEqual(mac_tiers(inside), [], "a page-internal edit is a web nit: ci-web covers it")
+            self.assertEqual(mac_tiers(inside), ["daemon"],
+                             "a page-internal edit is a web nit: ci-web covers it, the daemon tier embeds the bundle")
         self.assertTrue(self.route.matches("webviews/src/pages/a/b/main.tsx", "webviews/src/pages/*/main.tsx"),
                         "fnmatch's * crosses /: a pattern read is never narrower than the test")
         self.assertFalse(self.route.matches("webviews/src/pages/a/App.tsx", "webviews/src/pages/*/main.tsx"))
@@ -1349,7 +1578,7 @@ class WorkflowRoute(unittest.TestCase):
             "daemon-test": ({"daemon", "generated"}, {"swift", "native", "scheme", "mac_release"}),
             "generated-files": ({"generated"}, {"swift", "daemon", "native", "scheme"}),
             "release-compile": ({"native", "mac_release"}, {"swift", "daemon", "generated", "scheme"}),
-            "app-compile-fleet": ({"native"}, {"swift", "daemon", "generated", "scheme", "mac_release"}),
+            "app-compile-fleet": ({"native", "mac_release"}, {"swift", "daemon", "generated", "scheme"}),
             "cmux-scheme-compile": ({"native", "scheme"}, {"swift", "daemon", "generated", "mac_release"}),
         }
         for job, (run, skip) in cases.items():
@@ -1361,7 +1590,8 @@ class WorkflowRoute(unittest.TestCase):
     def test_a_job_no_pull_request_runs_adds_no_tier(self):
         """#26896 changed only the DEV landing compile, which runs on feat-cmux-next pushes: its pull request
         ran every tier and still never ran that job. The base push runs it."""
-        for job in ("dev-landing-compile", "dev-landing-place", "release-compile-fast", "request-nightly-next"):
+        # The DEV landing jobs now run in their own push-only file (cmux-next-dev-landing.yml), outside the route.
+        for job in ("release-compile-fast", "request-nightly-next"):
             with self.subTest(job=job):
                 result = self.route_with_base(self.base_with_job_edited(job) if job != "request-nightly-next"
                                               else self.base_without("  request-nightly-next:\n", "  request-nightly-next:\n    continue-on-error: false\n"))
@@ -1398,14 +1628,27 @@ class WorkflowRoute(unittest.TestCase):
         self.assertEqual((result["native"], result["scheme"], result["swift"]), ("true", "true", alone["swift"]))
 
     def test_the_job_tiers_cover_what_each_job_gates_on(self):
-        """Each WORKFLOW_JOB_TIERS job is a Mac job of cmux-next.yml, and its tiers include every tier output
-        its `if:` reads, so the tiers a change to it selects make that job run."""
+        """Each WORKFLOW_JOB_TIERS job of cmux-next.yml runs on a Mac or feeds a Mac job (the fleet gateways run
+        on cmux-linux since #77235 and a Mac job needs them), so the router reads a change to it, and its
+        tiers include every tier output its `if:` reads, so the tiers a change to it selects make that job run."""
         from cmux_next_route import WORKFLOW_JOB_TIERS, WORKFLOW_TIER_FIELDS, Route, linux_job
         jobs = yaml_jobs(self.HEAD)
+
+        def needs(job):
+            value = jobs[job].get("needs", [])
+            return [value] if isinstance(value, str) else value
+
+        reach = {name for name, job in jobs.items() if not linux_job(job, ROOT)}
+        pending = list(reach)
+        while pending:
+            for need in needs(pending.pop()):
+                if need in jobs and need not in reach:
+                    reach.add(need)
+                    pending.append(need)
         for job, job_tiers in WORKFLOW_JOB_TIERS.items():
             with self.subTest(job=job):
                 self.assertIn(job, jobs)
-                self.assertFalse(linux_job(jobs[job], ROOT), f"{job} runs only on Linux")
+                self.assertIn(job, reach, f"{job} runs only on Linux and no Mac job needs it")
                 self.assertTrue(set(job_tiers) <= set(WORKFLOW_TIER_FIELDS) and all(hasattr(Route(), t) for t in job_tiers))
                 read = set(re.findall(r"needs\.path_route\.outputs\.(\w+)", str(jobs[job].get("if", ""))))
                 self.assertLessEqual(read & set(WORKFLOW_TIER_FIELDS), set(job_tiers))
@@ -1429,7 +1672,7 @@ class WorkflowRoute(unittest.TestCase):
     def test_never_on_pull_request(self):
         from cmux_next_route import never_on_pull_request
         jobs = yaml_jobs(self.HEAD)
-        for job in ("dev-landing-place", "dev-landing-compile", "release-compile-fast", "request-nightly-next",
+        for job in ("release-compile-fast", "request-nightly-next",
                     "request-cmux-next-dev-publish", "dev-daily-tree-wait", "dev-daily-place",
                     # pr-pipeline.yml's `mac` job runs a pull request's fast tier (note-556).
                     "fast-tier"):
@@ -1495,7 +1738,7 @@ class RunnerAndScriptRoutes(unittest.TestCase):
             self.assertEqual(result[tier], "false", tier)
 
     def test_a_python_only_script_runs_no_swift_test_or_daemon(self):
-        for script in ("scripts/ci/owned_pool_rescue.py", "scripts/cmux-next/gen-layout-grid.py"):
+        for script in ("scripts/ci/triage-radar.py", "scripts/cmux-next/gen-layout-grid.py"):
             with self.subTest(script=script):
                 result = tiers([script])
                 self.assertEqual((result["swift"], result["daemon"], result["full"]), ("false", "false", "false"))
@@ -1840,13 +2083,14 @@ class PushAttribution(unittest.TestCase):
 
 
 class RouteLabels(unittest.TestCase):
-    """The route step reads the push's labels from the event and the live ones only on a re-run.
+    """The route step reads the pull request's live labels on every attempt, and the event's only when that read fails.
 
-    Every push read issues/N/labels; the event already carries them. A re-run keeps its event, so
-    adding full-ci or dev-build and re-running still routes on the live labels.
+    #57329: a synchronize event delivered after full-ci was added carried no labels and, sharing the concurrency
+    group, cancelled the labeled run (docs/ci/cmux-next-workflow-notes.md#note-97). A re-run keeps its event, so
+    adding full-ci or dev-build and re-running routes on the live labels too.
     """
 
-    def run_route(self, attempt: str) -> tuple[str, list[str]]:
+    def run_route(self, attempt: str, gh_fails: bool = False) -> tuple[str, list[str]]:
         import os
         import subprocess
         import tempfile
@@ -1864,7 +2108,8 @@ class RouteLabels(unittest.TestCase):
                 "pathlib.Path(sys.argv[0]).with_name('labels.txt').write_text(args[args.index('--labels') + 1])\n")
             (repo / "scripts/cmux-next/cmux-tui-tree-inputs.txt").write_text("tree cmux-tui\n")
             gh_log = Path(tmp) / "gh.log"
-            (bin_dir / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> {gh_log}\necho dev-build\n')
+            (bin_dir / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> {gh_log}\n'
+                                        + ("exit 1\n" if gh_fails else "echo dev-build\n"))
             (bin_dir / "gh").chmod(0o755)
             git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -1890,15 +2135,76 @@ class RouteLabels(unittest.TestCase):
             return labels, gh_log.read_text().splitlines() if gh_log.exists() else []
 
     def test_a_first_attempt_routes_on_the_event_labels(self):
-        labels, gh_calls = self.run_route("1")
+        """Only when the live read fails (#57329); otherwise the first attempt routes on the live labels."""
+        labels, gh_calls = self.run_route("1", gh_fails=True)
         self.assertEqual(labels, "full-ci,risk:low")
-        self.assertEqual(gh_calls, [])
+        self.assertEqual(len(gh_calls), 1)
+        labels, gh_calls = self.run_route("1")
+        self.assertEqual(labels, "dev-build")
+        self.assertEqual(len(gh_calls), 1)
+        self.assertIn("issues/7/labels", gh_calls[0])
 
     def test_a_rerun_routes_on_the_live_labels(self):
         labels, gh_calls = self.run_route("2")
         self.assertEqual(labels, "dev-build")
         self.assertEqual(len(gh_calls), 1)
         self.assertIn("issues/7/labels", gh_calls[0])
+
+
+class DevDailySuperseded(unittest.TestCase):
+    """A dev_daily dispatch whose feat-cmux-next tip moved before it started ends green with every tier off.
+
+    Run 45753471212 (2026-11-26) exited 1 at "Classify pull request paths" with "dev_daily asked for X but
+    feat-cmux-next moved to Y", so the feat-cmux-next run read as a base red and paged the incident desk though
+    nothing was broken. The dispatcher counts a run only at the SHA it asked for, so a green one stands in for no tip.
+    """
+
+    TIERS = ("native", "swift_canary", "cmuxnext_swift", "mac_release", "macos", "scheme", "generated", "swift",
+             "daemon", "full", "fast_tier")
+
+    def classify(self, dev_daily_sha: str, github_sha: str, same_tree_sha: str = ""):
+        import os
+        import subprocess
+        import tempfile
+        import yaml
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
+        with tempfile.TemporaryDirectory() as tmp:
+            out, summary = Path(tmp) / "out", Path(tmp) / "summary"
+            env = {**{name: "" for name in step.get("env", {})}, **os.environ, "EVENT_NAME": "workflow_dispatch",
+                   "DEV_DAILY": "true", "DEV_DAILY_SHA": dev_daily_sha, "GITHUB_SHA": github_sha,
+                   "SAME_TREE_SHA": same_tree_sha, "GITHUB_REF": "refs/heads/feat-cmux-next",
+                   "TIP_SWIFT_SUITE": "false", "TIP_DAEMON_SUITE": "false", "BASE_TIER": "false",
+                   "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+            result = subprocess.run(["bash", "-e", str(ROOT / "scripts/ci/cmux-next-steps/classify-pull-request-paths.sh")],
+                                    cwd=ROOT, env=env, capture_output=True, text=True)
+            outputs = {}
+            for line in (out.read_text().splitlines() if out.exists() else []):
+                key, _, value = line.partition("=")
+                outputs[key] = value  # a later line of an output wins, as on a runner
+            return result, outputs, summary.read_text() if summary.exists() else ""
+
+    def test_a_moved_tip_ends_green_with_every_tier_off(self):
+        result, outputs, summary = self.classify("a" * 40, "b" * 40)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::notice title=cmux-next dev_daily superseded::", result.stdout)
+        self.assertNotIn("error:", result.stderr)
+        self.assertEqual(outputs.get("superseded"), "true")
+        for tier in self.TIERS:
+            self.assertEqual(outputs.get(tier), "false", tier)
+        self.assertIn("superseded dev-daily dispatch", summary)
+
+    def test_the_asked_tip_still_builds_the_scheme(self):
+        result, outputs, _ = self.classify("a" * 40, "a" * 40)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("superseded", outputs)
+        self.assertEqual(outputs.get("scheme"), "true")
+        self.assertEqual(outputs.get("macos"), "true")
+
+    def test_a_same_tree_mismatch_still_fails(self):
+        result, _, _ = self.classify("a" * 40, "b" * 40, same_tree_sha="c" * 40)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("same-tree mode is", result.stderr)
 
 
 class FfiRepinRoute(unittest.TestCase):
@@ -2039,12 +2345,25 @@ class HotOnlyRoute(unittest.TestCase):
 
     def test_web_only(self):
         result = self.assert_hot(["webviews/src/agent-session/pane.tsx", "webviews/src/agent-session/pane.css"], "web")
-        self.assertEqual(result["daemon"], "false")
-        self.assertEqual(result["macos"], "false")
+        # The daemon embeds the built bundle (webviews/ is a daemon-test input, #48817): its tier stays.
+        self.assertEqual(result["daemon"], "true")
+        self.assertEqual(result["macos"], "true")
+
+    def test_onboarding_cloud_and_usage_billing_page_sources_stay_hot(self):
+        for path in (
+            "webviews/src/pages/onboarding/AgentsStep.tsx",
+            "webviews/src/pages/cloud/CloudPage.tsx",
+            "webviews/src/pages/cloud-pricing/CloudPricingSheetPage.tsx",
+            "webviews/src/pages/chief-usage/UsageBillingPage.tsx",
+        ):
+            with self.subTest(path=path):
+                result = self.assert_hot([path], "web")
+                self.assertEqual(result["daemon"], "true")
+                self.assertEqual(result["macos"], "true")
 
     def test_daemon_rust_only_keeps_the_daemon_tier(self):
         for changed in (["cmux-tui/crates/acpmux/src/lib.rs"],
-                        ["cmux-tui/crates/acpmux/src/rpc.rs", "cmux-tui/crates/cmux-app-host/src/lib.rs"]):
+                        ["cmux-tui/crates/acpmux/src/rpc.rs", "cmux-tui/crates/cmux-tui-core/src/lib.rs"]):
             with self.subTest(changed=changed):
                 result = self.assert_hot(changed, "rust")
                 self.assertEqual(result["daemon"], "true")
@@ -2178,24 +2497,18 @@ class HotAwareWorkflows(unittest.TestCase):
                           if "=" in line) if output.exists() else {}
             return done, values, summary.read_text(encoding="utf-8") if summary.exists() else ""
 
-    # cmux-next-guards.yml: tooling-tests never takes a Mac. Linux CI is one persistent pool (hq
-    # decisions/junctions.md 2026-11-20), so every pull request, hot-only or not, runs it on cmux-linux and the
-    # hot-route picker that kept a hot-only one off the minis is gone.
-
-    def test_tooling_tests_runs_on_linux_for_every_pull_request(self):
+    def test_tooling_tests_uses_linux_for_internal_and_fork_pull_requests(self):
         import yaml
         guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         self.assertNotIn("hot-route", guards["jobs"])
-        job = guards["jobs"]["tooling-tests"]
-        # The window gate (base-coalesce.yml); no placement job. A pull request into feat-cmux-next runs them
-        # only with full-ci; its push runs them (#49046, affected-jobs.json).
-        self.assertEqual(job["needs"], "coalesce")
-        self.assertEqual(job["if"], "${{ (!cancelled() && needs.coalesce.outputs.run != 'false') && "
-                                    "(github.event_name != 'pull_request' || github.event.pull_request.base.ref != "
-                                    "'feat-cmux-next' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}")
-        self.assertTrue(job["runs-on"].endswith("|| 'cmux-linux' }}"), job["runs-on"])
-        self.assertNotIn("mini_runner", job["runs-on"])
-        self.assertNotIn("macos", job["runs-on"])
+        # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
+        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
+        self.assertEqual(
+            guards["jobs"]["tooling-tests"]["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+            "github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+        )
 
     # fleet-test-compile.yml: the plan step.
 

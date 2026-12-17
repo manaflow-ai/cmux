@@ -22,6 +22,9 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
+#[path = "home_fs_cow.rs"]
+mod cow;
+
 /// `std::fs::OpenOptions`, with `mode` and `custom_flags` as on Unix (ignored elsewhere).
 #[derive(Clone, Debug)]
 pub(crate) struct OpenOptions {
@@ -737,30 +740,7 @@ fn open_private(path: &Path, truncate: bool) -> io::Result<File> {
 /// permissions ([`replace_with`]: made 0600 at most, given `from`'s mode before any byte goes
 /// in); the bytes copied. A failed copy leaves `to` as it was and no partial copy behind.
 pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
-    let mut source = OpenOptions::new().read(true).mode(0o600).open(from)?;
-    let permissions = source.metadata()?.permissions();
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt as _;
-        permissions.mode() & PERMISSION_BITS
-    };
-    #[cfg(not(unix))]
-    let mode = 0o600;
-    replace_with(to.as_ref(), mode, |target, tmp| {
-        use std::io::{Read as _, Write as _};
-        // The first block, then the rest: a test fails the copy in between.
-        let mut block = vec![0; 64 << 10];
-        let first = source.read(&mut block)?;
-        block.truncate(first);
-        target.write_all(&block)?;
-        #[cfg(test)]
-        crate::config::seams::mid_write(tmp)?;
-        let _ = tmp;
-        let rest = io::copy(&mut source, target)?;
-        #[cfg(not(unix))]
-        target.set_permissions(permissions)?;
-        Ok((first as u64).saturating_add(rest))
-    })
+    cow::copy(from.as_ref(), to.as_ref())
 }
 
 /// `std::fs::set_permissions(path, permissions)`.
@@ -876,11 +856,11 @@ mod unix {
     /// A name in an open folder (`dir`), or a path (`dir` `None`: `AT_FDCWD`).
     pub(super) struct At {
         dir: Option<OwnedFd>,
-        name: CString,
+        pub(super) name: CString,
     }
 
     impl At {
-        fn dirfd(&self) -> libc::c_int {
+        pub(super) fn dirfd(&self) -> libc::c_int {
             self.dir.as_ref().map_or(libc::AT_FDCWD, |dir| dir.as_raw_fd())
         }
     }
@@ -1361,31 +1341,6 @@ mod unix {
     }
 }
 
-#[cfg(test)]
-mod stable_copy_name_tests {
-    /// Every write of one file by one process goes through the same copy name, and none is left:
-    /// fseventsd keeps every path it is told of until it restarts, so a random name per write
-    /// (`tempfile::NamedTempFile`) grows it by one path per write (RFD 0180).
-    #[test]
-    fn durable_writes_reuse_one_copy_name_and_leave_none() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("state.json");
-        let copy = super::aside(&path).expect("copy name");
-        assert_eq!(copy, super::aside(&path).expect("copy name"), "the copy name is stable");
-        for i in 0..50 {
-            super::write_durable(&path, format!("{{\"n\":{i}}}")).expect("write");
-        }
-        assert_eq!(std::fs::read_to_string(&path).expect("read"), "{\"n\":49}");
-        let names: Vec<_> = std::fs::read_dir(dir.path())
-            .expect("list")
-            .map(|e| e.expect("entry").file_name())
-            .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from("state.json")], "no copy left beside it");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "home_fs_stable_copy_name_tests.rs"]
+mod stable_copy_name_tests;

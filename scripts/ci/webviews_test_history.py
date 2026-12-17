@@ -43,7 +43,9 @@
     webviews_test_history.py rerun-fits FILES --shards SHARDS.json --cap N
         exit 0 when FILES (the change's reds to re-run alone) is not empty and no head shard holds more than N
         of them, else 1
-    webviews_test_history.py fetch OUT --repo OWNER/REPO --branch BRANCH
+    webviews_test_history.py held-red-files HISTORY --before EPOCH --hours H [--changed FILE] --out FILES
+        write to FILES, one a line, the files red on every push for H hours or more before EPOCH (held_red_files)
+    webviews_test_history.py fetch OUT --repo OWNER/REPO --branch BRANCH [--wait-rate-limit SECONDS]
         write to OUT the newest history a push on BRANCH uploaded (the ARTIFACT artifact), or an empty
         one when there is none or it cannot be read; GITHUB_TOKEN reads it (actions: read)
     webviews_test_history.py shared-name --inputs KEY --runner DIR --workflow FILE
@@ -52,6 +54,9 @@
     webviews_test_history.py fetch-shared HISTORY OUT --repo R --name NAME --inputs KEY --run-id ID
         write to OUT the history HISTORY with the base replays other pull requests' runs (not ID) shared at NAME, the
         newest SHARED_KEEP, for known; any failure reads fewer
+    webviews_test_history.py fetch-verdict OUT --repo R --sha SHA [--wait SECONDS]
+        write into OUT the early-verdict-*.json shards of the base verdict webviews-base-verdict.yml uploaded at SHA
+        (VERDICT_ARTIFACT-SHA), for early-known; while its run at SHA is unfinished, wait up to SECONDS for it
     webviews_test_history.py stuck HISTORY [--runs N] [--repo OWNER/REPO] [--summary FILE] [--fail]
         name every file red on each of the last N pushes it ran on (default STUCK_RUNS), with the push it first
         went red on and the last one it passed, grouped by that range: one ::error annotation a range, a table in
@@ -82,6 +87,25 @@ A test is green on a run whose file ran and named neither it nor the file as red
 without naming tests (a timeout, a crash) says nothing about that file's tests on that run.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import hashlib
@@ -93,6 +117,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -288,14 +313,66 @@ def flaky_name(runs: list[dict], name: str) -> bool:
     return name != file and any(not ok for _, ok in found) and returns(file_verdicts(runs, file))
 
 
-def known(runs: list[dict], key: str, head: dict[str, bool]) -> tuple[dict[str, bool], list[str]]:
+def held_red_files(runs: list[dict], before: float, hours: float, changed: set[str] | None = None) -> list[dict]:
+    """The files red on every push that ran them for at least HOURS before BEFORE (the merge parent's commit time), still
+    red on the newest such push and that push no older than HOURS: [{file, first, hours}], oldest red first.
+
+    A pull request's shards skip them (run-webviews-tests.sh, CMUX_WEB_TEST_HELD_REDS) and the batch runs keep running
+    them, so their history still says when one goes green. Leo, relayed 2026-11-22 07:18Z: "we need to get rid of the
+    notion that we run tests indefinitely after they get created. full stop... vacuously true is as good as waste". On
+    2026-11-22 116 of the 187 webview files red on the base had been red over 24 h, one for 143 h. A file the change
+    edits (CHANGED, paths under webviews/) still runs: that change may be its fix."""
+    if hours <= 0:
+        return []
+    at = [run for run in runs if run["time"] <= before]
+    if not at or at[-1]["time"] < before - hours * 3600:
+        return []
+    out = []
+    for item in stuck(at, 2):
+        first = item["first"]
+        if before - first["time"] >= hours * 3600 and item["file"] not in (changed or set()):
+            out.append({"file": item["file"], "first": first["sha"], "hours": round((before - first["time"]) / 3600, 1)})
+    return sorted(out, key=lambda x: (-x["hours"], x["file"]))
+
+
+# A red name the history has on the last HELD_RED_PUSHES pushes that ran its file, whatever their inputs, the newest no
+# older than HELD_RED_AGE_S, is a base red without a replay. Most feat-cmux-next pushes change a webview input, so a push
+# at the merge parent's exact key is rare: job 137269052440 (2026-11-22) had 225 head red files, the history answered
+# 0 at its key, and 168 replayed for 55 min to the step's cap; 100 of 106 the replay reached failed on the base too.
+HELD_RED_PUSHES = 2
+HELD_RED_AGE_S = 24 * 3600
+
+
+def held_red(runs: list[dict], name: str, now: float) -> bool:
+    """Whether NAME was red on each of the last HELD_RED_PUSHES pushes that gave it a verdict (any inputs), the newest
+    of them no older than HELD_RED_AGE_S before NOW."""
+    file = name.split(" > ", 1)[0]
+    found: list[tuple[float, bool]] = []
+    for run in runs:
+        if file not in run["files"]:
+            continue
+        red = set(run["red"])
+        if name in red:
+            found.append((run["time"], False))
+        elif name != file and file in red:
+            continue  # the file failed without reaching or naming its tests
+        else:
+            found.append((run["time"], True))
+    last = found[-HELD_RED_PUSHES:]
+    return len(last) == HELD_RED_PUSHES and not any(ok for _, ok in last) and last[-1][0] >= now - HELD_RED_AGE_S
+
+
+def known(runs: list[dict], key: str, head: dict[str, bool],
+          now: float | None = None) -> tuple[dict[str, bool], list[str]]:
     """(the base verdicts the history holds for HEAD's reds on inputs KEY, the files it holds none for).
 
     react-apps-base-check replays each head red file once on the merge parent. A push with the same
     inputs key ran the same webview tree, so its verdict answers the same question without the replay's
     install, bundle build and browsers (3 to 11 min a shard). A name takes the newest such push's
     verdict, a green one only from GREEN_SAMPLES pushes (flaky() still names a name those pushes flip on). A file with any
-    name the history cannot answer runs whole, as before, and its names keep the replay's verdicts."""
+    name the history cannot answer runs whole, as before, and its names keep the replay's verdicts. A name no push at
+    KEY answers that held red on the base (held_red) is a base red: the replay would only say so again."""
+    now = time.time() if now is None else now
     at = [run for run in runs if run["inputs"] == key]
     base: dict[str, bool] = {}
     replay: set[str] = set()
@@ -305,6 +382,8 @@ def known(runs: list[dict], key: str, head: dict[str, bool]) -> tuple[dict[str, 
         # GREEN_SAMPLES pushes is one sample: the file replays instead (and replays again while it passes there).
         if found and (not found[-1] or len(found) >= GREEN_SAMPLES):
             base[name] = found[-1]
+        elif held_red(runs, name, now):
+            base[name] = False
         else:
             replay.add(name.split(" > ", 1)[0])
     return {name: ok for name, ok in base.items() if name.split(" > ", 1)[0] not in replay}, sorted(replay)
@@ -619,14 +698,41 @@ def newest(listing: object, branch: str) -> dict | None:
     return best
 
 
-def fetch(repo: str, branch: str, token: str | None, get=_get) -> tuple[list[dict], str, bool]:
+def rate_wait(status: int, headers: dict | None, now: float) -> float | None:
+    """Seconds until a rate-limited answer (403 or 429 with no requests left, or a Retry-After) may be tried again, or
+    None when STATUS is not a rate limit."""
+    if status not in (403, 429):
+        return None
+    found = {k.lower(): v for k, v in (headers or {}).items()}
+    try:
+        if found.get("retry-after"):
+            return max(0.0, float(found["retry-after"]))
+        if found.get("x-ratelimit-remaining") == "0" and found.get("x-ratelimit-reset"):
+            return max(0.0, float(found["x-ratelimit-reset"]) - now) + RATE_WAIT_SLACK_S
+    except ValueError:
+        return None
+    return None
+
+
+RATE_WAIT_SLACK_S = 5  # past the reset second, so the retry is not early by the clocks' skew
+
+
+def fetch(repo: str, branch: str, token: str | None, get=_get, wait: float = 0,
+          sleep=time.sleep, clock=time.time) -> tuple[list[dict], str, bool]:
     """(the newest history a push on BRANCH uploaded, what was read, whether it was read): two requests, the list and
     the download. Any failure is an empty history that says why and was not read; a missing history only means no
-    flakes, and counts as read."""
+    flakes, and counts as read. A rate-limited list whose reset is at most WAIT seconds away is listed once more after
+    it: the history job's 403 (the repository's token quota spent) saved no history from 2026-11-21 22:21Z, so every pull
+    request's base check read a day-old one (ticks 45026611875 and 45037396919, 2026-11-22)."""
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     query = urllib.parse.urlencode({"name": ARTIFACT, "per_page": LIST_PAGE})
     try:
         status, headers, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
+        delay = rate_wait(status, headers, clock())
+        if delay is not None and delay <= wait:
+            print(f"webview test history: the artifact list is rate limited; listing again in {delay:.0f} s", flush=True)
+            job_deadline.sleep(delay, "GitHub read (rate limit)", sleep=sleep)
+            status, headers, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
         if status != 200:
             left = {k.lower(): v for k, v in (headers or {}).items()}.get("x-ratelimit-remaining")
             quota = f" (rate limit remaining {left})" if left is not None else ""
@@ -786,6 +892,87 @@ def fetch_shared(repo: str, name: str, key: str, run_id: int, token: str | None,
     return runs, said + (f" ({'; '.join(notes)})" if notes else "")
 
 
+# The base verdict: webviews-base-verdict.yml replays the base's red files once per feat-cmux-next push, sharded across
+# runners, and uploads them as early-verdict-SHARD.json ({sha, files, results}, react-apps-base-early's format) in one
+# artifact named for the push's sha. Every pull request on that merge parent reads it into early-known instead of
+# replaying the same files one at a time on 4 vCPU (cmux#78091, job 148134040905: 15 base red files, 26 min, 6 never
+# reached). A missing verdict only leaves its files to replay, as before.
+VERDICT_ARTIFACT = "webviews-base-verdict"
+VERDICT_WORKFLOW = "webviews-base-verdict.yml"
+VERDICT_POLL_S = 30
+
+
+def verdict_name(sha: str) -> str:
+    return f"{VERDICT_ARTIFACT}-{sha}"
+
+
+def verdict_pending(repo: str, sha: str, token: str | None, get=_get) -> bool:
+    """Whether a webviews-base-verdict run at SHA is still unfinished (queued or running)."""
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    query = urllib.parse.urlencode({"head_sha": sha, "per_page": 5})
+    try:
+        status, _, body = get(f"{api}/repos/{repo}/actions/workflows/{VERDICT_WORKFLOW}/runs?{query}", token)
+        runs = json.loads(body).get("workflow_runs") if status == 200 else None
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any(isinstance(r, dict) and r.get("status") != "completed" for r in runs if isinstance(runs, list)) \
+        if isinstance(runs, list) else False
+
+
+def fetch_verdict(repo: str, sha: str, out: Path, token: str | None, wait: float = 0, get=_get,
+                  sleep=time.sleep, clock=time.time) -> tuple[int, str]:
+    """(shard files written to OUT, what was read): the newest same-repository VERDICT_ARTIFACT at SHA, its
+    early-verdict-*.json files written into OUT (react-apps-base-check's base-early folder). While none is uploaded and a
+    verdict run at SHA is unfinished, it lists again every VERDICT_POLL_S up to WAIT seconds. Any failure writes nothing
+    and says why: the files then replay."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return 0, f"{sha!r} is not a commit sha"
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    name = verdict_name(sha)
+    query = urllib.parse.urlencode({"name": name, "per_page": LIST_PAGE})
+    deadline = clock() + max(0.0, wait)
+    waited = False
+    while True:
+        try:
+            status, _, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
+            if status != 200:
+                return 0, f"listing {name} answered {status}"
+            items = shared_items(json.loads(body), name, 0)
+        except (OSError, ValueError) as error:
+            return 0, f"listing {name} failed: {error}"
+        if items:
+            break
+        if clock() >= deadline or not verdict_pending(repo, sha, token, get):
+            return 0, f"no {name} artifact" + (" after waiting for its run" if waited else "")
+        waited = True
+        print(f"webview base verdict: its run at {sha[:12]} is unfinished; listing again in {VERDICT_POLL_S} s", flush=True)
+        sleep(min(VERDICT_POLL_S, max(1.0, deadline - clock())))
+    item = items[0]
+    try:
+        status, headers, body = get(str(item.get("archive_download_url") or ""), token)
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("Location") or headers.get("location") or ""
+            status, _, body = get(location, None) if location.startswith("https://") else (status, {}, b"")
+        if status != 200 or len(body) > MAX_BYTES:
+            return 0, f"downloading {name} {item.get('id')} answered {status}"
+        written = 0
+        out.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            for info in archive.infolist():
+                base = Path(info.filename).name
+                if not re.fullmatch(r"early-verdict-[0-9]+\.json", base) or info.file_size > MAX_BYTES:
+                    continue
+                data = json.loads(archive.read(info))
+                if not isinstance(data, dict) or data.get("sha") != sha:
+                    continue
+                (out / base).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+                written += 1
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        return 0, f"reading {name} failed: {error}"
+    run = item.get("workflow_run") or {}
+    return written, f"{written} verdict shards from {name} {item.get('id')} (run {run.get('id')})"
+
+
 def with_shared(history: list[dict], shared: list[dict]) -> list[dict]:
     """HISTORY with the SHARED runs, oldest first (one per sha and attempt, as record keeps them)."""
     seen = {(r["sha"], r.get("attempt", 1), r["time"]) for r in history}
@@ -848,12 +1035,20 @@ def main(argv: list[str]) -> int:
     rf.add_argument("files")
     rf.add_argument("--shards", required=True)
     rf.add_argument("--cap", type=int, required=True)
+    hr = sub.add_parser("held-red-files")
+    hr.add_argument("history")
+    hr.add_argument("--before", type=float, required=True)
+    hr.add_argument("--hours", type=float, required=True)
+    hr.add_argument("--changed", help="a file of the change's paths under webviews/, one a line")
+    hr.add_argument("--out", required=True)
     fe = sub.add_parser("fetch")
     fe.add_argument("out")
     fe.add_argument("--repo", required=True)
     fe.add_argument("--branch", required=True)
     fe.add_argument("--need-read", action="store_true",
                     help="exit 1 when the history could not be read (a missing one is fine): a push then saves none")
+    fe.add_argument("--wait-rate-limit", type=float, default=0, metavar="SECONDS",
+                    help="list once more after a rate limit that resets within SECONDS (default 0: no wait)")
     pb = sub.add_parser("passed-before")
     pb.add_argument("out")
     pb.add_argument("--repo", required=True)
@@ -871,6 +1066,11 @@ def main(argv: list[str]) -> int:
     fs.add_argument("--name", required=True)
     fs.add_argument("--inputs", required=True)
     fs.add_argument("--run-id", type=int, required=True)
+    fv = sub.add_parser("fetch-verdict")
+    fv.add_argument("out")
+    fv.add_argument("--repo", required=True)
+    fv.add_argument("--sha", required=True)
+    fv.add_argument("--wait", type=float, default=0, help="seconds to wait for an unfinished verdict run at SHA")
     st = sub.add_parser("stuck")
     st.add_argument("history")
     st.add_argument("--runs", type=int, default=STUCK_RUNS)
@@ -892,6 +1092,10 @@ def main(argv: list[str]) -> int:
     if args.command == "shared-name":
         print(shared_name(args.inputs, tools_key(args.runner, args.workflow)))
         return 0
+    if args.command == "fetch-verdict":
+        written, said = fetch_verdict(args.repo, args.sha, Path(args.out), os.environ.get("GITHUB_TOKEN"), args.wait)
+        print(f"webview base verdict: {said}")
+        return 0
     if args.command == "fetch-shared":
         shared, said = fetch_shared(args.repo, args.name, args.inputs, args.run_id, os.environ.get("GITHUB_TOKEN"))
         runs = with_shared(load(args.history), shared)
@@ -902,8 +1106,23 @@ def main(argv: list[str]) -> int:
     if args.command == "passed-before":
         print(f"files passed at the previous head: {passed_before(args.repo, args.branch, args.shard, args.run_id, Path(args.out))}")
         return 0
+    if args.command == "held-red-files":
+        changed = set()
+        if args.changed:
+            try:
+                changed = {line.strip() for line in Path(args.changed).read_text(encoding="utf-8").splitlines() if line.strip()}
+            except OSError:
+                changed = set()
+        found = held_red_files(load(args.history), args.before, args.hours, changed)
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text("".join(item["file"] + "\n" for item in found), encoding="utf-8")
+        print(f"webview test history: {len(found)} files red on the base for {args.hours:g} h or more; pull request "
+              "shards skip them, batch runs keep them (CMUX_WEB_TEST_HELD_RED_HOURS=0 runs them)")
+        for item in found:
+            print(f"  HELD RED {item['file']} since {item['first'][:12]} ({item['hours']} h)")
+        return 0
     if args.command == "fetch":
-        found, said, read = fetch(args.repo, args.branch, os.environ.get("GITHUB_TOKEN"))
+        found, said, read = fetch(args.repo, args.branch, os.environ.get("GITHUB_TOKEN"), wait=args.wait_rate_limit)
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps({"runs": found}, separators=(",", ":")) + "\n", encoding="utf-8")
         print(f"webview test history: {len(found)} push runs ({said})")

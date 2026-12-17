@@ -42,17 +42,9 @@
       "max_bytes": 374000,
       "measured": 339443
     },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/cloud-progress/index.html": {
-      "max_bytes": 332000,
-      "measured": 301354
-    },
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/cloud/index.html": {
       "max_bytes": 483000,
       "measured": 438304
-    },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/cookie-import/index.html": {
-      "max_bytes": 317000,
-      "measured": 287486
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/debug-settings/index.html": {
       "max_bytes": 536000,
@@ -101,10 +93,6 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/keybindings/index.html": {
       "max_bytes": 486000,
       "measured": 441266
-    },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/machines/index.html": {
-      "max_bytes": 862000,
-      "measured": 783167
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/mobile-pairing/index.html": {
       "max_bytes": 303000,

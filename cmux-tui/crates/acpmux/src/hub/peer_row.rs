@@ -13,17 +13,17 @@ use super::*;
 use serde_json::value::RawValue;
 
 /// A member kept apart from the row's other text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Apart {
-    Stale,
+    ComposerStatus,
     PeerState,
+    Stale,
     Tags,
+    /// `timeBreakdown`, which a census row leaves out (`views::CENSUS_LEAVES_OUT`).
+    TimeBreakdown,
     Title,
     Tools,
     ToolsMutable,
-    ComposerStatus,
-    /// `timeBreakdown`, which a census row leaves out (`views::CENSUS_LEAVES_OUT`).
-    TimeBreakdown,
 }
 
 impl Apart {
@@ -76,6 +76,7 @@ struct Hot {
     pending: u64,
     last_seen: Option<u64>,
     stale: bool,
+    roster_placement: bool,
     /// Its `(mux.parent, mux.handle)` tags.
     pair: Option<(Box<str>, Box<str>)>,
     /// Neither a side chat nor started by another chat's agent
@@ -118,6 +119,7 @@ impl Hot {
             pending: number("pendingPermissions").unwrap_or_default(),
             last_seen: number("lastSeen"),
             stale: summary.get("stale") == Some(&Value::Bool(true)),
+            roster_placement: summary["workspaceId"].is_string() || summary["tab_link"].is_string(),
             pair: pair_of(summary),
             top_level: crate::session_order::top_level_summary(summary),
             usage_stats: summary
@@ -147,8 +149,9 @@ pub struct PeerRow {
     /// object is its whole text.
     /// Shared: a clone (a hub event that announces the row, `RemoteRef`) copies no text.
     base: Arc<str>,
-    /// The members kept apart, each its value's text.
-    apart: Arc<[(Apart, Box<str>)]>,
+    /// The members kept apart, each its value's text (shared so `keeping_tools` and
+    /// `keeping_time_breakdown` copy no payload bytes).
+    apart: Arc<[(Apart, Arc<str>)]>,
     /// The title a list without tools shows (`views::without_summary_tools`), when it is cut.
     short_title: Option<Box<str>>,
     /// The `composerStatus` a list without tools shows (`composer_status::census`): None when it
@@ -192,6 +195,7 @@ fn json_text(value: &impl serde::Serialize) -> String {
 impl PeerRow {
     /// `summary`, packed.
     pub fn new(summary: &Value) -> Self {
+        super::remote_table::under_writer::built();
         let hot = Hot::of(summary);
         let Some(map) = summary.as_object() else {
             return Self { base: json_text(summary).into(), hot, ..Self::default() };
@@ -259,12 +263,12 @@ impl PeerRow {
             member(&mut out, "stale", if stale { "true" } else { "false" });
         }
         for (which, value) in self.apart.iter() {
-            let value = match which {
+            let value: &str = match which {
                 Apart::Stale if stale.is_some() => continue,
                 Apart::PeerState if peer_state.is_some() => continue,
                 Apart::Tools | Apart::ToolsMutable | Apart::TimeBreakdown if !tools => continue,
-                Apart::Title if !tools => self.short_title.as_ref().unwrap_or(value),
-                Apart::ComposerStatus if !tools => match &self.census_status {
+                Apart::Title if !tools => self.short_title.as_deref().unwrap_or(value),
+                Apart::ComposerStatus if !tools => match self.census_status.as_deref() {
                     Some(census) => census,
                     None => continue,
                 },
@@ -312,17 +316,40 @@ impl PeerRow {
         self.apart.iter().any(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
     }
 
-    /// Its `tools` and `toolsMutable`, as kept.
-    pub(super) fn tools(&self) -> impl Iterator<Item = (&'static str, Value)> + '_ {
-        self.apart
-            .iter()
-            .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
-            .filter_map(|(which, text)| Some((which.key(), serde_json::from_str(text).ok()?)))
+    /// Census notices omit tools. Keeps `previous`'s captured `tools`/`toolsMutable` when this row
+    /// omits `tools`, sharing their packed text with no JSON parse or serialize.
+    pub(super) fn keeping_tools(mut self, previous: Option<&Self>) -> Self {
+        if self.mark.is_none()
+            && self.base.ends_with('}')
+            && !self.apart.iter().any(|(which, _)| *which == Apart::Tools)
+            && let Some(previous) = previous.filter(|p| p.has_tools())
+        {
+            let mut apart: Vec<(Apart, Arc<str>)> = self
+                .apart
+                .iter()
+                .filter(|(which, _)| {
+                    !previous.apart.iter().any(|(pw, _)| {
+                        matches!(pw, Apart::Tools | Apart::ToolsMutable) && pw == which
+                    })
+                })
+                .cloned()
+                .collect();
+            apart.extend(
+                previous
+                    .apart
+                    .iter()
+                    .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
+                    .cloned(),
+            );
+            apart.sort_by_key(|(which, _)| *which);
+            self.apart = apart.into();
+        }
+        self
     }
 
     /// This row with `previous`'s `timeBreakdown` when it carries none: a change row carries the
     /// chart once a turn (`time_breakdown::State::row_snapshot`) and a census row never, so the
-    /// copy kept here would lose the chart it had at the next row. No parse.
+    /// copy kept here would lose the chart it had at the next row. No parse, no text copy.
     pub(super) fn keeping_time_breakdown(mut self, previous: Option<&Self>) -> Self {
         let chart = |row: &Self| {
             row.apart.iter().find(|(which, _)| *which == Apart::TimeBreakdown).cloned()
@@ -332,7 +359,10 @@ impl PeerRow {
             && chart(&self).is_none()
             && let Some(kept) = previous.and_then(chart)
         {
-            self.apart = self.apart.iter().cloned().chain([kept]).collect();
+            let mut apart: Vec<(Apart, Arc<str>)> =
+                self.apart.iter().cloned().chain([kept]).collect();
+            apart.sort_by_key(|(which, _)| *which);
+            self.apart = apart.into();
         }
         self
     }
@@ -379,6 +409,10 @@ impl PeerRow {
         self.hot.alias.as_deref()
     }
 
+    pub(super) fn former_names(&self) -> &[Box<str>] {
+        self.hot.former_names.as_deref().unwrap_or_default()
+    }
+
     /// Whether `name` is one of its former names (`formerNames`, `hub/former_names.rs`).
     pub fn has_former_name(&self, name: &str) -> bool {
         self.hot.former_names.as_deref().is_some_and(|names| names.iter().any(|n| &**n == name))
@@ -394,6 +428,10 @@ impl PeerRow {
 
     pub fn peer(&self) -> Option<&str> {
         self.hot.peer.as_deref()
+    }
+
+    pub(super) fn has_roster_placement(&self) -> bool {
+        self.hot.roster_placement
     }
 
     pub fn agent_session_id(&self) -> Option<&str> {
@@ -453,54 +491,6 @@ impl serde::Serialize for PeerRow {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cmux_json::JsonSet as _;
-
-    #[test]
-    fn a_row_round_trips_and_lists_with_no_member_twice() {
-        let summary = json!({
-            "sessionId": "s1", "name": "hb/x", "status": "running", "peer": "hb",
-            "stale": false, "peerState": "old", "tags": {"mux.parent": "p", "mux.handle": "h"},
-            "title": "t".repeat(400), "tools": [{"name": "a"}], "toolsMutable": true,
-            "timeBreakdown": {"totalMs": 9, "spans": [{"turnId": "t1"}]},
-            "updatedAt": 5, "createdAt": 3, "pendingPermissions": 2,
-        });
-        let row = PeerRow::new(&summary);
-        assert_eq!(row.value(), summary);
-        assert_eq!(row, PeerRow::new(&row.value()));
-        assert_eq!(row.pair(), Some(("p".into(), "h".into())));
-        assert_eq!(
-            (row.updated_ms(), row.created_at(), row.pending_permissions()),
-            (5, Some(3), 2)
-        );
-        let listed: Value = serde_json::from_str(&row.listed(Some("connected"), false)).unwrap();
-        let mut want = super::super::views::without_summary_tools(summary.clone());
-        want.set("peerState", json!("connected"));
-        assert_eq!(listed, want);
-        let with: Value = serde_json::from_str(&row.listed(None, true)).unwrap();
-        assert_eq!(with, summary);
-        assert_eq!(row.listed(None, true).matches("\"stale\"").count(), 1);
-        assert_eq!(row.listed(Some("x"), true).matches("\"peerState\"").count(), 1);
-        assert_eq!(serde_json::to_value(&row).unwrap(), summary);
-        // A row with no chart keeps the one the row before it had; one with a chart keeps its own.
-        let bare = PeerRow::new(&json!({"sessionId": "s1", "status": "running"}));
-        let kept = bare.clone().keeping_time_breakdown(Some(&row));
-        assert_eq!(kept.value()["timeBreakdown"], summary["timeBreakdown"]);
-        assert_eq!(kept.value()["status"], "running");
-        assert!(kept.changed_text(false).find("timeBreakdown").is_none());
-        let own = PeerRow::new(&json!({"sessionId": "s1", "timeBreakdown": {"totalMs": 1}}));
-        assert_eq!(own.clone().keeping_time_breakdown(Some(&row)), own);
-        assert_eq!(bare.clone().keeping_time_breakdown(Some(&bare)), bare);
-        assert_eq!(bare.clone().keeping_time_breakdown(None), bare);
-    }
-
-    #[test]
-    fn an_empty_or_non_object_row_lists_as_it_was() {
-        let empty = PeerRow::new(&json!({}));
-        assert_eq!(empty.listed(Some("ok"), false), r#"{"stale":false,"peerState":"ok"}"#);
-        assert_eq!(PeerRow::new(&Value::Null).listed(None, false), "null");
-        assert_eq!(PeerRow::new(&json!([1])).value(), json!([1]));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "peer_row_tests.rs"]
+mod tests;

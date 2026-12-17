@@ -1,6 +1,268 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "macScreen.home.thisMacHubFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على هذا الـ Mac الوصول إلى مركز الأجهزة: %@. يواصل cmux المحاولة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac nije mogao dosegnuti centar uređaja: %@. cmux nastavlja pokušavati."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac kunne ikke nå enhedshubben: %@. cmux bliver ved med at prøve."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac konnte den Geräte-Hub nicht erreichen: %@. cmux versucht es weiter."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac could not reach the device hub: %@. cmux keeps trying."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac no pudo conectar con el centro de dispositivos: %@. cmux sigue intentándolo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac n’a pas pu joindre le hub d’appareils : %@. cmux continue d’essayer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac non ha potuto raggiungere l’hub dei dispositivi: %@. cmux continua a provare."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacはデバイスハブに接続できませんでした: %@。cmuxは再試行を続けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះមិនអាចភ្ជាប់ទៅមជ្ឈមណ្ឌលឧបករណ៍បានទេ៖ %@។ cmux បន្តព្យាយាម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac이 기기 허브에 연결할 수 없습니다: %@. cmux가 계속 시도합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen nådde ikke enhetshuben: %@. cmux fortsetter å prøve."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac nie mógł połączyć się z centrum urządzeń: %@. cmux próbuje dalej."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac não conseguiu acessar o hub de dispositivos: %@. O cmux continua tentando."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac не смог подключиться к центру устройств: %@. cmux продолжает попытки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้เข้าถึงฮับอุปกรณ์ไม่ได้: %@ cmux จะลองต่อไป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac cihaz merkezine ulaşamadı: %@. cmux denemeye devam ediyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac не зміг підключитися до центру пристроїв: %@. cmux продовжує спроби."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này không thể kết nối trung tâm thiết bị: %@. cmux vẫn tiếp tục thử."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 无法连接设备中心：%@。cmux 会继续尝试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 無法連接裝置中心：%@。cmux 會持續嘗試。"
+          }
+        }
+      }
+    },
+    "macScreen.home.thisMacJoining": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ توصيل هذا الـ Mac بمركز الأجهزة…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Povezivanje ovog Maca s centrom uređaja…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbinder denne Mac til enhedshubben…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac wird mit dem Geräte-Hub verbunden …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting this Mac to the device hub…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectando este Mac al centro de dispositivos…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connexion de ce Mac au hub d’appareils…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connessione di questo Mac all’hub dei dispositivi…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacをデバイスハブに接続しています…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងភ្ជាប់ Mac នេះទៅមជ្ឈមណ្ឌលឧបករណ៍…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac을 기기 허브에 연결하는 중…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kobler denne Macen til enhetshuben …"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Łączenie tego Maca z centrum urządzeń…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectando este Mac ao hub de dispositivos…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключение этого Mac к центру устройств…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังเชื่อมต่อ Mac เครื่องนี้กับฮับอุปกรณ์…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac cihaz merkezine bağlanıyor…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Підключення цього Mac до центру пристроїв…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang kết nối máy Mac này với trung tâm thiết bị…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在将这台 Mac 连接到设备中心…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在將這台 Mac 連接到裝置中心…"
+          }
+        }
+      }
+    },
     "devices.access": {
       "extractionState": "manual",
       "localizations": {
@@ -19526,127 +19788,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "شاشته مطفأة. أيقظه ثم حاول مرة أخرى."
+            "value": "شاشته مطفأة. أيقظه للاتصال."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ekran mu je isključen. Probudite ga pa pokušajte ponovo."
+            "value": "Ekran mu je isključen. Probudite ga da se povežete."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skærmen er slukket. Væk den, og prøv igen."
+            "value": "Skærmen er slukket. Væk den for at oprette forbindelse."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sein Display ist aus. Wecke ihn auf und versuche es erneut."
+            "value": "Sein Display ist aus. Wecke ihn auf, um dich zu verbinden."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Its display is off. Wake it, then try again."
+            "value": "Its display is off. Wake it to connect."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Su pantalla está apagada. Actívalo e inténtalo de nuevo."
+            "value": "Su pantalla está apagada. Actívalo para conectarte."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Son écran est éteint. Réveillez-le, puis réessayez."
+            "value": "Son écran est éteint. Réveillez-le pour vous connecter."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il suo schermo è spento. Riattivalo, poi riprova."
+            "value": "Il suo schermo è spento. Riattivalo per connetterti."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ディスプレイがオフです。スリープを解除してから、もう一度お試しください。"
+            "value": "ディスプレイがオフです。接続するにはスリープを解除してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អេក្រង់របស់វាបិទ។ ដាស់វា រួចព្យាយាមម្ដងទៀត។"
+            "value": "អេក្រង់របស់វាបិទ។ ដាស់វាដើម្បីភ្ជាប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "디스플레이가 꺼져 있습니다. 깨운 다음 다시 시도하세요."
+            "value": "디스플레이가 꺼져 있습니다. 연결하려면 깨우세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skjermen er av. Vekk den, og prøv igjen."
+            "value": "Skjermen er av. Vekk den for å koble til."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jego ekran jest wyłączony. Wybudź go i spróbuj ponownie."
+            "value": "Jego ekran jest wyłączony. Wybudź go, aby się połączyć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A tela está desligada. Desperte-o e tente novamente."
+            "value": "A tela está desligada. Desperte-o para conectar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Его дисплей выключен. Разбудите его и попробуйте снова."
+            "value": "Его дисплей выключен. Разбудите его, чтобы подключиться."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จอภาพปิดอยู่ ปลุกเครื่องแล้วลองอีกครั้ง"
+            "value": "จอภาพปิดอยู่ ปลุกเครื่องเพื่อเชื่อมต่อ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ekranı kapalı. Uyandırın, sonra yeniden deneyin."
+            "value": "Ekranı kapalı. Bağlanmak için uyandırın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Його дисплей вимкнено. Розбудіть його й спробуйте ще раз."
+            "value": "Його дисплей вимкнено. Розбудіть його, щоб під’єднатися."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Màn hình đang tắt. Hãy đánh thức máy rồi thử lại."
+            "value": "Màn hình đang tắt. Hãy đánh thức máy để kết nối."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "它的显示器已关闭。请将其唤醒后重试。"
+            "value": "它的显示器已关闭。唤醒它即可连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "它的顯示器已關閉。請將其喚醒後再試一次。"
+            "value": "它的顯示器已關閉。喚醒它即可連線。"
           }
         }
       }
@@ -23218,7 +23480,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready. Your devices can connect."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {
@@ -23480,7 +23742,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "None of your other devices share Mac Screen. On the Mac you want to see, turn on Allow Mac Screen on this Mac."
+            "value": "Turn on Allow Mac Screen on another Mac to connect to it here."
           }
         },
         "es": {
@@ -28172,127 +28434,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر على مركز الأجهزة بدء الجلسة. حاول مرة أخرى."
+            "value": "تعذّر على مركز الأجهزة بدء الجلسة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Čvorište uređaja nije moglo pokrenuti sesiju. Pokušajte ponovo."
+            "value": "Čvorište uređaja nije moglo pokrenuti sesiju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enhedshubben kunne ikke starte sessionen. Prøv igen."
+            "value": "Enhedshubben kunne ikke starte sessionen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Geräte-Hub konnte die Sitzung nicht starten. Versuche es erneut."
+            "value": "Der Geräte-Hub konnte die Sitzung nicht starten."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The device hub could not start the session. Try again."
+            "value": "The device hub could not start the session."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El centro de dispositivos no pudo iniciar la sesión. Inténtalo de nuevo."
+            "value": "El centro de dispositivos no pudo iniciar la sesión."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le hub des appareils n’a pas pu démarrer la session. Réessayez."
+            "value": "Le hub des appareils n’a pas pu démarrer la session."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "L’hub dei dispositivi non ha potuto avviare la sessione. Riprova."
+            "value": "L’hub dei dispositivi non ha potuto avviare la sessione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デバイスハブはセッションを開始できませんでした。もう一度お試しください。"
+            "value": "デバイスハブはセッションを開始できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មជ្ឈមណ្ឌលឧបករណ៍មិនអាចចាប់ផ្ដើមវគ្គបានទេ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "មជ្ឈមណ្ឌលឧបករណ៍មិនអាចចាប់ផ្ដើមវគ្គបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기기 허브에서 세션을 시작할 수 없습니다. 다시 시도하십시오."
+            "value": "기기 허브에서 세션을 시작할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enhetshuben kunne ikke starte økten. Prøv igjen."
+            "value": "Enhetshuben kunne ikke starte økten."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Centrum urządzeń nie mogło rozpocząć sesji. Spróbuj ponownie."
+            "value": "Centrum urządzeń nie mogło rozpocząć sesji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A central de dispositivos não conseguiu iniciar a sessão. Tente novamente."
+            "value": "A central de dispositivos não conseguiu iniciar a sessão."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Центру устройств не удалось начать сеанс. Повторите попытку."
+            "value": "Центру устройств не удалось начать сеанс."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ศูนย์กลางอุปกรณ์ไม่สามารถเริ่มเซสชันได้ ลองอีกครั้ง"
+            "value": "ศูนย์กลางอุปกรณ์ไม่สามารถเริ่มเซสชันได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aygıt merkezi oturumu başlatamadı. Yeniden deneyin."
+            "value": "Aygıt merkezi oturumu başlatamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Центр пристроїв не зміг розпочати сеанс. Спробуйте ще раз."
+            "value": "Центр пристроїв не зміг розпочати сеанс."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trung tâm thiết bị không thể bắt đầu phiên. Hãy thử lại."
+            "value": "Trung tâm thiết bị không thể bắt đầu phiên."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "设备中心无法开始会话。请重试。"
+            "value": "设备中心无法开始会话。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "裝置中心無法開始工作階段。請再試一次。"
+            "value": "裝置中心無法開始工作階段。"
           }
         }
       }
@@ -28434,127 +28696,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "سمح %@ بالجلسة، لكن تعذّر بدؤها. حاول مرة أخرى."
+            "value": "سمح %@ بالجلسة، لكن تعذّر بدؤها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ je dozvolio sesiju, ali nije mogla početi. Pokušajte ponovo."
+            "value": "%@ je dozvolio sesiju, ali nije mogla početi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ tillod sessionen, men den kunne ikke starte. Prøv igen."
+            "value": "%@ tillod sessionen, men den kunne ikke starte."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ hat die Sitzung erlaubt, aber sie konnte nicht starten. Versuch es noch einmal."
+            "value": "%@ hat die Sitzung erlaubt, aber sie konnte nicht starten."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ allowed the session, but it couldn’t start. Try again."
+            "value": "%@ allowed the session, but it couldn’t start."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ permitió la sesión, pero no se pudo iniciar. Vuelve a intentarlo."
+            "value": "%@ permitió la sesión, pero no se pudo iniciar."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ a autorisé la session, mais elle n’a pas pu démarrer. Réessayez."
+            "value": "%@ a autorisé la session, mais elle n’a pas pu démarrer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ha consentito la sessione, ma non è stato possibile avviarla. Riprova."
+            "value": "%@ ha consentito la sessione, ma non è stato possibile avviarla."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ はセッションを許可しましたが、開始できませんでした。もう一度お試しください。"
+            "value": "%@ はセッションを許可しましたが、開始できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ បានអនុញ្ញាតវគ្គ ប៉ុន្តែមិនអាចចាប់ផ្ដើមបានទេ។ សូមព្យាយាមម្ដងទៀត។"
+            "value": "%@ បានអនុញ្ញាតវគ្គ ប៉ុន្តែមិនអាចចាប់ផ្ដើមបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에서 세션을 허용했지만 시작할 수 없었습니다. 다시 시도하십시오."
+            "value": "%@에서 세션을 허용했지만 시작할 수 없었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ tillot økten, men den kunne ikke starte. Prøv igjen."
+            "value": "%@ tillot økten, men den kunne ikke starte."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ zezwolił na sesję, ale nie udało się jej rozpocząć. Spróbuj ponownie."
+            "value": "%@ zezwolił na sesję, ale nie udało się jej rozpocząć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ permitiu a sessão, mas ela não pôde ser iniciada. Tente novamente."
+            "value": "%@ permitiu a sessão, mas ela não pôde ser iniciada."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ разрешил сеанс, но его не удалось начать. Повторите попытку."
+            "value": "%@ разрешил сеанс, но его не удалось начать."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ อนุญาตเซสชันแล้ว แต่เริ่มไม่ได้ ลองอีกครั้ง"
+            "value": "%@ อนุญาตเซสชันแล้ว แต่เริ่มไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ oturuma izin verdi ancak oturum başlatılamadı. Yeniden deneyin."
+            "value": "%@ oturuma izin verdi ancak oturum başlatılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ дозволив сеанс, але його не вдалося почати. Спробуйте ще раз."
+            "value": "%@ дозволив сеанс, але його не вдалося почати."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ đã cho phép phiên nhưng không thể bắt đầu. Hãy thử lại."
+            "value": "%@ đã cho phép phiên nhưng không thể bắt đầu."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已允许会话，但会话无法开始。请重试。"
+            "value": "%@ 已允许会话，但会话无法开始。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 已允許工作階段，但無法開始。請再試一次。"
+            "value": "%@ 已允許工作階段，但無法開始。"
           }
         }
       }
@@ -41296,7 +41558,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Screen Recording so your devices can see this Mac."
+            "value": "Allow Screen Recording so other devices can connect to this Mac."
           }
         },
         "es": {
@@ -53748,7 +54010,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your devices can’t see or control this Mac."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {
@@ -53879,7 +54141,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your devices on this account can connect."
+            "value": "Enable to allow other devices to connect to this Mac."
           }
         },
         "es": {
@@ -54107,6 +54369,2233 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "停止"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.openTerminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح طرفية على %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvori terminal na %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn terminal på %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal auf %@ öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Terminal on %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir terminal en %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir un terminal sur %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri terminale su %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でターミナルを開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើកទែមីណាល់នៅលើ %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 터미널 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne terminal på %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz terminal na %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir terminal em %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть терминал на %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดเทอร์มินัลบน %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerinde terminal aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкрити термінал на %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở terminal trên %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上打开终端"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上開啟終端機"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.runCommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيل أمر على %@…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokreni naredbu na %@…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kør kommando på %@…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Befehl auf %@ ausführen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Command on %@…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejecutar comando en %@…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécuter une commande sur %@…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esegui comando su %@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でコマンドを実行…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំណើរការពាក្យបញ្ជានៅលើ %@…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 명령 실행…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjør kommando på %@ …"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchom polecenie na %@…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executar comando em %@…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить команду на %@…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เรียกใช้คำสั่งบน %@…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerinde komut çalıştır…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виконати команду на %@…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy lệnh trên %@…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上运行命令…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上執行指令…"
+          }
+        }
+      }
+    },
+    "macScreen.runCommand.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيل أمر على %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokrenite naredbu na %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kør en kommando på %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Befehl auf %@ ausführen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run a command on %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejecutar un comando en %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécuter une commande sur %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esegui un comando su %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でコマンドを実行"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំណើរការពាក្យបញ្ជាមួយនៅលើ %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 명령 실행"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjør en kommando på %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchom polecenie na %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executar um comando em %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить команду на %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เรียกใช้คำสั่งบน %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerinde bir komut çalıştırın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виконати команду на %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy một lệnh trên %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上运行命令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上執行指令"
+          }
+        }
+      }
+    },
+    "macScreen.runCommand.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل في طرفية جديدة على ذلك الجهاز، حيث يبقى ناتجه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokreće se u novom terminalu na tom uređaju, gdje ostaje njen izlaz."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den kører i en ny terminal på den maskine, hvor dens output bliver."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er läuft in einem neuen Terminal auf diesem Gerät, wo seine Ausgabe stehen bleibt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It runs in a new terminal on that machine, where its output stays."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se ejecuta en una terminal nueva en esa máquina, donde se queda su salida."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle s’exécute dans un nouveau terminal sur cette machine, où sa sortie reste affichée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viene eseguito in un nuovo terminale su quella macchina, dove resta il suo output."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "そのマシンの新しいターミナルで実行され、出力はそこに残ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "វាដំណើរការក្នុងទែមីណាល់ថ្មីនៅលើម៉ាស៊ីននោះ ដែលលទ្ធផលរបស់វានៅដដែល។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "해당 기기의 새 터미널에서 실행되며 출력이 그곳에 남습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den kjører i en ny terminal på den maskinen, der utdataene blir værende."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Działa w nowym terminalu na tej maszynie, gdzie zostają jego wyniki."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele é executado em um novo terminal nessa máquina, onde a saída permanece."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Она выполняется в новом терминале на этой машине, где остаётся её вывод."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คำสั่งจะทำงานในเทอร์มินัลใหม่บนเครื่องนั้น ซึ่งผลลัพธ์จะคงอยู่ที่นั่น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O makinede yeni bir terminalde çalışır ve çıktısı orada kalır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вона виконується в новому терміналі на тій машині, де лишається її вивід."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lệnh chạy trong một terminal mới trên máy đó, nơi kết quả được giữ lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它会在那台机器上的新终端中运行，输出会保留在那里。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它會在那台機器上的新終端機中執行，輸出會保留在那裡。"
+          }
+        }
+      }
+    },
+    "macScreen.runCommand.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الأمر"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naredba"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommando"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Befehl"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comando"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commande"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comando"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コマンド"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ពាក្យបញ្ជា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "명령"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommando"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Polecenie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comando"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คำสั่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komut"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Команда"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lệnh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指令"
+          }
+        }
+      }
+    },
+    "macScreen.runCommand.run": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokreni"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kør"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausführen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejecutar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécuter"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esegui"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំណើរការ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실행"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjør"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchom"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполнить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เรียกใช้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalıştır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Виконати"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chạy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.showToolbar": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار شريط الأدوات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prikaži traku s alatima"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis værktøjslinje"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symbolleiste einblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Toolbar"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar barra de herramientas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher la barre d’outils"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostra barra degli strumenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツールバーを表示"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បង្ហាញរបារឧបករណ៍"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도구 막대 보기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis verktøylinje"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż pasek narzędzi"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar barra de ferramentas"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать панель инструментов"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงแถบเครื่องมือ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Araç Çubuğunu Göster"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати панель інструментів"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện thanh công cụ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示工具栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示工具列"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.keepShown": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إبقاء شريط الأدوات ظاهرًا"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zadrži traku s alatima prikazanom"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behold værktøjslinjen synlig"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symbolleiste immer einblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Toolbar Shown"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantener la barra de herramientas visible"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Garder la barre d’outils affichée"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantieni visibile la barra degli strumenti"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツールバーを常に表示"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្តបង្ហាញរបារឧបករណ៍"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도구 막대 계속 보기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold verktøylinjen synlig"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zawsze pokazuj pasek narzędzi"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manter barra de ferramentas visível"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не скрывать панель инструментов"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงแถบเครื่องมือไว้เสมอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Araç Çubuğunu Gösterili Tut"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не ховати панель інструментів"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luôn hiện thanh công cụ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持显示工具栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持顯示工具列"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.showApp": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "عرض نافذة تطبيق"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prikaži prozor aplikacije"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis appvindue"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "App-Fenster zeigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show App Window"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar ventana de app"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Afficher une fenêtre d’app"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostra finestra app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "アプリのウインドウを表示"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បង្ហាញ​ផ្ទាំង​កម្មវិធី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "앱 윈도우 보기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vis appvindu"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pokaż okno aplikacji"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mostrar janela do app"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показать окно приложения"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แสดงหน้าต่างแอป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uygulama Penceresini Göster"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Показати вікно програми"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hiện cửa sổ ứng dụng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "显示应用窗口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "顯示 App 視窗"
+          }
+        }
+      }
+    },
+    "macScreen.toolbar.wholeDisplay": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الشاشة كاملة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cijeli ekran"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hele skærmen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ganzer Bildschirm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whole Display"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pantalla completa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Écran entier"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Intero schermo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ディスプレイ全体"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អេក្រង់​ទាំងមូល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "전체 디스플레이"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hele skjermen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cały ekran"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tela inteira"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Весь экран"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทั้งจอภาพ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tüm Ekran"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увесь екран"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Toàn màn hình"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "整个显示器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "整個顯示器"
+          }
+        }
+      }
+    },
+    "macScreen.picker.thisMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هذا الـ Mac"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj Mac"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Mac"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce Mac"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMac"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac នេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Macen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten Mac"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Этот Mac"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цей Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Mac này"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac"
+          }
+        }
+      }
+    },
+    "macScreen.picker.noAppWindows": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد نوافذ تطبيقات"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nema prozora aplikacija"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen appvinduer"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Keine App-Fenster"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No App Windows"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No hay ventanas de apps"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucune fenêtre d’app"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna finestra di app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "アプリのウインドウはありません"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំងកម្មវិធី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "앱 윈도우 없음"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen appvinduer"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Brak okien aplikacji"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma janela de app"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нет окон приложений"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีหน้าต่างแอป"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uygulama penceresi yok"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Немає вікон програм"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có cửa sổ ứng dụng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有 App 窗口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有 App 視窗"
+          }
+        }
+      }
+    },
+    "appPane.error.noWindows": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكن عرض أي نافذة تطبيق على هذا الـ Mac. افتح التطبيق، وتحقق من أن cmux لديه إذن تسجيل الشاشة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nijedan prozor aplikacije na ovom Macu ne može se prikazati. Otvorite aplikaciju i provjerite da cmux ima dozvolu za snimanje ekrana."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Intet appvindue på denne Mac kan vises. Åbn appen, og tjek at cmux har tilladelse til skærmoptagelse."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auf diesem Mac kann kein App-Fenster gezeigt werden. Öffne die App und prüfe, ob cmux die Berechtigung „Bildschirmaufnahme“ hat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No app window on this Mac can be shown. Open the app, and check that cmux has Screen Recording permission."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No se puede mostrar ninguna ventana de app de este Mac. Abre la app y comprueba que cmux tiene permiso de Grabación de pantalla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucune fenêtre d’app de ce Mac ne peut être affichée. Ouvrez l’app et vérifiez que cmux a l’autorisation Enregistrement de l’écran."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna finestra di app di questo Mac può essere mostrata. Apri l’app e controlla che cmux abbia il permesso Registrazione schermo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacのアプリのウインドウを表示できません。アプリを開き、cmuxに画面収録の許可があるか確認してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "មិនអាចបង្ហាញផ្ទាំងកម្មវិធីណាមួយនៅលើ Mac នេះបានទេ។ បើកកម្មវិធី ហើយពិនិត្យថា cmux មានសិទ្ធិថតអេក្រង់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac의 앱 윈도우를 표시할 수 없습니다. 앱을 열고 cmux에 화면 기록 권한이 있는지 확인하십시오."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen appvinduer på denne Macen kan vises. Åpne appen, og sjekk at cmux har tillatelse til skjermopptak."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nie można pokazać żadnego okna aplikacji z tego Maca. Otwórz aplikację i sprawdź, czy cmux ma uprawnienie Nagrywanie ekranu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma janela de app deste Mac pode ser mostrada. Abra o app e confira se o cmux tem permissão de Gravação de Tela."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ни одно окно приложения на этом Mac нельзя показать. Откройте приложение и проверьте, что у cmux есть разрешение «Запись экрана»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่สามารถแสดงหน้าต่างแอปใดบน Mac เครื่องนี้ได้ เปิดแอป และตรวจสอบว่า cmux ได้รับอนุญาตการบันทึกหน้าจอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac’teki hiçbir uygulama penceresi gösterilemiyor. Uygulamayı açın ve cmux’un Ekran Kaydı iznine sahip olduğunu denetleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Жодне вікно програми на цьому Mac не можна показати. Відкрийте програму й перевірте, що cmux має дозвіл «Запис екрана»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không thể hiển thị cửa sổ ứng dụng nào trên máy Mac này. Hãy mở ứng dụng và kiểm tra cmux có quyền Ghi màn hình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "无法显示这台 Mac 上的任何 App 窗口。请打开该 App，并确认 cmux 拥有“录屏”权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "無法顯示這台 Mac 上的任何 App 視窗。請打開該 App，並確認 cmux 擁有「螢幕錄製」權限。"
+          }
+        }
+      }
+    },
+    "appPane.error.noSuchWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد نافذة %@ مفتوحة لعرضها. يسردها `cmux app-pane list`."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nijedan prozor %@ nije otvoren za prikaz. `cmux app-pane list` ih navodi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Intet vindue %@ er åbent til visning. `cmux app-pane list` viser dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kein Fenster %@ ist zum Zeigen offen. `cmux app-pane list` listet sie auf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No window %@ is open to show. `cmux app-pane list` lists them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No hay ninguna ventana %@ abierta para mostrar. `cmux app-pane list` las muestra."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucune fenêtre %@ n’est ouverte. `cmux app-pane list` les liste."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna finestra %@ è aperta da mostrare. `cmux app-pane list` le elenca."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "表示できるウインドウ%@は開いていません。`cmux app-pane list`で一覧を表示できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំង %@ បើកសម្រាប់បង្ហាញទេ។ `cmux app-pane list` រាយវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "표시할 윈도우 %@이(가) 열려 있지 않습니다. `cmux app-pane list`가 목록을 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen vindu %@ er åpent for visning. `cmux app-pane list` viser dem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Żadne okno %@ nie jest otwarte. `cmux app-pane list` je wyświetla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma janela %@ está aberta para mostrar. `cmux app-pane list` lista as janelas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Окно %@ не открыто. `cmux app-pane list` показывает список."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีหน้าต่าง %@ เปิดอยู่ให้แสดง `cmux app-pane list` จะแสดงรายการ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gösterilecek açık %@ penceresi yok. `cmux app-pane list` bunları listeler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вікно %@ не відкрите. `cmux app-pane list` показує список."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có cửa sổ %@ nào đang mở để hiển thị. `cmux app-pane list` liệt kê chúng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有可显示的窗口 %@。`cmux app-pane list` 会列出窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有可顯示的視窗 %@。`cmux app-pane list` 會列出視窗。"
+          }
+        }
+      }
+    },
+    "appPane.error.noMatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا توجد نافذة مفتوحة تطابق “%@”. يسردها `cmux app-pane list`."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nijedan otvoreni prozor ne odgovara “%@”. `cmux app-pane list` ih navodi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Intet åbent vindue matcher “%@”. `cmux app-pane list` viser dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kein offenes Fenster passt zu „%@“. `cmux app-pane list` listet sie auf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No open window matches “%@”. `cmux app-pane list` lists them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ninguna ventana abierta coincide con “%@”. `cmux app-pane list` las muestra."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aucune fenêtre ouverte ne correspond à « %@ ». `cmux app-pane list` les liste."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nessuna finestra aperta corrisponde a “%@”. `cmux app-pane list` le elenca."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%@」に一致する開いているウインドウはありません。`cmux app-pane list`で一覧を表示できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្មានផ្ទាំងបើកណាត្រូវនឹង “%@” ទេ។ `cmux app-pane list` រាយវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@”과(와) 일치하는 열린 윈도우가 없습니다. `cmux app-pane list`가 목록을 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ingen åpne vinduer samsvarer med «%@». `cmux app-pane list` viser dem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Żadne otwarte okno nie pasuje do „%@”. `cmux app-pane list` je wyświetla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenhuma janela aberta corresponde a “%@”. `cmux app-pane list` lista as janelas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ни одно открытое окно не соответствует «%@». `cmux app-pane list` показывает список."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่มีหน้าต่างที่เปิดอยู่ตรงกับ “%@” `cmux app-pane list` จะแสดงรายการ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%@” ile eşleşen açık pencere yok. `cmux app-pane list` bunları listeler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Жодне відкрите вікно не відповідає «%@». `cmux app-pane list` показує список."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Không có cửa sổ đang mở nào khớp với “%@”. `cmux app-pane list` liệt kê chúng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有与“%@”匹配的已打开窗口。`cmux app-pane list` 会列出窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有與「%@」相符的已打開視窗。`cmux app-pane list` 會列出視窗。"
+          }
+        }
+      }
+    },
+    "appPane.error.nothingNamed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "حدّد تطبيقًا (--app) أو نافذة (--window)."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Navedite aplikaciju (--app) ili prozor (--window)."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Angiv en app (--app) eller et vindue (--window)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nenne eine App (--app) oder ein Fenster (--window)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name an app (--app) or a window (--window)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indica una app (--app) o una ventana (--window)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indiquez une app (--app) ou une fenêtre (--window)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indica un’app (--app) o una finestra (--window)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "アプリ（--app）またはウインドウ（--window）を指定してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បញ្ជាក់កម្មវិធី (--app) ឬផ្ទាំង (--window)។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "앱(--app) 또는 윈도우(--window)를 지정하십시오."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Angi en app (--app) eller et vindu (--window)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podaj aplikację (--app) lub okno (--window)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indique um app (--app) ou uma janela (--window)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Укажите приложение (--app) или окно (--window)."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ระบุแอป (--app) หรือหน้าต่าง (--window)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir uygulama (--app) veya pencere (--window) belirtin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вкажіть програму (--app) або вікно (--window)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hãy chỉ định một ứng dụng (--app) hoặc một cửa sổ (--window)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请指定一个 App（--app）或一个窗口（--window）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請指定一個 App（--app）或一個視窗（--window）。"
+          }
+        }
+      }
+    },
+    "appPane.error.deviceNeedsWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "على Mac آخر، حدّد النافذة بمعرّفها (--window): تسردها القائمة المزيد › عرض نافذة تطبيق على شاشته."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na drugom Macu navedite prozor po ID-u (--window): Više › Prikaži prozor aplikacije na njegovom ekranu ih navodi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "På en anden Mac skal du angive vinduet med dets id (--window): Mere › Vis appvindue på dens skærm viser dem."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auf einem anderen Mac nennst du das Fenster mit seiner ID (--window): „Mehr › App-Fenster zeigen“ auf seinem Bildschirm listet sie auf."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On another Mac, name the window by its id (--window): its screen's More › Show App Window lists them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En otro Mac, indica la ventana por su id (--window): Más › Mostrar ventana de app en su pantalla las muestra."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sur un autre Mac, indiquez la fenêtre par son identifiant (--window) : Plus › Afficher la fenêtre d’app de son écran les liste."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Su un altro Mac, indica la finestra con il suo id (--window): Altro › Mostra finestra app del suo schermo le elenca."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "別のMacでは、ウインドウをID（--window）で指定してください。その画面の「その他」›「アプリのウインドウを表示」で一覧を表示できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "នៅលើ Mac ផ្សេង បញ្ជាក់ផ្ទាំងតាមលេខសម្គាល់ (--window)៖ ច្រើនទៀត › បង្ហាញផ្ទាំងកម្មវិធី លើអេក្រង់វារាយវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 Mac에서는 윈도우를 ID(--window)로 지정하십시오. 해당 화면의 더 보기 › 앱 윈도우 보기가 목록을 보여 줍니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "På en annen Mac angir du vinduet med id-en (--window): Mer › Vis appvindu på skjermen viser dem."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na innym Macu podaj okno przez jego id (--window): Więcej › Pokaż okno aplikacji na jego ekranie je wyświetla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Em outro Mac, indique a janela pelo id (--window): Mais › Mostrar Janela de App da tela dele lista as janelas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На другом Mac укажите окно по его id (--window): «Ещё › Показать окно приложения» на его экране показывает список."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บน Mac เครื่องอื่น ให้ระบุหน้าต่างด้วย id (--window): เพิ่มเติม › แสดงหน้าต่างแอป บนหน้าจอนั้นจะแสดงรายการ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Başka bir Mac’te pencereyi kimliğiyle belirtin (--window): ekranındaki Diğer › Uygulama Penceresini Göster bunları listeler."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На іншому Mac вкажіть вікно за його id (--window): «Ще › Показати вікно програми» на його екрані показує список."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trên máy Mac khác, hãy chỉ định cửa sổ bằng id (--window): Thêm › Hiện cửa sổ ứng dụng trên màn hình đó liệt kê chúng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在另一台 Mac 上，请用窗口 ID（--window）指定：其屏幕的“更多 › 显示 App 窗口”会列出窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在另一台 Mac 上，請用視窗 ID（--window）指定：其螢幕的「更多 › 顯示 App 視窗」會列出視窗。"
           }
         }
       }

@@ -8,10 +8,12 @@ import { act } from "react";
 import type { ComponentProps } from "react";
 import type { NewTabScreen } from "../src/agent-session/acpmux/newtab/NewTabScreen";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -90,7 +92,7 @@ test("Return on a New Tab asks the agent on the model its chip names", async () 
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
   const { NewTabComposerChips } = await import("../src/agent-session/acpmux/App");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const calls: { method: string; params?: Record<string, unknown> }[] = [];
   (window as unknown as { cmuxAcpmuxActions: unknown }).cmuxAcpmuxActions = new Proxy(
     {},
@@ -305,7 +307,7 @@ const READY = { state: "ready", source: "authCheck", evidenceAt: 1, harness: "co
 
 // Return right after Cmd-T, while the harness's sign-in check still runs: the page refused the ask,
 // so Return, the Ask row and New chat did nothing (cmuxterm-hq#5368; Leo 2026-10-30: "the fact that
-// enter/click/send button doesn't work is extermely shit"). The check has no deadline and a busy
+// enter/click/send button doesn't work is extermely stuff"). The check has no deadline and a busy
 // daemon can take many seconds over it, so it never holds a send: the turn reports a sign-in that
 // turns out missing.
 test("Return during a sign-in check that never answers asks at once", async () => {

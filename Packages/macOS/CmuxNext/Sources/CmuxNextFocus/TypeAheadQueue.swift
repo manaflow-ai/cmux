@@ -5,10 +5,19 @@
 /// `TypeAheadQueue`; this value mirrors its state and calls it synchronously.
 public nonisolated struct TypeAheadQueue: Equatable {
     public init() {}
+    /// A queue whose text waits up to `maxAge` (the key router's: a new tab's field can take seconds to report ready
+    /// while the machine is busy, and keys typed for it must not be lost).
+    public init(maxAge: Duration) {
+        let parts = maxAge.components
+        maxAgeNs = parts.seconds &* 1_000_000_000 &+ parts.attoseconds / 1_000_000_000
+    }
+    /// The rule's max age in nanoseconds; nil: the rule's default (2 s).
+    private var maxAgeNs: Int64?
     private struct Wire: Codable, Equatable {
         var surface: String?
         var text = ""
         var startedNs: Int64?
+        var maxAgeNs: Int64?
     }
 
     private var wire = Wire()
@@ -23,8 +32,14 @@ public nonisolated struct TypeAheadQueue: Equatable {
     public var text: String { wire.text }
 
     /// Whether text waits for `surface`.
+    ///
+    /// The key router asks this for every key typed into a page (typing-latency path). With no text
+    /// queued for `surface` (the queue is empty or another surface's), the rule's answer is false, so
+    /// it answers without the JSON round trip through the reducer: that call was about 0.1 ms per key
+    /// at the median, with tails past 1 ms, measured on a fleet Mac.
     public func pending(for surface: String) -> Bool {
-        run(.pending(surface: surface))?.pending ?? false
+        guard wire.surface == surface, !wire.text.isEmpty else { return false }
+        return run(.pending(surface: surface))?.pending ?? false
     }
 
     /// Appends `characters` for `surface`; text for another surface, or text
@@ -87,7 +102,9 @@ public nonisolated struct TypeAheadQueue: Equatable {
             var queue: Wire
             var op: Op
         }
-        let response = FocusReducer.call("focus_type_ahead", Request(queue: wire, op: op), as: Response.self)
+        var queue = wire
+        queue.maxAgeNs = maxAgeNs
+        let response = FocusReducer.call("focus_type_ahead", Request(queue: queue, op: op), as: Response.self)
         assert(response != nil, "focus_type_ahead refused")
         return response
     }
@@ -96,6 +113,8 @@ public nonisolated struct TypeAheadQueue: Equatable {
     private mutating func apply(_ op: Op) -> Response? {
         guard let response = run(op) else { return nil }
         wire = response.queue
+        // The bound lives in `maxAgeNs` alone: two queues with one bound compare equal after any op.
+        wire.maxAgeNs = nil
         return response
     }
 

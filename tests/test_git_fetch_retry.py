@@ -17,6 +17,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -469,15 +471,20 @@ class StopOnRefusal(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_the_warm_fetch_and_submodule_update_are_bounded(self) -> None:
-        doc = yaml.safe_load(WORKFLOW.read_text())
+        doc = yaml.safe_load(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         self.assertEqual(step["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
         # The helper is taken from the workflow commit into RUNNER_TEMP, before anything touches the clone.
         self.assertIn('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"', script)
-        self.assertLess(script.index('git show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py"'),
+        # A cold checkout can put the repository in staging until promotion.
+        staged = 'git_work="$stage"' in script
+        repo = '"$git_work"' if staged else '"$GITHUB_WORKSPACE"'
+        git = 'git -C "$git_work"' if staged else 'git'
+        self.assertLess(script.index(f'{git} show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py"'),
                         script.index("git -c protocol.version=2 fetch"))
-        self.assertIn('python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$GITHUB_WORKSPACE" -- "$@"', script)
+        for tries in (1, 3):
+            self.assertIn(f'python3 "$fetch_retry" --tries {tries} --timeout 600 --repo {repo} -- "$@"', script)
         for command in ('git -c protocol.version=2 fetch --no-tags --no-recurse-submodules origin "$BUILD_SHA"',
                         "git -c protocol.version=2 -c core.hooksPath=/dev/null submodule update --init --force"
                         " --depth=1 --recursive"):
@@ -491,11 +498,11 @@ class Workflow(unittest.TestCase):
     def test_the_retry_wrapper_runs_from_a_fresh_workspace(self) -> None:
         # Extract the helper-fetch lines and the retry function and run them where the workspace has no
         # script and the workflow commit is not local: the cp/curl fallbacks must not abort under set -e.
-        doc = yaml.safe_load(WORKFLOW.read_text())
+        doc = yaml.safe_load(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         start = script.index('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"')
-        end = script.index("# The mirror never got the commit", start)
+        end = script.index('if [ -z "$source" ] && [ -z "${FETCH_TOKEN:-}" ]; then', start)  # after retry() and once()
         with tempfile.TemporaryDirectory() as temp:
             workspace, runner_temp = Path(temp) / "ws", Path(temp) / "tmp"
             workspace.mkdir()
@@ -504,20 +511,24 @@ class Workflow(unittest.TestCase):
             body = ("set -euo pipefail\ncurl() { return 7; }\nmirror_ok=\"\"\n" + script[start:end]
                     + 'retry git status --short\necho done\n')
             env = {**os.environ, "RUNNER_TEMP": str(runner_temp), "GITHUB_WORKSPACE": str(workspace),
+                   "git_work": str(workspace),
                    "GITHUB_REPOSITORY": "o/r", "WORKFLOW_SHA": "0" * 40, "BUILD_SHA": "0" * 40}
             result = subprocess.run(["bash", "-c", body], cwd=workspace, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("unavailable; running git up to 3 times with the low-speed abort", result.stdout)
             self.assertTrue(result.stdout.strip().endswith("done"))
             # With the helper in the workflow commit's objects, it is used.
+            helpers = ("scripts/ci/git_fetch_retry.py", "scripts/ci/ci_process_tree.py")
             (workspace / "scripts/ci").mkdir(parents=True)
-            (workspace / "scripts/ci/git_fetch_retry.py").write_text((ROOT / "scripts/ci/git_fetch_retry.py").read_text())
+            for helper in helpers:
+                shutil.copyfile(ROOT / helper, workspace / helper)
             subprocess.run(["git", "-C", str(workspace), "add", "."], check=True)
             subprocess.run(["git", "-C", str(workspace), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
                            check=True)
             sha = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"], check=True, capture_output=True,
                                  text=True).stdout.strip()
-            (workspace / "scripts/ci/git_fetch_retry.py").unlink()
+            for helper in helpers:
+                (workspace / helper).unlink()
             result = subprocess.run(["bash", "-c", body], cwd=workspace, env={**env, "WORKFLOW_SHA": sha},
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)

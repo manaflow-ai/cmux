@@ -3,9 +3,8 @@
 // page's own code and selectors find it, under the page's own `pane.css` and `pane-copy.css` (its
 // `html`, `body` and `:root` rules rewritten for the shadow tree at build time); the live page's root is
 // clear under it until the swap
-// (live.ts). The copy takes no input: clicks, scrolls and focus go through it to the live page, and
-// typing before the live composer is up waits in the host's key queue (PageInputReadiness), as it does
-// with no snapshot.
+// (live.ts). The copy itself takes no input; its prompt does: a plain field drawn over it takes clicks
+// and typing before the live composer is up, and hands what it holds to the live prompt (skeleton.ts).
 import {
   fitsDocument,
   PAGE_STYLE_ID,
@@ -17,15 +16,16 @@ import {
   SNAPSHOT_SCROLL_ATTRIBUTE,
   SNAPSHOT_SHEETS_ATTRIBUTE,
   SNAPSHOT_SHOWN_GLOBAL,
-  SNAPSHOT_AGENT_THEME_GLOBAL,
-  SNAPSHOT_THEME_GLOBAL,
   shadowSelector,
   type ChatSnapshot,
   type SnapshotAttributes,
+  SNAPSHOT_AGENT_THEME_GLOBAL,
+  SNAPSHOT_THEME_GLOBAL,
   CHROME_ONLY_RULE,
   fitsChromeOnly,
   SNAPSHOT_CHROME_ONLY_ATTRIBUTE,
 } from "./shared";
+import { copyPrompt, drawSkeleton } from "./skeleton";
 import { agentThemeColors } from "../../shared/themeVariables";
 import type { AgentSessionTheme } from "../../shared/types";
 
@@ -39,6 +39,16 @@ const STILL =
 const BASE =
   `${SNAPSHOT_HTML_TAG},${SNAPSHOT_BODY_TAG}{display:block;background:transparent!important}` +
   `${SNAPSHOT_HTML_TAG}{width:100%;height:100%;overflow:hidden}`;
+/// `appearance.fontSmoothing` in the copy. WebTheme's rule (`html[data-cmux-font-smoothing] *`) cannot
+/// reach into the copy's shadow tree, so without this the copy drew in the page's own `antialiased`
+/// (thin, light strokes) while a live chat beside it drew `subpixel-antialiased` (heavier): two chats
+/// side by side drew their text differently until the copy swapped out. The root stand-in carries the
+/// attribute (the snapshot's `root`, or the live root's under another theme: ``layerHostTheme``).
+export function smoothingRule(mode: string, value: string): string {
+  const root = `${SNAPSHOT_HTML_TAG}[data-cmux-font-smoothing="${mode}"]`;
+  return `${root},${root} *,${root} *::before,${root} *::after{-webkit-font-smoothing:${value}!important}`;
+}
+const SMOOTHING = smoothingRule("antialiased", "antialiased") + smoothingRule("subpixel", "subpixel-antialiased");
 
 function rewrite(rules: CSSRuleList): void {
   for (const rule of Array.from(rules)) {
@@ -203,7 +213,7 @@ export function paintSnapshot(
   const copySheet = pageSheet instanceof view.HTMLLinkElement && pageSheet.href ? pageSheet.dataset.copy : undefined;
   if (!copySheet) return false;
   const styles = snapshot.styles.map((text) => sheetOf(view, text));
-  const still = sheetOf(view, BASE + STILL + (chromeOnly ? CHROME_ONLY_RULE : ""));
+  const still = sheetOf(view, BASE + STILL + SMOOTHING + (chromeOnly ? CHROME_ONLY_RULE : ""));
   if (!still || styles.some((sheet) => !sheet)) return false;
   try {
     for (const sheet of styles) rewrite(sheet!.cssRules);
@@ -272,6 +282,9 @@ export function paintSnapshot(
     host.style.removeProperty("opacity");
     live.style.opacity = "0";
     restoreScroll(body);
+    // The copy's prompt takes clicks and typing now (skeleton.ts); it never sends.
+    const prompt = copyPrompt(body);
+    if (prompt) drawSkeleton(doc, body, prompt);
     globals[SNAPSHOT_SHOWN_GLOBAL] = { at: view.performance.now(), ...(chromeOnly ? { chromeOnly: true } : {}) };
     view.performance.mark?.("cmux-chat:snapshot-paint");
     events.shown?.();

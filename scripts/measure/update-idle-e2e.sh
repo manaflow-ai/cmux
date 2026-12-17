@@ -22,6 +22,8 @@ set -uo pipefail
 
 main() {
   cd "$(dirname "$0")/../.." || exit 3
+  source scripts/measure/build-progress.sh
+  . scripts/measure/arm-derived-data.sh  # before a side is checked out: a base may predate it
   local out tools report="$PWD/.build/update-idle-e2e/report.tgz"
   mkdir -p "$PWD/.build" || exit 3
   out="$(mktemp -d "$PWD/.build/update-idle-e2e.XXXXXX")" || exit 3
@@ -92,8 +94,8 @@ fetch_checkout() {
   local sha="$1" depth=()
   [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
   # A fleet step's origin is the fleet mirror, which holds feat-cmux-next only: a PR or lane commit comes from GitHub.
-  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null \
-    || git fetch --quiet ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UIE cannot fetch $sha" >&2; return 3; }
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null \
+    || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UIE cannot fetch $sha" >&2; return 3; }
   git -c advice.detachedHead=false checkout --quiet --detach "$sha"
 }
 
@@ -111,10 +113,10 @@ build_app() {
     ./scripts/download-prebuilt-ghosttykit.sh >>"$out/build-$side.log" 2>&1 || { echo "UIE GhosttyKit download failed" >&2; return 3; }
   fi
   # Build the changed rule into the test bundle; the checked-in binary pin may predate it.
-  CMUX_APP_FFI_OUT="$out/ffi-$side" ./scripts/cmux-next/build-app-ffi.sh >>"$out/build-$side.log" 2>&1 \
+  measure_quiet "UIE FFI build $side" "$out/build-$side.log" env CMUX_APP_FFI_OUT="$out/ffi-$side" ./scripts/cmux-next/build-app-ffi.sh \
     || { echo "UIE FFI build $side failed" >&2; return 3; }
-  CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh >>"$out/build-$side.log" 2>&1 || { echo "UIE acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links --config bench >>"$out/build-$side.log" 2>&1 \
+  measure_quiet "UIE acpmux build $side" "$out/build-$side.log" env CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh || { echo "UIE acpmux build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
+  measure_quiet "UIE app build $side" "$out/build-$side.log" env CMUX_DERIVED_DATA="$(measure_arm_derived_data "$side")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links --config bench \
     || { echo "UIE app build $side failed" >&2; tail -n 40 "$out/build-$side.log" >&2; return 3; }
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$side.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

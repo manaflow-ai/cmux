@@ -59,6 +59,35 @@ import Testing
         #expect(file.writeCount == 0)
     }
 
+    /// cmux#85350: a marker write stuck in the kernel (another process's APFS clone held the volume 40 s) held the main
+    /// thread in applicationWillTerminate, because close waited for the lock that write held. Close returns while the
+    /// write is still stuck, and once it ends the marker files are gone: nothing it wrote outlives the close.
+    @Test func closeReturnsWhileAWriteIsStuckAndRemovesTheMarkerAfterIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "run-marker-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let run = directory.appending(path: "run.json"), signal = directory.appending(path: "run.signal")
+        try Data().write(to: signal)
+        let disk = DispatchSemaphore(value: 0)
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let file = RunMarkerFile(url: run, signalURL: signal, writer: { data, url in
+            enter.yield()
+            // concurrency-allow: test writer on the marker's queue; stands in for a write stuck in the kernel.
+            disk.wait()
+            try RunMarkerFile.replaceAtomically(data, to: url)
+        })
+        file.submit(Data("{\"pid\":1}".utf8))
+        var iterator = entered.makeAsyncIterator()
+        _ = await iterator.next()
+        let closedInTime = await returnsOnItsOwnThread(within: .seconds(5)) { file.close() }
+        disk.signal()
+        await file.drained()
+        #expect(closedInTime, "close waited for a write stuck on the disk")
+        for url in [run, signal] {
+            #expect(!FileManager.default.fileExists(atPath: url.path), "\(url.lastPathComponent) outlived the close")
+        }
+    }
+
     /// The bytes carry the footprint read when they are made, not the snapshot's.
     @Test func theEncodingReadsTheFootprintWhenItRuns() throws {
         var run = PreviousRun(pid: 4242, launched: Date(timeIntervalSince1970: 1_000), recovery: false, survived: false, signal: nil)
@@ -75,9 +104,34 @@ import Testing
         run.context = CrashContext(updated: Date(), windows: 1, workspaces: 1, tabKinds: ["browser"],
                                    focusedPane: "browser", browserEngine: "ready", browserFailures: 0,
                                    footprintMegabytes: MemoryPressureReporter.defaultHighFootprintMegabytes, actions: [])
-        #expect(run.wasLikelyOOM)
+        #expect(LaunchRecovery.decide(previous: run).likelyOOM)
         #expect(LaunchRecovery.decide(previous: run).previous != nil)
         run.quitting = true
-        #expect(!run.wasLikelyOOM)
+        #expect(!LaunchRecovery.decide(previous: run).likelyOOM)
+    }
+}
+
+/// Runs `work` on a thread of its own (as the quit deadline runs its end), and answers whether it returned within
+/// `limit`. Nothing blocks a Swift concurrency thread: a `work` that never returns fails the test in `limit`, and its
+/// thread is let go by the test's own cleanup.
+nonisolated func returnsOnItsOwnThread(within limit: Duration, _ work: @escaping @Sendable () -> Void) async -> Bool {
+    let (done, finish) = AsyncStream<Void>.makeStream()
+    Thread {
+        work()
+        finish.yield()
+        finish.finish()
+    }.start()
+    return await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            for await _ in done { return true }
+            return false
+        }
+        group.addTask {
+            try? await Task.sleep(for: limit)
+            return false
+        }
+        let first = await group.next() ?? false
+        group.cancelAll()
+        return first
     }
 }

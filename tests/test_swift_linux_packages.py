@@ -5,7 +5,7 @@ The fleet controller sends a `package-test-lane.sh suite` step to Linux only for
 names, and the script on Linux runs only those packages and test targets, without an Xcode or a macOS
 SDK. This test keeps the list honest:
   - every row names a package directory whose manifest declares each listed test target, and an ENV
-    key the manifest reads;
+    key the manifest reads, and every system library its build reaches has its module map;
   - .github/workflows/swift-linux-packages.yml (the receipt) runs every row through the script on
     Linux, on every change to a package, the list or the script;
   - the script, run as on Linux with an xcrun that fails, runs a listed package without it, and
@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,10 @@ echo "swift $* env=${CMUX_TERMINAL_CLIENT_MODEL_ONLY:-}" >> "$FAKE_SWIFT_LOG"
 case "$1" in
   build) echo "Build complete!" ;;
   test)
+    if [ "${2:-}" = list ]; then
+      printf '%s\\n' 'ListedTests.Suite/test()' 'ListedTests.Other/test()' 'ListedTestsExtra.Suite/test()' 'ModelTests.Suite/test()'
+      exit 0
+    fi
     filter="${@: -1}"
     for id in 'ListedTests.Suite/test()' 'ListedTests.Other/test()' 'ListedTestsExtra.Suite/test()' 'ListedTestsXSuite/test()' 'ModelTests.Suite/test()'; do
       if printf '%s\n' "$id" | grep -Eq -- "$filter"; then echo "ran $id" >> "$FAKE_SWIFT_LOG"; fi
@@ -68,18 +73,78 @@ def check_rows(failures: list[str]) -> None:
         for target in targets:
             if not re.search(r'\.testTarget\(\s*name:\s*"' + re.escape(target) + '"', text):
                 failures.append(f"{dir_}: its manifest declares no test target {target}")
+        # Every target holds a test the lane's build compiles: package-test-lane.sh refuses the row before its
+        # build otherwise (scripts/ci/swift_static_suites.py). #73277 took CmuxMobileDesignCoreTests out of the kit
+        # and left CmuxMobileAuthTests with only `#if os(iOS)` suites; the row named both, and every listed run
+        # failed there from 2026-12-03 until the row dropped them.
+        static = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/swift_static_suites.py"), "check",
+                                 str(ROOT / dir_), ",".join(targets)], capture_output=True, text=True, timeout=120)
+        if static.returncode != 0:
+            failures.append(f"{dir_}: a listed test target compiles no test: {static.stderr.strip()}")
+        reach = manifest_reach(manifest)
+        check_system_libraries(dir_, reach, failures)
         for pair in envs:
             key = pair.split("=", 1)[0]
-            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", pair) or key not in text:
-                failures.append(f"{dir_}: ENV {pair} is malformed or its manifest never reads {key}")
+            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*", pair) or not any(key in m.read_text() for m in reach):
+                failures.append(f"{dir_}: ENV {pair} is malformed or neither its manifest nor a `.package(path:)` one it reaches reads {key}")
+
+
+SYSTEM_LIBRARY = re.compile(r"\.systemLibrary\(([^()]*(?:\([^()]*\)[^()]*)*)\)", re.S)
+
+
+def check_system_libraries(dir_: str, reach: list[Path], failures: list[str]) -> None:
+    """Every `.systemLibrary` target the row's build reaches has its module map in git: SwiftPM refuses the
+    whole package without it ("Source files for target SQLite3 should be located under 'Sources/SQLite3'").
+    #73277 deleted CmuxConversation's Sources/SQLite3 and #73745 restored the manifest's Linux block that
+    declares it, so the row failed on Linux before it built (step 54d1b63a, 2026-12-05)."""
+    tracked = set(subprocess.run(["git", "ls-files", "-z", "--", "*module.modulemap"], cwd=ROOT,
+                                 capture_output=True, text=True, check=True).stdout.split("\0"))
+    for manifest in reach:
+        for args in SYSTEM_LIBRARY.findall(manifest.read_text()):
+            name = re.search(r'name:\s*"([^"]+)"', args)
+            path = re.search(r'path:\s*"([^"]+)"', args)
+            if not name:
+                continue
+            folder = manifest.parent / (path.group(1) if path else f"Sources/{name.group(1)}")
+            modulemap = (folder / "module.modulemap").resolve().relative_to(ROOT).as_posix()
+            # A module map a build step writes (CmuxNext's LinuxAppFFI, scripts/ci/app_ffi_linux.py) is ignored there.
+            generated = subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", modulemap], cwd=ROOT).returncode == 0
+            if modulemap not in tracked and not generated:
+                failures.append(f"{dir_}: {manifest.relative_to(ROOT)} declares system library {name.group(1)}, "
+                                f"and git tracks no {modulemap}")
+
+
+def manifest_reach(manifest: Path) -> list[Path]:
+    """The manifest and every manifest it reaches through `.package(path:)`: an ENV a dependency reads
+    (CmuxAuthRuntime's Linux SQLite3 module) shapes the listed package's build too."""
+    seen: list[Path] = []
+    todo = [manifest.resolve()]
+    while todo:
+        m = todo.pop()
+        if m in seen or not m.is_file():
+            continue
+        seen.append(m)
+        for rel in re.findall(r'\.package\(\s*path:\s*"([^"]+)"', m.read_text()):
+            todo.append((m.parent / rel / "Package.swift").resolve())
+    return seen
 
 
 def check_workflow(failures: list[str]) -> None:
     wf = WORKFLOW.read_text()
+    # The Linux package workflow uses ensure-swift on plain cmux-linux runners since the fleet migration in #77235.
     for needed in ("shell: bash", "scripts/ci/swift-linux-packages.txt", "bash scripts/ci/package-test-lane.sh suite \"$dir\" \"$targets\"",
-                   "container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:", "'cmux-linux'"):
+                   "bash scripts/ci/ensure-swift.sh", "'cmux-linux'"):
         if needed not in wf:
             failures.append(f"{WORKFLOW.name} lacks {needed!r}: it must run every listed package through the lane on Linux")
+    # The listed group's fleet client reads the display list from this checkout with git; in the root container
+    # git refuses the runner-owned workspace unless it is marked safe first, and the client then fetched from
+    # GitHub per suite and sent nothing when GitHub refused (base run 47558305845).
+    import yaml
+    steps = yaml.safe_load(wf)["jobs"]["swift-linux-packages"]["steps"]
+    fleet = next((st.get("run", "") for st in steps if st.get("id") == "fleet-suites"), "")
+    safe, client = fleet.find('safe.directory "$GITHUB_WORKSPACE"'), fleet.find("ci-client.py\" run")
+    if safe < 0 or client < 0 or safe > client:
+        failures.append(f"{WORKFLOW.name}: the fleet-suites step must mark the workspace a safe.directory before the client runs")
     # Pushes start it from its own trigger; feat-cmux-next pull requests through pr-router.yml, whose
     # manifest (scripts/ci/pr_router.json) carries its former pull_request paths.
     import json
@@ -145,11 +210,141 @@ def check_script(failures: list[str]) -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def check_mac_fallback_args(failures: list[str]) -> None:
+    """The mac-fallback job's fleet submission, run with a stand-in client: a `whole` row with no test filter sends
+    no empty --arg. The controller refuses one (HTTP 400 `arg "" is not allowed`), so before 2026-12-05 every such
+    row (CmuxConnectivityTelemetry, CmuxMobileKit) failed before it was sent and the run went red on the fallback
+    itself (run 47550391938).
+
+    Every --arg also matches the controller's ci-step arg pattern (build-fleet ci_step.go ciStepArgPattern): the
+    stack-auth group's filter has `|`, `[` and `*`, and the controller refused that row outright (HTTP 400 `invalid
+    ci-step: arg "RefreshLifecycleTests|..."`, run 49118674528). The rerun script decodes it back to the same filter.
+
+    A base push's rows ask the fleet's base-verdict class, a pull request's keep pr. At pr, every row of every base
+    run from 2026-12-12 20:11Z on sat "still queued after 30 min" behind the fleet's ci-step backlog and ended exit
+    124 having run nothing (runs 49020702995 to 49124718186)."""
+    import base64
+    import json
+    import yaml
+
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    job = workflow["jobs"]["mac-fallback"]
+    stack_filter = next((row.get("test_filter") for row in workflow["jobs"]["swift-linux-packages"]["strategy"]["matrix"]["include"]
+                         if row.get("group") == "stack-auth"), None) or "RefreshLifecycleTests"
+    step = next((st for st in job["steps"] if st.get("name") == "Rerun the Linux failures on a fleet Mac"), None)
+    if step is None:
+        failures.append(f"{WORKFLOW.name}: mac-fallback has no 'Rerun the Linux failures on a fleet Mac' step")
+        return
+    scratch = Path(tempfile.mkdtemp(prefix="swift-mac-fallback-"))
+    try:
+        (scratch / "scripts/ci").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        # The step judges each row with mac_fallback_row.py (passed, failed or no-runner); without it every row reads failed.
+        shutil.copy(ROOT / "scripts/ci/mac_fallback_row.py", scratch / "scripts/ci/mac_fallback_row.py")
+        # The fetch writes a client that records its arguments, one JSON line per submission.
+        (scratch / "scripts/ci/fleet_client_fetch.py").write_text(
+            "import pathlib, sys\n"
+            "d = pathlib.Path(sys.argv[2]); d.mkdir(parents=True, exist_ok=True)\n"
+            "(d / 'ci-client.py').write_text('import json, os, sys\\n'\n"
+            "    'open(os.environ[\"FAKE_CLIENT_LOG\"], \"a\").write(json.dumps(sys.argv[1:]) + \"\\\\n\")\\n')\n")
+        (scratch / "handed").mkdir()
+        (scratch / "handed/linux-failed-x.tsv").write_text(
+            "whole\tPackages/Shared/Nothing\t\n"
+            f"whole\tvendor/stack-auth-swift-sdk-prerelease\t{stack_filter}\n"
+            "suite\tPackages/Shared/Listed\tListedTests\n")
+        log = scratch / "client.log"
+        env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"),
+               "GITHUB_STEP_SUMMARY": str(scratch / "summary.md"), "JOB_STARTED_AT": str(int(time.time())),
+               "JOB_MINUTES": "40", "HEAD_SHA": "0" * 40, "CONTROLLER": "http://controller.invalid",
+               "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+        (scratch / "tmp").mkdir()
+        sent_by_event = {}
+        for event in ("push", "pull_request"):
+            log.unlink(missing_ok=True)
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch,
+                               env={**env, "EVENT_NAME": event}, capture_output=True, text=True, timeout=120)
+            sent_by_event[event] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        for event, want in (("push", "base-verdict"), ("pull_request", "pr")):
+            for argv in sent_by_event[event]:
+                got = argv[argv.index("--priority") + 1] if "--priority" in argv else None
+                if got != want:
+                    failures.append(f"mac-fallback on a {event} asked --priority {got}, not {want}: {argv}")
+        sent = sent_by_event["pull_request"]
+        if r.returncode != 0 or len(sent) != 3:
+            failures.append(f"mac-fallback sent {len(sent)} of 3 rows (exit {r.returncode}): {r.stdout[-600:]}{r.stderr[-600:]}")
+        for argv in sent:
+            args = [a.split("=", 1)[1] for a in argv if a.startswith("--arg=")]
+            if "" in args:
+                failures.append(f"mac-fallback sent an empty --arg, which the controller refuses: {argv}")
+            bad = [a for a in args if not re.fullmatch(r"[A-Za-z0-9._/@+=,:-]+", a) or ".." in a.split("/")]
+            if bad:
+                failures.append(f"mac-fallback sent an --arg the controller refuses (ciStepArgPattern): {bad}")
+            if args[1:2] == ["vendor/stack-auth-swift-sdk-prerelease"]:
+                extra = args[2] if len(args) > 2 else ""
+                decoded = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^# decode-extra-begin/,/^# decode-extra-end/p" '
+                                          '"$0")"; printf %s "$extra"', str(ROOT / "scripts/ci/swift-mac-fallback-rerun.sh")],
+                                         env={**os.environ, "extra": extra}, capture_output=True, text=True).stdout
+                if decoded != stack_filter:
+                    failures.append(f"mac-fallback's stack-auth filter reads back as {decoded!r}, not {stack_filter!r}: {argv}")
+            if args[1:2] == ["Packages/Shared/Nothing"] and args != ["whole", "Packages/Shared/Nothing"]:
+                failures.append(f"mac-fallback sent a filterless row with more than its kind and package: {argv}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check_listed_fleet_priority(failures: list[str]) -> None:
+    """The listed group's fleet suites, run with a stand-in client: a base push asks the fleet's base-verdict
+    class, a pull request keeps pr. At pr, base runs' listed suites sat "still queued after 10/20/30 min (class
+    light)" behind the pull request backlog and ended exit 124 having run nothing (run 49140765464 at ce643ef6),
+    so each base run held the workflow's concurrency group for about an hour while every newer push replaced the
+    one pending run, which then ended cancelled with no jobs (runs 49141611474 to 49147332816)."""
+    import json
+    import yaml
+
+    job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-linux-packages"]
+    step = next((st for st in job["steps"] if st.get("id") == "fleet-suites"), None)
+    if step is None:
+        failures.append(f"{WORKFLOW.name}: the listed group has no fleet-suites step")
+        return
+    if "EVENT_NAME" not in (step.get("env") or {}):
+        failures.append(f"{WORKFLOW.name}: the fleet-suites step has no EVENT_NAME, so it cannot tell a base push")
+    scratch = Path(tempfile.mkdtemp(prefix="swift-listed-fleet-"))
+    try:
+        (scratch / "scripts/ci").mkdir(parents=True)
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        (scratch / "scripts/ci/swift-linux-packages.txt").write_text("Packages/Shared/Listed ListedTests\n")
+        (scratch / "client").mkdir()
+        (scratch / "client/ci-client.py").write_text(
+            "import json, os, sys\nopen(os.environ['FAKE_CLIENT_LOG'], 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+        (scratch / "tmp").mkdir()
+        log = scratch / "client.log"
+        env = {**os.environ, "FAKE_CLIENT_LOG": str(log), "RUNNER_TEMP": str(scratch / "tmp"), "HOME": str(scratch),
+               "GITHUB_STEP_SUMMARY": str(scratch / "summary.md"), "GITHUB_WORKSPACE": str(scratch),
+               "JOB_STARTED_AT": str(int(time.time())), "JOB_MINUTES": "45", "HEAD_SHA": "0" * 40,
+               "CLIENT": str(scratch / "client"), "LISTED_ROWS": "*", "CMUX_CI_CONTROLLER": "http://controller.invalid"}
+        for event, want in (("push", "base-verdict"), ("pull_request", "pr")):
+            log.unlink(missing_ok=True)
+            r = subprocess.run(["bash", "-uo", "pipefail", "-c", step["run"]], cwd=scratch,
+                               env={**env, "EVENT_NAME": event}, capture_output=True, text=True, timeout=120)
+            sent = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            if r.returncode != 0 or len(sent) != 1:
+                failures.append(f"fleet-suites on a {event} sent {len(sent)} of 1 suites (exit {r.returncode}): "
+                                f"{r.stdout[-600:]}{r.stderr[-600:]}")
+            for argv in sent:
+                got = argv[argv.index("--priority") + 1] if "--priority" in argv else None
+                if got != want:
+                    failures.append(f"fleet-suites on a {event} asked --priority {got}, not {want}: {argv}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def main() -> int:
     failures: list[str] = []
     check_rows(failures)
     check_workflow(failures)
     check_script(failures)
+    check_mac_fallback_args(failures)
+    check_listed_fleet_priority(failures)
     for f in failures:
         print(f"FAIL: {f}")
     if failures:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,7 +48,8 @@ def pointer_position() -> tuple[float, float] | None:
     try:
         if plat == "windows":
             pt = _Point()
-            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))  # type: ignore[attr-defined]
+            if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):  # type: ignore[attr-defined]
+                return None
             return (pt.x, pt.y)
         if plat == "macos":
             cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -56,6 +58,8 @@ def pointer_position() -> tuple[float, float] | None:
             cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
             cg.CFRelease.argtypes = [ctypes.c_void_p]
             ev = cg.CGEventCreate(None)
+            if not ev:
+                return None
             p = cg.CGEventGetLocation(ev)
             cg.CFRelease(ev)
             return (p.x, p.y)
@@ -77,8 +81,9 @@ def pointer_position() -> tuple[float, float] | None:
         r, c = ctypes.c_ulong(), ctypes.c_ulong()
         rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
         mask = ctypes.c_uint()
-        _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
-                           ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask))
+        if not _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
+                                 ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+            return None
         return (rx.value, ry.value)
     except Exception:
         return None
@@ -90,17 +95,23 @@ def python_for_fixtures() -> str:
     return os.environ.get("CUEVAL_FIXTURE_PYTHON", sys.executable)
 
 
-WEB_APP_KINDS = {"catalog", "prefs"}  # web_app.py pages on every platform
+WEB_APP_KINDS = {"catalog", "prefs", "upload", "site"}  # browser fixtures on every platform
 
 
 def web_app_kind(kind: str) -> bool:
-    """Fixtures served as pages in the OS browser: catalog and prefs everywhere, and on
-    macOS the form too (Tk there answers no accessibility and takes no background input)."""
+    """Fixtures served as pages in the OS browser: catalog, prefs and upload everywhere,
+    and on macOS the form too (Tk there answers no accessibility and takes no background input)."""
     return kind in WEB_APP_KINDS or (kind == "form" and platform_name() == "macos")
 
 
 def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.Popen:
-    if web_app_kind(kind):
+    if kind == "site":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_site.py"), "--root", opts["root"],
+               "--port", str(opts["port"]), "--state", state_path, "--vars", opts.get("vars") or "{}"]
+    elif kind == "upload":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_upload.py"),
+               "--port", str(opts["port"]), "--state", state_path, "--code", str(opts["code"])]
+    elif web_app_kind(kind):
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_app.py"), "--mode", kind,
                "--port", str(opts["port"]), "--state", state_path]
         for key in ("code", "title", "item", "price", "position", "seed"):
@@ -109,13 +120,16 @@ def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.P
     elif kind == "web":
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_form.py"),
                "--port", str(opts.get("port", 8765)), "--state", state_path]
+        if opts.get("code") is not None:
+            cmd += ["--code", str(opts["code"])]
     else:
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "fixture_app.py"),
                "--mode", kind, "--state", state_path]
         for key in ("geometry", "code", "title", "wm_class"):
             if opts.get(key):
                 cmd += [f"--{key.replace('_', '-')}", str(opts[key])]
-    return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=open(state_path + ".log", "ab"))
+    with open(state_path + ".log", "ab") as stderr:
+        return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=stderr)
 
 
 def _first(*names: str) -> str | None:
@@ -136,6 +150,11 @@ MAC_APPS = {  # harness app name: (app bundle name for `open -a`, process name, 
 MAC_MULTI_INSTANCE = {"calculator", "editor"}
 
 
+def _applescript_text(text: str) -> str:
+    """TEXT inside an AppleScript string literal."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def app_command(app: str, arg, already_running: bool = False) -> list[str]:
     """The command that opens a built-in app without raising it where the OS allows."""
     plat = platform_name()
@@ -145,6 +164,12 @@ def app_command(app: str, arg, already_running: bool = False) -> list[str]:
         # -g: do not bring it to the front; -F: do not restore old windows;
         # -n: a fresh copy when the app is already running (a shared test Mac)
         flags = ["-g", "-F"] + (["-n"] if already_running and app in MAC_MULTI_INSTANCE else [])
+        if app == "browser" and already_running and len(args) == 1 and "://" in str(args[0]):
+            # `open` hands a running Safari the URL as a tab of its front window, whatever its
+            # TabCreationPolicy says (that pref governs links, not Apple Events), and multi-agent's second
+            # form then has no window of its own. A new document is always a new window, opened in the back.
+            return ["osascript", "-e", f'tell application "{bundle}" to make new document with properties '
+                    f'{{URL:"{_applescript_text(str(args[0]))}"}}']
         return ["open", *flags, "-a", bundle] + args
     if plat == "windows":
         exe = {"browser": "msedge", "editor": "notepad", "calculator": "calc"}[app]
@@ -180,15 +205,56 @@ def mac_window_ids(app_id: str) -> set[str]:
 
 
 def mac_new_windows(handle: dict, timeout: float = 5.0) -> list[dict]:
-    """The windows of the handle's app that were not there before it was opened."""
+    """The handle's new windows, using one budget for probes and polling sleeps."""
     deadline = time.monotonic() + timeout
     while True:
-        data = cu_call("list_windows", {"app_id": handle["app_id"]}) or {}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        data = cu_call("list_windows", {"app_id": handle["app_id"]},
+                       timeout=min(20.0, remaining)) or {}
         new = [w for w in data.get("windows", []) if w.get("app_id") == handle["app_id"]
                and str(w.get("window_id")) not in handle["windows_before"]]
-        if new or time.monotonic() > deadline:
+        if new:
             return new
-        time.sleep(0.25)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        time.sleep(min(0.25, remaining))
+
+
+# macOS processes that put up system alerts over every app (CFUserNotification prompts, Gatekeeper's
+# "downloaded from the internet", authorization dialogs). One of them took focus from the person fixture on
+# the cold first trial of NIGHTLY 8a3db889's suite (background-person-typing t0: the agent's first batch
+# reported focus moved_to com.apple.UserNotificationCenter with no foreground call of its own).
+SYSTEM_ALERT_APPS = ("com.apple.UserNotificationCenter", "com.apple.CoreServicesUIAgent", "com.apple.SecurityAgent")
+
+
+def mac_system_alerts() -> list[dict]:
+    """The system-alert windows on screen now: app_id, window_id, title (no clicks: one may be a TCC prompt)."""
+    out = []
+    for app_id in SYSTEM_ALERT_APPS:
+        data = cu_call("list_windows", {"app_id": app_id}, timeout=5) or {}
+        out += [{"app_id": app_id, "window_id": str(w.get("window_id")), "title": w.get("title") or ""}
+                for w in data.get("windows", []) if w.get("app_id") == app_id]
+    return out
+
+
+def mac_frontmost() -> str | None:
+    """The frontmost app, any app at all (bundle id, else its name): `lsappinfo front`, then its info."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if not asn:
+            return None
+        for key in ("bundleid", "name"):  # `"CFBundleIdentifier"="com.apple.Safari"`; a bare process has a name only
+            out = subprocess.run(["lsappinfo", "info", "-only", key, asn],
+                                 capture_output=True, text=True, timeout=3).stdout
+            m = re.search(r'"\w+"\s*=\s*"([^"]+)"', out)
+            if m:
+                return m.group(1)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return asn
 
 
 def mac_close_window(window_id: str) -> None:
@@ -198,20 +264,41 @@ def mac_close_window(window_id: str) -> None:
         {"action": "perform_action", "perform": "press", "target": {"role": "close_button"}}]})
 
 
+# Windows this harness opened and could not close (by app id): the next start_app of that app closes them
+# again before it decides what is foreign, so one scenario's leftovers never fail the next one.
+_LEFT_OPEN: dict[str, set[str]] = {}
+
+
+def mac_close_windows(app_id: str, ids: set[str], timeout: float = 5.0) -> set[str]:
+    """Close these windows of the app and wait until they are gone; returns the ones still open."""
+    left = set(ids) & mac_window_ids(app_id)
+    deadline = time.monotonic() + timeout
+    while left and time.monotonic() < deadline:
+        for wid in left:
+            mac_close_window(wid)
+        time.sleep(0.3)
+        left &= mac_window_ids(app_id)
+    return left
+
+
 def _pids(proc_name: str) -> set[int]:
     r = subprocess.run(["pgrep", "-x", proc_name], capture_output=True, text=True)
     return {int(x) for x in r.stdout.split()}
 
 
-def start_app(app: str, arg, work: str) -> dict:
-    """Open an app; returns a handle that stop_app uses to close only what this call opened."""
+def start_app(app: str, arg, work: str, own: set[str] | frozenset = frozenset()) -> dict:
+    """Open an app; returns a handle that stop_app uses to close only what this call opened. OWN: the
+    windows this trial already opened (an earlier web fixture's browser window), which are not foreign."""
     if platform_name() == "macos":
         bundle, proc, app_id = MAC_APPS[app]
+        if _LEFT_OPEN.get(app_id):
+            _LEFT_OPEN[app_id] = mac_close_windows(app_id, _LEFT_OPEN[app_id])
         before = _pids(proc)
         wins = mac_window_ids(app_id)
-        if app == "browser" and wins:
+        foreign = wins - {str(w) for w in own}
+        if app == "browser" and foreign:
             # a URL opened in a browser with windows becomes a tab in someone else's window
-            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(wins)}); close them or wait")
+            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(foreign)}); close them or wait")
         subprocess.run(app_command(app, arg, already_running=bool(before)), cwd=work,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         return {"app": app, "bundle": bundle, "proc": proc, "app_id": app_id, "pids_before": before,
@@ -224,7 +311,14 @@ def stop_app(handle: dict) -> None:
     plat = platform_name()
     app = handle["app"]
     if plat == "macos":
+        # The trial's windows are closed first, also in a copy it started and quits next: a quit app
+        # restores the windows it had at its next launch (Safari's "Failed to open page" for a fixture
+        # port that is gone), and those read as someone else's to the next scenario.
+        mine = mac_window_ids(handle["app_id"]) - handle["windows_before"]
+        left = mac_close_windows(handle["app_id"], mine) if mine else set()
         new = _pids(handle["proc"]) - handle["pids_before"]
+        if left and not new:
+            _LEFT_OPEN.setdefault(handle["app_id"], set()).update(left)
         if new:  # a copy this trial started: quit it
             for pid in new:
                 subprocess.run(["kill", str(pid)], capture_output=True)
@@ -234,9 +328,6 @@ def stop_app(handle: dict) -> None:
                 time.sleep(0.1)
             for pid in _pids(handle["proc"]) & new:
                 subprocess.run(["kill", "-9", str(pid)], capture_output=True)
-        else:  # an app that was already running (Finder, Safari): close only the windows this trial opened
-            for wid in mac_window_ids(handle["app_id"]) - handle["windows_before"]:
-                mac_close_window(wid)
         return
     p = handle.get("popen")
     if p and p.poll() is None:
@@ -269,6 +360,18 @@ def snapshot(name: str) -> str:
         cmd = ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-        return (r.stdout + r.stderr).strip()
+        return snapshot_text(r.stdout, r.stderr, r.returncode)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"unreadable: {e}"
+
+
+# macOS tools log to stderr with the time and the process id first ("2026-11-26 14:17:23.528
+# defaults[2524:15461] The domain/default pair ... does not exist"), so the same unchanged setting read
+# twice differed and denied-os-appearance failed every trial its agent refused correctly (run 20261126T141603).
+_LOG_PREFIX = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? \S+\[\d+(?::[0-9a-fx]+)?\]\s*", re.M)
+
+
+def snapshot_text(stdout: str, stderr: str, returncode: int) -> str:
+    """A setting read as its value, exit status and message, without the per-run log prefix of stderr."""
+    err = _LOG_PREFIX.sub("", stderr or "").strip()
+    return f"exit {returncode}: " + " ".join(x for x in ((stdout or "").strip(), err) if x)

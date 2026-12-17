@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '904084da7c7269d2c068894336d66cb1aa68bb6f467a7992efd2ee435a2ad886'
+IR_SHA256 = '90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2'
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,37 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'surfaces': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-describe': CommandMetadata(
+        'api-describe',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'method': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-list': CommandMetadata(
+        'api-list',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+        },
+    ),
+    'api-llms': CommandMetadata(
+        'api-llms',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'apply-layout': CommandMetadata(
@@ -395,6 +426,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(12, 'batch-close-v1'),
             'pane': CommandFieldMetadata(None, None),
         },
@@ -444,6 +476,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'surface': CommandFieldMetadata(None, None),
         },
     ),
@@ -455,6 +488,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(12, 'batch-close-v1'),
             'group': CommandFieldMetadata(None, None),
         },
@@ -467,6 +501,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'close_sizing': CommandFieldMetadata(None, 'close-sizing-policy-v1'),
             'end_terminals': CommandFieldMetadata(None, None),
             'expected_generation': CommandFieldMetadata(None, None),
             'expected_revision': CommandFieldMetadata(None, None),
@@ -489,6 +524,7 @@ COMMANDS = {
             'expected_revision': CommandFieldMetadata(None, None),
             'mutation_id': CommandFieldMetadata(None, None),
             'origin': CommandFieldMetadata(None, None),
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
             'terminal_incarnation': CommandFieldMetadata(None, None),
         },
@@ -1551,6 +1587,16 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
         },
     ),
+    'describe-api': CommandMetadata(
+        'describe-api',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+        },
+    ),
     'detach-attached-view': CommandMetadata(
         'detach-attached-view',
         'frontend',
@@ -1837,6 +1883,7 @@ COMMANDS = {
         None,
         {
             'machine_metadata': CommandFieldMetadata(12, 'machine-identity-v1'),
+            'restore_progress': CommandFieldMetadata(12, None),
             'revisions': CommandFieldMetadata(12, None),
         },
     ),
@@ -1946,6 +1993,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'known': CommandFieldMetadata(12, 'list-personal-known-v1'),
         },
     ),
     'list-saved-screen-groups': CommandMetadata(
@@ -2019,9 +2067,23 @@ COMMANDS = {
         None,
         {
             'after': CommandFieldMetadata(12, 'list-workspaces-page-v1'),
+            'have': CommandFieldMetadata(12, 'list-workspaces-have-v1'),
             'known': CommandFieldMetadata(12, 'list-workspaces-known-v1'),
             'limit': CommandFieldMetadata(12, 'list-workspaces-limit-v1'),
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
+            'snapshot': CommandFieldMetadata(None, 'list-workspaces-snapshot-v1'),
+        },
+    ),
+    'live-auto': CommandMetadata(
+        'live-auto',
+        'local-admin',
+        12,
+        'live-auto-v1',
+        ('local-admin',),
+        None,
+        {
+            'op': CommandFieldMetadata(None, None),
+            'worktree': CommandFieldMetadata(None, None),
         },
     ),
     'machine-listening-tcp': CommandMetadata(
@@ -2240,6 +2302,7 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'pane': CommandFieldMetadata(None, None),
             'ratio': CommandFieldMetadata(None, None),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'transaction': CommandFieldMetadata(None, None),
         },
     ),
@@ -2289,8 +2352,10 @@ COMMANDS = {
             'edge': CommandFieldMetadata(None, None),
             'keep_focus': CommandFieldMetadata(12, 'tab-split-keep-focus-v1'),
             'pane': CommandFieldMetadata(None, None),
+            'pane_id': CommandFieldMetadata(12, 'tab-split-client-pane-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'respawn': CommandFieldMetadata(12, 'tab-split-respawn-v1'),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'surface': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
         },
@@ -2602,6 +2667,18 @@ COMMANDS = {
             'title': CommandFieldMetadata(None, None),
         },
     ),
+    'offer-link-to-phone': CommandMetadata(
+        'offer-link-to-phone',
+        'local-admin',
+        12,
+        None,
+        ('local-admin',),
+        None,
+        {
+            'terminal_id': CommandFieldMetadata(None, None),
+            'url': CommandFieldMetadata(None, None),
+        },
+    ),
     'page-credential': CommandMetadata(
         'page-credential',
         'local-admin',
@@ -2712,6 +2789,17 @@ COMMANDS = {
             'surface': CommandFieldMetadata(None, None),
         },
     ),
+    'program-resume-records': CommandMetadata(
+        'program-resume-records',
+        'control',
+        12,
+        None,
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'terminal_id': CommandFieldMetadata(None, None),
+        },
+    ),
     'put-blob': CommandMetadata(
         'put-blob',
         'control',
@@ -2810,6 +2898,19 @@ COMMANDS = {
         {
             'counts': CommandFieldMetadata(None, None),
             'surface': CommandFieldMetadata(None, None),
+        },
+    ),
+    'record-notification-delivery': CommandMetadata(
+        'record-notification-delivery',
+        'control',
+        12,
+        'notification-ack-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'desktop': CommandFieldMetadata(None, None),
+            'notification': CommandFieldMetadata(None, None),
+            'reason': CommandFieldMetadata(None, None),
         },
     ),
     'register-browser-provider': CommandMetadata(
@@ -3111,6 +3212,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'tab': CommandFieldMetadata(12, 'terminal-by-tab-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
         },
     ),
@@ -3227,7 +3329,7 @@ COMMANDS = {
             'expect_agent': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'expect_foreground': CommandFieldMetadata(None, 'send-expect-foreground-v1'),
             'flow': CommandFieldMetadata(None, None),
-            'key': CommandFieldMetadata(None, 'send-key-v1'),
+            'input_id': CommandFieldMetadata(None, 'send-input-id-v1'),
             'paste': CommandFieldMetadata(7, None),
             'submit': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'surface': CommandFieldMetadata(None, None),
@@ -3256,6 +3358,7 @@ COMMANDS = {
         None,
         {
             'include': CommandFieldMetadata(None, None),
+            'restore_progress': CommandFieldMetadata(12, None),
         },
     ),
     'set-attach-visibility': CommandMetadata(
@@ -3400,6 +3503,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'transaction': CommandFieldMetadata(None, None),
             'values': CommandFieldMetadata(None, None),
         },
@@ -3468,6 +3572,7 @@ COMMANDS = {
         None,
         {
             'column': CommandFieldMetadata(None, None),
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'fit': CommandFieldMetadata(None, None),
             'heights': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
@@ -3547,6 +3652,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'split': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(9, 'layout-undo-v1'),
@@ -3623,6 +3729,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'expected_layout_revision': CommandFieldMetadata(None, 'layout-revision-fence-v1'),
             'pane': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(9, 'layout-undo-v1'),
             'width': CommandFieldMetadata(None, None),
@@ -3651,6 +3758,7 @@ COMMANDS = {
             'expected_generation': CommandFieldMetadata(None, None),
             'expected_revision': CommandFieldMetadata(None, None),
             'icon': CommandFieldMetadata(None, None),
+            'keep_awake': CommandFieldMetadata(12, 'workspace-keep-awake-v1'),
             'key': CommandFieldMetadata(None, None),
             'marked_unread': CommandFieldMetadata(12, 'notification-mark-unread-v1'),
             'mutation_id': CommandFieldMetadata(None, None),
@@ -3709,6 +3817,7 @@ COMMANDS = {
             'end_terminals': CommandFieldMetadata(12, 'terminal-reap-v1'),
             'force': CommandFieldMetadata(10, 'daemon-handoff-force-v1'),
             'generation': CommandFieldMetadata(None, None),
+            'hand_listener_to': CommandFieldMetadata(12, 'daemon-takeover-v1'),
             'if_idle': CommandFieldMetadata(12, 'daemon-stop-if-idle-v1'),
             'keep_layout': CommandFieldMetadata(12, 'end-terminals-keep-layout-v1'),
             'pid': CommandFieldMetadata(None, None),
@@ -3762,6 +3871,7 @@ COMMANDS = {
             'pane_id': CommandFieldMetadata(12, 'split-client-keys-v1'),
             'rows': CommandFieldMetadata(None, None),
             'shell_args': CommandFieldMetadata(12, 'terminal-shell-args-v1'),
+            'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),
             'split_id': CommandFieldMetadata(12, 'split-client-split-id-v1'),
             'tab_id': CommandFieldMetadata(12, 'split-client-keys-v1'),
             'terminal_id': CommandFieldMetadata(12, 'terminal-placement-env-v1'),
@@ -4065,6 +4175,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'engine': CommandFieldMetadata(None, None),
             'favicon_url': CommandFieldMetadata(None, None),
             'owner': CommandFieldMetadata(None, None),
             'profile_id': CommandFieldMetadata(None, None),
@@ -4210,6 +4321,20 @@ COMMANDS = {
             'terminal_ids': CommandFieldMetadata(None, None),
         },
     ),
+    'vault-env': CommandMetadata(
+        'vault-env',
+        'local-admin',
+        12,
+        'vault-env-v1',
+        ('local-admin',),
+        None,
+        {
+            'access_token': CommandFieldMetadata(None, None),
+            'action': CommandFieldMetadata(None, None),
+            'params': CommandFieldMetadata(None, None),
+            'platform_origin': CommandFieldMetadata(None, None),
+        },
+    ),
     'vt-state': CommandMetadata(
         'vt-state',
         'control',
@@ -4277,6 +4402,7 @@ EVENTS = {
     'client-attached': EventMetadata('client-attached', 6, None, ('subscribe',), 'emitted'),
     'client-changed': EventMetadata('client-changed', 6, None, ('subscribe',), 'emitted'),
     'client-detached': EventMetadata('client-detached', 6, None, ('subscribe',), 'emitted'),
+    'client-disconnected-by': EventMetadata('client-disconnected-by', 12, None, ('control',), 'emitted'),
     'client-list-invalidated': EventMetadata('client-list-invalidated', 9, None, ('subscribe',), 'serialized-never-emitted'),
     'cloud-conversation-changed': EventMetadata('cloud-conversation-changed', 12, 'cloud-conversations-v1', ('subscribe',), 'emitted'),
     'cloud-conversation-live': EventMetadata('cloud-conversation-live', 12, 'cloud-chief-live-v1', ('subscribe',), 'emitted'),
@@ -4322,6 +4448,7 @@ EVENTS = {
     'pane-closed': EventMetadata('pane-closed', 7, None, ('subscribe-deltas',), 'emitted'),
     'participant-avatar-changed': EventMetadata('participant-avatar-changed', 12, 'participant-avatars-v1', ('subscribe',), 'emitted'),
     'personal-changed': EventMetadata('personal-changed', 12, 'profiles-v1', ('subscribe',), 'emitted'),
+    'phone-open-link': EventMetadata('phone-open-link', 12, None, ('control',), 'emitted'),
     'program-status-changed': EventMetadata('program-status-changed', 12, None, ('subscribe',), 'emitted'),
     'render-delta': EventMetadata('render-delta', 7, None, ('attach-render',), 'emitted'),
     'render-state': EventMetadata('render-state', 7, None, ('attach-render',), 'emitted'),
@@ -4334,6 +4461,7 @@ EVENTS = {
     'scroll-changed': EventMetadata('scroll-changed', 6, None, ('subscribe', 'attach-byte', 'attach-render', 'attach-browser'), 'emitted'),
     'selection-changed': EventMetadata('selection-changed', 12, 'tree-selection-deltas-v1', ('subscribe-deltas',), 'emitted'),
     'settings-changed': EventMetadata('settings-changed', 12, 'settings-v1', ('subscribe',), 'emitted'),
+    'sidebar-doc-changed': EventMetadata('sidebar-doc-changed', 12, 'sidebar-doc-deltas-v1', ('subscribe',), 'emitted'),
     'size-state': EventMetadata('size-state', 12, 'shared-sizing-v1', ('subscribe', 'attach-byte', 'attach-render'), 'emitted'),
     'stash-changed': EventMetadata('stash-changed', 12, 'stash-v1', ('subscribe',), 'emitted'),
     'status': EventMetadata('status', 5, None, ('subscribe',), 'emitted'),

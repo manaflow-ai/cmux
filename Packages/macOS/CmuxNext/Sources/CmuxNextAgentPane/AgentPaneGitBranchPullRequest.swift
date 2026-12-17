@@ -30,7 +30,6 @@ extension AgentPaneGitPullRequest {
         let branch = symbolic.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard symbolic.status == 0, !branch.isEmpty else { return nil }
         let listed = await git(["remote"])
-        // main-actor-ok: `git remote` lists the checkout's remote names, a handful of short lines.
         let remotes = listed.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var base: String?
         for remote in remotes {
@@ -95,7 +94,7 @@ extension AgentPaneGitPullRequest {
         }
         let repo = await github(["op": "get", "repo": place.repository, "path": ""])
         guard let object = repo.object, let url = object["html_url"] as? String, let defaultBranch = object["default_branch"] as? String,
-              let shaped = try? JSONSerialization.data(withJSONObject: ["url": url, "defaultBranchRef": ["name": defaultBranch]]), // main-actor-ok: two keys
+              let shaped = try? JSONSerialization.data(withJSONObject: ["url": url, "defaultBranchRef": ["name": defaultBranch]]),
               let form = await formURL(branch: branch, base: target, repo: String(decoding: shaped, as: UTF8.self), git: git),
               let link = URL(string: form) else {
             return .refused(repo.ok ? mergeChangedMessage : repo.refusal)

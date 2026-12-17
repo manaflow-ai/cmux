@@ -67,7 +67,7 @@ pub async fn list_cmd(refresh: bool, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-/// Writes `~/.config/cmux/harnesses/<harness id>.toml` for registry agent
+/// Writes `~/.config/cmux-next/harnesses/<harness id>.toml` for registry agent
 /// `id`, started the way [`registry::Agent::launch`] picks.
 pub fn add(
     reg: &Registry,
@@ -125,7 +125,7 @@ pub async fn add_cmd(id: &str, force: bool, json_out: bool) -> Result<()> {
     let reg = registry(false).await?;
     let reg = if reg.agent(id).is_none() { registry(true).await? } else { reg };
     let (harness, path) = add(&reg, id, force, &ProfileSources::current(), &which)?;
-    let reloaded = super::harness::reload_daemon().await;
+    let reloaded = crate::cli::harness::reload_daemon().await;
     if json_out {
         println!("{}", json!({"id": harness, "path": path, "daemonReloaded": reloaded}));
     } else {
@@ -137,6 +137,6 @@ pub async fn add_cmd(id: &str, force: bool, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_registry_tests.rs"]
 mod tests;

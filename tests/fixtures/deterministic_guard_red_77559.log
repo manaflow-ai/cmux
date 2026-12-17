@@ -1,0 +1,115 @@
+2026-12-08T21:26:40.9506745Z ##[group]Run scope=()
+2026-12-08T21:26:40.9507194Z [36;1mscope=()[0m
+2026-12-08T21:26:40.9507705Z [36;1m[ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)[0m
+2026-12-08T21:26:40.9508700Z [36;1m# The router's nightly gate (a landing head of the affected tier): only the steps the nightly also runs.[0m
+2026-12-08T21:26:40.9509480Z [36;1mif [ -n "${ROUTER_ONLY:-}" ]; then[0m
+2026-12-08T21:26:40.9510456Z [36;1m  echo "Nightly gate: running only ${ROUTER_ONLY} (the steps the nightly also runs, or ci/steps.toml land_gate steps, that this change routes)."[0m
+2026-12-08T21:26:40.9511958Z [36;1m  exec ci/run run --job linux ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only "$ROUTER_ONLY" "${scope[@]}"[0m
+2026-12-08T21:26:40.9512712Z [36;1mfi[0m
+2026-12-08T21:26:40.9513392Z [36;1m# The routed linux steps less tooling-tests-N; a route that cannot be read runs every step (fails open).[0m
+2026-12-08T21:26:40.9514183Z [36;1monly=""[0m
+2026-12-08T21:26:40.9514960Z [36;1mif [ "${TOOLING_TESTS_BASE_RED:-}" = true ] && only="$(ci/run route ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${scope[@]}" \[0m
+2026-12-08T21:26:40.9516148Z [36;1m    | python3 -I -c 'import json, re, sys[0m
+2026-12-08T21:26:40.9517002Z [36;1mprint(" ".join(n for n in json.load(sys.stdin).get("linux", []) if not re.fullmatch(r"tooling-tests-\d+", n)))')"; then[0m
+2026-12-08T21:26:40.9517820Z [36;1m  if [ -z "$only" ]; then[0m
+2026-12-08T21:26:40.9518499Z [36;1m    echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."[0m
+2026-12-08T21:26:40.9519176Z [36;1m    exit 0[0m
+2026-12-08T21:26:40.9519509Z [36;1m  fi[0m
+2026-12-08T21:26:40.9519935Z [36;1melif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then[0m
+2026-12-08T21:26:40.9520923Z [36;1m  # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must[0m
+2026-12-08T21:26:40.9521733Z [36;1m  # not stop the head's own steps on it.[0m
+2026-12-08T21:26:40.9522567Z [36;1m  echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2[0m
+2026-12-08T21:26:40.9523349Z [36;1m  export CI_RUN_FAIL_FAST=0[0m
+2026-12-08T21:26:40.9523759Z [36;1mfi[0m
+2026-12-08T21:26:40.9524480Z [36;1mci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"[0m
+2026-12-08T21:26:40.9565092Z shell: /usr/bin/bash -e {0}
+2026-12-08T21:26:40.9565495Z env:
+2026-12-08T21:26:40.9565809Z   CI_STEP_KEY_JOB_BLOCK: 1
+2026-12-08T21:26:40.9569624Z   BASH_ENV: $({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o=""; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)
+2026-12-08T21:26:40.9573686Z   PATHS_FILE: /home/runner/work/_temp/changed-paths.txt
+2026-12-08T21:26:40.9574235Z   CI_PR_PIPELINE_LINUX_PR_SCOPE: 1
+2026-12-08T21:26:40.9574657Z   CI_TOOLING_TESTS_PR_SCOPE: 1
+2026-12-08T21:26:40.9575047Z   TOOLING_TESTS_BASE_RED: true
+2026-12-08T21:26:40.9575409Z   TIER: pr
+2026-12-08T21:26:40.9575703Z   ROUTER_ONLY: 
+2026-12-08T21:26:40.9576057Z   CI_GUARDS_REACHED_BASE_VERDICTS: 1
+2026-12-08T21:26:40.9580897Z   GH_TOKEN: ***
+2026-12-08T21:26:40.9581260Z   CI_RUN_FAIL_FAST: 1
+2026-12-08T21:26:40.9581608Z ##[endgroup]
+2026-12-08T21:27:02.0602061Z Step results: 0 of 12 routed steps reused, 9 keyed.
+2026-12-08T21:27:02.0603579Z ##[group]setup (linux)
+2026-12-08T21:27:02.0603829Z 
+2026-12-08T21:27:02.0604182Z ##[endgroup]
+2026-12-08T21:27:02.0862832Z ##[group]tool (bun)
+2026-12-08T21:27:02.0863345Z bun 1.4.4 is on PATH (/usr/local/bin/bun)
+2026-12-08T21:27:02.0864049Z ##[endgroup]
+2026-12-08T21:27:02.2032309Z ##[group]generated-drift
+2026-12-08T21:27:02.2061692Z no generated file drift
+2026-12-08T21:27:02.2121745Z ##[endgroup]
+2026-12-08T21:27:02.2605360Z ##[group]ci-copy-of-cmux-infra
+2026-12-08T21:27:02.2605985Z F...
+2026-12-08T21:27:02.2606562Z ======================================================================
+2026-12-08T21:27:02.2607336Z FAIL: test_listed_files_match_their_digest (__main__.CopyOfCmuxInfra.test_listed_files_match_their_digest)
+2026-12-08T21:27:02.2608058Z ----------------------------------------------------------------------
+2026-12-08T21:27:02.2608603Z Traceback (most recent call last):
+2026-12-08T21:27:02.2609410Z   File "/home/runner/work/cmux/cmux/tests/test_scripts_ci_moved_to_cmux_infra.py", line 93, in test_listed_files_match_their_digest
+2026-12-08T21:27:02.2610183Z     self.assertEqual(bad, [], "\n".join(bad))
+2026-12-08T21:27:02.2610977Z AssertionError: Lists differ: ['[deterministic guard] scripts/ci/cmux-tu[170 chars]ere'] != []
+2026-12-08T21:27:02.2612035Z 
+2026-12-08T21:27:02.2612333Z First list contains 1 additional elements.
+2026-12-08T21:27:02.2612804Z First extra element 0:
+2026-12-08T21:27:02.2613780Z '[deterministic guard] scripts/ci/cmux-tui-test-target.sh is edited: edit it in manaflow-ai/cmux-infra (cmux/scripts/ci/cmux-tui-test-target.sh) and land it there; its pin bump (cmux/sync_to_cmux.py) brings it here'
+2026-12-08T21:27:02.2614681Z 
+2026-12-08T21:27:02.2614958Z + []
+2026-12-08T21:27:02.2615469Z - ['[deterministic guard] scripts/ci/cmux-tui-test-target.sh is edited: edit it '
+2026-12-08T21:27:02.2616257Z -  'in manaflow-ai/cmux-infra (cmux/scripts/ci/cmux-tui-test-target.sh) and land '
+2026-12-08T21:27:02.2617573Z -  'it there; its pin bump (cmux/sync_to_cmux.py) brings it here'] : [deterministic guard] scripts/ci/cmux-tui-test-target.sh is edited: edit it in manaflow-ai/cmux-infra (cmux/scripts/ci/cmux-tui-test-target.sh) and land it there; its pin bump (cmux/sync_to_cmux.py) brings it here
+2026-12-08T21:27:02.2618666Z 
+2026-12-08T21:27:02.2618999Z ----------------------------------------------------------------------
+2026-12-08T21:27:02.2619541Z Ran 4 tests in 0.008s
+2026-12-08T21:27:02.2619862Z 
+2026-12-08T21:27:02.2620141Z FAILED (failures=1)
+2026-12-08T21:27:02.2620710Z ##[endgroup]
+2026-12-08T21:27:02.4315198Z gh-call	2026-12-08T21:27:02Z	pr router	linux	-	-	-	-	GET /repos/manaflow-ai/cmux/pulls/{n}/commits [gh tok=44a3bed6]
+2026-12-08T21:27:02.7787273Z gh-call	2026-12-08T21:27:02Z	pr router	linux	core	4807	193	1796767358	GET /rate_limit [gh-bucket tok=44a3bed6]
+2026-12-08T21:27:03.0889212Z ##[notice]step guard-steps-reached skipped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.0891880Z ##[notice]step next-checks-structure skipped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.0893812Z ##[notice]step shell-guards-reading-changes skipped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.0903478Z ##[notice]step bash32-scripts stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.0904631Z ##[group]bash32-scripts
+2026-12-08T21:27:03.0904799Z 
+2026-12-08T21:27:03.0905040Z ##[endgroup]
+2026-12-08T21:27:03.0932175Z ##[notice]step owned-mac-no-sudo stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.0933401Z ##[group]owned-mac-no-sudo
+2026-12-08T21:27:03.0933586Z 
+2026-12-08T21:27:03.0933824Z ##[endgroup]
+2026-12-08T21:27:03.1008881Z ##[notice]step shell-no-here-strings stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.1010224Z ##[group]shell-no-here-strings
+2026-12-08T21:27:03.1010872Z .
+2026-12-08T21:27:03.1011387Z ##[endgroup]
+2026-12-08T21:27:03.1063743Z ##[notice]step profanity stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.1065056Z ##[group]profanity
+2026-12-08T21:27:03.1065212Z 
+2026-12-08T21:27:03.1065444Z ##[endgroup]
+2026-12-08T21:27:03.1066512Z ##[notice]step web-tests-affected stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.1067564Z ##[group]web-tests-affected
+2026-12-08T21:27:03.1067749Z 
+2026-12-08T21:27:03.1068021Z ##[endgroup]
+2026-12-08T21:27:03.1068974Z ##[notice]step security-holes stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.1069985Z ##[group]security-holes
+2026-12-08T21:27:03.1070219Z .........
+2026-12-08T21:27:03.1070495Z ----------------------------------------------------------------------
+2026-12-08T21:27:03.1070991Z Ran 9 tests in 0.003s
+2026-12-08T21:27:03.1071135Z 
+2026-12-08T21:27:03.1071217Z OK
+2026-12-08T21:27:03.1071766Z ratchet: this change adds a security hole (above); fix it. A reviewed false positive: an `# zizmor: ignore[<audit>]` comment on its line, with the reason
+2026-12-08T21:27:03.1072506Z ratchet: CMUX_STATIC_ANALYSIS_BLOCKING=0, so the holes above do not fail the job
+2026-12-08T21:27:03.1073073Z ratchet: zizmor over the 0 workflows and actions 93fbd5f68f6a adds or edits against 5d691b09ecc8
+2026-12-08T21:27:03.1073919Z ##[endgroup]
+2026-12-08T21:27:03.2130583Z ##[notice]step generated-files-guard stopped: blocking step ci-copy-of-cmux-infra failed (fail-fast)
+2026-12-08T21:27:03.2133578Z ##[group]generated-files-guard
+2026-12-08T21:27:03.2133893Z 
+2026-12-08T21:27:03.2134288Z ##[endgroup]
+2026-12-08T21:27:03.2559192Z ##[warning]https://gh-events.cmux.com/github/step-results lookup HTTP 502: Bad Gateway; nothing reused or stored
+2026-12-08T21:27:03.2563402Z ##[error]step ci-copy-of-cmux-infra exited 1; see its log group
+2026-12-08T21:27:03.2836031Z ##[error]Process completed with exit code 1.

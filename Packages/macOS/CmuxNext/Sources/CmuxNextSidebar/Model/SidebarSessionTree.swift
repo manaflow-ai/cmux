@@ -2,115 +2,6 @@ import CmuxNextDesign
 public import Foundation
 public import Observation
 
-/// A workspace row's pull requests in the session tree (`sidebar.sessionTree`, Claude desktop's
-/// Code tab): how many, and the one color that says where they stand.
-public nonisolated struct SidebarPullRequestBadge: Hashable, Sendable {
-    public nonisolated enum Status: Int, Hashable, Sendable, Comparable {
-        /// Every one merged: purple.
-        case merged
-        /// Open, and its checks pass or still run: green.
-        case passing
-        /// A draft or a conflict: orange.
-        case attention
-        /// A failed check: red. It wins over the others.
-        case failing
-
-        public static func < (lhs: Status, rhs: Status) -> Bool { lhs.rawValue < rhs.rawValue }
-    }
-
-    public var count: Int
-    public var status: Status
-    /// Each pull request, newest first, for the badge's hover card (`SidebarPullRequestCard`);
-    /// closed ones too, though the count and color leave them out.
-    public var items: [SidebarPullRequestItem]
-
-    public init(count: Int, status: Status, items: [SidebarPullRequestItem] = []) {
-        self.count = count
-        self.status = status
-        self.items = items
-    }
-
-    /// One badge for several pull requests: their count, in the most urgent one's color.
-    public static func combining(_ statuses: [Status]) -> SidebarPullRequestBadge? {
-        guard let worst = statuses.max() else { return nil }
-        return SidebarPullRequestBadge(count: statuses.count, status: worst)
-    }
-
-    /// One badge for `items`: the open and merged ones' count and most urgent color, and every
-    /// item newest first; nil when none is open or merged and the card would be empty.
-    public static func combining(items: [SidebarPullRequestItem]) -> SidebarPullRequestBadge? {
-        guard var badge = combining(items.compactMap(\.state.badgeStatus)) else { return nil }
-        badge.items = items.sorted { ($0.createdAt, $0.number, $0.url) > ($1.createdAt, $1.number, $1.url) }
-        return badge
-    }
-}
-
-/// One pull request in the badge's hover card: its title, where it stands, where it lives and its
-/// size. The card lists them newest first; a click opens `url`. Codable for the native gallery's
-/// fixtures (`sidebar.pull-request-card`).
-public nonisolated struct SidebarPullRequestItem: Hashable, Sendable, Codable {
-    /// Where it stands, as the card's pill says it.
-    public nonisolated enum State: String, Hashable, Sendable, CaseIterable, Codable {
-        case conflict, failing, passing, draft, merged, closed
-
-        /// Its part in the row's badge; nil for a closed one, which the badge leaves out.
-        public var badgeStatus: SidebarPullRequestBadge.Status? {
-            switch self {
-            case .conflict, .draft: .attention
-            case .failing: .failing
-            case .passing: .passing
-            case .merged: .merged
-            case .closed: nil
-            }
-        }
-    }
-
-    /// Always https.
-    public var url: String
-    /// `owner/repo`.
-    public var repository: String
-    public var number: Int
-    public var title: String
-    public var state: State
-    public var additions: Int
-    public var deletions: Int
-    /// GitHub's ISO 8601 text, which sorts by time; empty when unknown.
-    public var createdAt: String
-
-    public init(url: String, repository: String, number: Int, title: String, state: State, additions: Int = 0,
-                deletions: Int = 0, createdAt: String = "") {
-        self.url = url
-        self.repository = repository
-        self.number = number
-        self.title = title
-        self.state = state
-        self.additions = additions
-        self.deletions = deletions
-        self.createdAt = createdAt
-    }
-
-    /// A pull request page the card may open: `https://github.com/<owner>/<repo>/pull/<n>`, or the
-    /// same on `enterpriseHost` (the user's `GH_HOST`). Anything else the summary carried (a peer's,
-    /// a harness's) is never opened.
-    public func isOpenable(enterpriseHost: String? = ProcessInfo.processInfo.environment["GH_HOST"]) -> Bool {
-        guard let parts = URLComponents(string: url), parts.scheme == "https", let host = parts.host?.lowercased(),
-              parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil, parts.fragment == nil,
-              host == "github.com" || (enterpriseHost.map { !$0.isEmpty && host == $0.lowercased() } ?? false)
-        else { return false }
-        let path = parts.path.split(separator: "/", omittingEmptySubsequences: false)
-        let plain = { (s: Substring) in !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } }
-        return path.count == 5 && path[0].isEmpty && plain(path[1]) && plain(path[2]) && path[3] == "pull"
-            && !path[4].isEmpty && path[4].allSatisfy(\.isASCII) && path[4].allSatisfy(\.isNumber)
-    }
-
-    /// `owner/repo` of a `https://<host>/owner/repo/pull/N` URL; empty for another.
-    public static func repository(of url: String) -> String {
-        let parts = url.split(separator: "/")
-        guard parts.count >= 6, parts[0] == "https:", parts[4] == "pull" else { return "" }
-        return "\(parts[2])/\(parts[3])"
-    }
-}
-
 /// What the session tree draws: which workspace's agent started each workspace's agent (as acpmux
 /// keeps `spawnedBy`), and each workspace's pull requests.
 public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
@@ -120,10 +11,23 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     /// What each workspace's agents are doing, as acpmux decided it (the lanes); a workspace
     /// without a lane is read from its own row (`SidebarAgentState.of`).
     public var states: [WorkspaceID: SidebarAgentState] {
-        didSet {
-            laneStates = states
-            needsPerson = Set(states.compactMap { Self.needsPerson($0.value) ? $0.key : nil })
+        get { stateStorage }
+        set {
+            stateStorage = newValue
+            laneStates = newValue
+            needsPerson = Set(newValue.compactMap { Self.needsPerson($0.value) ? $0.key : nil })
         }
+    }
+    /// ``states``' storage: ``setState(_:for:)`` writes one workspace in it without the pass over every state that
+    /// a write of the whole map makes.
+    private var stateStorage: [WorkspaceID: SidebarAgentState]
+
+    /// Sets one workspace's agent state (nil: it has none), keeping ``needsPerson`` by that workspace alone. For the
+    /// live tree, where `laneStates` are the states.
+    public mutating func setState(_ state: SidebarAgentState?, for id: WorkspaceID) {
+        stateStorage[id] = state
+        laneStates[id] = state
+        if let state, Self.needsPerson(state) { needsPerson.insert(id) } else { needsPerson.remove(id) }
     }
     /// The complete lane state map used for hidden-row visibility. `shape` keeps only the blocked projection in
     /// `states` so ordinary lane ticks do not invalidate the layout options, while this map preserves lane precedence
@@ -142,9 +46,11 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     public var foldsDeep: Bool
     /// Sessions started by agents stay out of the list (`sidebar.showAgentSessions` off, the default; Leo 2026-11-25
     /// about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird"): a workspace with a
-    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``), one in `keeps` (the
-    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected),
-    /// and the agent-started ancestors those draw under. The parent chat lists them (Session Info's Subagents).
+    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the
+    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected).
+    /// Those draw as their own top-level rows, never nested under a parent (Leo 2026-11-27, of the sidebar: "the
+    /// subagent sessoins being hidden per workspace"): no ancestor comes back with them. The parent chat lists them
+    /// (Session Info's Subagents).
     public var hidesStarted: Bool
     /// The agent-started sessions that draw while `hidesStarted` hides the rest: the selected ones.
     public var keeps: Set<WorkspaceID>
@@ -163,7 +69,7 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
                  keeps: Set<WorkspaceID>) {
         self.parents = parents
         self.pullRequests = pullRequests
-        self.states = states
+        self.stateStorage = states
         self.laneStates = laneStates
         self.needsPerson = Set(states.compactMap { Self.needsPerson($0.value) ? $0.key : nil })
         self.collapsed = collapsed
@@ -199,14 +105,13 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
 
     /// The agent-started sessions `hidesStarted` leaves out of the list, as indices into `ids` (one list's workspaces,
     /// nil: a group or an item); none while it is off. `state` reads a row's state by index. A kept row (it needs the
-    /// person, or `keeps` holds it) keeps every agent-started ancestor of it in the list too, so it draws under them.
+    /// person, or `keeps` holds it) stays alone: its agent-started ancestors stay hidden, since it draws flat.
     public func hiddenStarted(_ ids: [WorkspaceID?], state: (Int) -> SidebarAgentState) -> Set<Int> {
         guard hidesStarted, !parents.isEmpty else { return [] }
         var kept: Set<WorkspaceID> = []
         for (index, id) in ids.enumerated() {
             guard let id, parents[id] != nil, keeps.contains(id) || Self.needsPerson(state(index)) else { continue }
-            var current: WorkspaceID? = id
-            while let next = current, parents[next] != nil, kept.insert(next).inserted { current = parents[next] }
+            kept.insert(id)
         }
         var hidden: Set<Int> = []
         for (index, id) in ids.enumerated() {
@@ -298,7 +203,14 @@ public final class SidebarSessionTree {
     public static let shared = SidebarSessionTree()
 
     public var state: SidebarSessionTreeState? {
-        didSet {
+        get {
+            access(keyPath: \.state)
+            return liveState
+        }
+        set {
+            let oldValue = liveState
+            withMutation(keyPath: \.state) { liveState = newValue }
+            let state = newValue
             // Only the agents' states moved (a lane's turn started or ended, many a second across 10,000 sessions):
             // `statesRevision`, which redraws no row unless a folded parent rolls them up. Anything else: the shape.
             if state?.parents != oldValue?.parents { parentsRevision &+= 1 }
@@ -314,6 +226,18 @@ public final class SidebarSessionTree {
             }
         }
     }
+    /// ``state``'s storage, so ``setAgentState(_:for:)`` writes one workspace's state in place.
+    @ObservationIgnored private var liveState: SidebarSessionTreeState?
+
+    /// Sets one workspace's agent state in the live tree (nil: it has none): what a write of ``state`` with that one
+    /// state changed does, without comparing or copying the tree. It moves `shapeRevision` when the workspace starts
+    /// or stops needing the person, else `statesRevision`; nothing while the tree is off or the state is the same.
+    public func setAgentState(_ agent: SidebarAgentState?, for id: WorkspaceID) {
+        guard liveState != nil, liveState?.states[id] != agent else { return }
+        let needed = liveState?.needsPerson.contains(id) == true
+        withMutation(keyPath: \.state) { liveState?.setState(agent, for: id) }
+        if needed != (agent.map { SidebarSessionTreeState.needsPerson($0) } ?? false) { shapeRevision &+= 1 } else { statesRevision &+= 1 }
+    }
     /// The lineage drawn last while acpmux's lanes were live (child to parent), kept across launches: the last run's,
     /// then this run's. While the lanes are not live (a launch before the watch's first page, a watch gap) the feed
     /// keeps these parents, so the rows nest from the first frame as they were and nothing un-nests and nests again
@@ -326,8 +250,8 @@ public final class SidebarSessionTree {
                          forKey: Self.lineageKey)
         }
     }
-    /// Every row's pull request badge, with the tree on or off.
-    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } }
+    @ObservationIgnored public var fixtureParents: [WorkspaceID: WorkspaceID] = [:] // captures only (`pinningFixture`)
+    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } } // with the tree on or off
     /// The parents the user folded (a chevron on the row), kept across launches.
     public private(set) var collapsed: Set<WorkspaceID> { didSet { shapeRevision &+= 1 } }
     /// The parents below the top level the user opened (they start folded), kept across launches.
@@ -359,7 +283,7 @@ public final class SidebarSessionTree {
         savedParents = Dictionary(((defaults.dictionary(forKey: Self.lineageKey) as? [String: String]) ?? [:])
             .map { (WorkspaceID($0.key), WorkspaceID($0.value)) }) { first, _ in first }
         // The first frame nests its rows as the last run drew them.
-        if !savedParents.isEmpty { state = SidebarSessionTreeState(parents: savedParents) }
+        if !savedParents.isEmpty { liveState = SidebarSessionTreeState(parents: savedParents) }
     }
 
     /// Forgets the saved lineage, and the tree it seeded if no feed pass replaced it (no acpmux here: no lanes will).
@@ -373,9 +297,8 @@ public final class SidebarSessionTree {
     public var drawn: SidebarSessionTreeState? { drawn(keeping: []) }
 
     /// ``drawn`` with `selection` drawn too: while agent-started sessions hide (``showsStarted`` off), a selected one
-    /// (opened from Command-K, a notification, the needs-you tray or its parent chat's list) shows under its parent
-    /// until the selection moves on. Only selected sessions that have a parent change the answer, so selecting a
-    /// person's row lays nothing out again.
+    /// (Command-K, a notification, the needs-you tray, its parent chat's list) shows as its own row, and stays after
+    /// the selection moves on (`SidebarModel.keptStartedRows`). Only sessions with a parent change the answer.
     public func drawn(keeping selection: Set<WorkspaceID>) -> SidebarSessionTreeState? {
         let hides = !showsStarted
         return state.map { live in
@@ -388,50 +311,30 @@ public final class SidebarSessionTree {
     }
 
     /// Folds or opens the subtree under `id`. `folded`: whether its row draws it folded now (a
-    /// parent below the top level starts folded); nil reads the user's own fold. `keeping`: the rows
-    /// that are parents of subagents (a chat's subagents nest under its row, `SidebarSubagentStrip`),
-    /// whose folds stay though no session lists under them.
-    public func toggle(_ id: WorkspaceID, folded: Bool? = nil, keeping: Set<WorkspaceID> = []) {
-        if folded ?? collapsed.contains(id) {
-            collapsed.remove(id)
-            opened.insert(id)
-        } else {
-            collapsed.insert(id)
-            opened.remove(id)
-        }
-        save(keeping: keeping)
+    /// parent below the top level starts folded); nil reads the user's own fold.
+    public func toggle(_ id: WorkspaceID, folded: Bool? = nil) {
+        fold(.init(op: "toggle", id: id.rawValue, folded: folded))
     }
 
     /// Opens every fold above `id` (a selected session, or one the needs-you tray goes to) in each of `lists`
     /// (`hidesInFold`): only the parents it draws under there, so a parent in another list, or a cycle, opens nothing.
     public func reveal(_ id: WorkspaceID, lists: [(WorkspaceID) -> Bool]) {
-        guard let state else { return }
-        var folds = collapsed, opens = opened
-        for list in lists {
-            let ancestors = state.drawnAncestors(of: id, inList: list)
-            for (n, parent) in ancestors.enumerated() {
-                folds.remove(parent)
-                if n < ancestors.count - 1 { opens.insert(parent) } // a parent below the top level
-            }
-        }
-        guard folds != collapsed || opens != opened else { return }
-        (collapsed, opened) = (folds, opens)
-        save(pruning: false)
+        guard let parents = state?.parents else { return }
+        fold(.init(op: "reveal", id: id.rawValue, lists: lists.map { parents.values.filter($0).map(\.rawValue) }))
     }
 
-    /// Saves the folds, dropping each one that is no longer a parent in the live tree (a closed
-    /// workspace, or one whose sub-sessions ended), so the saved list never outgrows the tree. It
-    /// prunes only on the user's own fold while the tree has parents: before the first pass every
-    /// fold is kept, and `reveal` (which runs for the restored selection at launch, while the lanes
-    /// may still be loading) never prunes.
-    private func save(pruning: Bool = true, keeping: Set<WorkspaceID> = []) {
-        if pruning, let parents = state?.parents, !parents.isEmpty {
-            let live = Set(parents.values).union(keeping)
-            collapsed = collapsed.filter(live.contains)
-            opened = opened.filter(live.contains)
-        }
-        defaults.set(collapsed.map(\.rawValue).sorted(), forKey: Self.collapsedKey)
-        defaults.set(opened.map(\.rawValue).sorted(), forKey: Self.openedKey)
+    /// Asks Rust's `sidebar_session_tree` (`Folds::toggled`, `revealed`) for the folds after `request` and saves them. A
+    /// toggle drops each fold that is no longer a parent in the live tree (a closed workspace, or one whose sub-sessions
+    /// ended) once the tree has parents, so the saved list never outgrows it; `reveal` (which runs for the restored
+    /// selection at launch, while the lanes may still be loading) never prunes, and answers nil when nothing changes.
+    private func fold(_ request: RustSessionTree.Folds) {
+        var request = request
+        (request.collapsed, request.opened) = (collapsed.map(\.rawValue), opened.map(\.rawValue))
+        request.parents = state.map { Dictionary(uniqueKeysWithValues: $0.parents.map { ($0.key.rawValue, $0.value.rawValue) }) }
+        guard let folds = RustSessionTree.folds(request) else { return }
+        (collapsed, opened) = (Set(folds.collapsed.map(WorkspaceID.init)), Set(folds.opened.map(WorkspaceID.init)))
+        defaults.set(folds.collapsed.sorted(), forKey: Self.collapsedKey)
+        defaults.set(folds.opened.sorted(), forKey: Self.openedKey)
     }
 
     static let collapsedKey = "sidebar.sessionTree.collapsed"

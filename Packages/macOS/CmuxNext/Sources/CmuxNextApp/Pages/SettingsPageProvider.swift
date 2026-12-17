@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
@@ -27,6 +28,7 @@ final class SettingsPageProvider: PageProvider {
     /// The Accounts part of the page (R82 commit 3): its state, and one gesture; nil in tests
     /// without an app.
     var accountsState: (@MainActor () -> JSONValue)?
+    var loadSignInAccounts: (@MainActor () async -> Void)?
     var accountsRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Agents (BRING-YOUR-OWN-HARNESS): the harness list and its gestures; nil in tests
     /// without an app.
@@ -35,13 +37,12 @@ final class SettingsPageProvider: PageProvider {
     /// nil in tests without an app.
     var harnessesState: (@MainActor () -> JSONValue)?
     var harnessesRun: (@MainActor (JSONValue, PageCallContext?) async throws -> JSONValue)?
-    /// Settings > Devices (the device hub): its state, one gesture, and the
-    /// watch that keeps its history current while a page shows it; nil in
-    /// tests without an app.
-    var devicesState: (@MainActor () -> JSONValue)?
+    /// Settings > Devices (the device hub): async state read, off-main snapshot watch, and gesture; nil in tests.
+    var devicesState: (@MainActor () async -> JSONValue)?
+    var devicesWatch: (@MainActor (@escaping @MainActor (JSONValue) -> Void) -> PageSubscription)?
     /// Settings > Accounts > Cloud Environments (``CloudEnvironmentsSettings``).
-    var environmentsState: (@MainActor () -> JSONValue)?
-    var environmentsRun: (@MainActor (JSONValue) async throws -> JSONValue)?
+    var environments: CloudEnvironmentsSettings?
+    var allotment: CloudAllotmentPage?, cloudPlan: (@MainActor () -> JSONValue)?
     var devicesRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Privacy > Shared Links (``SettingsSharedLinks``): this Mac's chat shares, and Revoke.
     var sharesList: (@MainActor () async throws -> JSONValue)?
@@ -145,7 +146,7 @@ final class SettingsPageProvider: PageProvider {
         }
     }
 
-    private func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
+    func requirePersonsGesture(_ c: PageCallContext) throws { guard c.page == PageDescriptor.settings.id, c.userGesture, let event = c.gestureEvent, personBacksGesture?(event) == true, wideningGate.claimGesture(event) else { throw Self.personOnly } } // The person's own HID-backed click or key here, spent once.
 
     /// A host the App wires in (nil in tests without an app), or the page's `cmux.page.unavailable`.
     private static func host<Host>(_ host: Host?, _ name: String) throws -> Host {
@@ -162,11 +163,11 @@ final class SettingsPageProvider: PageProvider {
             guard let value = params["value"] else { throw PageError.invalidParams("value is required") }
             let descriptor = try descriptor(params)
             try requirePerson(context, for: descriptor)
-            return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); return [descriptor.id] }
+            return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset":
             let descriptor = try descriptor(params)
             try requirePerson(context, for: descriptor)
-            return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); return [descriptor.id] }
+            return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset_all":
             try requirePerson(context) // Reset All rewrites computerUse.* too
             return try await mutation(params) {
@@ -174,7 +175,7 @@ final class SettingsPageProvider: PageProvider {
                 do {
                     try await self.settings.resetAllSettings(by: Self.writer(context))
                 } catch let userOnly as SettingUserOnly {
-                    throw Self.userOnlyError(userOnly)
+                    throw PageError.userOnly(userOnly)
                 }
                 await self.settings.reload()
                 return SettingsSchema.all.filter { $0.storedValue(in: before) != $0.storedValue(in: self.settings.snapshot.root) }.map(\.id)
@@ -216,16 +217,18 @@ final class SettingsPageProvider: PageProvider {
             // On lets that machine take the VM boundary again (its remote chains run without the sandbox): ``widen``.
             let reason = RemoteStrings.vmHostConfirmReason
             return try await widen("vmHost", id, reason: reason, on: on, context, Self.host(setMachineVmHost, "machines")).map { ["error": .string($0)] } ?? .object([:])
-        case "cmux.settings.accounts.state": return try Self.host(accountsState, "accounts")()
+        case "cmux.settings.accounts.state": await loadSignInAccounts?(); return try Self.host(accountsState, "accounts")()
         case "cmux.settings.accounts.run": return try await Self.host(accountsRun, "accounts")(params)
         case "cmux.settings.agents.state": return try Self.host(agents, "agents").pageState
         case "cmux.settings.agents.run": return try await Self.host(agents, "agents").runPage(params)
         case "cmux.settings.harnesses.state": return try Self.host(harnessesState, "harnesses")()
         case "cmux.settings.harnesses.run": return try await Self.host(harnessesRun, "harnesses")(params, context)
         case "cmux.settings.models.state", "cmux.settings.models.run": return try await Self.host(models, "models").call(op, params: params, context: context)
-        case "cmux.settings.environments.state": return try Self.host(environmentsState, "environments")()
-        case "cmux.settings.environments.run": return try await Self.host(environmentsRun, "environments")(params)
-        case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()
+        case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
+        case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
+        case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
+        case "cmux.settings.cloud.plan.get": return try Self.host(cloudPlan, "cloud plan")()
+        case "cmux.settings.devices.state": return try await Self.host(devicesState, "devices")()
         case "cmux.settings.shares.list": return try await Self.host(sharesList, "shares")()
         case "cmux.settings.shares.revoke":
             guard let id = params["share_id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("share_id") }
@@ -281,7 +284,7 @@ final class SettingsPageProvider: PageProvider {
             let descriptor = try descriptor(params)
             guard descriptor.kind == .folderList else { throw PageError.invalidParams("\(descriptor.id) is not a folder list") }
             if descriptor.path == ChatSettings.rootsPath, Self.writer(context) != .user {
-                throw Self.userOnlyError(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
+                throw PageError.userOnly(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
             }
             let picker = descriptor.path == ChatSettings.rootsPath ? pickChatFolders : pickFolders
             guard let picker else { throw PageError(code: "cmux.page.unavailable", message: "no folder picker") }
@@ -313,20 +316,23 @@ final class SettingsPageProvider: PageProvider {
             return .object([:])
         case "cmux.settings.preview":
             // Live preview (R82 commit 5): the value applies to every window without a write;
-            // the gesture's end writes it with cmux.settings.set, or preview.end restores.
-            let descriptor = try descriptor(params)
-            let value = params["value"].flatMap { $0 == .null ? nil : $0 }
-            try requirePerson(context, for: descriptor)
-            if let source = settings.managedSource(for: descriptor) {
-                throw PageError(code: "cmux.settings.managed", message: "\(descriptor.id) is managed", details: source.pageInfo)
+            // the gesture's end writes it with cmux.settings.set, or preview.end restores. `also`
+            // ([{key, value}]) previews more keys with it as one preview (the whole-app theme preview).
+            let edits = try ([params] + (params["also"]?.arrayValue ?? [])).map { edit -> (SettingDescriptor, JSONValue?) in
+                let descriptor = try descriptor(edit)
+                try requirePerson(context, for: descriptor)
+                if let source = settings.managedSource(for: descriptor) {
+                    throw PageError(code: "cmux.settings.managed", message: "\(descriptor.id) is managed", details: source.pageInfo)
+                }
+                guard Self.writer(context).mayWrite(descriptor) else {
+                    throw PageError.userOnly(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
+                }
+                return (descriptor, edit["value"].flatMap { $0 == .null ? nil : $0 })
             }
-            guard Self.writer(context).mayWrite(descriptor) else {
-                throw Self.userOnlyError(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
+            guard settings.preview(edits) else {
+                throw PageError(code: "cmux.settings.invalid", message: "\(edits.map(\.0.id).joined(separator: ", ")) does not accept this value")
             }
-            guard settings.preview(descriptor, value) else {
-                throw PageError(code: "cmux.settings.invalid", message: "\(descriptor.id) does not accept this value")
-            }
-            return ["previewing": .string(descriptor.id)]
+            return ["previewing": .string(edits[0].0.id)]
         case "cmux.settings.preview.end":
             settings.endPreview()
             return .object([:])
@@ -351,36 +357,21 @@ final class SettingsPageProvider: PageProvider {
     /// page, the palette, the CLI or a hand edit of the file).
     func subscribe(_ stream: String, filter: JSONValue, context: PageCallContext,
                    onEvent: @escaping @MainActor (JSONValue) -> Void) async throws -> PageSubscription {
-        if stream == "cmux.settings.accounts.changed", let accountsState {
-            return Self.watch(accountsState, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.accounts.changed", let accountsState { return Self.watch(accountsState, onEvent: onEvent) }
         if stream == "cmux.settings.agents.changed", let agents {
-            // The daemon's harness events reach the list only while a page shows it.
             agents.beginWatching()
             let watch = Self.watch({ agents.pageState }, onEvent: onEvent)
-            return PageSubscription {
-                watch.cancel()
-                Task { @MainActor in agents.endWatching() }
-            }
+            return PageSubscription { watch.cancel(); Task { @MainActor in agents.endWatching() } }
         }
-        if stream == "cmux.settings.devices.changed", let devicesState {
-            // The history follows the hub's pushes only while a page shows the card.
+        if stream == "cmux.settings.devices.changed", let devicesWatch {
             devicesWatching?(true)
-            let watch = Self.watch(devicesState, onEvent: onEvent)
-            let watching = devicesWatching
-            return PageSubscription {
-                watch.cancel()
-                Task { @MainActor in watching?(false) }
-            }
+            let watch = devicesWatch(onEvent), watching = devicesWatching
+            return PageSubscription { watch.cancel(); Task { @MainActor in watching?(false) } }
         }
         if stream == "cmux.settings.keys.changed", let keys { return try await keys.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
-        if stream == "cmux.settings.harnesses.changed", let harnessesState {
-            return Self.watch(harnessesState, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.harnesses.changed", let harnessesState { return Self.watch(harnessesState, onEvent: onEvent) }
         if stream == "cmux.settings.models.changed", let models { return try await models.subscribe(stream, filter: filter, context: context, onEvent: onEvent) }
-        if stream == "cmux.settings.host.changed", let hostSections {
-            return SettingsHostSection.watch(hostSections, onEvent: onEvent)
-        }
+        if stream == "cmux.settings.host.changed", let hostSections { return SettingsHostSection.watch(hostSections, onEvent: onEvent) }
         guard stream == "cmux.settings.changed" else { throw PageError.unknownOp(stream) }
         let settings = settings
         // Capture before returning the subscription so an immediate mutation cannot become
@@ -414,8 +405,24 @@ final class SettingsPageProvider: PageProvider {
         let task = Task { @MainActor in
             let (first, later) = ObservationStream.current { read() }
             var last = first
+            for await value in later where value != last { last = value; onEvent(value) }
+        }
+        return PageSubscription { task.cancel() }
+    }
+
+    /// One event per change of an `Equatable & Sendable` snapshot, encoding to JSON off the main actor only when changed.
+    static func watch<Snapshot: Equatable & Sendable>(
+        _ read: @escaping @MainActor () -> Snapshot,
+        encode: @escaping @Sendable (Snapshot) async -> JSONValue,
+        onEvent: @escaping @MainActor (JSONValue) -> Void
+    ) -> PageSubscription {
+        let task = Task { @MainActor in
+            let (first, later) = ObservationStream.current { read() }
+            var last = first
             for await value in later where value != last {
-                last = value; onEvent(value)
+                last = value
+                let encoded = await encode(value)
+                if !Task.isCancelled { onEvent(encoded) }
             }
         }
         return PageSubscription { task.cancel() }
@@ -491,9 +498,6 @@ final class SettingsPageProvider: PageProvider {
         try context.requirePerson(on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly)
     }
 
-    static func userOnlyError(_ refusal: SettingUserOnly) -> PageError {
-        PageError(code: "cmux.settings.user_only", message: String(describing: refusal), details: ["key": .string(refusal.key)])
-    }
     static var personOnly: PageError { PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage) } // an agent's person-only op
 
     func write(_ descriptor: SettingDescriptor, _ value: JSONValue?, by writer: SettingWriter) async throws {
@@ -506,7 +510,7 @@ final class SettingsPageProvider: PageProvider {
                 ? (refused.value.arrayValue ?? []).compactMap { $0.stringValue.flatMap { ChatRootValidator().refusal($0) } } : []
             throw PageError(code: "cmux.settings.invalid", message: reasons.first ?? String(describing: refused))
         } catch let userOnly as SettingUserOnly {
-            throw Self.userOnlyError(userOnly)
+            throw PageError.userOnly(userOnly)
         }
         // setSetting returns once its own load applied the write (reloadAfterWrite), so the
         // page's next read is current without a second full load and apply.

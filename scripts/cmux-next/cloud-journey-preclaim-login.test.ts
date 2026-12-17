@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { NO_WARM_PATH, OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand, warmMissText, warmSpareOnly } from "./cloud-journey";
 import { FIXTURE_LOGIN, runJourney } from "./cloud-journey-fake";
 
 // The journey plays the app's part on a warm spare (--preclaim-login): before create it copies the login on the
@@ -60,10 +61,80 @@ describe("the production journey copies the login on spare.ready, as the app's S
     expect(pre?.status).toBe("pass");
   });
 
+  test("without --v1-spare-warm the retired warm is never asked: the step skips naming no warm path, not a 404", () => {
+    // cmux-platform#3568 retired POST /v1/cloud/spare/warm with Cloud v1; every run after it skipped with "the cmux
+    // platform refused the reservation (404 )" and measured a cold create anyway.
+    const { steps, log, probe } = runJourney({ preclaim: { receipt: true, noV1Warm: true }, login: FIXTURE_LOGIN });
+    const pre = steps.find((s) => s.step === "preclaim login (spare.ready)");
+    expect(pre?.status).toBe("skip");
+    expect(pre?.detail).toBe(NO_WARM_PATH);
+    expect(pre?.detail ?? "").not.toContain("refused");
+    expect(log).not.toContain("fs/write credential");
+    expect(steps.find((s) => s.step === "create machine")?.status).toBe("pass");
+    expect(probe.login_path).toBe("launch");
+  });
+
   test("without --preclaim-login the login goes with the agent's start, as the app sends it (cmux#40159), never a copy", () => {
     const { steps, probe, log } = runJourney({ login: FIXTURE_LOGIN });
     expect(steps.find((s) => s.step === "preclaim login (spare.ready)")).toBeUndefined();
     expect(log).not.toContain("fs/write credential");
     expect(probe.login_path).toBe("launch");
+  });
+});
+
+// The codex stub leg skipped warm-home: the spare copy was Claude's only, so no spare was prepared for its reserved
+// home chat, and the warm-home it would have sent named no shape, which warms the default harness.
+describe("a Codex stub leg prepares its spare and warms a Codex home chat", () => {
+  const base = { agent: "codex", modelStub: true, login: stubCodexAuth(), gatewayAny: false, skipped: false };
+
+  test("the stub leg copies its stub sign-in; a real Codex leg and a harness without a login copy none", () => {
+    expect(preclaimSkipReason({ ...base, provider: "codex" })).toBeNull();
+    expect(preclaimSkipReason({ ...base, provider: "claude", agent: "claude", login: FIXTURE_LOGIN })).toBeNull();
+    expect(preclaimSkipReason({ ...base, provider: "claude", agent: "claude", modelStub: false, login: FIXTURE_LOGIN })).toBeNull();
+    expect(preclaimSkipReason({ ...base, provider: "codex", modelStub: false })).toContain("real Codex leg");
+    expect(preclaimSkipReason({ ...base, provider: undefined, agent: "opencode" })).toContain("agent opencode");
+    expect(preclaimSkipReason({ ...base, provider: "codex", gatewayAny: true })).toContain("--gateway");
+    expect(preclaimSkipReason({ ...base, provider: "codex", login: "" })).toBe("no login to copy");
+    expect(preclaimSkipReason({ ...base, provider: "codex", skipped: true })).toBe("--skip");
+  });
+
+  test("the own-login check names the copied provider", () => {
+    expect(ownLoginCheck("codex")).toContain("cmux_agent_has_own_login codex && echo own-login");
+    expect(OWN_LOGIN_CHECK).toBe(ownLoginCheck("claude"));
+  });
+
+  test("warm-home names the Codex shape as spare_shapes.rs does; Claude's stays the bare command", () => {
+    expect(warmHomeCommand("claude")).toBe(WARM_HOME_COMMAND);
+    expect(warmHomeCommand("claude", "claude-sonnet-5-5")).toBe(WARM_HOME_COMMAND);
+    expect(warmHomeCommand("codex")).toContain("warm-home --wait --shape 'codex' 2>/dev/null");
+    expect(warmHomeCommand("codex", "gpt-5.5")).toContain("warm-home --wait --shape 'codex:gpt-5.5' 2>/dev/null");
+    expect(warmHomeCommand("codex", "it's")).toContain("--shape 'codex:it'\\''s' 2>/dev/null");
+  });
+
+  test("a Codex spare's receipt is its own install on the claimed machine, not the Claude-only ledger", async () => {
+    const prepared = { spare: "vm_spare", generation: undefined, leaseId: null, request: {}, provider: "codex" as const };
+    const api = { origin: "https://fixture.invalid", bearer: "", team: undefined } as any;
+    // No cmux-tui runs: a ledger read would always answer not installed for Codex (spare_warm.rs COPIED_PROVIDER).
+    expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_spare")).toBe(true);
+    expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_other")).toBe(false);
+  });
+});
+
+describe("a warm that names no spare says why", () => {
+  test("the platform's reason, why, pool count, skips and fill outcome ride the row", () => {
+    expect(warmMissText({ machine: null, reason: "spare.none", spares: 2, spare_skips: { capped: 2, warming: 0 }, fill: { outcome: "not_due", at: 1 } }))
+      .toBe("reason spare.none; spares 2; skips capped 2; fill not_due");
+    expect(warmMissText({ machine: null, reason: "not_eligible", why: "no_scaler" })).toBe("reason not_eligible; why no_scaler");
+  });
+  test("free text, ids and empty answers add nothing", () => {
+    expect(warmMissText({ machine: null, reason: "vm_6c5a4e7008cad4b718fa", why: "Owner Said No" })).toBe("");
+    expect(warmMissText({})).toBe("");
+    expect(warmMissText(null)).toBe("");
+  });
+  test("the login-less warm (a non-Claude leg) carries it too", async () => {
+    const api = { origin: "https://x", bearer: "b", team: "t" } as any;
+    const got = await warmSpareOnly({ api, cmux: "", stateDir: "", installToken: "", request: {}, warm: async () => ({ machine: null, reason: "spare.none", spares: 0 }) });
+    expect(got.spare).toBeNull();
+    expect(got.warmMiss).toBe("reason spare.none; spares 0");
   });
 });

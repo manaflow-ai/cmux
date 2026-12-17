@@ -40,6 +40,8 @@ import subprocess
 import threading
 import time
 
+import run_end_record
+
 IGNORED_OWNERS = ("Window Server", "Dock", "SystemUIServer", "CuaDriver", "cua-driver", "Cua Driver")
 # Owners whose window spanning the whole app window is a transparent host that is on screen in every round (macOS 27's
 # Notification Center keeps one over the display at layer 21); their small windows (a banner) still count.
@@ -151,18 +153,23 @@ class ForeignLog:
 
     def __init__(self, own_pids, window, scale, display=None):
         self.own_pids, self.window, self.scale, self.display = set(own_pids), window, scale, display
-        self.samples = []  # (t, [judged window])
+        self.samples = []  # (t, [foreign window above the app])
+        self._all_samples = []  # (t, [judged window]); retained for diagnostics in seen()
         self.lock = threading.Lock()
 
     def add(self, t, windows):
-        kept = judged(windows, self.own_pids, self.window, self.display)
+        all_windows = judged(windows, self.own_pids, self.window, self.display)
+        # Keep operational samples limited to candidates above the app. Windows behind it remain
+        # in _all_samples so diagnostics can explain why they were ignored.
+        kept = [item for item in all_windows if item["above"] and not item["overlay"] and item["visible"]]
         with self.lock:
             self.samples.append((t, kept))
+            self._all_samples.append((t, all_windows))
 
     def seen(self, t0, t1, rects):
         """Every foreign window of the span, one per (owner, pid, bounds); a covering sample's verdict wins."""
         with self.lock:
-            span = [windows for t, windows in self.samples if t0 <= t <= t1 and windows]
+            span = [windows for t, windows in self._all_samples if t0 <= t <= t1 and windows]
         out = {}
         for windows in span:
             for item in windows:
@@ -296,24 +303,56 @@ class CrashDialogOff:
 
 
 def crash_reports(folder, since, limit=8):
-    """The crash reports in `folder` (DiagnosticReports) written at or after `since` (epoch seconds), newest first, as
-    {"file", "process", "path"}: the process name from the file name and the first line that names an executable path."""
-    out = []
+    """Summarize the newest crash reports written since the run began, without retaining raw reports."""
+    candidates = []
     for path in glob.glob(os.path.join(folder, "*.ips")) + glob.glob(os.path.join(folder, "*.crash")):
         try:
-            if os.path.getmtime(path) < since:
-                continue
-            with open(path, errors="replace") as handle:
-                head = handle.read(4000)
+            stat = os.stat(path)
+        except OSError:
+            continue
+        if stat.st_mtime >= since:
+            candidates.append((stat.st_mtime, path, stat.st_size))
+    out = []
+    for mtime, path, size in sorted(candidates, reverse=True):
+        if len(out) >= limit:
+            break
+        ips = path.endswith(".ips")
+        read_limit = run_end_record.REPORT_BYTES if ips and size <= run_end_record.REPORT_BYTES else 4000
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                contents = handle.read(read_limit)
         except OSError:
             continue
         name = os.path.basename(path)
+        header, body = run_end_record.report_parts(contents) if ips else (None, None)
+        body = body or {}
         found = ""
-        for line in head.splitlines():
+        for line in contents[:4000].splitlines():
             if '"procPath"' in line or line.startswith("Path:"):
-                found = line.split(":", 1)[1].strip().strip('",')
+                found = line.partition(":")[2].strip().strip('",')
                 break
-        out.append({"file": name, "process": name.split("_")[0].split("-")[0], "path": found,
-                    "mtime": os.path.getmtime(path)})
-    out.sort(key=lambda r: -r["mtime"])
-    return [{k: v for k, v in r.items() if k != "mtime"} for r in out[:limit]]
+        process = body.get("procName") or (header or {}).get("app_name") or name.split("_")[0].split("-")[0]
+        report = {"file": name, "process": process, "path": body.get("procPath") or found,
+                  "report_mtime_unix_s": mtime}
+        if body:
+            _, thread = run_end_record.crashed_thread(body)
+            images = body.get("usedImages")
+            if not isinstance(images, list):
+                images = []
+            report.update(
+                pid=body.get("pid"), parent_pid=body.get("parentPid"),
+                launched_at=body.get("procLaunch"), captured_at=body.get("captureTime"),
+                exception=crash_fields(body.get("exception"), ("type", "signal", "subtype")),
+                termination=crash_fields(body.get("termination"), ("namespace", "code", "indicator", "byProc", "byPid")),
+                frames=[run_end_record.frame_said(frame, images)[:300]
+                        for frame in ((thread or {}).get("frames") or [])[:run_end_record.FRAMES]
+                        if isinstance(frame, dict)],
+            )
+        out.append(report)
+    return out
+
+
+def crash_fields(obj, keys):
+    if not isinstance(obj, dict):
+        return {}
+    return {key: obj[key] for key in keys if isinstance(obj.get(key), (int, str))}

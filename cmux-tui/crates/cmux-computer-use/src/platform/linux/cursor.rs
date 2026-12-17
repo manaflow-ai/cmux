@@ -14,14 +14,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, NoCursor, OUTLINE};
+use crate::cursor_draw::{LINGER, codex_glide, pointer_point};
 use crate::desktop::Point;
 
 mod layer;
 mod x11;
 
 pub const SIZE: u32 = 24;
-const GLIDE: Duration = Duration::from_millis(180);
-const FRAME: Duration = Duration::from_millis(16);
+const FRAME: Duration = Duration::from_millis(8);
 
 pub fn open() -> Arc<dyn CursorSink> {
     let env = super::Env::from_process();
@@ -122,77 +122,95 @@ impl CursorSink for Channel {
     }
 }
 
-/// Glides the overlay to each event's point and hides it when its session's
-/// Computer Use ends ([`CursorEvent::Hide`], or a refusal that ends it); it
-/// stays through the agent's pauses. One overlay, the latest session's
-/// position.
-pub(crate) fn run(mut overlay: impl Overlay, rx: Receiver<CursorEvent>) {
-    let mut at: Option<Point> = None;
-    let mut glide: Option<(Point, Point, Instant)> = None;
-    let mut owner = String::new();
-    loop {
-        // Between glides nothing changes until the next event: block on it.
-        let next = if glide.is_some() {
-            rx.recv_timeout(FRAME)
-        } else {
-            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        match next {
-            Ok(ev) => {
-                let ends = matches!(
-                    ev,
-                    CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
-                );
-                if ends {
-                    let session = ev.session();
-                    if session == owner || owner.is_empty() {
-                        overlay.hide();
-                        at = None;
-                        glide = None;
-                    }
-                    continue;
+/// The visible pointer belongs to the last session that pointed at a location.
+/// Observations and keyboard activity can refresh their own cursor, but do not
+/// acquire one or move another session's cursor.
+#[derive(Default)]
+struct Motion {
+    at: Option<Point>,
+    glide: Option<(Point, Point, Instant)>,
+    owner: Option<String>,
+    last_event: Option<Instant>,
+}
+
+impl Motion {
+    fn hide(&mut self, overlay: &mut impl Overlay) {
+        if self.at.take().is_some() {
+            overlay.hide();
+        }
+        self.glide = None;
+        self.owner = None;
+        self.last_event = None;
+    }
+
+    fn event(&mut self, ev: CursorEvent, now: Instant, overlay: &mut impl Overlay) {
+        let ends = matches!(ev, CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. });
+        if ends {
+            if self.owner.as_deref() == Some(ev.session()) {
+                self.hide(overlay);
+            }
+            return;
+        }
+        if let Some(to) = pointer_point(&ev) {
+            self.owner = Some(ev.session().to_string());
+            self.last_event = Some(now);
+            match self.at {
+                Some(from) if distance(from, to) > 1.0 => {
+                    self.glide = Some((from, to, now));
                 }
-                owner = ev.session().to_string();
-                if let Some(to) = target_of(&ev) {
-                    match at {
-                        Some(from) if distance(from, to) > 1.0 => {
-                            glide = Some((from, to, Instant::now()));
-                        }
-                        _ => {
-                            at = Some(to);
-                            overlay.show_at(to);
-                        }
-                    }
+                _ => {
+                    self.glide = None;
+                    self.at = Some(to);
+                    overlay.show_at(to);
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+        } else if self.owner.as_deref() == Some(ev.session()) {
+            self.last_event = Some(now);
         }
-        if let Some((from, to, start)) = glide {
-            let t = (start.elapsed().as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
-            let e = 1.0 - (1.0 - t).powi(3);
-            let p = Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+    }
+
+    fn tick(&mut self, now: Instant, overlay: &mut impl Overlay) {
+        if self.last_event.is_some_and(|last| now.saturating_duration_since(last) >= LINGER) {
+            self.hide(overlay);
+            return;
+        }
+        if let Some((from, to, start)) = self.glide {
+            let (p, settled) = codex_glide(from, to, now.saturating_duration_since(start));
             overlay.show_at(p);
-            at = Some(p);
-            if t >= 1.0 {
-                glide = None;
+            self.at = Some(p);
+            if settled {
+                self.glide = None;
             }
         }
     }
+
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.last_event.map(|last| {
+            let remaining = LINGER.saturating_sub(now.saturating_duration_since(last));
+            if self.glide.is_some() { remaining.min(FRAME) } else { remaining }
+        })
+    }
 }
 
-fn target_of(ev: &CursorEvent) -> Option<Point> {
-    match ev {
-        CursorEvent::Move { at, .. }
-        | CursorEvent::Click { at, .. }
-        | CursorEvent::Scroll { at, .. }
-        | CursorEvent::Drag { to: at, .. } => Some(*at),
-        CursorEvent::Typing { at, .. }
-        | CursorEvent::Keys { at, .. }
-        | CursorEvent::Look { at, .. }
-        | CursorEvent::Paused { at, .. }
-        | CursorEvent::Refused { at, .. } => *at,
-        CursorEvent::Hide { .. } => None,
+/// Drive the overlay until the producer disconnects. Idle expiry also runs
+/// under unrelated session traffic, and a hidden cursor needs no timer.
+pub(crate) fn run(mut overlay: impl Overlay, rx: Receiver<CursorEvent>) {
+    let mut motion = Motion::default();
+    loop {
+        let next = match motion.wait(Instant::now()) {
+            Some(wait) => rx.recv_timeout(wait),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let now = Instant::now();
+        match next {
+            Ok(ev) => motion.event(ev, now, &mut overlay),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                motion.hide(&mut overlay);
+                return;
+            }
+        }
+        motion.tick(now, &mut overlay);
     }
 }
 
@@ -203,3 +221,6 @@ fn distance(a: Point, b: Point) -> f64 {
 pub(crate) fn channel() -> (Sender<CursorEvent>, Receiver<CursorEvent>) {
     mpsc::channel()
 }
+
+#[cfg(test)]
+mod tests;

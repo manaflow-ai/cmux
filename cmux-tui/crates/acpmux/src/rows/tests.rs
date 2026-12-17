@@ -564,3 +564,227 @@ fn a_stop_hook_block_is_a_notice_row_between_the_two_replies() {
     assert_eq!(rows[2].text, "2 tests still fail.");
     assert!(!rows[1].head.streaming, "the hook ends the reply before it");
 }
+
+/// The prompts a TUI or CLI transcript (`crate::transcript::Transcript`) draws, in its order.
+fn transcript_prompts(log: &[EventRecord]) -> Vec<String> {
+    let mut t = crate::transcript::Transcript::default();
+    for rec in log {
+        t.apply_event(&serde_json::to_value(rec).expect("a record is JSON"));
+    }
+    t.items
+        .iter()
+        .filter_map(|i| match i {
+            crate::transcript::Item::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The prompts the row table draws, in its order.
+fn row_prompts(log: &[EventRecord]) -> Vec<String> {
+    RowTable::fold(log)
+        .rows()
+        .iter()
+        .filter(|r| r.head.kind == RowKind::Prompt && !r.head.hidden)
+        .map(|r| r.text.clone())
+        .collect()
+}
+
+/// RFD 0215 rule 4: the TUI and CLI reducer draws prompts where the row table does. A steer the
+/// turn ended before reading, then run as the next prompt, stays where it was sent in both.
+#[test]
+fn th6_a_re_run_steer_stays_where_it_was_sent_in_the_tui_as_in_the_rows() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "first"})),
+        mux(2, "turn_started", json!({"promptId": "p1", "turnId": "t1"})),
+        chunk(3, "working", None, None),
+        mux(4, "user_message", json!({"promptId": "p2", "steer": true, "text": "also this"})),
+        mux(5, "queued", json!({"promptId": "p3", "text": "later"})),
+        mux(6, "turn_result", json!({"turnId": "t1", "status": "completed"})),
+        mux(7, "user_message", json!({"promptId": "p3", "turnId": "t3", "text": "later"})),
+        mux(8, "turn_started", json!({"promptId": "p3", "turnId": "t3"})),
+        mux(9, "turn_result", json!({"turnId": "t3", "status": "completed"})),
+        mux(10, "user_message", json!({"promptId": "p2", "turnId": "t2", "text": "also this"})),
+        chunk(11, "doing it", None, None),
+    ];
+    assert_eq!(row_prompts(&log), ["first", "also this", "later"]);
+    assert_eq!(transcript_prompts(&log), row_prompts(&log));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// TH6 (RFD 0215 rule 4): over random logs where each prompt has its own id, the TUI and
+    /// CLI reducer draws the prompts in the row table's order.
+    #[test]
+    fn th6_the_tui_draws_prompts_in_the_row_order(ops in proptest::collection::vec(op(), 0..120)) {
+        let log: Vec<EventRecord> = ops
+            .iter()
+            .enumerate()
+            .map(|(n, op)| {
+                let seq = n as u64 + 1;
+                let mut rec = record(seq, op);
+                if rec.kind == "user_message" {
+                    rec.msg["promptId"] = json!(format!("p{seq}"));
+                }
+                rec
+            })
+            .collect();
+        prop_assert_eq!(transcript_prompts(&log), row_prompts(&log));
+    }
+}
+
+/// Leo, 2026-12-04 ("wtf happened with chat rendering HERE!?"): one list item,
+/// `- **The alarm** names the reason and has an owner.`, drew as an empty bullet `**` and a paragraph
+/// `The alarm** names...`. A background subagent's tool call (under `chat/toolu_...`, its spawn not
+/// seen yet) and a hook run came between two of the reply's chunks. The subagent's update is the
+/// child's (`SubagentTree::set_chat`), the hook run draws no row, and the item stays one row.
+#[test]
+fn a_reply_split_by_an_unseen_subagents_call_and_a_hook_run_stays_one_row() {
+    let mut tree = crate::subagents::SubagentTree::default();
+    tree.set_chat("chat");
+    let mut child = update(
+        3,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "toolu_c", "title": "repo_diff",
+            "status": "pending", "_meta": {"claude": {"tool": "mcp__repo__repo_diff"}}}),
+    );
+    child.msg["params"]["sessionId"] = json!("chat/toolu_01B0");
+    let owner = tree.annotate(&mut child.msg["params"]);
+    assert_eq!(
+        owner.as_deref(),
+        Some("chat/toolu_01B0"),
+        "an unseen child's update is the child's"
+    );
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p", "turnId": "t", "text": "go"})),
+        chunk(2, "What's changing:\n\n- **", None, Some("t.b.1")),
+        child,
+        update(4, json!({"sessionUpdate": "hook_run", "event": "PreToolUse", "exitCode": 0})),
+        chunk(5, "The alarm** names the reason and has an owner.", None, Some("t.b.1")),
+    ];
+    let table = RowTable::fold(&log);
+    assert_eq!(ids(table.rows()), ["prompt:p", "reply:t.b.1"]);
+    assert_eq!(
+        table.rows()[1].text,
+        "What's changing:\n\n- **The alarm** names the reason and has an owner."
+    );
+    assert!(table.rows()[1].head.streaming, "the reply streams on");
+}
+
+#[test]
+fn fold_without_patches_matches_apply_with_patches() {
+    let log = [
+        mux(1, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "hello"})),
+        mux(2, "turn_started", json!({"promptId": "p1", "turnId": "t1"})),
+        chunk(3, "part 1 ", Some("m1"), Some("t1.1")),
+        chunk(4, "part 2", Some("m1"), Some("t1.1")),
+        update(
+            5,
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Read", "status": "pending"}),
+        ),
+        update(
+            6,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
+                "content": [{"type": "text", "text": "file contents"}]}),
+        ),
+        mux(7, "message_superseded", json!({"oldMessageId": "m1"})),
+        mux(8, "turn_result", json!({"turnId": "t1", "status": "completed"})),
+    ];
+    let folded_noop = RowTable::fold(&log);
+    let mut applied = RowTable::new();
+    let mut patches = Vec::new();
+    for rec in &log {
+        applied.apply(rec, &mut patches);
+    }
+    assert_eq!(folded_noop.rows(), applied.rows());
+    assert_eq!(folded_noop.version(), applied.version());
+    assert_eq!(folded_noop.last_seq(), applied.last_seq());
+}
+
+#[test]
+fn streaming_recent_ring_matches_reference_keep_and_bounds_capacity() {
+    const BUDGET: usize = 2 << 20;
+    let patch_bytes = |p: &Patch| match p {
+        Patch::Append { text, .. } | Patch::Text { text, .. } => text.len().saturating_add(64),
+        Patch::Insert { row, .. } => row.text.len().saturating_add(512),
+        Patch::Head { .. } => 512,
+    };
+
+    // Mixed workload: 6,000 chunks of 512 B (~3.5 MiB), then a single oversized >2 MiB patch,
+    // followed by 40 small trailing patches — exercises steady eviction, full flush on oversized
+    // patch, capacity shrink, and binary-search `since(from)` across all boundaries.
+    let mut log = Vec::new();
+    let mut seq = 1u64;
+    let body_512 = "a".repeat(512);
+    log.push(mux(seq, "user_message", json!({"promptId": "p1", "turnId": "t1", "text": "go"})));
+    seq += 1;
+    for _ in 0..6_000 {
+        log.push(chunk(seq, &body_512, Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+    // Single oversized patch (> PATCH_BYTES_KEPT) clears the ring and must shrink capacity back.
+    log.push(chunk(seq, &"z".repeat(BUDGET + 1024), Some("m1"), Some("t1.1")));
+    seq += 1;
+    for i in 0..40 {
+        log.push(chunk(seq, &format!("tail-{i} "), Some("m1"), Some("t1.1")));
+        seq += 1;
+    }
+
+    // Reference: original Vec<Patch> + post-hoc VecDeque pop.
+    let mut ref_table = RowTable::new();
+    let mut ref_patches = Vec::new();
+    for rec in &log {
+        ref_table.apply(rec, &mut ref_patches);
+    }
+    let mut ref_recent = std::collections::VecDeque::new();
+    let mut ref_bytes = 0usize;
+    for p in ref_patches {
+        let b = patch_bytes(&p);
+        ref_bytes = ref_bytes.saturating_add(b);
+        ref_recent.push_back((p, b));
+    }
+    while ref_bytes > BUDGET {
+        if let Some((_, b)) = ref_recent.pop_front() {
+            ref_bytes = ref_bytes.saturating_sub(b);
+        }
+    }
+
+    // Streaming Folded under test.
+    let folded = super::serve::folded_with(&log);
+    assert_eq!(super::serve::version(&folded), ref_table.version());
+    assert_eq!(super::serve::kept_patches(&folded), ref_recent.len());
+    assert!(
+        super::serve::recent_capacity(&folded) <= 256,
+        "ring capacity should shrink after oversized flush, got {}",
+        super::serve::recent_capacity(&folded)
+    );
+
+    // Check `since(from)` at every interesting boundary: lagged, exact oldest-1, middle, current, future.
+    let oldest = ref_recent.front().map(|(p, _)| p.version()).unwrap_or(0);
+    let latest = ref_table.version();
+    for from in [
+        0,
+        oldest.saturating_sub(2),
+        oldest.saturating_sub(1),
+        oldest,
+        latest - 10,
+        latest - 1,
+        latest,
+        latest + 5,
+    ] {
+        let expected = if from >= latest {
+            Some(Vec::new())
+        } else if oldest > from.saturating_add(1) {
+            None
+        } else {
+            Some(
+                ref_recent
+                    .iter()
+                    .filter(|(p, _)| p.version() > from)
+                    .map(|(p, _)| p.clone())
+                    .collect(),
+            )
+        };
+        assert_eq!(super::serve::since(&folded, from), expected, "since({from}) mismatch");
+    }
+}

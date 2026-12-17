@@ -442,6 +442,7 @@ impl Hub {
                 race_id: None,
                 fork: false,
                 force_admit: false,
+                report_to_parent: false,
                 local,
             };
             match self.start_subsession(parent, req).await {
@@ -598,6 +599,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "plan_build_tests.rs"]
 mod tests;

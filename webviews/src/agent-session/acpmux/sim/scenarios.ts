@@ -25,9 +25,10 @@ function workTurn(b: SimBuilder, calls: number, { thoughts = true, middleText = 
 }
 
 export const SCENARIOS: Record<string, () => SimScenario> = {
+  "fork-mid-stream": () => forkMidStream(),
   // Leo, 2026-11-22: "this is also a crazy situation for the folding and whatever the steer and you think and
   // messages and situations come in and subagents come in and out", "i am still seeing flickers and flashes of
-  // bullshit. sub-second in and out bullshit." A coordinator's busy turn: thoughts between quick commands,
+  // nonsense. sub-second in and out nonsense." A coordinator's busy turn: thoughts between quick commands,
   // steers that land mid-turn, subagents that start and finish, another agent's message, a turn that settles
   // and a prompt sent right after it.
   churn: () => {
@@ -70,6 +71,97 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     b.think("Sorting out what Leo asked for.", { chunks: 2 });
     b.tool("Find lanes owning update pill and chat folding", { ms: 600 });
     b.say("Two lanes own these; I'll forward it.", { chunks: 2 });
+    return b.turnEnd().build();
+  },
+
+  // Leo, 2026-11-22: "the content within neeeds to be settling night instantly without
+  // extraneous movement". His coordinator's chat (coord-tool-burst): a `task-wait` runs on the live line,
+  // an earlier task's end is noted under its run, then Claude Code moves the wait to the background; the
+  // turn calls wrap_up, whose card draws at once, and the reply streams in over the card. Nothing above
+  // the streaming reply, or above the note, may move (test/chat-churn-browser.test.ts asserts 0 shifts).
+  "stream-under-card": () => {
+    const b = sim(
+      "stream-under-card",
+      "A command on the live line goes to the background under a task's note, then a reply streams over the wrap-up card.",
+    );
+    const session = (sessionUpdate: string, fields: Record<string, unknown>) => ({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "agent-1", update: { sessionUpdate, ...fields } },
+    });
+    b.prompt("Start the tray-plan lane and forward my notes to it.");
+    b.think("I'll write the brief and start the lane, then wait for it.", { chunks: 3 });
+    const wait = b.nextCallId();
+    b.tool("task-wait b1082tkx0 2>&1 | tail -4", { open: true });
+    b.wait(1_500);
+    // An earlier turn's background shell ends: its call is on no page here, so only its end is noted.
+    b.record(
+      "in",
+      "background_task_update",
+      session("background_task_update", {
+        taskId: "bkd5kdsos",
+        toolCallId: "toolu-earlier-turn",
+        command: "bash start-lane.sh hb-cache-caps",
+        description: "Start hb-cache-caps lane",
+        state: "completed",
+      }),
+      0,
+      "background_task_update",
+    );
+    b.wait(1_500);
+    // Claude Code moves the wait to the background, then answers its call.
+    b.record(
+      "in",
+      "background_task_update",
+      session("background_task_update", {
+        taskId: "bgrfh7mh6",
+        toolCallId: wait,
+        command: "task-wait b1082tkx0 2>&1 | tail -4",
+        description: "Wait for tray-plan lane start",
+        origin: "auto_backgrounded",
+        state: "running",
+      }),
+      0,
+      "background_task_update",
+    );
+    b.toolEnd(wait, { ms: 400, output: "Command running in background with ID: bgrfh7mh6" });
+    b.think("The lane is up; forwarding his notes and wrapping up.", { chunks: 2 });
+    b.tool("leo-forward --last 2 --to gcp-agent-lane-1/tray-plan", { ms: 500 });
+    const recap = {
+      recap: "Your four UI notes went word for word to a new lane, tray-plan. CI work goes on.",
+    };
+    const wrapUp = b.nextCallId();
+    b.record(
+      "in",
+      "tool_call",
+      session("tool_call", {
+        toolCallId: wrapUp,
+        title: "mcp__acpmux__wrap_up",
+        kind: "other",
+        status: "in_progress",
+        rawInput: recap,
+        _meta: { claude: { tool: "mcp__acpmux__wrap_up" } },
+      }),
+      300,
+      "tool start: wrap_up",
+    );
+    b.record(
+      "in",
+      "tool_call_update",
+      session("tool_call_update", {
+        toolCallId: wrapUp,
+        status: "completed",
+        content: [
+          { type: "content", content: { type: "text", text: JSON.stringify({ ...recap, ask: null, actions: [] }) } },
+        ],
+      }),
+      600,
+      "tool completed: wrap_up",
+    );
+    b.say(
+      `I sent all four of your chat UI notes to a new lane, tray-plan. ${PARAGRAPH}${PARAGRAPH}\n\n- **The running tray:** you said it's maybe too short.\n- **The plan list:** how items get created and expire.\n- **Tool result cards:** the who_else card's word list.\n\n${PARAGRAPH}`,
+      { chunks: 24, chunkMs: 60, after: 2_000 },
+    );
     return b.turnEnd().build();
   },
 
@@ -375,7 +467,7 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
   },
 
   // ---- The map (sim/map.ts): one scenario per way a chat's display has gone wrong, or plausibly can. ----
-  // Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+  // Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
   // expected behaviours are for all."
 
   "stopped-turn": () => {
@@ -414,6 +506,37 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     b.retry();
     b.tool("git diff", { ms: 600 });
     b.say("The change is a rename and two call sites.");
+    return b.turnEnd().build();
+  },
+
+  // Leo, 2026-11-28: "cant talk to gui chats" under overload. A long chat, then a model overload before
+  // the first reply (8 retries over 48 s), the person typing into it, a second storm mid-turn, and a
+  // prompt queued during it: every turn still answers, and the person's words stay in the chat.
+  "overload-storm": () => {
+    const b = sim(
+      "overload-storm",
+      "A long chat, then model overload storms before and mid-reply; the person types through them.",
+    );
+    for (let turn = 0; turn < 6; turn += 1) {
+      b.prompt(`Turn ${turn + 1}: continue with the next part.`, turn ? 20_000 : 1_000);
+      workTurn(b, 2 + (turn % 3), { middleText: turn % 2 === 0 });
+      b.say(`Part ${turn + 1} done.`);
+      b.turnEnd();
+    }
+    b.prompt("Summarize what changed today.", 20_000);
+    b.retry({ ms: 48_000, attempts: 8, after: 600 });
+    b.steer("Keep it to three lines.", { after: 200 });
+    b.think("Reading today's merges.");
+    b.tool("git log --oneline --since=midnight", { ms: 500 });
+    b.say("Three PRs merged.");
+    b.retry({ ms: 30_000, attempts: 5 });
+    b.record("mux", "queued", { promptId: "prompt-storm-2", text: "Then post it.", client: "pane" }, 300);
+    b.say("A calmer retry line, a fixed clock, and a docs pass.");
+    b.turnEnd();
+    b.record("mux", "dequeued", { promptId: "prompt-storm-2" }, 50);
+    b.prompt("Then post it.", 50);
+    b.retry({ ms: 12_000, attempts: 3, after: 300 });
+    b.say("Posted.");
     return b.turnEnd().build();
   },
 
@@ -508,6 +631,22 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     b.say("Three pass; docs has two failures.");
     b.tool("bun test docs/ --only-failures", { ms: 800 });
     b.say("Both failures are stale snapshots.");
+    return b.turnEnd().build();
+  },
+
+  // Leo, 2026-11-24: "the extra spacing after thinking added more layout shifts". A thought streams, then the
+  // reply streams under it: nothing drawn over the reply moves when the thought ends or the reply starts.
+  "think-then-answer": () => {
+    const b = sim("think-then-answer", "A thought streamed in deltas, then the reply streamed under it, twice.");
+    b.prompt("Why does the retry path double the wait?");
+    b.think("Weighing the retry path and what the jitter does to the wait between attempts.", { chunks: 8 });
+    b.say("The jitter is added after the backoff doubles, so the wait grows twice per attempt.", { chunks: 8 });
+    b.turnEnd();
+    b.prompt("And the fix?", 4_000);
+    b.think("The jitter should be drawn once per attempt, before the doubling.", { chunks: 6 });
+    b.tool("bun test retry", { ms: 600 });
+    b.think("The test passes with the jitter drawn first.", { chunks: 4 });
+    b.say("Draw the jitter before doubling; the retry test passes.", { chunks: 6 });
     return b.turnEnd().build();
   },
 
@@ -753,6 +892,35 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     return b.turnEnd().build();
   },
 };
+
+/// The prompts and the cut-off reply a fork made mid-stream holds (fork-hammer, #50021): its records
+/// are the chat's through the cut, its running turn ended `cancelled` there, then its `forked` record.
+export const FORK_MID_STREAM = {
+  prompts: ["Remember codeword PELICAN-41.", "Write the numbers from 1 to 400 as words."],
+  partial: "one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen",
+};
+
+/// A fork of a chat made while its reply streams (Fork Conversation on a working chat): the rows
+/// the fork draws are the turns its records hold, the cut-off reply included, and the fork is idle.
+/// The daemon's half of the invariant (those turns are the ones the fork's agent holds) is
+/// `cmux-tui/crates/acpmux/tests/hub_integration/fork_context.rs`.
+export function forkMidStream(): SimScenario {
+  const b = sim("fork-mid-stream", "A fork made while the chat's reply streamed: its copy of the turn ends cut off.");
+  const [codeword, numbers] = FORK_MID_STREAM.prompts as [string, string];
+  b.prompt(codeword).say("Noted.").turnEnd();
+  b.prompt(numbers).say(FORK_MID_STREAM.partial, { chunks: 6 });
+  // The fork's copy of the running turn ends now (acpmux hub/fork.rs), then its own history begins.
+  b.record(
+    "mux",
+    "turn_result",
+    { status: "cancelled", stopReason: "cancelled", detail: "forked" },
+    50,
+    "turn_result cut",
+  );
+  b.record("mux", "status", { status: "ready" }, 5, "status ready");
+  b.record("mux", "forked", { parentId: "sim-parent", forkSeq: 40, midTurn: true }, 5, "forked");
+  return b.build();
+}
 
 /// A monstrously long chat: `turns` turns of mixed work (prompts and incoming messages, thoughts,
 /// commands, text, a compaction every 25 turns, a background shell every 10), about 12 rows a turn,

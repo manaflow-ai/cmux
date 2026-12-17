@@ -36,8 +36,8 @@ use crate::observe::{Look, diff, ids, outline};
 /// first: with the app's accessibility watch listening, and without one.
 const RECHECK_LISTENING: Duration = Duration::from_millis(500);
 const RECHECK_POLL: Duration = Duration::from_millis(150);
-/// After a signal wakes a `wait_for`, at most this long for a burst of
-/// signals to end (no new one within [`QUIET_MS`]) before it reads.
+/// Adaptive visual settling coalesces signals for at most this long,
+/// within the caller's wait slice.
 const BURST_MAX: Duration = Duration::from_millis(250);
 /// A `wait_for`'s timeout when it names none.
 pub const WAIT_FOR_DEFAULT: Duration = Duration::from_secs(10);
@@ -117,6 +117,14 @@ struct Match {
     text: Option<String>,
 }
 
+/// Recognize the existing native clipped-value representation. A genuine
+/// ellipsis at this exact length is conservatively ambiguous.
+fn clipped_value_prefix(value: &str) -> Option<&str> {
+    value
+        .strip_suffix('…')
+        .filter(|prefix| prefix.chars().count() == crate::desktop::MAX_AX_VALUE_CHARS)
+}
+
 fn lower(s: &str) -> String {
     s.trim().to_lowercase()
 }
@@ -151,6 +159,15 @@ impl Match {
                 let t = lower(t);
                 e.name.to_lowercase().contains(&t) || e.value.to_lowercase().contains(&t)
             })
+    }
+
+    /// A target with a menu role (menu_item, menu_bar_item, menu) is looked
+    /// up in the app's menu bar too, so one batch step can press a menu
+    /// command (File > Save) with no look first to learn its id.
+    fn in_menus(&self) -> bool {
+        self.role.as_deref().is_some_and(|r| {
+            ["menu_item", "menu_bar_item", "menu"].iter().any(|m| r.eq_ignore_ascii_case(m))
+        })
     }
 
     /// `role "button", label "Save"`.
@@ -313,6 +330,14 @@ impl WaitFor {
     }
 }
 
+/// Only use an element in this probe's tree, never the registry's cached menu.
+fn find_probe_id<'a>(root: &'a Element, id: &str) -> Option<&'a Element> {
+    if root.id == id {
+        return Some(root);
+    }
+    root.children.iter().find_map(|child| find_probe_id(child, id))
+}
+
 /// One step of a batch, checked before any runs.
 enum Plan {
     Act { tool: &'static tools::Tool, args: Value, require: Require, target: Option<Match> },
@@ -331,11 +356,36 @@ impl Plan {
                 "{name:?} cannot run in a batch (it runs click, type_text, press_key, scroll, drag, set_value, perform_action, wait and wait_for)"
             ));
         }
+        // These arguments are independent of the live desktop. Reject malformed
+        // payloads before any earlier step can change the window.
+        match name {
+            "press_key" => {
+                KeyCombo::parse(args_str(action, "keys").ok_or("keys is required")?)?;
+            }
+            "drag" => {
+                for key in ["from_x", "from_y", "to_x", "to_y"] {
+                    if args_f64(action, key).is_none() {
+                        return Err(format!("{key} is required and must be a finite number"));
+                    }
+                }
+            }
+            _ => {}
+        }
         if matches!(name, "wait" | "wait_for") && map.contains_key("require") {
             return Err(format!("require is for acting steps; {name} has its own condition"));
         }
         match name {
             "wait" => {
+                if let Some(key) =
+                    map.keys().find(|k| !matches!(k.as_str(), "action" | "ms" | "duration"))
+                {
+                    return Err(format!(
+                        "wait takes only ms or duration (unexpected field {key:?}); use wait_for for an element condition"
+                    ));
+                }
+                if map.contains_key("ms") && map.contains_key("duration") {
+                    return Err("wait takes ms or duration, not both".into());
+                }
                 let ms = match (map.get("ms"), map.get("duration")) {
                     (Some(ms), _) => ms.as_f64(),
                     (None, Some(s)) => s.as_f64().map(|s| s * 1000.0),
@@ -369,6 +419,16 @@ impl Plan {
                         "perform_action names its accessibility action as \"perform\" (such as \"perform\": \"press\"), since \"action\" names the step"
                             .into(),
                     );
+                }
+                // Validate payloads before any earlier step can change the document.
+                match name {
+                    "set_value" => {
+                        required_string_arg(action, "value")?;
+                    }
+                    "type_text" => {
+                        required_string_arg(action, "text")?;
+                    }
+                    _ => {}
                 }
                 let mut args = action.clone();
                 if let Some(step) = args.as_object_mut() {
@@ -616,10 +676,23 @@ impl Engine {
             let config = self.config();
             self.authorize(&config, ctx, Access::Observe, Some(&app), false)
                 .map_err(|e| audited(e, Some(&app)))?;
-            let (n, line) =
+            let (n, line, tree) =
                 self.resolve_target(ctx, &window, m).map_err(|e| audited(e, Some(&app)))?;
             set_key(&mut step, "element_id", json!(n.to_string()));
             resolved = Some(json!({"element_id": n.to_string(), "matched": line}));
+            // The read that found the target is the elements' baseline too
+            // (not one that read the menu bar: a step's state never does).
+            if prev.is_none() && !m.in_menus() {
+                *prev = Some(self.baseline_from(ctx, window_id, tree, opts));
+            }
+        }
+        // No earlier look at the window's elements (the agent acted at once,
+        // as the instructions ask): read them once before the action, so its
+        // outcome can be decided by comparing, and the agent is not sent to
+        // look again (every look is a model turn). A read that fails or is
+        // not allowed leaves the step as before: a first look after it.
+        if prev.is_none() {
+            *prev = self.baseline(ctx, window_id, opts);
         }
         let windows_before = self.window_ids_over_target(window_id);
         let world_before = self.desktop.world();
@@ -645,7 +718,7 @@ impl Engine {
                 self.settle_mode(&step)
             };
             pixel.before_settle(self);
-            let settled = self.attach_state(
+            let settled = self.attach_state_with_image(
                 ctx,
                 window_id,
                 app,
@@ -653,6 +726,7 @@ impl Engine {
                 mode,
                 name == "type_text",
                 watch.as_deref(),
+                false,
             );
             pixel.after_settle(self);
             let state = done.body.as_object_mut().and_then(|b| b.remove("state"));
@@ -685,8 +759,7 @@ impl Engine {
                 }
                 Some(changes)
             });
-            let responsive = settled.and_then(|_| self.desktop.responsive(window_id));
-            self.attach_outcome(&mut done, settled, signals, outside, responsive);
+            self.attach_outcome(&mut done, settled, signals, outside, Some(window_id));
             if let Some(body) = done.body.as_object_mut() {
                 body.remove("state");
             }
@@ -712,8 +785,8 @@ impl Engine {
         ctx: &CallContext,
         window: &Window,
         m: &Match,
-    ) -> Result<(u32, String), ToolOutput> {
-        let tree = self.read_for_match(ctx, &window.id)?;
+    ) -> Result<(u32, String, crate::desktop::UiTree), ToolOutput> {
+        let tree = self.read_for_match(ctx, &window.id, m.in_menus())?;
         let mut hits = Vec::new();
         find_all(&tree.root, m, &mut hits);
         let what = m.describe();
@@ -729,7 +802,8 @@ impl Engine {
             [one] if !tree.truncated => {
                 let n = ids::parse(&one.id).unwrap_or_default();
                 self.record_shown(&ctx.session, &window.id, &[n]);
-                Ok((n, element_line(one)))
+                let line = element_line(one);
+                Ok((n, line, tree))
             }
             [_] => Err(ToolOutput::error(
                 "ambiguous_element",
@@ -756,23 +830,70 @@ impl Engine {
         }
     }
 
-    /// The window read for a match, whole where one read can cover it: a
-    /// read cut short at the default limit is read again wider.
+    /// The window's elements just before a step, for a step with no earlier
+    /// look to compare with: one read at the same options the step's own
+    /// state is read with ([`Self::attach_state`]), so the two compare line
+    /// for line. Only where the agent may look; None when the read fails.
+    /// It is not shown to the agent, so its next look is unchanged.
+    fn baseline(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        opts: &outline::Options,
+    ) -> Option<outline::Outline> {
+        let window = self.window(window_id).ok()?;
+        let app = self.app_of(&window);
+        let config = self.config();
+        self.authorize(&config, ctx, Access::Observe, Some(&app), false).ok()?;
+        let tree = self
+            .walk_tree_for(
+                Some(&ctx.session),
+                window_id,
+                TreeOptions { menus: false, ..TreeOptions::default() },
+            )
+            .ok()?;
+        Some(self.baseline_from(ctx, window_id, tree, opts))
+    }
+
+    /// An outline of `tree` as a step's state would give it (frames in the
+    /// session's screenshot pixels where it has a capture of the window).
+    fn baseline_from(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        mut tree: crate::desktop::UiTree,
+        opts: &outline::Options,
+    ) -> outline::Outline {
+        let seen =
+            lock(&self.seen).get(&(ctx.session.clone(), format!("w:{window_id}"))).map(|(g, _)| *g);
+        if let Some(geometry) = seen {
+            rewrite_frames(&mut tree.root, &geometry);
+        }
+        outline::build(&tree.root, tree.truncated, opts)
+    }
+
+    /// The window read for a match, whole where one read can cover it.
+    /// Widen a truncated read only when the effective limit can increase.
     fn read_for_match(
         &self,
         ctx: &CallContext,
         window_id: &str,
+        menus: bool,
     ) -> Result<crate::desktop::UiTree, ToolOutput> {
         let read = |max_nodes| {
-            self.walk_tree_for(
+            self.walk_tree_with_limit(
                 Some(&ctx.session),
                 window_id,
-                TreeOptions { max_nodes, menus: false, ..TreeOptions::default() },
+                TreeOptions { max_nodes, menus, ..TreeOptions::default() },
             )
             .map_err(|e| ToolOutput::desktop(&e))
         };
-        let tree = read(TreeOptions::default().max_nodes)?;
-        if tree.truncated { read(WIDE_READ) } else { Ok(tree) }
+        let (tree, limit) = read(TreeOptions::default().max_nodes)?;
+        if tree.truncated && limit < WIDE_READ {
+            read(WIDE_READ).map(|(tree, _)| tree)
+        } else {
+            Ok(tree)
+        }
     }
 
     /// A `wait_for` step: reads the window until its condition holds, again
@@ -794,9 +915,11 @@ impl Engine {
         self.authorize(&config, ctx, Access::Observe, Some(&app), false)?;
         let capped = w.timeout > left;
         let timeout = w.timeout.min(left);
-        let watch = self.desktop.watch(window_id).filter(|w| w.listening());
-        let recheck = if watch.is_some() { RECHECK_LISTENING } else { RECHECK_POLL };
+        // A satisfied predicate needs no observer. Start the budget before
+        // the initial probe so later observer registration counts against it.
         let start = (self.clock)();
+        let mut watch: Option<Box<dyn Watch>> = None;
+        let mut watch_attempted = false;
         let mut reads = 0u32;
         let mut woken = 0u32;
         let mut first = true;
@@ -813,7 +936,7 @@ impl Engine {
                 Probe::Met(what) => break (what, tree),
                 Probe::Not(now) => now,
             };
-            let elapsed = (self.clock)().saturating_sub(start);
+            let mut elapsed = (self.clock)().saturating_sub(start);
             if elapsed >= timeout {
                 let limit = if capped {
                     format!(" (cut to what was left of the batch's {} s)", BATCH_TIME_MAX.as_secs())
@@ -827,7 +950,28 @@ impl Engine {
                 );
                 return Err(ToolOutput::error("wait_timeout", message));
             }
-            if self.wait_change(watch.as_deref(), seen, recheck.min(timeout - elapsed)) {
+            let mut recheck = if watch.is_some() { RECHECK_LISTENING } else { RECHECK_POLL };
+            if !watch_attempted {
+                self.stops.check(&ctx.session)?;
+                watch_attempted = true;
+                watch = self.desktop.watch(window_id).filter(|w| w.listening());
+                let after_registration = (self.clock)().saturating_sub(start);
+                // A change between the first probe and registration may
+                // have sent no observed signal. Probe again before waiting.
+                if watch.is_some() || after_registration >= timeout {
+                    continue;
+                }
+                // No listener: registration already consumed part (or all)
+                // of the polling interval. Do not pay it a second time.
+                recheck = recheck.saturating_sub(after_registration.saturating_sub(elapsed));
+                elapsed = after_registration;
+                if recheck.is_zero() {
+                    continue;
+                }
+            }
+            // A signal is a hint to test the predicate now. Waiting for the
+            // app to go quiet can delay a condition that already holds.
+            if self.wait_for_change(watch.as_deref(), seen, recheck.min(timeout - elapsed)) {
                 woken += 1;
             }
         };
@@ -852,9 +996,22 @@ impl Engine {
         ))
     }
 
-    /// Waits up to `slice` for the app to signal a change past `seen`; after
-    /// one, lets the burst end (at most [`BURST_MAX`]). Without a watch that
-    /// can block, the rest of `slice` passes. True when a signal woke it.
+    /// Waits for the next signal or the polling deadline. Explicit predicates
+    /// can use the first wake; notifications alone never establish success.
+    fn wait_for_change(&self, watch: Option<&dyn Watch>, seen: u32, slice: Duration) -> bool {
+        let t0 = (self.clock)();
+        let woke = watch.is_some_and(|w| w.wait_for_signal(seen, slice));
+        if !woke {
+            let spent = (self.clock)().saturating_sub(t0);
+            if spent < slice {
+                (self.sleep)(slice - spent);
+            }
+        }
+        woke
+    }
+
+    /// Adaptive visual settling lets a burst end, but the initial wake and
+    /// its quiet interval share the caller's budget.
     pub(super) fn wait_change(
         &self,
         watch: Option<&dyn Watch>,
@@ -862,17 +1019,19 @@ impl Engine {
         slice: Duration,
     ) -> bool {
         let t0 = (self.clock)();
-        let woke = watch.is_some_and(|w| w.wait_for_signal(seen, slice));
+        let woke = self.wait_for_change(watch, seen, slice);
         if let (true, Some(w)) = (woke, watch) {
+            let budget = slice.min(BURST_MAX);
             let quiet = Duration::from_millis(QUIET_MS);
-            let mut total = w.signals().total();
-            while (self.clock)().saturating_sub(t0) < BURST_MAX && w.wait_for_signal(total, quiet) {
-                total = w.signals().total();
-            }
-        } else {
-            let spent = (self.clock)().saturating_sub(t0);
-            if spent < slice {
-                (self.sleep)(slice - spent);
+            loop {
+                let signals = w.signals();
+                let remaining = budget.saturating_sub((self.clock)().saturating_sub(t0));
+                let until_quiet =
+                    quiet.saturating_sub(Duration::from_millis(signals.since_last_ms.unwrap_or(0)));
+                let delay = remaining.min(until_quiet);
+                if delay.is_zero() || !w.wait_for_signal(signals.total(), delay) {
+                    break;
+                }
             }
         }
         woke
@@ -886,18 +1045,37 @@ impl Engine {
         w: &WaitFor,
         first: bool,
     ) -> Result<(Probe, crate::desktop::UiTree), ToolOutput> {
-        let tree = self.read_for_match(ctx, &window.id)?;
+        let menus = match &w.subject {
+            Subject::Match(m) => m.in_menus(),
+            Subject::Id(n) => lock(&self.observe.ids)
+                .window(&window.id)
+                .and_then(|r| r.entry(*n))
+                .is_some_and(|e| e.menu_bar),
+        };
+        let tree = self.read_for_match(ctx, &window.id, menus)?;
         let element: Option<Element> = match &w.subject {
             Subject::Id(n) => {
                 let resolved = lock(&self.observe.ids).window(&window.id).map(|r| r.resolve(*n));
                 match resolved {
-                    Some(ids::Resolved::Current(_)) | Some(ids::Resolved::Carried(_)) => {
+                    Some(ids::Resolved::Current(_)) => {
                         // The id is the element the agent was shown under it.
                         self.check_shown(&ctx.session, window, *n)?;
-                        lock(&self.observe.ids)
-                            .window(&window.id)
-                            .and_then(|r| r.element(*n))
-                            .cloned()
+                        let Some(element) = find_probe_id(&tree.root, &n.to_string()) else {
+                            return Ok((
+                                Probe::Not(format!("element [{n}] is not in this observation")),
+                                tree,
+                            ));
+                        };
+                        Some(element.clone())
+                    }
+                    Some(ids::Resolved::Carried(_)) => {
+                        self.check_shown(&ctx.session, window, *n)?;
+                        return Ok((
+                            Probe::Not(format!(
+                                "element [{n}] was seen earlier but is missing from this observation; its current state is unknown"
+                            )),
+                            tree,
+                        ));
                     }
                     Some(ids::Resolved::Gone(_)) => None,
                     _ if first => {
@@ -917,6 +1095,14 @@ impl Engine {
                 find_all(&tree.root, m, &mut hits);
                 match hits.as_slice() {
                     [] => None,
+                    [_] if tree.truncated && w.until != Until::Disappears => {
+                        return Ok((
+                            Probe::Not(
+                                "the window has more elements than one read covers, so it cannot establish a unique match".into(),
+                            ),
+                            tree,
+                        ));
+                    }
                     [one] => Some((*one).clone()),
                     many if w.until == Until::Disappears => {
                         let line = many.first().map(|e| element_line(e)).unwrap_or_default();
@@ -964,17 +1150,21 @@ impl Engine {
             (Until::ValueEquals(_) | Until::ValueContains(_), None) => {
                 Probe::Not("no element matched".into())
             }
-            (Until::ValueEquals(v), Some(e)) if e.value == *v => {
+            (Until::ValueEquals(v), Some(e))
+                if e.value == *v && clipped_value_prefix(&e.value).is_none() =>
+            {
                 Probe::Met(format!("{} = {}", element_line(e), outline::quote(&outline::clip(&e.value, 120))))
             }
-            (Until::ValueContains(v), Some(e)) if e.value.contains(v.as_str()) => {
+            (Until::ValueContains(v), Some(e))
+                if clipped_value_prefix(&e.value).unwrap_or(&e.value).contains(v.as_str()) =>
+            {
                 Probe::Met(format!("{} = {}", element_line(e), outline::quote(&outline::clip(&e.value, 120))))
             }
             (_, Some(e)) => Probe::Not(format!(
                 "{}'s value is {}{}",
                 element_line(e),
                 outline::quote(&outline::clip(&e.value, 120)),
-                if e.value.ends_with('…') {
+                if clipped_value_prefix(&e.value).is_some() {
                     " (a long value is read cut short, at about 2000 characters on macOS, so text past that cannot match: wait on a shorter element or value)"
                 } else {
                     ""

@@ -15,15 +15,23 @@ import { gzipSync } from "node:zlib";
 // The staging database fault switch (src/db/fault.ts) measured 450.7 KiB; no dependency was added.
 // The vm_create and vm_start timing lines and a create that joins its mesh (meshId) measured 451.6 KiB; no dependency
 // was added.
+// The classic VM import (POST /v1/imports/classic-vm-snapshots, its proof and the upstream snapshot create) measured
+// 451.5 KiB alone and 458.1 KiB with the mesh create; no dependency was added. One bundle file, so a dynamic import
+// would not shrink it.
 // The upstream server-timing tally with its body-read timing (src/upstream/timing.ts) measured 454.1 KiB; no
 // dependency was added.
+// Both together (the classic VM import and the server-timing tally) measured 459.7 KiB.
 // A long exec as a provider background request (src/upstream/live-background.ts) measured 455.7 KiB (454.8 KiB
 // before); no dependency was added.
 // An image's large snapshot and a create with no provider read first add about 1.6 KiB on top of that (456.0 KiB
 // over 454.4 KiB when measured alone in CI); no dependency was added.
 // Dated API versions (src/api-version.ts, the Cmux-Api-Version pin) measured 460.6 KiB in CI; no dependency was
 // added.
-const BUDGET_GZIP_BYTES = 463 * 1024; // 298 KiB at S1
+// Whole-tree search and the paused-read replica Durable Object (src/replica/, RFD 0144 piece 2) measured 469.2 KiB
+// locally; no dependency was added.
+// The provider create queue (src/limits/create-admission.ts) measured 473.8 KiB locally (470.7 KiB before); no
+// dependency was added.
+const BUDGET_GZIP_BYTES = 476 * 1024; // 298 KiB at S1
 const dir = process.argv[2] ?? "dist";
 
 const files = readdirSync(dir, { recursive: true })

@@ -121,8 +121,11 @@ impl Inner {
         {
             let order = self.order.lock_or_recover();
             if order.sealed {
+                // What the seal left to the next open's replay is not undone work: the journal
+                // holds it (the lines, the images and the segments the open wrote back).
+                let done = order.left_to_replay || !order.has_work();
                 anyhow::ensure!(
-                    !order.frozen && !order.has_work(),
+                    !order.frozen && done,
                     "the event journal's last checkpoint did not complete: the next start replays the journal"
                 );
                 return Ok(());
@@ -134,6 +137,8 @@ impl Inner {
             Ok(()) => order.failures = 0,
             // Slow, not failing: neither a failure in a row nor a success.
             Err(error) if error.is::<SlowJournal>() => {}
+            // Cut short by the seal: the next daemon's open checkpoints those images.
+            Err(error) if error.is::<SealCut>() => {}
             // A full disk: not a failure in a row; the store waits for room ([`super::space`]).
             Err(error) if self.space.is_full() || crate::recovery::is_out_of_space(error) => {}
             Err(error) if !order.frozen => {
@@ -197,9 +202,24 @@ impl Inner {
             }
             anyhow::bail!("the event journal did not sync through {lsn}: {error}");
         }
+        // The shutdown's last checkpoint writes no image and syncs no chat log: each costs syncs per
+        // chat, one after another, while the next daemon waits for the home lock (the god bench's
+        // 523 stopped chats saved an image each, and their writes held the home 16 s past its
+        // deadline). Every line and image is in the journal, durable through `lsn` above, and
+        // this checkpoint writes no LSN past them, so the next daemon's open replays them into
+        // the logs and the overlay without a sync per chat (`Inner::apply_metas`), and its
+        // checkpointer makes them durable while it serves.
+        // So are the segments the open wrote back (`Order::read_segments`): the journal keeps their
+        // records too, so the next open writes them back again and its checkpointer syncs them. A
+        // sync of each here, one after another, held the home while the next daemon waited: every
+        // chat a short-lived daemon inherited (its own checkpoint cut by the seal), 11 chats 209-234
+        // ms of a take-over on a Mac. Under the seal a checkpoint so either leaves everything to
+        // the replay or has nothing to sync.
+        let leave_to_replay = (!metas.is_empty() || !dirty.is_empty() || !read.is_empty())
+            && self.sealing.load(AtomicOrdering::SeqCst);
         // Each chat's newest image through `lsn` (the overlay held it when `lsn` was read): the
         // sessions folder's sync below covers a new chat's folder.
-        if let Err(error) = self.project_metas(metas) {
+        if !leave_to_replay && let Err(error) = self.project_metas(metas) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
         }
@@ -209,14 +229,16 @@ impl Inner {
         // pages that still read back, which no durable note of it may say (delta review 2 of
         // #35866, D2): the open's write marked the range dirty again, so this sync puts those
         // bytes on the disk either way.
-        if let Err(error) = self.sync_read_segments(&read) {
-            self.order.lock_or_recover().dirty.extend(dirty);
-            return Err(error);
+        if !leave_to_replay {
+            if let Err(error) = self.sync_read_segments(&read) {
+                self.order.lock_or_recover().dirty.extend(dirty);
+                return Err(error);
+            }
+            // Synced: no later checkpoint needs to sync them again (the list only shrinks after
+            // the open, so these are exactly the ones the sync covered).
+            self.order.lock_or_recover().read_segments.retain(|path, _| !read.contains_key(path));
         }
-        // Synced: no later checkpoint needs to sync them again (the list only shrinks after the
-        // open, so these are exactly the ones the sync covered).
-        self.order.lock_or_recover().read_segments.retain(|path, _| !read.contains_key(path));
-        if let Err(error) = self.sync_logs(&dirty) {
+        if !leave_to_replay && let Err(error) = self.sync_logs(&dirty) {
             self.order.lock_or_recover().dirty.extend(dirty);
             return Err(error);
         }
@@ -240,6 +262,10 @@ impl Inner {
             !self.order.lock_or_recover().frozen,
             "the event journal's checkpoint is frozen (a sync failed while it ran): a restart writes the logs again"
         );
+        if leave_to_replay {
+            self.order.lock_or_recover().left_to_replay = true;
+            return Ok(());
+        }
         write_checkpoint(&self.home, lsn)?;
         let damage = {
             let mut order = self.order.lock_or_recover();
@@ -268,8 +294,11 @@ impl Inner {
     /// checkpoints first: `Order::log_lsn`.) A failed sync freezes the store, as a failed log
     /// sync does; a segment that does not open fails only this checkpoint, and the next one tries
     /// again.
+    /// A checkpoint under way when the seal begins stops before its next sync
+    /// ([`Inner::cut_by_seal`]).
     fn sync_read_segments(&self, read: &BTreeMap<PathBuf, repair::WrittenBack>) -> Result<()> {
         for (path, written) in read {
+            self.cut_by_seal()?;
             let opened;
             let file = match written {
                 repair::WrittenBack::Held(file) => file.as_ref(),
@@ -291,6 +320,18 @@ impl Inner {
         Ok(())
     }
 
+    /// [`SealCut`] once the seal began. The shutdown's last checkpoint waits for a checkpoint
+    /// under way (the one-checkpoint lock): cut here, it waits for one sync, not the rest of the
+    /// list, and leaves what is not synced to the next open's replay. No sync is dropped: no LSN
+    /// is written past it and the journal keeps the records. The last checkpoint itself never
+    /// reaches a sync here: under the seal it leaves everything to the replay or has none.
+    fn cut_by_seal(&self) -> Result<()> {
+        if self.sealing.load(AtomicOrdering::SeqCst) {
+            return Err(anyhow::Error::new(SealCut));
+        }
+        Ok(())
+    }
+
     fn sync_logs(&self, dirty: &BTreeSet<String>) -> Result<()> {
         let failed = |error: anyhow::Error| {
             if error.chain().any(|cause| cause.is::<SyncFailed>()) {
@@ -299,6 +340,7 @@ impl Inner {
             error
         };
         for chat in dirty {
+            self.cut_by_seal()?;
             match self.local.sync_log(chat) {
                 Ok(()) => {}
                 Err(error) if is_not_found(&error) => {}
@@ -669,3 +711,17 @@ impl std::fmt::Display for SlowJournal {
 }
 
 impl std::error::Error for SlowJournal {}
+
+/// A checkpoint the seal cut short before a chat's image (`Inner::project_metas`) or a log's sync
+/// (`Inner::cut_by_seal`): no failure, and no LSN written; the next daemon's open replays those
+/// images and lines ([`Inner::last_checkpoint`]).
+#[derive(Debug)]
+pub(super) struct SealCut;
+
+impl std::fmt::Display for SealCut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the shutdown began: the next start replays the chats' metadata images")
+    }
+}
+
+impl std::error::Error for SealCut {}

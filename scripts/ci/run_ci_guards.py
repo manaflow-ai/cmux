@@ -179,6 +179,9 @@ class Step:
     run: str
     env: dict[str, str]
     working_directory: str | None
+    # The step's own `timeout-minutes`, which Actions applies to it in CI.
+    # None: unbounded here, as in CI (the job's timeout still applies there).
+    timeout_minutes: float | None = None
 
 
 @dataclasses.dataclass
@@ -322,11 +325,26 @@ def plan(workflow: dict, base_sha: str, head_sha: str) -> list[Unit]:
                         run=resolve(raw["run"], context),
                         env=env,
                         working_directory=raw.get("working-directory"),
+                        timeout_minutes=step_timeout_minutes(raw.get("timeout-minutes"), context),
                     )
                 )
             if steps:
                 units.append(Unit(job=job_name, group=group, steps=steps))
     return units
+
+
+def step_timeout_minutes(value, context: dict[str, str]) -> float | None:
+    """A step's `timeout-minutes` as a number of minutes, or None when it has
+    none or it is an expression this runner cannot resolve to a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    try:
+        minutes = float(resolve(str(value), context))
+    except (ValueError, PlanError):
+        return None
+    return minutes if minutes > 0 else None
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -546,6 +564,10 @@ def apt_turn(step: Step):
         APT_TURN.release()
 
 
+# The exit status of a step killed at its timeout-minutes (GNU timeout's).
+STEP_TIMED_OUT = 124
+
+
 ANNOTATION = ("::warning ", "::warning::", "::notice ", "::notice::")
 
 
@@ -576,8 +598,20 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tupl
         )
         with RUNNING_LOCK:
             RUNNING.add(proc.pid)
+        # The step's own timeout-minutes, as Actions applies it: a hung step
+        # fails by name instead of holding the whole job to its timeout (run
+        # 48247644543: the OCR step hung, and CI fast guards ran 10 minutes
+        # with 242 of 244 steps done at 86 s, naming nothing).
+        limit = step.timeout_minutes * 60 if step.timeout_minutes else None
+        timed_out = False
         try:
-            returncode = proc.wait()
+            try:
+                returncode = proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                returncode = STEP_TIMED_OUT
         finally:
             with RUNNING_LOCK:
                 RUNNING.discard(proc.pid)
@@ -586,7 +620,11 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tupl
             except (ProcessLookupError, PermissionError):
                 pass
         out.seek(0)
-        return returncode, out.read()
+        output = out.read()
+        if timed_out:
+            output += (f"\ncmux guards: step timed out after {step.timeout_minutes:g} minutes "
+                       "(its timeout-minutes) and was killed\n")
+        return returncode, output
 
 
 def select_steps(units: list[Unit], names: set[str]) -> list[Unit]:
@@ -670,12 +708,27 @@ def default_base(head_sha: str) -> str:
     explicit = os.environ.get("CMUX_GUARDS_BASE_SHA")
     if explicit:
         return explicit
-    for ref in ("upstream/main", "mf/main", "origin/main"):
-        try:
-            return git("merge-base", head_sha, ref)
-        except subprocess.CalledProcessError:
+    # A push checkout of feat-cmux-next has none of these refs; each miss is expected, so git's
+    # "fatal: Not a valid object name" stays out of the log (it read as the group's red on job 139513893359).
+    # The nearest merge-base wins: a feat-cmux-next head is ~61k commits from main's merge-base, so
+    # main alone made every "new since base" guard (iOS loading placeholders: 112 spinners) count
+    # the whole branch. Ties keep this order, so a main branch still compares to main.
+    best, best_distance = "", None
+    for ref in ("upstream/main", "mf/main", "origin/main",
+                "upstream/feat-cmux-next", "mf/feat-cmux-next", "origin/feat-cmux-next"):
+        found = subprocess.run(["git", "merge-base", head_sha, ref], cwd=ROOT, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True)
+        if found.returncode != 0:
             continue
-    return ""
+        base = found.stdout.strip()
+        counted = subprocess.run(["git", "rev-list", "--count", f"{base}..{head_sha}"], cwd=ROOT,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        if counted.returncode != 0:
+            continue
+        distance = int(counted.stdout.strip() or 0)
+        if best_distance is None or distance < best_distance:
+            best, best_distance = base, distance
+    return best
 
 
 def tree_is_clean() -> bool:
@@ -940,6 +993,7 @@ def main(argv: list[str]) -> int:
         deadline.daemon = True
         deadline.start()
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
+    pending: dict[concurrent.futures.Future, tuple[Unit, list[Step]]] = {}
     try:
         def submit(task: tuple[Unit, list[Step]]) -> concurrent.futures.Future:
             runner = run_in_clean_copy if needs_clean_tree(task[1]) else run_steps
@@ -962,7 +1016,6 @@ def main(argv: list[str]) -> int:
                             submit(follow_up)
                     yield step_results
 
-        pending: dict[concurrent.futures.Future, tuple[Unit, list[Step]]] = {}
         for batch in batches:
             for task in batch:
                 submit(task)
@@ -979,11 +1032,17 @@ def main(argv: list[str]) -> int:
                         for line in passed_step_annotations(result.output):
                             safe_print(line, flush=True)
     except KeyboardInterrupt:
+        # Before the stop: the steps on a worker now, not the queued ones.
+        running = sorted({step.name for future, task in pending.items() if future.running() for step in task[1]})
         pool.shutdown(wait=False, cancel_futures=True)
         stop_running()
         if TIMED_OUT.is_set():
             safe_print(f"cmux guards: timed out after {args.deadline:.0f}s: {len(results)} steps finished, "
                        "the running ones were stopped and have no result", flush=True)
+            if running:
+                # Name them: a slow guard is otherwise invisible behind the deadline.
+                safe_print(f"cmux guards: still running at the deadline ({len(running)}): " + "; ".join(running),
+                           flush=True)
             return 124
         safe_print("cmux guards: interrupted", file=sys.stderr)
         return 130

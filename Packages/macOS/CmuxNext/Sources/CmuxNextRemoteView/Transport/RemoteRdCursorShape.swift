@@ -54,4 +54,14 @@ public nonisolated extension RemoteRdHello {
     static let clockCap = "clock"
     /// The stage ledger (`caps::LEDGER`): each frame's host times follow its last shard.
     static let ledgerCap = "ledger"
+    /// Long-term reference loss recovery (`caps::LTR`): the viewer acknowledges each decoded
+    /// frame's LTR token (`noteDecoded(frame:)`), so a macOS host started with `--ltr 1` repairs
+    /// a loss by coding against an acknowledged reference instead of a keyframe. A host without
+    /// `--ltr 1` does not offer it back, and the session runs as before.
+    static let ltrCap = "video.ltr"
+    /// Trackpad scroll phases (`caps::SCROLL_PHASE`): the viewer sends `.scrollPhased` with
+    /// AppKit's gesture and momentum phases, and a macOS host posts them as scroll-wheel phases,
+    /// so apps rubber-band and carry momentum. Without it in the welcome the transport sends
+    /// plain `.scroll` events (`RemoteInputEvent.withoutScrollPhase`).
+    static let scrollPhaseCap = "input.scroll_phase"
 }

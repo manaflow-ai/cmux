@@ -166,25 +166,57 @@ impl Hub {
         let Some(after) = after.filter(|_| session.backgrounds_work.load(Ordering::SeqCst)) else {
             return answer.await;
         };
-        answer_once_written(written, answer, self.move_blocking_work(session, child, after)).await
+        let moving = async {
+            self.move_blocking_work(session, child, after, false).await;
+        };
+        answer_once_written(written, answer, moving).await
     }
 
-    /// Moves each foreground call of `session`'s turn that has run `after` to the background, then
-    /// sleeps until the next one would; returns when none runs in the foreground (or the agent
-    /// does not say).
-    async fn move_blocking_work(
+    /// [`Self::answer_moving_work`] for the person's Send now (`queue_edit.rs`): as soon as the
+    /// steer is written, each foreground subagent goes to the background, with no threshold. Send
+    /// now stops the step so the message is read now, but never a step a foreground subagent runs
+    /// in (it would die with it, `claude_stdio` `interrupt_ends_work`); that subagent is moved
+    /// instead, and runs on. Any other call the step's stop ends, as before (Leo, 2026-12-13: "the
+    /// send now button currently isn'tworking").
+    pub(super) async fn answer_moving_work_now<T>(
+        &self,
+        session: &Arc<Session>,
+        child: &ChildAgent,
+        written: &tokio::sync::Notify,
+        answer: impl std::future::Future<Output = T>,
+    ) -> T {
+        if !session.backgrounds_work.load(Ordering::SeqCst) {
+            return answer.await;
+        }
+        let moving = async {
+            self.move_blocking_work(session, child, std::time::Duration::ZERO, true).await;
+        };
+        answer_once_written(written, answer, moving).await
+    }
+
+    /// Moves each foreground call of `session`'s turn that has run `after` to the background (only
+    /// subagents when `subagents_only`), then sleeps until the next one would; returns when none
+    /// runs in the foreground (or the agent does not say), with how many calls it moved.
+    pub(super) async fn move_blocking_work(
         &self,
         session: &Arc<Session>,
         child: &ChildAgent,
         after: std::time::Duration,
-    ) {
-        let params = json!({"sessionId": session.meta().agent_session_id});
+        subagents_only: bool,
+    ) -> usize {
+        let params = json!({"sessionId": session.read_meta(|m| m.agent_session_id.clone())});
+        let mut moved = 0;
         loop {
             let ask = child.request(crate::claude_stdio::FOREGROUND_WORK, params.clone());
-            let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else { return };
+            let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else {
+                return moved;
+            };
             let mut next: Option<std::time::Duration> = None;
             for call in answer.get("work").and_then(Value::as_array).into_iter().flatten() {
                 let Some(tool) = call.get("toolCallId").and_then(Value::as_str) else { continue };
+                if subagents_only && call.get("subagent") != Some(&Value::Bool(true)) {
+                    continue;
+                }
                 let ran = std::time::Duration::from_millis(
                     call.get("runningMs").and_then(Value::as_u64).unwrap_or(0),
                 );
@@ -193,11 +225,15 @@ impl Hub {
                     continue;
                 }
                 tracing::info!(session = %session.id, tool, ran_ms = ran.as_millis() as u64, "the person's message waits: moving the call to the background");
-                if let Err(e) = self.background_session(session, Some(tool), true).await {
-                    tracing::debug!(tool, error = %e.message, "background for a waiting message refused");
+                match self.background_session(session, Some(tool), true).await {
+                    Ok(answer) if answer.get("backgrounded") == Some(&Value::Bool(false)) => {}
+                    Ok(_) => moved += 1,
+                    Err(e) => {
+                        tracing::debug!(tool, error = %e.message, "background for a waiting message refused");
+                    }
                 }
             }
-            let Some(wait) = next else { return };
+            let Some(wait) = next else { return moved };
             tokio::time::sleep(wait).await;
         }
     }
@@ -276,85 +312,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cmux_json::JsonSet as _;
-
-    /// A steer answered before it was written (held, or refused) moves nothing; one written moves
-    /// work only from then on, while its answer is still to come.
-    #[tokio::test]
-    async fn work_moves_only_once_the_steer_is_written() {
-        let moved = std::sync::atomic::AtomicBool::new(false);
-        let mover = || async { moved.store(true, Ordering::SeqCst) };
-        let written = tokio::sync::Notify::new();
-        let held = async {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            "held"
-        };
-        assert_eq!(answer_once_written(&written, held, mover()).await, "held");
-        assert!(!moved.load(Ordering::SeqCst), "a steer never written moved work");
-
-        let (tx, rx) = tokio::sync::oneshot::channel::<&str>();
-        let answer = async {
-            written.notify_one();
-            tokio::task::yield_now().await;
-            assert!(moved.load(Ordering::SeqCst), "the written steer moved nothing");
-            rx.await.unwrap()
-        };
-        tx.send("read").unwrap();
-        assert_eq!(answer_once_written(&written, answer, mover()).await, "read");
-    }
-
-    #[test]
-    fn the_wait_comes_from_the_env_and_zero_turns_it_off() {
-        assert_eq!(after_of(None), Some(AUTO_BACKGROUND_AFTER));
-        assert_eq!(after_of(Some("")), Some(AUTO_BACKGROUND_AFTER));
-        assert_eq!(after_of(Some("90")), Some(std::time::Duration::from_secs(90)));
-        assert_eq!(after_of(Some("0")), None);
-        assert_eq!(after_of(Some("soon")), Some(AUTO_BACKGROUND_AFTER));
-    }
-
-    #[test]
-    fn a_declared_timeout_is_read_in_milliseconds() {
-        let call = |input: Value| json!({"rawInput": input});
-        assert_eq!(declared_timeout(&call(json!({"command": "x"}))), None);
-        assert_eq!(
-            declared_timeout(&call(json!({"command": "x", "timeout": 600000}))),
-            Some(std::time::Duration::from_secs(600))
-        );
-        assert_eq!(
-            declared_timeout(&call(json!({"command": "x", "timeout": 1500.0}))),
-            Some(std::time::Duration::from_millis(1500))
-        );
-        assert_eq!(declared_timeout(&call(json!({"command": "x", "timeout": "soon"}))), None);
-    }
-
-    #[test]
-    fn only_a_new_foreground_shell_arms_it() {
-        let call = |input: Value| {
-            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute",
-                "status": "in_progress", "rawInput": input})
-        };
-        assert_eq!(foreground_shell(&call(json!({"command": "make"}))), Some("t1"));
-        assert_eq!(
-            foreground_shell(&call(json!({"command": "make", "run_in_background": false}))),
-            Some("t1")
-        );
-        assert_eq!(
-            foreground_shell(&call(json!({"command": "npm run dev", "run_in_background": true}))),
-            None
-        );
-        // Announced before its input streamed: no command yet, nothing to time.
-        assert_eq!(foreground_shell(&call(json!({}))), None);
-        let mut read = call(json!({"command": "x"}));
-        read.set("kind", json!("read"));
-        assert_eq!(foreground_shell(&read), None);
-        // A call named early gets its command in the update that follows.
-        let mut update = call(json!({"command": "make"}));
-        update.set("sessionUpdate", json!("tool_call_update"));
-        assert_eq!(foreground_shell(&update), Some("t1"));
-        update.set("status", json!("completed"));
-        assert_eq!(foreground_shell(&update), None);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "auto_background_tests.rs"]
+mod tests;

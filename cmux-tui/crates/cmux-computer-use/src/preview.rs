@@ -37,9 +37,9 @@ use crate::cursor::CursorEvent;
 use crate::desktop::{Point, Rect};
 use crate::engine::set_key;
 
-/// The stream's long side in pixels: sharp in the expanded card, scaled
-/// down by the surface in the small one.
-pub const LONG_SIDE: u32 = 960;
+/// The stream's long side in pixels: sharp in the enlarged card on a Retina
+/// screen (up to 60% of the pane), scaled down by the surface in the small one.
+pub const LONG_SIDE: u32 = 1600;
 /// Frames per second at most; a still window sends none.
 pub const FPS: u32 = 12;
 /// The most cards kept; the oldest done ones go first.
@@ -50,14 +50,16 @@ pub const MAX_CARDS: usize = 8;
 /// window closed reports [`PreviewHub::window_closed`].
 pub trait PreviewSource: Send + Sync {
     /// Streams exactly `windows` from now on (an empty list stops them all).
-    fn stream(&self, windows: &[String], long_side: u32, fps: u32);
+    /// Every callback for these streams must carry `generation`; callbacks
+    /// from an earlier generation are stale after a handoff or restart.
+    fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64);
 }
 
 /// No streams (headless, a platform without previews, tests).
 pub struct NoPreview;
 
 impl PreviewSource for NoPreview {
-    fn stream(&self, _windows: &[String], _long_side: u32, _fps: u32) {}
+    fn stream(&self, _windows: &[String], _long_side: u32, _fps: u32, _generation: u64) {}
 }
 
 /// One watcher's sink: false once it can take no more (its peer left).
@@ -86,7 +88,11 @@ struct State {
     watchers: Vec<(u64, Watcher)>,
     next_watcher: u64,
     streaming: Vec<String>,
+    stream_generation: u64,
+    streaming_generation: u64,
     tick: u64,
+    #[cfg(test)]
+    stream_reconciliations: usize,
 }
 
 /// The live preview's cards and watchers (see the module docs).
@@ -100,7 +106,7 @@ pub struct PreviewHub {
 #[derive(Default)]
 struct Out {
     lines: Vec<Value>,
-    stream: Option<Vec<String>>,
+    stream: Option<(Vec<String>, u64)>,
 }
 
 impl PreviewHub {
@@ -109,20 +115,47 @@ impl PreviewHub {
     }
 
     fn change(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(true, f);
+    }
+
+    /// Publish card updates that leave stream membership and generation unchanged.
+    fn publish(&self, f: impl FnOnce(&mut State, &mut Out)) {
+        self.update(false, f);
+    }
+
+    fn update(&self, refresh_streams: bool, f: impl FnOnce(&mut State, &mut Out)) {
         let (lines, stream, watchers) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut out = Out::default();
             f(&mut state, &mut out);
-            let wanted = wanted_windows(&state);
-            if wanted != state.streaming {
-                state.streaming = wanted.clone();
-                out.stream = Some(wanted);
+            if refresh_streams {
+                #[cfg(test)]
+                {
+                    state.stream_reconciliations += 1;
+                }
+                let wanted = wanted_windows(&state);
+                if wanted != state.streaming {
+                    // A change in the set also invalidates callbacks from the
+                    // stream that is being stopped (including an unwatch).
+                    state.stream_generation = state.stream_generation.wrapping_add(1);
+                }
+                if wanted != state.streaming
+                    || state.stream_generation != state.streaming_generation
+                {
+                    state.streaming = wanted.clone();
+                    state.streaming_generation = state.stream_generation;
+                    out.stream = Some((wanted, state.streaming_generation));
+                }
             }
-            let watchers: Vec<Watcher> = state.watchers.iter().map(|(_, w)| w.clone()).collect();
+            let watchers: Vec<Watcher> = if out.lines.is_empty() {
+                Vec::new()
+            } else {
+                state.watchers.iter().map(|(_, w)| w.clone()).collect()
+            };
             (out.lines, out.stream, watchers)
         };
-        if let Some(windows) = stream {
-            self.source.stream(&windows, LONG_SIDE, FPS);
+        if let Some((windows, generation)) = stream {
+            self.source.stream(&windows, LONG_SIDE, FPS, generation);
         }
         if lines.is_empty() {
             return;
@@ -145,6 +178,7 @@ impl PreviewHub {
             }
             state.enabled = enabled;
             if !enabled {
+                state.stream_generation = state.stream_generation.wrapping_add(1);
                 let mut sessions: Vec<String> = state.cards.keys().cloned().collect();
                 sessions.sort();
                 for session in sessions {
@@ -193,7 +227,9 @@ impl PreviewHub {
 
     /// The session's Computer Use is active (its cursor shows): its card runs.
     pub fn activate(&self, session: &str, label: &str) {
-        self.change(|state, out| {
+        // A newly activated card starts without a window. Reactivating an
+        // existing card retains its window; both leave the stream set intact.
+        self.publish(|state, out| {
             state.tick += 1;
             let tick = state.tick;
             let card = state.cards.entry(session.to_string()).or_default();
@@ -251,6 +287,37 @@ impl PreviewHub {
             card.window = Some(window.to_string());
             card.rect = Some(rect);
             card.touched = tick;
+            // Restarting even for the same window fences frames already in
+            // flight when one Computer Use session hands it to another.
+            state.stream_generation = state.stream_generation.wrapping_add(1);
+        });
+    }
+
+    /// Keeps `session`'s live window rect fresh right before pointer events fire
+    /// (so cursor fractions match moved/resized windows and first clicks) without
+    /// restarting the ScreenCaptureKit stream when the session already targets
+    /// that window.
+    pub fn sync_window(&self, session: &str, label: &str, window: &str, rect: Rect, app: &str) {
+        self.change(|state, _| {
+            if !state.enabled {
+                return;
+            }
+            state.tick += 1;
+            let tick = state.tick;
+            let card = state.cards.entry(session.to_string()).or_default();
+            if !label.is_empty() {
+                card.label = label.to_string();
+            }
+            if !app.is_empty() {
+                card.app = app.to_string();
+            }
+            let same_window = card.window.as_deref() == Some(window);
+            card.window = Some(window.to_string());
+            card.rect = Some(rect);
+            card.touched = tick;
+            if !same_window {
+                state.stream_generation = state.stream_generation.wrapping_add(1);
+            }
         });
     }
 
@@ -263,7 +330,7 @@ impl PreviewHub {
             _ => return,
         };
         let session = event.session();
-        self.change(|state, out| {
+        self.publish(|state, out| {
             let Some(card) = state.cards.get_mut(session) else { return };
             card.pointer = Some(at);
             if click {
@@ -277,15 +344,47 @@ impl PreviewHub {
 
     /// A new frame of `window` (JPEG): the running cards that show it.
     pub fn frame(&self, window: &str, jpeg: &[u8]) {
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
+        self.frame_for_generation(window, generation, jpeg);
+    }
+
+    /// A frame from a particular source generation. Frames arriving after a
+    /// handoff are ignored when their source has already been replaced.
+    pub fn frame_for_generation(&self, window: &str, generation: u64, jpeg: &[u8]) {
+        self.frame_with_encoder(window, generation, jpeg, |bytes| {
+            Arc::from(format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
+        });
+    }
+
+    fn frame_with_encoder(
+        &self,
+        window: &str,
+        generation: u64,
+        jpeg: &[u8],
+        encode: impl FnOnce(&[u8]) -> Arc<str>,
+    ) {
         if jpeg.is_empty() {
             return;
         }
-        let url: Arc<str> = Arc::from(format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ));
-        self.change(|state, out| {
+        // Reject frames already known to be obsolete before doing the
+        // expensive conversion. Never hold the shared mutex while encoding.
+        {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.enabled || generation != state.streaming_generation {
+                return;
+            }
+        }
+        let url = encode(jpeg);
+        // The stream can change during encoding; retain the publication fence.
+        self.publish(|state, out| {
             if !state.enabled {
+                return;
+            }
+            if generation != state.streaming_generation {
                 return;
             }
             let mut sessions: Vec<String> = state
@@ -310,7 +409,18 @@ impl PreviewHub {
 
     /// `window` closed (its stream ended): its cards go.
     pub fn window_closed(&self, window: &str) {
+        let generation =
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).stream_generation;
+        self.window_closed_for_generation(window, generation);
+    }
+
+    /// A stream closure from a particular source generation. A late closure
+    /// from a replaced stream must not clear the new session's card.
+    pub fn window_closed_for_generation(&self, window: &str, generation: u64) {
         self.change(|state, out| {
+            if generation != state.streaming_generation {
+                return;
+            }
             let mut sessions: Vec<String> = state
                 .cards
                 .iter()
@@ -338,6 +448,13 @@ impl PreviewHub {
     pub fn card(&self, session: &str) -> Option<Value> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.cards.get(session).filter(|c| c.frame.is_some()).map(|c| card_json(session, c))
+    }
+
+    /// Whether a running card shows `window` (its frames reach someone).
+    pub fn running(&self, window: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.enabled
+            && state.cards.values().any(|c| c.active && c.window.as_deref() == Some(window))
     }
 
     /// The windows streamed now.

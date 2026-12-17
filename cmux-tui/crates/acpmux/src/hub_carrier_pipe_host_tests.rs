@@ -1,0 +1,661 @@
+use super::*;
+use cmux_remote::resume_hold::{Held, hold};
+use std::sync::Mutex as StdMutex;
+use tokio::io::DuplexStream;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+const BOUND: Duration = Duration::from_secs(30);
+
+fn pattern(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+    (0..len)
+        .map(|_| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 33) as u8
+        })
+        .collect()
+}
+
+/// Write `send` in pieces, end the writes, return what was read.
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(io: S, send: Vec<u8>) -> Vec<u8> {
+    let (mut read, mut write) = tokio::io::split(io);
+    let writing = async {
+        for piece in send.chunks(5_003) {
+            write.write_all(piece).await.unwrap();
+        }
+        write.shutdown().await.unwrap();
+    };
+    let reading = async {
+        let mut got = Vec::new();
+        read.read_to_end(&mut got).await.unwrap();
+        got
+    };
+    tokio::join!(writing, reading).1
+}
+
+/// A pipe host on a socket in a fresh directory.
+fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<Option<PathBuf>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = socket_path(dir.path());
+    let listener = bind(&socket).unwrap().expect("a fresh socket was taken");
+    let serving = tokio::spawn(serve(listener, Parking::new(RESUME_GRACE), idle));
+    (dir, socket, serving)
+}
+
+/// The daemons between the dialer and the host: each connect is one daemon's hop (the stream
+/// it serves, bridged to the host), and `restart` ends the newest one as a daemon's exit does.
+struct Daemons {
+    socket: PathBuf,
+    header: Header,
+    hops: StdMutex<Vec<JoinHandle<()>>>,
+}
+
+impl Daemons {
+    fn connect(self: &Arc<Self>) -> impl Future<Output = Result<DuplexStream, String>> + use<> {
+        let daemons = self.clone();
+        async move {
+            let (near, far) = tokio::io::duplex(32 * 1024);
+            let conn = super::connect(&daemons.socket, &daemons.header).await?;
+            let hop = tokio::spawn(bridge(far, conn));
+            daemons.hops.lock().unwrap().push(hop);
+            Ok(near)
+        }
+    }
+
+    fn restart(&self) {
+        if let Some(hop) = self.hops.lock().unwrap().last() {
+            hop.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_held_pipe_lives_through_its_far_daemon_restarting() {
+    // The far machine's sshd: one connection, a whole exchange.
+    let sshd = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = sshd.local_addr().unwrap();
+    let to_far = pattern(11, 6 << 20);
+    let to_near = pattern(12, 1 << 20);
+    let far_got = {
+        let to_near = to_near.clone();
+        tokio::spawn(async move {
+            let (conn, _) = sshd.accept().await.unwrap();
+            let got = exchange(conn, to_near).await;
+            // Only one connection: a resume never dials sshd again.
+            let again = tokio::time::timeout(Duration::from_millis(200), sshd.accept()).await;
+            assert!(again.is_err(), "the host dialed sshd again for a resumed pipe");
+            got
+        })
+    };
+    let (_dir, socket, serving) = host(IDLE_EXIT);
+    let daemons = Arc::new(Daemons {
+        socket,
+        header: header("dialer", target),
+        hops: StdMutex::new(Vec::new()),
+    });
+    let (near_app, near_local) = tokio::io::duplex(8 * 1024);
+    let near_got = tokio::spawn(exchange(near_app, to_far.clone()));
+    let restarts = {
+        let daemons = daemons.clone();
+        tokio::spawn(async move {
+            for i in 0..5u64 {
+                tokio::time::sleep(Duration::from_millis(5 + 9 * i)).await;
+                daemons.restart();
+            }
+        })
+    };
+    let held = tokio::time::timeout(BOUND, hold(near_local, || daemons.connect(), RESUME_GRACE))
+        .await
+        .expect("the held pipe did not end");
+    assert_eq!(held, Held::Finished);
+    restarts.await.unwrap();
+    assert_eq!(near_got.await.unwrap(), to_near, "the dialer lost or doubled bytes");
+    assert_eq!(far_got.await.unwrap(), to_far, "sshd lost or doubled bytes");
+    assert!(daemons.hops.lock().unwrap().len() > 1, "no restart landed inside the transfer");
+    serving.abort();
+}
+
+#[tokio::test]
+async fn the_host_refuses_a_target_off_this_machine() {
+    let (_dir, socket, serving) = host(IDLE_EXIT);
+    let target: std::net::SocketAddr = "192.0.2.1:22".parse().unwrap();
+    let mut conn = super::connect(&socket, &header("dialer", target)).await.unwrap();
+    let mut got = Vec::new();
+    let read = tokio::time::timeout(BOUND, conn.read_to_end(&mut got)).await.unwrap();
+    assert!(read.is_ok_and(|n| n == 0), "the host answered a stream to {target}");
+    serving.abort();
+}
+
+#[tokio::test]
+async fn the_host_refuses_a_stream_without_a_header() {
+    let (_dir, socket, serving) = host(IDLE_EXIT);
+    let mut conn = UnixStream::connect(&socket).await.unwrap();
+    conn.write_all(&[b'x'; HEADER_BYTES + 1]).await.unwrap();
+    let mut got = Vec::new();
+    let read = tokio::time::timeout(BOUND, conn.read_to_end(&mut got)).await.unwrap();
+    assert!(read.is_err() || got.is_empty(), "the host answered a stream with no header");
+    serving.abort();
+}
+
+/// Echo one message through a held pipe's app end.
+async fn ping(app: &mut DuplexStream, msg: &[u8]) {
+    app.write_all(msg).await.unwrap();
+    let mut got = vec![0u8; msg.len()];
+    tokio::time::timeout(BOUND, app.read_exact(&mut got)).await.expect("no echo in time").unwrap();
+    assert_eq!(got, msg, "the echo lost or changed bytes");
+}
+
+/// A held pipe through `socket` to `target`, on daemons of its own.
+fn held_pipe(
+    socket: &Path,
+    target: std::net::SocketAddr,
+) -> (DuplexStream, Arc<Daemons>, JoinHandle<Held>) {
+    let daemons = Arc::new(Daemons {
+        socket: socket.to_owned(),
+        header: header("dialer", target),
+        hops: StdMutex::new(Vec::new()),
+    });
+    let (app, local) = tokio::io::duplex(8 * 1024);
+    let held = {
+        let daemons = daemons.clone();
+        tokio::spawn(async move { hold(local, || daemons.connect(), RESUME_GRACE).await })
+    };
+    (app, daemons, held)
+}
+
+/// 2026-12-14: an update replaced acpmux under a busy pipe host; the host kept the old
+/// build, kept the socket (so no host on the new build could start) and one of two streams
+/// through it ended. Now the dial after the update finds the binary replaced: the old host
+/// gives up the socket and drains, the next dial starts a host on the new build, a pipe the
+/// old host holds still resumes through the new one, and the old host ends once it is empty.
+#[tokio::test]
+async fn a_host_whose_binary_was_replaced_hands_over_and_drains() {
+    // sshd: echoes every connection.
+    let sshd = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = sshd.local_addr().unwrap();
+    let sshd_task = tokio::spawn(async move {
+        loop {
+            let (mut conn, _) = sshd.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = conn.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("acpmux");
+    std::fs::write(&exe, b"build one").unwrap();
+    let socket = socket_path(dir.path());
+    let old = tokio::spawn(serve_watching(
+        bind(&socket).unwrap().expect("a fresh socket"),
+        Parking::new(RESUME_GRACE),
+        IDLE_EXIT,
+        Some(ExeWatch::new(exe.clone())),
+    ));
+
+    // Stream one, on the old build.
+    let (mut one, one_daemons, one_held) = held_pipe(&socket, target);
+    ping(&mut one, b"one before the update").await;
+
+    // The update: a new build renamed over the old one, as self-update installs it.
+    let staged = dir.path().join("acpmux.new");
+    std::fs::write(&staged, b"build two, a longer file").unwrap();
+    std::fs::rename(&staged, &exe).unwrap();
+
+    // Stream two: the first dial after the update.
+    let (mut two, _two_daemons, two_held) = held_pipe(&socket, target);
+    ping(&mut two, b"two after the update").await;
+
+    // The old build gave up the socket: the next dial starts a host on the new build.
+    let fresh = bind(&socket)
+        .unwrap()
+        .expect("the old build kept the socket after its binary was replaced");
+    let fresh_parking = Parking::new(RESUME_GRACE);
+    let fresh_host = tokio::spawn(serve_watching(
+        fresh,
+        fresh_parking.clone(),
+        IDLE_EXIT,
+        Some(ExeWatch::new(exe.clone())),
+    ));
+    let (mut three, _three_daemons, three_held) = held_pipe(&socket, target);
+    ping(&mut three, b"three on the new build").await;
+    assert_eq!(fresh_parking.len(), 1, "a new stream did not land on the new build's host");
+
+    // Stream one's daemon restarts: its resume reaches the new host, which hands it to the old.
+    one_daemons.restart();
+    ping(&mut one, b"one after its daemon restarted").await;
+    ping(&mut two, b"two still up").await;
+    assert_eq!(fresh_parking.len(), 1, "the new host took a pipe the old one holds");
+
+    // Both streams the old build held finish whole; then it ends.
+    for (name, mut app, held) in [("one", one, one_held), ("two", two, two_held)] {
+        app.shutdown().await.unwrap();
+        let mut rest = Vec::new();
+        tokio::time::timeout(BOUND, app.read_to_end(&mut rest)).await.unwrap().unwrap();
+        let held = tokio::time::timeout(BOUND, held).await.expect("a pipe hung").unwrap();
+        assert_eq!(held, Held::Finished, "stream {name} was cut");
+    }
+    let ended = tokio::time::timeout(BOUND, old).await.expect("the old build did not drain");
+    let ended = ended.unwrap().expect("the old host's socket path");
+    assert_ne!(ended, socket, "the old host ended on the live socket path");
+    assert!(socket.exists(), "the new build's socket went with the old host");
+    drop(three);
+    let _ = tokio::time::timeout(BOUND, three_held).await;
+    fresh_host.abort();
+    sshd_task.abort();
+}
+
+#[tokio::test]
+async fn an_idle_host_ends() {
+    let (_dir, _socket, serving) = host(Duration::from_millis(50));
+    tokio::time::timeout(BOUND, serving).await.expect("an idle host stayed").unwrap();
+}
+
+#[tokio::test]
+async fn a_second_host_leaves_a_live_one_and_replaces_a_stale_socket() {
+    let (_dir, socket, serving) = host(IDLE_EXIT);
+    assert!(bind(&socket).unwrap().is_none(), "a second host took a live host's socket");
+    serving.abort();
+    let _ = serving.await;
+    // The aborted host's listener is gone; its file stays, and a new host takes it over.
+    assert!(socket.exists());
+    assert!(bind(&socket).unwrap().is_some(), "a stale socket kept a new host out");
+}
+
+/// The broker host's acpmux updating, again and again, under load: `CALLS` broker calls in
+/// flight at once, each a 1 MiB request and a 2 MiB answer through the broker socket, while the
+/// daemon hop each call rides is ended `UPDATES` times (each end is an update's exit: the hop's
+/// stream breaks mid-call). Every call ends with every byte both ways, and the broker saw one
+/// connection per call: no call was cut and none was sent twice.
+#[tokio::test]
+async fn held_broker_calls_live_through_repeated_updates_under_load() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const CALLS: usize = 8;
+    const UPDATES: u64 = 20;
+    let dir = tempfile::tempdir().unwrap();
+    // The broker: per connection, read the request to its end, then answer its own pattern.
+    let broker_socket = dir.path().join("broker.sock");
+    let broker = tokio::net::UnixListener::bind(&broker_socket).unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let broker_task = {
+        let connections = connections.clone();
+        tokio::spawn(async move {
+            let mut got = Vec::new();
+            let mut tasks = Vec::new();
+            for _ in 0..CALLS {
+                let (conn, _) = broker.accept().await.unwrap();
+                connections.fetch_add(1, Ordering::SeqCst);
+                tasks.push(tokio::spawn(async move {
+                    let (mut read, mut write) = conn.into_split();
+                    let mut request = Vec::new();
+                    read.read_to_end(&mut request).await.unwrap();
+                    let line = request.split(|b| *b == b'\n').next().unwrap().to_vec();
+                    let v: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                    let n = v["n"].as_u64().unwrap();
+                    for piece in pattern(1000 + n, 2 << 20).chunks(7_001) {
+                        write.write_all(piece).await.unwrap();
+                    }
+                    write.shutdown().await.unwrap();
+                    request
+                }));
+            }
+            for task in tasks {
+                got.push(task.await.unwrap());
+            }
+            got
+        })
+    };
+    let (_host_dir, socket, serving) = host(IDLE_EXIT);
+    let mut calls = Vec::new();
+    let mut all_daemons = Vec::new();
+    for n in 0..CALLS as u64 {
+        let daemons = Arc::new(Daemons {
+            socket: socket.clone(),
+            header: broker_header("held-broker-under-load", &broker_socket),
+            hops: StdMutex::new(Vec::new()),
+        });
+        all_daemons.push(daemons.clone());
+        let mut request =
+            format!("{{\"op\":\"call\",\"tool\":\"get\",\"lane\":\"l{n}\",\"n\":{n}}}\n")
+                .into_bytes();
+        request.extend(pattern(n, 1 << 20));
+        let (app, local) = tokio::io::duplex(8 * 1024);
+        let answer = tokio::spawn(exchange(app, request.clone()));
+        let held =
+            tokio::spawn(async move { hold(local, || daemons.connect(), RESUME_GRACE).await });
+        calls.push((n, request, answer, held));
+    }
+    let updates = {
+        let all_daemons = all_daemons.clone();
+        tokio::spawn(async move {
+            for i in 0..UPDATES {
+                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
+                for daemons in &all_daemons {
+                    daemons.restart();
+                }
+            }
+        })
+    };
+    let mut requests = Vec::new();
+    for (n, request, answer, held) in calls {
+        let held = tokio::time::timeout(BOUND * 2, held).await.expect("a held call hung").unwrap();
+        assert_eq!(held, Held::Finished, "call {n} was cut");
+        let answer = answer.await.unwrap();
+        assert_eq!(answer, pattern(1000 + n, 2 << 20), "call {n}'s answer lost or doubled bytes");
+        requests.push(request);
+    }
+    updates.await.unwrap();
+    let mut got = broker_task.await.unwrap();
+    got.sort();
+    requests.sort();
+    assert_eq!(got, requests, "the broker lost or doubled request bytes");
+    assert_eq!(connections.load(Ordering::SeqCst), CALLS, "a call reached the broker twice");
+    let hops: usize = all_daemons.iter().map(|d| d.hops.lock().unwrap().len()).sum();
+    eprintln!("{CALLS} calls rode {hops} daemon hops through {UPDATES} updates");
+    assert!(hops > CALLS, "no update landed inside a call");
+    serving.abort();
+}
+
+/// How the dialing daemon goes in [`a_dialed_pipe_lives_through_its_dialing_daemon_restarting`].
+#[derive(Debug, Clone, Copy)]
+enum Stop {
+    /// An update's SIGTERM: the listener is handed to the next daemon (RFD 0082), so a connect
+    /// in the gap waits in its queue.
+    Term,
+    /// SIGKILL: the socket is gone (a connect is refused) until the next daemon binds it again.
+    Kill,
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % n
+    }
+}
+
+/// The dialing machine's daemon: on its socket it answers `_acpmux/remote.circuit` with a
+/// stream to the far machine's pipe host, as `serve_pipe` answers it with a circuit. A stop ends
+/// every task of the daemon at once (its first transport, its circuits, its accept loop).
+struct NearDaemon {
+    socket: PathBuf,
+    far: Arc<Daemons>,
+    listener: StdMutex<Option<Arc<UnixListener>>>,
+    tasks: StdMutex<Vec<JoinHandle<()>>>,
+    circuits: AtomicUsize,
+}
+
+impl NearDaemon {
+    fn up(self: &Arc<Self>) {
+        let listener = {
+            let mut slot = self.listener.lock().unwrap();
+            if slot.is_none() {
+                let _ = std::fs::remove_file(&self.socket);
+                *slot = Some(Arc::new(UnixListener::bind(&self.socket).unwrap()));
+            }
+            slot.clone().unwrap()
+        };
+        let daemon = self.clone();
+        let accepting = tokio::spawn(async move {
+            while let Ok((conn, _)) = listener.accept().await {
+                let serving = daemon.clone();
+                let task = tokio::spawn(async move { serving.circuit(conn).await });
+                daemon.tasks.lock().unwrap().push(task);
+            }
+        });
+        self.tasks.lock().unwrap().push(accepting);
+    }
+
+    async fn circuit(&self, conn: UnixStream) {
+        let mut conn = BufReader::new(conn);
+        let mut line = Vec::new();
+        if conn.read_until(b'\n', &mut line).await.is_err() {
+            return;
+        }
+        let Ok(request) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            return;
+        };
+        if request["method"] != "_acpmux/remote.circuit" {
+            let refused =
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"no\"}}\n";
+            let _ = conn.get_mut().write_all(refused).await;
+            return;
+        }
+        let Ok(mut circuit) = self.far.connect().await else {
+            return;
+        };
+        self.circuits.fetch_add(1, Ordering::SeqCst);
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "result": {}});
+        let mut reply = serde_json::to_vec(&reply).unwrap();
+        reply.push(b'\n');
+        if conn.get_mut().write_all(&reply).await.is_err() {
+            return;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut conn, &mut circuit).await;
+    }
+
+    fn stop(&self, stop: Stop) {
+        for task in self.tasks.lock().unwrap().drain(..) {
+            task.abort();
+        }
+        if let Stop::Kill = stop {
+            self.listener.lock().unwrap().take();
+        }
+    }
+
+    /// The daemon's hand-off of a held pipe it dialed (`cmux_tui_service::serve_pipe`): its first
+    /// circuit, and the client's connection by descriptor to the dial host with the bytes it
+    /// already read, then the circuit bridged to the host as the pipe's first transport.
+    async fn hand(
+        self: &Arc<Self>,
+        host: &Path,
+        cli: std::os::unix::net::UnixStream,
+        port: u16,
+        pending: &[u8],
+    ) {
+        use std::io::Write as _;
+        use std::os::fd::AsRawFd as _;
+        let first = self.far.connect().await.unwrap();
+        let header = serde_json::json!({
+            "v": 1,
+            "owner": "",
+            "target": "127.0.0.1:0",
+            "dial": {
+                "daemon": self.socket,
+                "params": {"daemonId": "far", "port": port},
+                "pending": pending.len(),
+            },
+        });
+        let mut line = serde_json::to_vec(&header).unwrap();
+        line.push(b'\n');
+        let mut conn = std::os::unix::net::UnixStream::connect(host).unwrap();
+        cmux_unix_socket::descriptor::send(&conn, &line, cli.as_raw_fd()).unwrap();
+        drop(cli);
+        conn.write_all(pending).unwrap();
+        conn.set_nonblocking(true).unwrap();
+        let conn = UnixStream::from_std(conn).unwrap();
+        let hop = tokio::spawn(bridge(first, conn));
+        self.tasks.lock().unwrap().push(hop);
+    }
+}
+
+/// Read `read` to its end, counting what arrived in `at`.
+async fn read_counting<R: AsyncRead + Unpin>(mut read: R, at: &AtomicUsize) -> Vec<u8> {
+    let mut got = Vec::new();
+    let mut buf = vec![0u8; 16 * 1024];
+    while let Ok(n) = read.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n]);
+        at.fetch_add(n, Ordering::SeqCst);
+    }
+    got
+}
+
+/// One seed: an ssh-shaped exchange over a pipe the near daemon dialed and handed to its dial
+/// host, while that daemon is stopped (SIGTERM or SIGKILL) 1 to 3 times mid-transfer and, now
+/// and then, the far daemon's hop with it. Err: the pipe was cut, lost or doubled a byte.
+async fn dial_seed(seed: u64) -> Result<(), String> {
+    let mut rng = Rng(seed ^ 0x9e37_79b9_7f4a_7c15);
+    let to_far = pattern(2 * seed + 100, (64 + rng.below(192)) as usize * 1024);
+    let to_near = pattern(2 * seed + 101, (32 + rng.below(96)) as usize * 1024);
+    let pending = 1 + rng.below(2048) as usize;
+    // The far machine's sshd: one connection, a whole exchange.
+    let sshd = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = sshd.local_addr().unwrap();
+    let at_sshd = Arc::new(AtomicUsize::new(0));
+    let sshd_task = {
+        let (to_near, at_sshd) = (to_near.clone(), at_sshd.clone());
+        tokio::spawn(async move {
+            let (conn, _) = sshd.accept().await.unwrap();
+            let (read, mut write) = conn.into_split();
+            let writing = async {
+                for piece in to_near.chunks(3_001) {
+                    if write.write_all(piece).await.is_err() {
+                        break;
+                    }
+                }
+                let _ = write.shutdown().await;
+            };
+            let got = tokio::join!(writing, read_counting(read, &at_sshd)).1;
+            let again = tokio::time::timeout(Duration::from_millis(200), sshd.accept()).await;
+            (got, again.is_ok())
+        })
+    };
+    let (_far_dir, far_socket, far_serving) = host(IDLE_EXIT);
+    let far = Arc::new(Daemons {
+        socket: far_socket,
+        header: header("near", target),
+        hops: StdMutex::new(Vec::new()),
+    });
+    // This machine: its dial host and its daemon.
+    let near_dir = tempfile::tempdir().unwrap();
+    let dial_host = near_dir.path().join("pipe-host-dial.sock");
+    let listener = bind(&dial_host).unwrap().expect("a fresh socket");
+    let near_serving = tokio::spawn(serve(listener, Parking::new(RESUME_GRACE), IDLE_EXIT));
+    let near = Arc::new(NearDaemon {
+        socket: near_dir.path().join("acpmux.sock"),
+        far: far.clone(),
+        listener: StdMutex::new(None),
+        tasks: StdMutex::new(Vec::new()),
+        circuits: AtomicUsize::new(0),
+    });
+    near.up();
+    // The client (ssh's ProxyCommand) on the daemon's `remote.pipe` socket.
+    let (app, cli) = std::os::unix::net::UnixStream::pair().unwrap();
+    near.hand(&dial_host, cli, target.port(), &to_far[..pending]).await;
+    app.set_nonblocking(true).unwrap();
+    let (app_read, mut app_write) = UnixStream::from_std(app).unwrap().into_split();
+    let client_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (stopped, all_stopped) = tokio::sync::oneshot::channel::<()>();
+    let client = async {
+        let writing = async {
+            let (body, last) = to_far[pending..].split_at(to_far.len() - pending - 1);
+            for piece in body.chunks(4_093) {
+                if app_write.write_all(piece).await.is_err() {
+                    return;
+                }
+            }
+            let _ = all_stopped.await;
+            let _ = app_write.write_all(last).await;
+            let _ = app_write.shutdown().await;
+        };
+        let at_client = AtomicUsize::new(0);
+        let got = tokio::join!(writing, read_counting(app_read, &at_client)).1;
+        client_done.store(true, Ordering::SeqCst);
+        got
+    };
+    let stops = 1 + rng.below(3) as usize;
+    let mut plan = Vec::new();
+    for _ in 0..stops {
+        let stop = if rng.below(2) == 0 { Stop::Term } else { Stop::Kill };
+        let gap = match stop {
+            Stop::Term => rng.below(30),
+            Stop::Kill => 20 + rng.below(300),
+        };
+        plan.push((stop, Duration::from_millis(gap), rng.below(3) == 0));
+    }
+    let faults = async {
+        let share = to_far.len() / (stops + 1);
+        for (i, (stop, gap, far_too)) in plan.iter().enumerate() {
+            // Each stop lands mid-transfer, on the transport the last one's redial opened.
+            // A stop with no redial before it lands on a daemon holding no transport: it would
+            // cut nothing, so wait for the redial of the one before.
+            while (at_sshd.load(Ordering::SeqCst) < (i + 1) * share
+                || near.circuits.load(Ordering::SeqCst) < i)
+                && !client_done.load(Ordering::SeqCst)
+            {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            if client_done.load(Ordering::SeqCst) {
+                break;
+            }
+            near.stop(*stop);
+            if *far_too {
+                far.restart();
+            }
+            tokio::time::sleep(*gap).await;
+            near.up();
+        }
+        let _ = stopped.send(());
+    };
+    let ran = tokio::time::timeout(BOUND, async { tokio::join!(client, faults).0 }).await;
+    let checked = async {
+        let near_got = ran.map_err(|_| format!("the pipe hung ({plan:?})"))?;
+        if near_got != to_near {
+            return Err(format!(
+                "the client got {} of {} bytes back, the pipe was cut ({plan:?})",
+                near_got.len(),
+                to_near.len()
+            ));
+        }
+        let (far_got, again) = tokio::time::timeout(BOUND, sshd_task)
+            .await
+            .map_err(|_| format!("sshd never got the end ({plan:?})"))?
+            .map_err(|e| e.to_string())?;
+        if far_got != to_far {
+            return Err(format!("sshd got {} of {} bytes ({plan:?})", far_got.len(), to_far.len()));
+        }
+        if again {
+            return Err("the far host dialed sshd again: the pipe broke".into());
+        }
+        let circuits = near.circuits.load(Ordering::SeqCst);
+        if circuits < stops {
+            return Err(format!("{circuits} redials for {stops} stops ({plan:?})"));
+        }
+        Ok(())
+    }
+    .await;
+    near.stop(Stop::Kill);
+    far_serving.abort();
+    near_serving.abort();
+    checked
+}
+
+/// The dial side (design `carrier-circuit-host.md`, "Next slice: the dial side"): a held pipe
+/// lives through the daemon that dialed it restarting, by SIGTERM (an update) or SIGKILL, again
+/// and again, across 200 seeds (`PIPE_HOST_DIAL_SEEDS`): 0 pipes cut, 0 bytes lost or doubled.
+/// Before, the daemon held the client's connection, and its restart cut it. Leo, 2026-12-13:
+/// "please dont make things hang".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dialed_pipe_lives_through_its_dialing_daemon_restarting() {
+    let seeds: u64 =
+        std::env::var("PIPE_HOST_DIAL_SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+    let mut cut = Vec::new();
+    let mut seed = 0;
+    while seed < seeds && cut.len() < 3 {
+        let batch: Vec<_> =
+            (seed..(seed + 8).min(seeds)).map(|s| (s, tokio::spawn(dial_seed(s)))).collect();
+        for (s, run) in batch {
+            if let Err(why) = run.await.unwrap() {
+                cut.push(format!("seed {s}: {why}"));
+            }
+        }
+        seed += 8;
+    }
+    eprintln!("dial side: {seed} seeds, {} cut", cut.len());
+    assert!(cut.is_empty(), "held pipes cut by their dialing daemon's restart: {}", cut.join("; "));
+}

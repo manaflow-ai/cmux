@@ -11,9 +11,12 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use super::loopback_forward::{
-    DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES, classify_target,
+    DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES,
+    REMOTE_EGRESS_CAPABILITY, classify_egress_host, classify_target, egress_ip_allowed,
 };
 use super::*;
+use crate::server::loopback_forward::MuxLoopbackForwardExt;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -169,7 +172,7 @@ fn loopback_forward_capability_is_advertised() {
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: false },
+        Command::Identify { machine_metadata: false, revisions: false, restore_progress: false },
         &writer,
     )
     .unwrap();
@@ -266,6 +269,60 @@ fn loopback_open_refuses_hosts_that_are_not_loopback() {
         assert_eq!(reply["error_code"], "loopback.denied-host", "{host}: {reply}");
     }
     assert_no_accept(&listener);
+}
+
+#[test]
+fn remote_egress_host_classification_and_ip_policy() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    // Valid remote-egress targets (public and private LAN/VPC addresses, hostnames).
+    assert_eq!(classify_egress_host("internal-dev.corp"), Some("internal-dev.corp".into()));
+    assert_eq!(classify_egress_host("10.0.0.5"), Some("10.0.0.5".into()));
+    assert_eq!(classify_egress_host("192.168.1.42"), Some("192.168.1.42".into()));
+    assert_eq!(classify_egress_host("example.com."), Some("example.com".into()));
+
+    // Refused: loopback, unspecified, multicast, link-local / cloud metadata, invalid names.
+    for denied in [
+        "",
+        "127.0.0.1",
+        "[::1]",
+        "0.0.0.0",
+        "[::]",
+        "169.254.169.254",
+        "[fe80::1]",
+        "224.0.0.1",
+        "bad host",
+        "-leading.example",
+    ] {
+        assert!(
+            classify_egress_host(denied).is_none(),
+            "{denied:?} must be refused for remote egress"
+        );
+    }
+
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
+    assert!(!egress_ip_allowed(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+    assert!(!egress_ip_allowed(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    assert!(!egress_ip_allowed(IpAddr::V6("fe80::1".parse().unwrap())));
+    assert!(egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))));
+    assert!(egress_ip_allowed(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))));
+}
+
+#[test]
+fn remote_egress_refuses_metadata_and_unspecified_even_when_opted_in() {
+    let mux = mux("remote-egress-refuse");
+    let mut client = Client::connect(&mux, "egress");
+    let reply = client.request(json!({
+        "cmd": "set-client-info",
+        "name": "egress-test",
+        "capabilities": [LOOPBACK_FORWARD_CAPABILITY, REMOTE_EGRESS_CAPABILITY],
+    }));
+    assert_eq!(reply["ok"], true, "{reply}");
+    for (stream, host) in ["169.254.169.254", "0.0.0.0", "[fe80::1]"].into_iter().enumerate() {
+        let reply = client.open(stream as u64 + 1, host, 80);
+        assert_eq!(reply["error_code"], "loopback.denied-host", "{host}: {reply}");
+    }
 }
 
 // MARK: Port policy
@@ -486,14 +543,14 @@ fn a_stream_opened_during_its_connections_disconnect_ends_when_the_writer_closes
     let mux = mux("loopback-open-during-disconnect");
     let (listener, port) = target();
     let (writer, _outbound) = tests::captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     // The disconnect's first half, before the open thread inserts its stream.
-    mux.control_clients.loopback.disconnect(client);
-    assert!(mux.control_clients.loopback.reserve_for_test(client, 1));
+    mux.control_clients().loopback.disconnect(client);
+    assert!(mux.control_clients().loopback.reserve_for_test(client, 1));
     let loopback = classify_target("127.0.0.1").unwrap();
     loopback_forward::open_for_test(&mux, client, 1, port, loopback, &writer);
     let (mut socket, _) = listener.accept().unwrap();
-    assert_eq!(mux.control_clients.loopback.open_streams_for_test(), 1);
+    assert_eq!(mux.control_clients().loopback.open_streams_for_test(), 1);
 
     // Its second half: the connection's writer closes.
     writer.close();
@@ -506,7 +563,7 @@ fn a_stream_opened_during_its_connections_disconnect_ends_when_the_writer_closes
         "the target never saw the stream end after its connection closed: {read:?}"
     );
     assert_eq!(
-        mux.control_clients.loopback.open_streams_for_test(),
+        mux.control_clients().loopback.open_streams_for_test(),
         0,
         "the stream kept its slot after its connection closed"
     );

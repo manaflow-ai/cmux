@@ -9,27 +9,25 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { Artifact } from "../src/agent-session/acpmux/conversation/artifactPreview";
-import { renderId } from "../src/agent-session/acpmux/conversation/renderCall";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import {
-  DEFAULT_SECTIONS,
-  resetSessionInfoState,
-  setSessionInfoMore,
-} from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import { OutputsSection } from "../src/agent-session/acpmux/session-info/OutputsSection";
-import {
-  OUTPUTS_SHOWN,
-  outputArtifacts,
-  outputLinks,
-} from "../src/agent-session/acpmux/session-info/outputsSectionModel";
-import { SummaryBody } from "../src/agent-session/acpmux/summary/SummaryBody";
 import type { SessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
-import { activity, assistant, chat, tool } from "../src/gallery/fixtures/acpmux";
-import { setChipHost } from "../src/agent-session/acpmux/chips/host";
-import { resetLinkStore } from "../src/agent-session/acpmux/chips/linkStore";
 import { until } from "./support/until";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { renderId } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/renderCall"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { DEFAULT_SECTIONS, resetSessionInfoState, setSessionInfoMore } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const { OutputsSection } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/OutputsSection"));
+const { OUTPUTS_SHOWN, outputArtifacts, outputLinks } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/outputsSectionModel"),
+);
+const { SummaryBody } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryBody"));
+const { activity, assistant, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -303,4 +301,36 @@ test("a chat whose replies only gave links has no Outputs", async () => {
   });
   expect(outputLinks(rows).length).toBeGreaterThan(0);
   expect(container.querySelector('[data-section="outputs"]')).toBeNull();
+});
+
+test("Outputs only reads file entries whose rows are drawn, even with 10,000 files", async () => {
+  const container = installDom();
+  const read = new Set<number>();
+  const files = Array.from({ length: 10000 }, (_, index) => ({
+    path: `/src/f${index}.ts`,
+    get displayPath() {
+      read.add(index);
+      return `src/f${index}.ts`;
+    },
+    edits: [],
+    additions: 1,
+    deletions: 0,
+    created: false,
+  }));
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<OutputsSection files={files} artifacts={0} />);
+  });
+  expect([...read]).toEqual([0, 1, 2, 3, 4]);
+  const fold = container.querySelector<HTMLButtonElement>("button.acpmux-session-info-fold")!;
+  expect(fold.textContent).toBe(translate("sessionInfo.list.showMore", { n: files.length - OUTPUTS_SHOWN }));
+  read.clear();
+  await act(async () => fold.click());
+  expect(read.size).toBeGreaterThan(OUTPUTS_SHOWN);
+  expect(read.size).toBeLessThan(128);
+  expect(read.has(files.length - 1)).toBe(false);
+  read.clear();
+  await act(async () => fold.click());
+  expect(read.has(files.length - 1)).toBe(false);
+  expect(container.querySelectorAll('ul[data-section="outputs"] > li')).toHaveLength(OUTPUTS_SHOWN);
 });

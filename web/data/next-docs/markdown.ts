@@ -12,6 +12,15 @@ export const NEXT_START_MARKDOWN_PATH = "docs/cmux-next/start.md";
 /** Where anyone, signed in or not, reads that copy: the public repository's raw file on feat-cmux-next. */
 export const NEXT_START_MARKDOWN_URL = `https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/${NEXT_START_MARKDOWN_PATH}`;
 
+/**
+ * Where anyone reads a cmux-next docs page's Markdown today: the repository's exported copy on feat-cmux-next
+ * (web/scripts/export-next-docs.ts writes docs/cmux-next/guide/SLUG.md). cmux.com/docs/nightly/next/* answers 404
+ * (see above), so llms.txt links here, not there.
+ */
+export function nextGuideMarkdownUrl(slug: string): string {
+  return `https://raw.githubusercontent.com/manaflow-ai/cmux/feat-cmux-next/docs/cmux-next/guide/${slug}.md`;
+}
+
 function fence(code: string, lang?: string): string {
   const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   const ticks = "`".repeat(longest + 1);
@@ -25,6 +34,7 @@ function block(item: DocBlock): string {
   if ("ul" in item) return item.ul.map((line) => `- ${line}`).join("\n");
   if ("ol" in item) return item.ol.map((line, index) => `${index + 1}. ${line}`).join("\n");
   if ("code" in item) return fence(item.code, item.lang);
+  if ("diagram" in item) return item.caption;
   return item.files
     .map((file) => `- [${file.path}](https://github.com/manaflow-ai/cmux/${file.kind === "file" ? "blob" : "tree"}/feat-cmux-next/${file.path}): ${file.what}`)
     .join("\n");

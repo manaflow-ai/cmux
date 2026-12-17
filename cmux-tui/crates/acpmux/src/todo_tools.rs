@@ -1,13 +1,17 @@
 //! cmux shows no agent to-do list. Claude Code runs without its to-do tools (`agent/command.rs`
 //! removes `CLAUDE_CODE_ENABLE_TODO_TOOLS`) and Codex without `update_plan`
 //! (`harness_limits.rs`). Other harnesses have no switch for theirs (DeepSeek Harness's
-//! `todo_write`, Muse's and Gemini's `write_todos`, OpenCode's `todowrite`), so their lists are
-//! dropped here, before they are logged or reach any client: every ACP `plan` update, and each
-//! to-do tool call with all of its updates.
+//! `todo_write`, Muse's and Gemini's `write_todos`, OpenCode's `todowrite`, Antigravity's
+//! `update_steps`), so their lists are dropped here, before they are logged or reach any client:
+//! every ACP `plan` update, and each to-do tool call with all of its updates. One rule for every
+//! harness, so a harness added later whose checklist tool follows the same shape leaks no raw
+//! checklist call into its chat either (Leo, 2026-12-16: "we need them for ALL agents honestly").
 //!
-//! A to-do call is known by its tool name ([`TODO_TOOLS`], in any case and spelling), or by a
-//! name that says "todo" with an input of a `todos` list of steps that each have a status: a tool
-//! named for something else (an issue sync with its own `todos`) is never one. Its later updates name only its id, so
+//! A to-do call is known by its tool name ([`TODO_TOOLS`], in any case and spelling, also after a
+//! verb the harness puts before it in a title, as agy's "Run update_steps"), or by a name that
+//! says "todo", "step", "plan" or "checklist" with an input of a list of steps that each have a
+//! status (under `todos`, `steps`, `plan`, `checklist` or `items`): a tool named for something
+//! else (an issue sync with its own `todos`) is never one. Its later updates name only its id, so
 //! a chat's to-do call ids are held until its turn ends ([`forget`]), at most [`MAX_HELD`].
 
 use serde_json::Value;
@@ -15,8 +19,21 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 /// To-do tool names, lowercased with every character other than a letter or digit left out.
-const TODO_TOOLS: [&str; 6] =
-    ["todowrite", "todoread", "writetodos", "readtodos", "updatetodos", "updateplan"];
+const TODO_TOOLS: [&str; 7] = [
+    "todowrite",
+    "todoread",
+    "writetodos",
+    "readtodos",
+    "updatetodos",
+    "updateplan",
+    "updatesteps",
+];
+
+/// The `rawInput` keys a checklist tool holds its steps under, across harnesses.
+const LIST_KEYS: [&str; 5] = ["todos", "steps", "plan", "checklist", "items"];
+
+/// Words a checklist tool's own name says, so its input alone is enough to know it.
+const LIST_WORDS: [&str; 4] = ["todo", "step", "plan", "checklist"];
 
 /// Claude Code's own to-do tools (TaskCreate and its kin, 2.1), known only by the name Claude gives
 /// the call: a profile or Claude's own settings can still turn them on. Its `Task` (a subagent),
@@ -49,20 +66,28 @@ fn is_todo_call(update: &Value) -> bool {
                 .iter()
                 .filter_map(|at| update.pointer(at).and_then(Value::as_str)),
         )
-        .any(|name| TODO_TOOLS.contains(&plain(name).as_str()));
+        .any(|name| {
+            let name = plain(name);
+            TODO_TOOLS.iter().any(|tool| name == *tool || name.ends_with(&format!("run{tool}")))
+        });
     let claude_todo = ["/_meta/claude/tool", "/_meta/claudeCode/toolName"]
         .iter()
         .filter_map(|at| update.pointer(at).and_then(Value::as_str))
         .any(|name| CLAUDE_TODO_TOOLS.contains(&name));
-    // Not a plan to approve (plan mode's `rawInput.plan`, which Cursor sends with its todos).
+    // Not a plan to approve (plan mode's `rawInput.plan`, a text, which Cursor sends with its
+    // todos).
     let plan_ask = update.get("kind").and_then(Value::as_str) == Some("switch_mode")
-        || update.pointer("/rawInput/plan").is_some();
-    let todos = update.pointer("/rawInput/todos").and_then(Value::as_array).is_some_and(|todos| {
-        !todos.is_empty()
-            && todos.iter().all(|todo| todo.get("status").is_some_and(Value::is_string))
+        || update.pointer("/rawInput/plan").is_some_and(Value::is_string);
+    let todos = LIST_KEYS.iter().any(|key| {
+        update.pointer(&format!("/rawInput/{key}")).and_then(Value::as_array).is_some_and(|todos| {
+            !todos.is_empty()
+                && todos.iter().all(|todo| todo.get("status").is_some_and(Value::is_string))
+        })
     });
-    // The input alone names no tool: only a call whose own name says "todo" counts by it.
-    let says_todo = names(&["title", "name"]).any(|name| plain(name).contains("todo"));
+    // The input alone names no tool: only a call whose own name says it keeps a checklist
+    // counts by it.
+    let says_todo = names(&["title", "name"])
+        .any(|name| LIST_WORDS.iter().any(|word| plain(name).contains(word)));
     named || claude_todo || (todos && says_todo && !plan_ask)
 }
 
@@ -135,116 +160,6 @@ pub fn forget(session: &str) {
     HELD.lock().unwrap_or_else(|e| e.into_inner()).chats.remove(session);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_plan_is_dropped() {
-        let plan =
-            json!({"sessionUpdate": "plan", "entries": [{"content": "x", "status": "pending"}]});
-        assert!(drops("plan-chat", &plan));
-    }
-
-    #[test]
-    fn a_todo_call_and_its_updates_are_dropped_until_the_turn_ends() {
-        let s = "todo-chat";
-        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "todo_write",
-                          "status": "in_progress"});
-        let done =
-            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"});
-        assert!(drops(s, &call));
-        assert!(drops(s, &call), "asked twice: the tap, then the hub");
-        assert!(drops(s, &done));
-        assert!(drops(s, &done));
-        let other =
-            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2", "status": "completed"});
-        assert!(!drops(s, &other));
-        forget(s);
-        assert!(!drops(s, &done), "a late result after the turn passes");
-    }
-
-    #[test]
-    fn todo_tools_are_known_by_any_spelling_or_by_their_input() {
-        let s = "spelling-chat";
-        for (id, title) in
-            [("a", "TodoWrite"), ("b", "write_todos"), ("c", "todowrite"), ("d", "update_plan")]
-        {
-            let call = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": title});
-            assert!(drops(s, &call), "{title}");
-        }
-        let by_input = json!({"sessionUpdate": "tool_call", "toolCallId": "e", "title": "Update todos",
-                              "rawInput": {"todos": [{"content": "x", "status": "pending"}]}});
-        assert!(drops(s, &by_input));
-        let other_tool = json!({"sessionUpdate": "tool_call", "toolCallId": "s", "title": "sync_issues",
-                                "rawInput": {"todos": [{"content": "x", "status": "open"}]}});
-        assert!(!drops(s, &other_tool), "a tool named for something else keeps its todos input");
-        let plan_ask = json!({"sessionUpdate": "tool_call", "toolCallId": "p", "title": "Ready to code?",
-                              "kind": "switch_mode", "rawInput": {"plan": "1. x",
-                              "todos": [{"content": "x", "status": "pending"}]}});
-        assert!(!drops(s, &plan_ask), "plan mode's approval stays");
-        let script = json!({"sessionUpdate": "tool_call", "toolCallId": "x", "title": "todo-read",
-                            "kind": "execute", "rawInput": {"command": "todo-read"}});
-        assert!(!drops(s, &script), "a shell command named like a to-do tool runs as a command");
-        for (id, title) in [("f", "Bash"), ("g", "Task"), ("h", "Read todo.md")] {
-            let call = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": title});
-            assert!(!drops(s, &call), "{title}");
-        }
-        forget(s);
-    }
-
-    #[test]
-    fn claudes_task_todo_tools_are_dropped_but_its_subagent_and_background_tools_stay() {
-        let s = "claude-task-chat";
-        for (id, tool) in
-            [("a", "TaskCreate"), ("b", "TaskUpdate"), ("c", "TaskList"), ("d", "TaskGet")]
-        {
-            let call = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": tool,
-                              "_meta": {"claude": {"tool": tool}}});
-            assert!(drops(s, &call), "{tool}");
-        }
-        for (id, tool) in [("e", "Task"), ("f", "TaskOutput"), ("g", "TaskStop"), ("h", "Agent")] {
-            let call = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": tool,
-                              "_meta": {"claude": {"tool": tool}}});
-            assert!(!drops(s, &call), "{tool}");
-        }
-        // Only Claude's own name counts: another agent's tool titled TaskCreate is its own.
-        let other = json!({"sessionUpdate": "tool_call", "toolCallId": "i", "title": "TaskCreate"});
-        assert!(!drops(s, &other));
-        forget(s);
-    }
-
-    #[test]
-    fn held_ids_and_chats_are_bounded_and_the_oldest_chat_goes() {
-        let mut held = Held::default();
-        hold(&mut held, "in-flight", "c");
-        for chat in 0..MAX_CHATS + 10 {
-            hold(&mut held, &format!("chat-{chat}"), "c");
-            if chat % 10 == 0 {
-                hold(&mut held, "in-flight", "c");
-            }
-        }
-        assert_eq!(held.chats.len(), MAX_CHATS);
-        assert!(held.chats.contains_key("in-flight"), "a chat that keeps holding ids stays");
-        assert!(!held.chats.contains_key("chat-0"), "the chat that held one longest ago goes");
-        for id in 0..MAX_HELD + 5 {
-            hold(&mut held, "busy", &id.to_string());
-        }
-        assert_eq!(held.chats["busy"].1.len(), MAX_HELD);
-        assert_eq!(held.chats.len(), MAX_CHATS);
-    }
-
-    #[test]
-    fn a_new_call_under_a_held_id_is_not_dropped() {
-        let s = "reuse-chat";
-        assert!(drops(
-            s,
-            &json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "todo_write"})
-        ));
-        let bash = json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Bash"});
-        assert!(!drops(s, &bash));
-        assert!(!drops(s, &json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1"})));
-        forget(s);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "todo_tools_tests.rs"]
+mod tests;

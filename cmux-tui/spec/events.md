@@ -12,13 +12,14 @@ Implemented event lines can appear on subscribe, attach, or control lifecycle st
 
 | Stream | How to start | Event names |
 | --- | --- | --- |
-| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
+| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `sidebar-doc-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `swap.done` (local owner connections), `agent-resume-offer` (local owner connections), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
 | Attach stream v5 | `attach-surface` command | `vt-state`, `output`, `detached`, `overflow` |
 | Attach stream v6 PTY | `attach-surface` command | `vt-state`, `resized`, `output`, `colors-changed`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Attach stream v7 render mode | `attach-surface` command | `render-state`, `render-delta`, `scroll-changed`, `detached`, `overflow` |
 | Browser attach v6 | `attach-surface` command on a browser | `browser-state`, `frame`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Control lifecycle notice | No command; sent after a successful `shutdown-daemon` or `session.shutdown` acknowledgment | `daemon-shutdown` |
 | Control input notice | No command; sent to a connection whose queued input for a creating terminal was not written | `terminal-input-unclaimed` |
+| Control disconnect notice | No command; sent to a client another participant (or the client itself) disconnected with `detach-client` | `client-disconnected-by` |
 | Native owner inventory watch | Trusted Unix `agent-inventory-watch` with `agent-inventory-watch-v1` | `agent-inventory-changed`, `agent-inventory-watch-ended` |
 | Cloud machine state watch | Verified app `apps-machine-state-watch` with `apps-v1` | `apps-cloud-machine` |
 
@@ -41,6 +42,7 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 | `workspace-changed` | subscribe (`deltas`) | `workspace` | protocol 12 additive extension; capability `workspace-metadata-v1` |
 | `frontend-projection-changed` | subscribe | projection subject | protocol 7 |
 | `personal-changed` | subscribe | session | protocol 12; capability `profiles-v1` |
+| `sidebar-doc-changed` | subscribe | session | protocol 12 additive extension; the client echoes `sidebar-doc-deltas-v1` in `set-client-info` |
 | `bookmarks-changed` | subscribe | `browser_profile_id` | protocol 12; capability `bookmarks-v1` |
 | `history-changed` | subscribe | none | protocol 12; capability `history-v1` |
 | `feed-view-changed` | subscribe (owner clients) | none | capability `feed-client-v1` |
@@ -93,9 +95,11 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 | `notification` | subscribe, byte attach, browser attach | `notification` | protocol 6; optional related `surface` |
 | `config-reload-requested` | subscribe | session | protocol 6 |
 | `daemon-shutdown` | control | session | protocol 12; sent after the successful `shutdown-daemon` or `session.shutdown` response |
+| `client-disconnected-by` | control (targeted) | session | protocol 12 additive; only to the disconnected client, before its connection closes |
 | `terminal-input-unclaimed` | control | `terminal_id` | `terminal-input-while-creating-v1`; only to the connection that queued the bytes |
 | `terminal-clipboard-read` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the one frontend subscribed to the terminal |
 | `terminal-clipboard-read-cancelled` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the frontend that got the read |
+| `agent-resume-offer` | subscribe (local Unix connections) | `surface` | protocol 12 additive; never to a page relay or a remote device |
 | `window-title-requested` | subscribe | session | protocol 6 |
 | `machine-usage-changed` | subscribe | session | protocol 12 additive extension; capability `machine-usage-v1` |
 | `activity-changed` | control (targeted) | session | protocol 12 additive extension; capability `vm-activity-v1`; only to `subscribe-activity` connections |
@@ -409,6 +413,86 @@ the commands after it) commits a change. The payload is
 refetch `list-personal`. An unchanged retry publishes nothing. Personal state
 does not advance `workspace_revision`.
 
+A subscriber that says `personal-deltas-v1` in `set-client-info` before
+`subscribe` gets two more fields, so a client that holds a `list-personal`
+reply does not read it whole after every change. The daemon compares what
+`list-personal` answers this client when the event is about to be written with
+what it answered when this subscription was last told.
+
+- `previous_revision`: the `personal_revision` this subscription was last told
+  (when it started, or by its last `personal-changed`). A client applies
+  `workspaces` only when this is the `personal_revision` of the reply it holds;
+  it ignores an event whose `personal_revision` is not above the one it holds,
+  and reads `list-personal` for any other. One event can cover several commits,
+  and `personal_revision` is the state's revision when the event is written.
+- `workspaces`: the change set of the reply's `workspaces`. `removed` names the
+  rows that are gone. `placed` has the rows that are new or moved, in the order
+  they have after the change; each goes right after the row `after` names
+  (`null`: first), and `row` is the row as `list-personal` has it without
+  `index`, which the client sets to each row's place. `count` and `order` are
+  the number of rows after the change and a digest of their keys in order
+  (FNV-1a, 64 bit, over each row's `session_id` then a `0x1f` byte and
+  `workspace_key` then a `0x1e` byte, as 16 hex digits): a client whose result
+  differs reads `list-personal` again. A client that meets a part it does not
+  know reads `list-personal` again.
+
+- `pins`: the change set of the reply's `pins`, sent with `workspaces` and only
+  when a pin changed (the Mac app pins a workspace it adds to its window's
+  room, so an add changes both). `removed` names the pins that are gone and
+  `put` has the pins that are new or name another room now, as `list-personal`
+  has them; the pins stay in the order of `session_id` then `workspace_key`
+  (bytewise). `count` and `digest` are the number of pins after the change and
+  a digest of them in order (FNV-1a, 64 bit, over each pin's `session_id` then
+  a `0x1f` byte, `workspace_key` then a `0x1e` byte and `profile` then a `0x1d`
+  byte, as 16 hex digits). A client whose result differs, or that meets a part
+  it does not know, applies nothing of the event and reads `list-personal`
+  again.
+
+`workspaces` and `pins` are left out when the change is not one of the
+workspace rows' order and the pins alone (a session, profile, group, terminal
+or browser profile record changed, or a workspace row that stays changed its
+group or theme), and all three fields when the daemon could not read the state
+it last told. A remote device
+is told nothing of a workspace it may not see, as its `list-personal` tells it
+nothing; while its rows are not numbered by their place for that reason (a
+hidden workspace comes before them), `workspaces` is left out too.
+
+```text
+object{event:"personal-changed",personal_revision:uint64,previous_revision?:uint64,workspaces?:object{removed:[object{session_id:string,workspace_key:string}],placed:[object{after:object{session_id:string,workspace_key:string}|null,row:object}],count:uint64,order:string},pins?:object{removed:[object{session_id:string,workspace_key:string}],put:[object{session_id:string,workspace_key:string,profile:string}],count:uint64,digest:string}}
+```
+
+### sidebar-doc-changed
+
+| Field | Value |
+| --- | --- |
+| event | `sidebar-doc-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; the client echoes `sidebar-doc-deltas-v1` in `set-client-info` |
+
+Sent to a subscriber that says `sidebar-doc-deltas-v1` in `set-client-info`
+before `subscribe`: the rows of the sidebar document (`sidebar.get`,
+`sidebar-doc-v1`) written since this subscription was last told, so a client
+that holds the document does not read it whole after every change. The daemon
+reads the stored document when a tree, layout or personal event or a
+`surface-exited` is about to be written (the events a client read `sidebar.get`
+again on) and writes this event first when the document changed.
+
+`changes` is the batch a mirror of the document applies (the `sidebar_item`,
+`sidebar_section` rows of `session.events`): one
+`{kind:"state_upsert", resource, id, value}` for each section or item that was
+added or changed, with the row as `sidebar.get` has it, and one
+`{kind:"state_delete", resource, id}` for each that is gone. A client applies
+it only when `previous_revision` is the `revision` of the document it holds; it
+ignores an event whose `revision` is not above the one it holds, and reads
+`sidebar.get` again for any other. `previous_revision` equal to `revision`
+(with no rows) means the daemon cannot say what changed. One event can cover
+several commits. A remote device's event leaves out the rows of a workspace it
+may not see, as its `sidebar.get` does.
+
+```text
+object{event:"sidebar-doc-changed",previous_revision:string,revision:string,changes:[object{kind:"state_upsert"|"state_delete",resource:"sidebar_item"|"sidebar_section",id:string,value?:json}]}
+```
+
 ### bookmarks-changed
 
 | Field | Value |
@@ -524,6 +608,74 @@ the menu bar (its calls are refused and do not count as actions). Only
 the person's own local Unix connections hear it (never a page relay or a
 remote device); the cmux app shows its menu bar badge and Computer Use row
 from it. `remote-host-status` carries the same list in `host.workers`.
+
+### swap.done
+
+| Field | Value |
+| --- | --- |
+| event | `swap.done` |
+| status | implemented |
+| since | capability `live-auto-v1` |
+
+Published by the save router (`live-auto`, `cmux live auto`) once per layer
+for each burst of saves in a watched checkout:
+
+```text
+object{
+  event: "swap.done",
+  worktree: string,
+  layer: "web" | "daemon" | "acpmux" | "swift" | "needs-build",
+  ms: float64,           // save to swapped; for an observed layer, save to dispatch
+  trigger_ms: float64,   // the last save's mtime to the router's dispatch
+  state_kept: bool,
+  paths: [string],       // repo-relative
+  error?: string,        // the swap failed, or the layer is not running
+  reason?: string,       // needs-build: why no layer takes it
+  daemons?: [string],    // daemon/acpmux: what rust-live swapped
+  outcome?: string,      // daemon/acpmux: rust-live's outcome
+}
+```
+
+`web` and `swift` are layers that watch the checkout themselves (the Vite
+dev server's Fast Refresh, the app's live code loop): the router observes
+and reports at dispatch. `daemon` and `acpmux` are handed to rust-live
+(`cmux live start --rust`); the event comes from its receipt, with its
+error when the build or swap failed. A save to Rust the app links (an app
+FFI input) also reports `needs-build`, as do Swift shape changes,
+resources, manifests and project files. A layer that is not running for
+the checkout reports `error` naming the command that starts it. Only the
+person's own local Unix connections hear it (never a page relay or a
+remote device). `live-auto {op:"status"}` carries the last 32.
+
+### agent-resume-offer
+
+| Field | Value |
+| --- | --- |
+| event | `agent-resume-offer` |
+| status | implemented |
+| since | protocol 12 additive |
+
+```text
+object{
+  event: "agent-resume-offer",
+  surface: Id,              // the terminal's runtime surface
+  terminal_id: string|null, // its public term_ id
+  agent: string,            // the `agent hook install` provider id (antigravity for agy)
+  name: string,             // the agent's own name, for the offer's text
+}
+```
+
+A shell started a command (OSC 133 `C`) whose program word is a known agent
+CLI without cmux's hooks, and the person has not turned the offer off
+(`sessions.askAgentResume`) or answered Never for that agent
+(`sessions.agentResumeNeverAsk`). Claude Code and Codex are never offered:
+the cmux shims hook every session they start. An agent whose hooks are
+installed, or whose config file holds something cmux did not write, is not
+offered. The app shows one toast per agent: Turn on (`agent hook install
+<agent>`), Never for that agent, or close (Not now: the next start asks
+again). The daemon reads only the program word of the typed line, in memory;
+only the person's own local Unix connections hear the event (never a page
+relay or a remote device), and it is not replayed.
 
 ### history-changed
 
@@ -1111,8 +1263,17 @@ object{event:"workspace-presentation-changed",workspace:Id,entity:Workspace}
 
 Emitted when a tab's metadata changes without a structural change: its
 pinned flag, its presented directory (and so its git HEAD), or its unread
-notification marker. `entity` is the full refreshed `Tab`. It carries no
-workspace revision.
+notification marker. Also emitted when a tab moves to another index of its
+pane or to another pane that exists: `pane` and `index` name where the tab
+is now, and a client moves its record there. `entity` is the full refreshed
+`Tab`. It carries no workspace revision.
+
+A notification that raises a tab's unread marker, the read or clear that
+takes it down, and a tab move between panes that exist send `tab-changed`
+alone, with no `tree-changed`: a `deltas` subscriber applies the delta and
+does not read the tree again. A `coarse` subscriber receives `tree-changed`
+in its place, as for every delta. A move that adds or removes a pane has no
+delta and sends `tree-changed`.
 
 ```text
 object{event:"tab-changed",workspace:Id,screen:Id,pane:Id,surface:Id,index:usize,entity:Tab,transaction?:string}
@@ -1122,7 +1283,8 @@ After a tab drag command (`move-tab`, `move-tab-to-workspace`,
 `move-tab-to-split`, `move-tab-to-column`, `move-tab-to-new-workspace`), the
 moved tab's `tab-changed` carries the request's `transaction` so the frontend
 that dropped the tab can reconcile its optimistic layout. It follows the
-drag's `tree-changed`.
+drag's `tree-changed` when the drag sends one: `move-tab` between panes that
+exist sends none.
 
 ### tree-changed
 
@@ -1547,6 +1709,34 @@ Example:
 {"event":"daemon-shutdown"}
 ```
 
+### client-disconnected-by
+
+| Field | Value |
+| --- | --- |
+| event | `client-disconnected-by` |
+| status | implemented control event |
+| since | protocol 12 |
+
+Payload:
+
+```text
+object{event:"client-disconnected-by",by?:SizeDetachActor}
+```
+
+Meaning: Sent on the control queue of a client that a participant disconnected with
+`detach-client` (the whole client, not one view), before its connection closes. It is sent
+even when the client has not attached a terminal yet, so a client with no stream still learns
+why it was closed. `by` names the participant that asked (`user_id`, `display_name`,
+`device_name`); it is absent when the request named nobody. A client that receives it does not
+reconnect by itself. Each attached stream of the client also gets `detached` with
+`reason:"disconnected-by"`.
+
+Example:
+
+```json
+{"event":"client-disconnected-by","by":{"display_name":"Lawrence","device_name":"iPhone"}}
+```
+
 ### terminal-input-unclaimed
 
 | Field | Value |
@@ -1574,6 +1764,32 @@ Example:
 
 ```json
 {"event":"terminal-input-unclaimed","terminal_id":"51000000000040008000000000000001","bytes_base64":"bHMNCg==","reason":"failed"}
+```
+
+### phone-open-link
+
+| Field | Value |
+| --- | --- |
+| event | `phone-open-link` |
+| status | implemented targeted control event |
+| since | protocol 12 |
+
+Payload:
+
+```text
+object{event:"phone-open-link",terminal_id:string,url:string}
+```
+
+Meaning: A program in terminal `terminal_id` asked a browser for `url` while this phone drove
+the terminal (`offer-link-to-phone`, [commands.md](commands.md#offer-link-to-phone)). Sent on the
+control queue of one connection of that phone that is attached to the terminal and declared
+`phone-open-link-v1` in `set-client-info`. The phone opens the page in its own browser; the
+Mac does not open it. Never replayed.
+
+Example:
+
+```json
+{"event":"phone-open-link","terminal_id":"term_0123456789abcdef0123456789abcdef","url":"https://github.com/login/device"}
 ```
 
 ### device-setup-step
@@ -1829,6 +2045,8 @@ object{event:"output",surface:Id,data:Base64,colors?:TerminalColors}
 Meaning: Live PTY bytes applied after the `vt-state` snapshot. Chunks preserve byte order for the attached surface. Chunk boundaries are implementation details. Hosted output that atomically changes authored colors includes the complete `colors` value to apply with that chunk.
 
 Without `attach-output-coalesce-v1`, each PTY read is one `output` event. A connection that declared `attach-output-coalesce-v1` in `set-client-info` before a bytes attach (see `attach-surface`, `output_coalesce_ms`) gets at most one `output` per interval (default 16.667 ms): the bytes of one interval concatenated in order, the first bytes after an idle interval at once, at most about 1 MiB per event, and any held bytes before any other attach event. Its `scroll-changed` events follow the same interval (the newest position). The event's shape is unchanged.
+
+`attach-frames-v1` (direct local Unix connections only; refused on a WebSocket, the remote entry, and remote/stamped Unix connections such as `carrier-role`, `owner-phone`, `set-client-info {remote: true}`, or `cloud-mobile-chat-v1`, and stripped by line-framed `Service::MuxControl` bridges): a connection that declared it in `set-client-info` gets each plain `output` of its byte attach and its snapshot viewer as a binary OUTPUT frame instead of this line, in the same order among the stream's JSON lines. A frame starts with byte `0xFF` (never the first byte of a JSON line) and a 16-byte little-endian header: `u8 0xFF`, `u8 kind` (1 = OUTPUT), `u16 stream` (0: the connection's only attach), `u32 len`, `u64 offset` (the terminal stream offset of the payload's first byte; a snapshot viewer's JSON `offset` is the end, so the first frame after a READY starts at the READY's `offset`), then `len` raw PTY bytes and no newline. `output` with `colors`, and every other event, stays a JSON line. Wire details: `plans/cmux-next/app-daemon-connection-DESIGN.md` section 3.2.
 
 Example:
 

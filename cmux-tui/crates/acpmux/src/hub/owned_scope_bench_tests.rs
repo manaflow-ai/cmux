@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! The owned-tasks number (cmuxterm-hq#9096, proposal 2): open and close 50 chats on one hub,
 //! then shut the hub down as the daemon does and drop it, counting the runtime's live tasks and
 //! this process's live descendant processes before the hub and after each step. Everything the
@@ -73,7 +74,7 @@ async fn settle(tasks: usize, children: usize) -> (usize, usize) {
 async fn open_and_close_50_chats_then_the_hub_leaves_no_task_or_process() {
     use crate::config::{Config, StoreMode};
     let (tasks_before, children_before) = (live_tasks(), descendants());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;

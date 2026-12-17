@@ -17,6 +17,8 @@ mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
 #[cfg(unix)]
+mod agent_move_v2;
+#[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
 mod agent_start;
@@ -28,6 +30,8 @@ mod agent_vocabulary;
 mod agents;
 #[cfg(unix)]
 mod agents_doctor;
+#[cfg(unix)]
+mod api_tokens;
 #[cfg(unix)]
 mod app;
 pub(crate) mod app_action_help;
@@ -44,6 +48,8 @@ mod apps_place;
 #[cfg(unix)]
 mod apps_run;
 #[cfg(unix)]
+mod artifact;
+#[cfg(unix)]
 mod attention;
 #[cfg(unix)]
 mod auth_handoff;
@@ -57,22 +63,32 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
+mod breakglass;
+#[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
+mod cloud_host_call;
+#[cfg(unix)]
+mod device_login;
+mod engine_verbs;
+#[cfg(unix)]
+mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
 mod chat_cd;
 #[cfg(unix)]
-mod chat_move;
+mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
-mod chat_start;
+pub(crate) mod chat_start;
 #[cfg(unix)]
 mod chief;
 mod chief_target;
@@ -81,6 +97,8 @@ mod closed_hint;
 mod cloud_agent;
 #[cfg(unix)]
 mod cloud_api;
+#[cfg(unix)]
+mod cloud_apps_relay;
 #[cfg(unix)]
 mod cloud_auth_handoff_relay;
 #[cfg(unix)]
@@ -95,6 +113,8 @@ mod cloud_environment;
 mod cloud_hands;
 mod cloud_help;
 #[cfg(unix)]
+mod cloud_install_post;
+#[cfg(unix)]
 mod cloud_journey;
 #[cfg(unix)]
 mod cloud_machine_auth;
@@ -103,9 +123,11 @@ mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
 #[cfg(unix)]
+mod cloud_pair_invite_watch;
+#[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
-mod cloud_preflight;
+mod cloud_preview;
 #[cfg(unix)]
 mod cloud_provider;
 #[cfg(unix)]
@@ -115,13 +137,17 @@ mod cloud_retention;
 #[cfg(unix)]
 mod cloud_route;
 #[cfg(unix)]
-mod cloud_run_account;
-#[cfg(unix)]
 mod cloud_secret;
 #[cfg(unix)]
 mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
+#[cfg(unix)]
+mod cloud_watch;
+#[cfg(unix)]
+mod cloud_web_session;
+#[cfg(unix)]
+mod cloud_wire_watch;
 #[cfg(unix)]
 mod cloud_workspaces;
 mod code_mode;
@@ -129,11 +155,21 @@ mod code_mode;
 mod codex_app_server;
 mod command;
 mod completion;
+#[cfg(unix)]
+mod env_command;
+#[cfg(unix)]
+mod feedback;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
 #[cfg(unix)]
+mod mac_screen_view;
+#[cfg(unix)]
 mod notification_banners;
+#[cfg(unix)]
+mod vault;
+#[cfg(unix)]
+mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
 mod autocloud;
@@ -146,6 +182,7 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+mod egress_status;
 mod event_match;
 #[cfg(unix)]
 mod ext;
@@ -154,6 +191,7 @@ mod federation;
 mod fix_command;
 #[cfg(unix)]
 mod frontend_browser;
+mod hook_emit_deadline;
 #[cfg(unix)]
 mod host_mount;
 mod hosts;
@@ -184,6 +222,8 @@ mod mcp_servers;
 #[cfg(unix)]
 mod ps_gc;
 #[cfg(unix)]
+mod repo_archive;
+#[cfg(unix)]
 mod repo_hold;
 #[cfg(unix)]
 mod repo_mcp_lazy;
@@ -210,7 +250,11 @@ mod vm_bootstrap;
 #[cfg(unix)]
 mod vm_cleanup;
 #[cfg(unix)]
+mod vm_exec_input;
+#[cfg(unix)]
 mod vm_gcp;
+#[cfg(unix)]
+mod vm_logout;
 #[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
@@ -277,14 +321,27 @@ pub(crate) use remote_host::confirm_allow_agents;
 pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
+mod agent_card_cmd;
+#[cfg(unix)]
+mod cloud_scope;
+mod idempotency;
+use idempotency::{apply_idempotency_key, idempotency_key};
 #[cfg(unix)]
 mod machine_doctor;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
+mod machine_keep_warm;
+#[cfg(unix)]
 mod machine_link;
 #[cfg(unix)]
+mod machine_list_reads;
+#[cfg(unix)]
+mod machine_preview;
+#[cfg(unix)]
 mod machine_request;
+#[cfg(unix)]
+mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;
 #[cfg(unix)]
@@ -322,6 +379,7 @@ mod remote_host_grants;
 mod resolve;
 mod root_help;
 mod scope_help;
+use scope_help::unknown_scope;
 mod screen_help;
 #[cfg(unix)]
 mod script;
@@ -330,6 +388,8 @@ mod setup;
 #[cfg(unix)]
 mod share_cli;
 mod shorthand;
+#[cfg(unix)]
+mod sign_clones;
 #[cfg(unix)]
 mod skew;
 #[cfg(unix)]
@@ -340,6 +400,8 @@ mod skill;
 #[cfg(unix)]
 mod status;
 mod stream_output;
+#[cfg(unix)]
+mod stress_mock;
 mod surface;
 mod tab_capabilities;
 // `cmux theme` (16-color schemes); dispatched with the other Unix scopes in `run`.
@@ -357,9 +419,12 @@ mod tmux_attach;
 // `cmux wallpaper`: the window picture and how it switches by itself.
 mod topology_help;
 #[cfg(unix)]
+mod usage_insights;
+#[cfg(unix)]
 mod video;
 #[cfg(unix)]
 mod wallpaper;
+mod welcome;
 mod wire;
 #[cfg(unix)]
 mod workflow;
@@ -492,12 +557,11 @@ pub(super) fn is_remote_invocation(args: &[String]) -> bool {
     false
 }
 
-/// Whether the words after `remote` keep argv in the remote command family:
-/// none, a flag, `help`, one of its actions, or any word asked for `--help`
-/// (the remote family's help lists its actions). Any other word is an app
-/// action's CLI name (`remote new-group`, `remote reconnect`), which the app
-/// action fallback runs; a word no app action has is refused as an unknown
-/// remote action there (see ``unknown_remote_action``).
+/// Whether the words after `remote` keep argv in the remote command family: none, a flag, `help`,
+/// one of its actions, or any word asked for `--help` (the remote family's help lists its actions).
+/// Any other word is an app action's CLI name (`remote new-group`, `remote reconnect`), which the
+/// app action fallback runs; a word no app action has is refused as an unknown remote action there
+/// (see ``unknown_remote_action``).
 fn remote_family_word(rest: &[String]) -> bool {
     rest.first().is_none_or(|word| {
         word.starts_with('-')
@@ -555,6 +619,8 @@ pub(super) struct GlobalArgs {
     pub machine: Option<String>,
     /// The cmux app's control socket, for the scopes the app owns.
     pub app_socket: Option<PathBuf>,
+    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
+    pub paired_daemon_socket: Option<PathBuf>,
     /// `--idempotency-key`: the key a failed mutation printed, reused so a
     /// retry cannot apply the change twice.
     pub idempotency_key: Option<String>,
@@ -645,58 +711,9 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-];
-
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope>
-/// --help`; `cmux device help`, the one spelling `device` answers) for a
-/// scope in [`OWN_HELP_SCOPES`] the parser's help does not take. Global
-/// options change no help text and are dropped wherever they stood, so the
-/// scope is the first word every early dispatch reads (`raw_args.first()`
-/// for `chats` and `harness`). No-op elsewhere.
-pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
-    rewrite_help_word_on(args, Surface::current());
-}
-
-fn rewrite_help_word_on(args: &mut Vec<String>, surface: Surface) {
-    let Ok((_, command_args)) = parse_globals(args) else {
-        return;
-    };
-    let [help, scope] = command_args.as_slice() else {
-        return;
-    };
-    if help != "help" || !OWN_HELP_SCOPES.contains(&scope.as_str()) || surface.accepts(scope) {
-        return;
-    }
-    let own_help = if scope == "device" { "help" } else { "--help" };
-    *args = vec![scope.clone(), own_help.to_string()];
-}
+pub(crate) use extra_help::rewrite_help_word;
+#[cfg(test)]
+use extra_help::{OWN_HELP_SCOPES, rewrite_help_word_on};
 
 /// A scope's usage error when the scope prints its usage block as the
 /// refusal: the `--json` envelope (the usage in `details.usage`) under
@@ -757,23 +774,27 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// acpmux's (`--json` is a global clap option there).
 /// `agent` is not one of them: its verbs acpmux runs (agent_engine_requested, agent_acp_scope_args) take
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
-const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "send", "inbox"];
+const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
 
-/// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
-/// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
-/// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
-/// cmux"). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
-pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
+pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
-/// `cmux --json <scope> …` for a scope `main` routes by its first word: the
-/// leading `--json` moves to just after the scope word (to the end for `host`
-/// and `harness run`), where that scope's own parser reads it, so `cmux --json
-/// chats list` is `cmux chats --json list` (docs/cli-conventions.md in
-/// cmuxterm-hq: `--json` goes anywhere).
-/// `link` prints JSON only: a leading `--json` or `--jsonl` there becomes
-/// one `--json` after the word, which only shapes a refusal. Any other leading option stays where it is, and the parser's
-/// refusal names the right form. `device` keeps its own handling
-/// (devices::device_args).
+/// `cmux --json <scope> …` for a scope `main` routes by its first word: the leading `--json` moves
+/// to just after the scope word (to the end for `host` and `harness run`), where that scope's own
+/// parser reads it, so `cmux --json chats list` is `cmux chats --json list`
+/// (docs/cli-conventions.md in cmuxterm-hq: `--json` goes anywhere). `link` prints JSON only: a
+/// leading `--json` or `--jsonl` there becomes one `--json` after the word, which only shapes a
+/// refusal. Any other leading option stays where it is, and the parser's refusal names the right
+/// form. `device` keeps its own handling (devices::device_args). The typed words as dispatch reads
+/// them: `help X` as `X --help`, acpmux's list spellings (`chat ls`, `agents ls`: chat_start.rs
+/// `list_spellings`), then a leading `--json` after its scope. The list spellings go before the
+/// hoist, which moves `--json` past the scope word they read.
+pub(crate) fn normalize_args(args: &mut Vec<String>) {
+    rewrite_help_word(args);
+    #[cfg(unix)]
+    chat_start::list_spellings(args);
+    hoist_leading_json(args);
+}
+
 pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
     let lead = args.iter().take_while(|word| matches!(word.as_str(), "--json" | "--jsonl")).count();
     let (Some(scope), Some(rest)) = (args.get(lead).cloned(), args.get(lead..)) else {
@@ -796,7 +817,9 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
     } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str()) || agent_runs_in_acpmux(rest))
+        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
+            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
+            || agent_runs_in_acpmux(rest))
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
@@ -924,12 +947,39 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
 }
 
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
-    let surface = Surface::current();
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
+        match command::hook_emit_budget(&command) {
+            Ok(Some(deadline)) => {
+                let (args, usage) = (args.to_vec(), startup_usage.to_owned());
+                return hook_emit_deadline::within(deadline, move || run_unbounded(&args, &usage));
+            }
+            Err(error) => return early_usage_error(args, &error.0),
+            Ok(None) => {}
+        }
     }
+    run_unbounded(args, startup_usage)
+}
+
+fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
+    let surface = Surface::current();
     // `cmux completion zsh|bash|fish` and the scripts' `cmux __complete -- WORDS`.
     if let Some(code) = completion::run_if_requested(args) {
+        return code;
+    }
+    // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
+    // Cloud machines are Linux: Windows has no scope to apply.
+    #[cfg(unix)]
+    if let Some(code) = cloud_scope::run_if_refused(args) {
+        return code;
+    }
+    // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
+    // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
+    if let Some(code) = agent_card_cmd::run_if_requested(args) {
+        return code;
+    }
+    // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
+    if let Some(code) = welcome::run_if_requested(args) {
         return code;
     }
     #[cfg(unix)]
@@ -945,6 +995,11 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
+    #[cfg(unix)]
+    if let Some(code) = breakglass::run_if_requested(args) {
+        return code;
+    }
     // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
     // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
     #[cfg(unix)]
@@ -1002,6 +1057,11 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `login` with no cmux app to answer (or `--device`): sign in by link, print a CMUX_TOKEN.
+    #[cfg(unix)]
+    if let Some(code) = device_login::run_if_requested(args) {
+        return code;
+    }
     // `login` and `logout` are `vm sign-in` and `vm sign-out`, which the Cloud alias below runs.
     #[cfg(unix)]
     let account_args;
@@ -1038,6 +1098,16 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
             }
         }
     };
+    #[cfg(unix)]
+    let cloud_open_args;
+    #[cfg(unix)]
+    let args = match vm::cloud_open_alias(args) {
+        Some(rewritten) => {
+            cloud_open_args = rewritten;
+            cloud_open_args.as_slice()
+        }
+        None => args,
+    };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]
     let list_args;
@@ -1060,9 +1130,9 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_cd::run_if_requested(args) {
         return code;
     }
-    // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
+    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
     #[cfg(unix)]
-    if let Some(code) = chat_move::run_if_requested(args) {
+    if let Some(code) = chat_pause::run_if_requested(args) {
         return code;
     }
     // `chat send` from a coding agent is the agent's message, not the owner's
@@ -1104,15 +1174,16 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_if_requested(args))
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
+        .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
-        .or_else(|| cloud_preflight::run_if_requested(args))
         .or_else(|| hub::run_if_requested(args))
         .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
+        .or_else(|| api_tokens::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
@@ -1121,34 +1192,46 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
+        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
         .or_else(|| cloud_secret::run_if_requested(args))
+        .or_else(|| vault::run_if_requested(args))
+        .or_else(|| env_command::run_if_requested(args))
         .or_else(|| cloud_connect::run_if_requested(args))
         .or_else(|| cloud_team_keys::run_if_requested(args))
         .or_else(|| cloud_provider::run_if_requested(args))
         .or_else(|| key_broker::run_if_requested(args))
         .or_else(|| cloud_start_chat::run_if_requested(args))
+        .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
-        .or_else(|| cloud_run_account::run_if_requested(args))
         .or_else(|| cloud_retention::run_if_requested(args))
         .or_else(|| cloud_pause_all::run_if_requested(args))
+        .or_else(|| vm_usage::run_if_requested(args))
         .or_else(|| cloud_repo::run_if_requested(args))
         .or_else(|| cloud_client_session::run_if_requested(args))
         .or_else(|| cloud_machine_auth::run_if_requested(args))
         .or_else(|| cloud_machine_io::run_if_requested(args))
         .or_else(|| cloud_api::run_if_requested(args))
         .or_else(|| cloud_hands::run_if_requested(args))
+        .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
+        .or_else(|| cloud_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
+        .or_else(|| cloud_install_post::run_if_requested(args))
+        .or_else(|| cloud_web_session::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
+        .or_else(|| machine_keep_warm::run_if_requested(args))
+        .or_else(|| machine_resize::run_if_requested(args))
+        .or_else(|| machine_preview::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
         .or_else(|| machine_doctor::run_if_requested(args))
         .or_else(|| safe_mode::run_if_requested(args))
+        .or_else(|| sign_clones::run_if_requested(args))
         .or_else(|| ps_gc::run_if_requested(args))
         .or_else(|| apps_list::run_if_requested(args))
         .or_else(|| apps_place::run_if_requested(args))
@@ -1158,7 +1241,9 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| community::run_if_requested(args))
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
+        .or_else(|| artifact::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
+        .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
         .or_else(|| change_background::run_if_requested(args))
         .or_else(|| customize::run_if_requested(args))
@@ -1168,16 +1253,15 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| remote_host::run_if_requested(args))
         .or_else(|| computer_use::run_if_requested(args))
         .or_else(|| attention::run_if_requested(args))
+        .or_else(|| fs_stranded::run_if_requested(args))
         .or_else(|| share_requests::run_if_requested(args))
         .or_else(|| tmux_attach::run_if_requested(args))
         .or_else(|| notification_banners::run_if_requested(args))
+        .or_else(|| feedback::run_if_requested(args))
         .or_else(|| status::run_args(args))
+        // `cmux identify` in a cmux-tui pane answers for the pane's own session.
+        .or_else(|| pane_identify::run_if_requested(args))
     {
-        return code;
-    }
-    // `cmux identify` in a cmux-tui pane answers for the pane's own session.
-    #[cfg(unix)]
-    if let Some(code) = pane_identify::run_if_requested(args) {
         return code;
     }
     if let Some(code) = skill::run_if_requested(args) {
@@ -1338,7 +1422,9 @@ fn daemon_settings_scope(command_args: &[String]) -> bool {
         {
             false
         }
-        Some("get" | "set" | "reset" | "unset" | "edit" | "history" | "undo" | "restore") => true,
+        Some(
+            "get" | "explain" | "set" | "reset" | "unset" | "edit" | "history" | "undo" | "restore",
+        ) => true,
         _ => false,
     }
 }
@@ -1404,10 +1490,14 @@ fn parse_command(
                 Ok(ParsedCommand::Help(Some(scope.clone())))
             }
             Some(scope) if surface.accepts(shorthand::scope(scope)) => {
-                Ok(ParsedCommand::Help(Some(shorthand::scope(scope).to_string())))
+                let words = std::iter::once(shorthand::scope(scope).to_owned())
+                    .chain(command_args.iter().skip(2).cloned())
+                    .collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) if app_action_help::has_section(scope) => {
-                Ok(ParsedCommand::Help(Some(scope.clone())))
+                let words = command_args.iter().skip(1).cloned().collect::<Vec<_>>();
+                Ok(ParsedCommand::Help(scope_help::resource_topic(&words, surface)))
             }
             Some(scope) => Err(unknown_scope(scope, surface)),
         };
@@ -1419,39 +1509,7 @@ fn parse_command(
         return Ok(command);
     }
     if has_help_option(&command_args) {
-        let words = command_args
-            .iter()
-            .take_while(|value| value.as_str() != "--")
-            .filter(|value| !value.starts_with('-'))
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let topic = match words.as_slice() {
-            ["server", action, ..]
-                if matches!(
-                    *action,
-                    "start" | "ensure" | "status" | "stats" | "stop" | "restart" | "reload-config"
-                ) =>
-            {
-                Some(format!("server {action}"))
-            }
-            [scope @ ("workspace" | "screen" | "pane" | "tab"), .., "rename"] => {
-                Some(format!("{scope} rename"))
-            }
-            ["machine", "ls" | "list"] => Some("machine ls".to_owned()),
-            // `cmux machine reconnect --help`: an app verb the grammar does not run gets its own
-            // help, not the scope's (the Cloud and remote command matrix).
-            [scope, verb]
-                if app_action_help::has_section(scope)
-                    && app_action_help::verb_help(scope, verb).is_some()
-                    && !grammar_runs(&command_args, surface) =>
-            {
-                Some(format!("{scope} {verb}{APP_ACTION_TOPIC}"))
-            }
-            [scope, ..] if surface.accepts(scope) || app_action_help::has_section(scope) => {
-                Some((*scope).to_string())
-            }
-            _ => None,
-        };
+        let topic = scope_help::resource_topic(&command_args, surface);
         return Ok(ParsedCommand::Help(topic));
     }
     if command_args.first().map(String::as_str) == Some("server")
@@ -1471,22 +1529,6 @@ fn parse_command(
         }
     }
     Ok(ParsedCommand::Command { global, plan })
-}
-
-fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
-    // A scope the root help lists whose own dispatcher did not take these
-    // words (`cmux identify zzz`, `cmux device zzz`): the scope is real, the
-    // words are not; name its help (docs/cli-conventions.md in cmuxterm-hq).
-    if surface == Surface::Cmux
-        && listed_scope(crate::localization::catalog().local_server.cmux_root_help, scope)
-    {
-        return UsageError::new(format!(
-            "unknown or incomplete {scope} command; run `cmux {scope} --help` for its commands"
-        ));
-    }
-    let suggestion = internal::classic_verbs::resource_command(scope)
-        .or_else(|| suggestion(scope, surface.scopes()));
-    UsageError::new(crate::localization::catalog().local_server.unknown_scope(scope, suggestion))
 }
 
 /// Whether `help` (a root help text) lists `scope` as a scope row: two
@@ -1565,6 +1607,15 @@ fn scan_globals(
         }
         if value == "--" {
             after_separator = true;
+            command.push(value.clone());
+            index += 1;
+            continue;
+        }
+        // Preview audience and bootstrap switches have no value. Keep the next
+        // word available for global output flags instead of consuming it as payload.
+        if command.get(..2).is_some_and(|words| words == ["cloud", "preview"])
+            && matches!(value.as_str(), "--link" | "--team" | "--bootstrap" | "--open")
+        {
             command.push(value.clone());
             index += 1;
             continue;
@@ -1701,12 +1752,15 @@ fn scan_globals(
     Ok((global, command))
 }
 
-/// `machine add|vault`'s value-less switches (`machine_join::own_switch`) and the chat
-/// commands' (`chat_start::own_switch`); none on Windows, where those verbs do not exist.
+/// `machine add|revoke|rotate|vault`'s value-less switches (`machine_join::own_switch`), the
+/// chat commands' (`chat_start::own_switch`) and `move|teleport|evacuate`'s
+/// (`agent_move::own_switch`); none on Windows, where those verbs do not exist.
 fn own_switch(command: &[String], flag: &str) -> bool {
     #[cfg(unix)]
     {
-        machine_join::own_switch(command, flag) || chat_start::own_switch(command, flag)
+        machine_join::own_switch(command, flag)
+            || chat_start::own_switch(command, flag)
+            || agent_move::own_switch(command, flag)
     }
     #[cfg(not(unix))]
     {
@@ -1747,31 +1801,6 @@ fn has_help_option(args: &[String]) -> bool {
         index += if option_takes_value(value) { 2 } else { 1 };
     }
     false
-}
-
-fn idempotency_key(value: &str) -> Result<String, UsageError> {
-    cmux_tui_core::resource::validate_idempotency_key(value)
-        .map_err(|error| UsageError::new(error.message))?;
-    Ok(value.to_owned())
-}
-
-/// Moves a global `--idempotency-key` onto the one daemon mutation the
-/// command sends. Anything else has no key to reuse.
-fn apply_idempotency_key(plan: &mut CommandPlan, key: Option<&str>) -> Result<(), UsageError> {
-    let Some(key) = key else { return Ok(()) };
-    match plan {
-        CommandPlan::Protocol(request)
-            if request.operation.class() == cmux_tui_core::resource::OperationClass::Mutation =>
-        {
-            request.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        CommandPlan::AgentMessage(message) => {
-            message.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        _ => Err(UsageError::new("--idempotency-key is accepted only for mutations")),
-    }
 }
 
 fn global_value(args: &[String], index: usize, flag: &str) -> Result<String, UsageError> {
@@ -2010,6 +2039,7 @@ USAGE
   cmux machine <selector> show
   cmux machine <selector> session list
   cmux machine <selector> session <selector> open
+  cmux machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for \"why\" [--until DONE|2h] [--json]
 ";
 
 const SESSION_HELP_PREFIX: &str = "\
@@ -2109,7 +2139,7 @@ USAGE
   cmux agent <agent> focus
   cmux agent report --terminal <selector> --state working|blocked|idle|ended|unknown --source <value>
   cmux agent hook install|uninstall|status [provider...]
-  cmux agent hook emit --source <agent> --event <native-event> [--terminal <id>]
+  cmux agent hook emit --source <agent> --event <native-event> [--terminal <id>] [--deadline-ms <n>]
   cmux agent plugin list
   cmux agent plugin install <git-url> [--name <value>] [--force]
   cmux agent plugin use|update|remove <name-or-id>

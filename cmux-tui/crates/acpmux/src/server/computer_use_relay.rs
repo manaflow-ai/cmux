@@ -37,12 +37,14 @@
 use std::sync::Arc;
 
 use cmux_computer_use::tools;
+use cmux_computer_use::wire::TargetScope;
 use serde_json::{Value, json};
 
 use super::conn_auth::ConnAuth;
 use super::{Conn, Origin};
 use crate::computer_use::client::{Caller, Outcome, SocketDaemon};
 use crate::hub::Hub;
+use crate::machine_record::Requester;
 use crate::rpc::{RpcError, method};
 
 /// How long `computer_use_machines` waits for each peer's state.
@@ -90,6 +92,13 @@ pub(super) fn admit(origin: Origin, auth: ConnAuth, device: Option<&DeviceRecord
     }
 }
 
+/// Whose machine a call admitted to run here comes from, for the Control gate: the person's own
+/// acpmux daemon (its peer token, `ConnAuth::peer_daemon`) is their own machine; a paired
+/// client credential may be anyone the person gave it to, so it is not.
+pub(super) fn requester(auth: ConnAuth) -> Requester {
+    if auth.peer_daemon() { Requester::OwnMachine } else { Requester::Other }
+}
+
 /// A device name as the person sees it, without control characters.
 fn machine_label(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -111,6 +120,7 @@ pub(super) struct CallParams {
     pub call_id: String,
     /// The agent cursor's tag on the calling machine (`CallContext::tag`), empty for none.
     pub tag: String,
+    pub scope: Option<TargetScope>,
 }
 
 pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
@@ -152,6 +162,27 @@ pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
     if session.is_empty() || call_id.is_empty() {
         return Err(refused("invalid_arguments", "session and call_id are required"));
     }
+    let scope = match params.get("scope") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => {
+            let field = |key: &str| {
+                map.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            };
+            let app_id = field("app_id")
+                .ok_or_else(|| refused("invalid_arguments", "scope.app_id is required"))?;
+            let window_id = field("window_id")
+                .ok_or_else(|| refused("invalid_arguments", "scope.window_id is required"))?;
+            if app_id.len() > 256
+                || window_id.len() > 256
+                || app_id.chars().any(char::is_control)
+                || window_id.chars().any(char::is_control)
+            {
+                return Err(refused("invalid_arguments", "scope is not valid"));
+            }
+            Some(TargetScope { app_id: app_id.to_owned(), window_id: window_id.to_owned() })
+        }
+        Some(_) => return Err(refused("invalid_arguments", "scope must be an object")),
+    };
     Ok(CallParams {
         machine,
         name,
@@ -160,6 +191,7 @@ pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
         label: text("label", 120)?,
         call_id,
         tag: text("tag", 240)?,
+        scope,
     })
 }
 
@@ -187,6 +219,35 @@ fn link_error(e: RpcError) -> RpcError {
     RpcError::new(e.code, message).with_data(data)
 }
 
+/// What the far machine's session key starts with: the caller's chat id alone is a key an older
+/// far daemon resolves as that chat, which it mirrors from this one, and forwards the call back
+/// here as the chat's request, with the tool `name` dropped (`peer_forward.rs`; the call failed
+/// as `unknown Computer Use tool ""`). No chat id or name starts with it, so no daemon reads it
+/// as one. The far machine keeps it inside its own `remote:<machine>:` session (`run_here`).
+pub(super) const ONWARD_SESSION_PREFIX: &str = "cu:";
+
+/// The call as sent on to the machine it names: no `machine`, and the session key under
+/// [`ONWARD_SESSION_PREFIX`].
+pub(super) fn onward(call: &CallParams) -> Value {
+    let session = if call.session.starts_with(ONWARD_SESSION_PREFIX) {
+        call.session.clone()
+    } else {
+        format!("{ONWARD_SESSION_PREFIX}{}", call.session)
+    };
+    let mut onward = json!({
+        "name": call.name,
+        "arguments": call.arguments,
+        "session": session,
+        "label": call.label,
+        "call_id": call.call_id,
+        "tag": call.tag,
+    });
+    if let Some(scope) = &call.scope {
+        onward["scope"] = serde_json::to_value(scope).unwrap_or(Value::Null);
+    }
+    onward
+}
+
 /// `_acpmux/computer_use_call`.
 pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let device = device_record(hub, conn.device.as_deref());
@@ -194,23 +255,15 @@ pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     match admit(conn.origin, conn.auth, device.as_ref()) {
         Admission::Refused(why) => Err(refused("computer_use_remote_denied", why)),
         Admission::Forward => {
+            let onward = onward(&call);
             let Some(machine) = call.machine else {
                 return Err(refused(
                     "invalid_arguments",
                     "name a machine; this machine's own calls go to its worker directly",
                 ));
             };
-            let onward = json!({
-                "name": call.name,
-                "arguments": call.arguments,
-                "session": call.session,
-                "label": call.label,
-                "call_id": call.call_id,
-                "tag": call.tag,
-            });
             if let Some(peer) = hub.peer_by_name(&machine) {
-                return peer
-                    .request(method::MUX_COMPUTER_USE_CALL, onward)
+                return super::peer_targeted::request(&peer, method::MUX_COMPUTER_USE_CALL, onward)
                     .await
                     .map_err(link_error);
             }
@@ -241,7 +294,7 @@ pub(super) async fn call(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
                     "a call runs on one machine only",
                 ));
             }
-            run_here(call, machine).await
+            run_here(call, machine, requester(conn.auth)).await
         }
     }
 }
@@ -255,18 +308,30 @@ pub(crate) async fn run_from(machine: &str, params: &Value) -> Result<Value, Rpc
     if call.machine.is_some() {
         return Err(refused("computer_use_remote_denied", "a call runs on one machine only"));
     }
-    run_here(call, machine_label(machine)).await
+    // The hub carrier proved a machine of the person's own account.
+    run_here(call, machine_label(machine), Requester::OwnMachine).await
 }
 
 /// Run `call` here for `machine`, which the transport proved is one the person let drive this
 /// daemon. The origin the worker sees is built here, never taken from the request.
-async fn run_here(call: CallParams, machine: String) -> Result<Value, RpcError> {
-    // A machine joined to a team runs another machine's call only with
-    // its person's control consent there.
-    if crate::cli::cloud_join::require_joined_consent("control").is_err() {
+async fn run_here(
+    call: CallParams,
+    machine: String,
+    requester: Requester,
+) -> Result<Value, RpcError> {
+    // A joined machine runs the person's own machine's call unless its person turned Control
+    // off here (joining is the consent); anyone else's needs Control granted.
+    if crate::machine_record::require_joined_consent_from("control", requester).is_err() {
         return Err(refused(
             "computer_use_consent_required",
-            "this machine needs its person's control consent before another machine may use it",
+            match requester {
+                Requester::OwnMachine => {
+                    "Control is turned off on this machine; its person turns it on in Settings > Devices or with `acpmux host consent grant --control`"
+                }
+                Requester::Other => {
+                    "this machine needs its person's control consent before another machine may use it"
+                }
+            },
         ));
     }
     let origin = json!({"kind": "remote", "machine": machine, "same_account": true});
@@ -277,7 +342,9 @@ async fn run_here(call: CallParams, machine: String) -> Result<Value, RpcError> 
         format!("{} on {machine}", call.label)
     };
     let outcome = tokio::task::spawn_blocking(move || {
-        let caller = Caller::new(SocketDaemon::from_env(), session, label).with_origin(origin);
+        let caller = Caller::new(SocketDaemon::from_env(), session, label)
+            .with_origin(origin)
+            .with_scope(call.scope.clone());
         caller.set_cursor_tag(&call.tag);
         caller.call(&call.name, &call.arguments, &call.call_id)
     })
@@ -385,6 +452,6 @@ pub(super) async fn machines(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcEr
     Ok(json!({"machines": rows}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "computer_use_relay_tests.rs"]
 mod tests;

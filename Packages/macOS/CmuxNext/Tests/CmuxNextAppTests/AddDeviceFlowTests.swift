@@ -1,6 +1,8 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextMobile
 @testable import CmuxNextServer
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -76,15 +78,26 @@ import Testing
         await model.begin()
         #expect(model.way == .network, "an ssh config host is something to add")
         #expect(model.networkProblem != nil)
+        let view = try Self.open("cmux.addDevice.row.connectSSH", of: model)
+        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshConfig))
         let devbox = try #require(model.available.first)
         #expect(model.perform(.pick(devbox)))
         #expect(fake.added.map(\.0) == ["devbox"])
-        let view = AddDeviceView(model: model)
-        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshConfig))
     }
 
+    /// Clicks a row of the root screen and returns the card drawn on the screen it opens.
+    static func open(_ row: String, of model: AddDeviceModel) throws -> AddDeviceView {
+        let home = AddDeviceView(model: model)
+        #expect(model.screen == .home, "the card opens on its root screen")
+        let button = try #require(AddDeviceShotsTests.find(home, id: row) as? NSButton, "\(row) is on the root screen")
+        button.performClick(nil)
+        return AddDeviceView(model: model)
+    }
+
+    /// Every label's text in the card: AppKit fields and the ChromeLabel that ThemedLabel draws with.
     static func texts(in view: NSView) -> [String] {
-        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+        let own = (view as? NSTextField)?.stringValue ?? (view as? ChromeLabel)?.stringValue
+        return (own.map { [$0] } ?? []) + view.subviews.flatMap { texts(in: $0) }
     }
 
     @Test func opensOnSetUpANewDeviceWhenNothingIsLeftToAdd() async {
@@ -108,7 +121,8 @@ import Testing
         await model.begin()
         #expect(model.way == .newDevice)
         #expect(model.offersOtherComputer)
-        let view = AddDeviceView(model: model)
+        let view = try Self.open("cmux.addDevice.row.installNewDevice", of: model)
+        #expect(model.screen == .installNewDevice)
         #expect(Self.texts(in: view).contains(AddDeviceStrings.otherComputerHint))
         let other = try #require(AddDeviceShotsTests.find(view, id: "cmux.addDevice.button.otherComputer") as? NSButton)
         other.performClick(nil)
@@ -124,12 +138,15 @@ import Testing
 
     /// The network way says before Add that enroll signs in with an ssh key, not a password
     /// (HQ #4877 break 6): a password-only computer otherwise fails only on the reach row.
-    @Test func theNetworkWaySaysItNeedsAnSSHKeyBeforeAdd() async {
+    @Test func theNetworkWaySaysItNeedsAnSSHKeyBeforeAdd() async throws {
         let fake = Fake()
         let model = AddDeviceModel(services: fake.services())
         await model.begin()
         #expect(model.way == .network)
-        #expect(Self.texts(in: AddDeviceView(model: model)).contains(AddDeviceStrings.sshKeyHint))
+        let view = try Self.open("cmux.addDevice.row.connectSSH", of: model)
+        #expect(model.screen == .network, "Connect over SSH opens the ssh way, it does not skip to a blank name")
+        #expect(fake.byName == 0)
+        #expect(Self.texts(in: view).contains(AddDeviceStrings.sshKeyHint))
         #expect(AddDeviceStrings.sshKeyHint.contains("key"))
     }
 
@@ -208,7 +225,13 @@ import Testing
     }
 
     @Test func theSetupLinesInstallCmuxAndShowAPairingCode() {
-        #expect(AddDevicePlatform.macOrLinux.setupLine?.hasPrefix("curl -fsSL https://cmux.com/tui/install-static.sh | sh") == true)
+        let pin = AddDevicePlatform.installStaticSHA256
+        #expect(pin.count == 64 && pin.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+        #expect(AddDevicePlatform.macOrLinux.setupLine == "(d=\"$(mktemp -d)\" && curl -fsSL https://cmux.com/tui/install-static/\(pin).sh"
+            + " -o \"$d/install.sh\" && echo \"\(pin)  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c"
+            + " && sh \"$d/install.sh\"; s=$?; rm -rf \"$d\"; exit \"$s\") && ~/.cmux/bin/cmux server pair",
+                "the line runs only the script whose sha256 it pins, never curl | sh")
+        #expect(AddDevicePlatform.macOrLinux.setupLine?.contains("| sh") == false)
         #expect(AddDevicePlatform.macOrLinux.setupLine?.hasSuffix("cmux server pair") == true)
         #expect(AddDevicePlatform.windows.setupLine?.contains("install-static.ps1") == true)
         #expect(AddDevicePlatform.phone.setupLine == nil)
@@ -230,6 +253,24 @@ import Testing
         #expect(listing.available.first?.mine == true)
         #expect(listing.available.map(\.fromSSHConfig) == [false, true])
         #expect(listing.invites.map(\.id) == ["tk_1"])
+    }
+
+    /// The CLI's newer fields (`pools`, a parked peer's `parked`) are not read here, and a listing
+    /// that carries them still parses.
+    @Test func aListingWithPoolsAndAParkedPeerParses() throws {
+        let json = """
+        {"network":{"kind":"tailscale","up":true},
+         "devices":[{"id":"peer:old-box","name":"old-box","kind":"computer","roles":["runs-agents"],"state":"offline",
+                     "via":[{"store":"peer","name":"old-box"}],"parked":true,
+                     "detail":"Not reachable for over a day; tried again hourly."}],
+         "available":[{"name":"studio","address":"studio.ts.net","os":"macOS","mine":true}],
+         "pools":[{"stem":"ci-linux-pool","count":3}],
+         "invites":[]}
+        """
+        let listing = try DeviceListing.parse(Data(json.utf8))
+        #expect(listing.devices.map(\.state) == ["offline"])
+        #expect(listing.devices.first?.detail == "Not reachable for over a day; tried again hourly.")
+        #expect(listing.available.map(\.name) == ["studio"])
     }
 
     // MARK: - Settings > Devices
@@ -273,7 +314,8 @@ import Testing
         #expect(rows[0].subtitle == "Runs your agents · Connected")
         #expect(rows[1].state == "pending")
         #expect(rows[1].detail?.contains("has not approved") == true)
-        #expect(rows[2].subtitle == "Phone: approvals and terminals · Offline")
+        // T45: the row no longer says a phone is limited to approvals and terminals.
+        #expect(rows[2].subtitle == "Phone · Offline")
         #expect(directory.activityRows.first?.what == "Added")
         #expect(directory.activityRows.first?.subject == "mini-7")
         let page = try #require(try JSONSerialization.jsonObject(with: directory.pageData(phones: [])) as? [String: Any])
@@ -281,18 +323,30 @@ import Testing
         #expect((page["rows"] as? [[String: Any]])?.count == 2)
     }
 
+    /// The window runs on a manual clock, so a loaded runner's wall clock never decides the count.
     @Test func peerChangesShareOneSpacedReadAndEndOnTheLastState() async throws {
         let cli = FakeCLI()
-        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) })
+        let clock = ManualClock()
+        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) },
+                                        peerReadClock: clock)
         directory.peerReadEvery = .milliseconds(300)
         let lists = { cli.calls.filter { $0 == ["device", "list", "--json"] }.count }
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        let first = try #require(directory.peerRead)
+        await first.value
         #expect(lists() == 1, "a burst of peer changes starts one read")
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(directory.peerRead == first, "changes inside the window start no read of their own")
+        try await clock.waitForSleeper()
+        clock.advance(by: .milliseconds(299))
+        #expect(clock.sleeperCount == 1, "the window is still open")
         #expect(lists() == 1, "changes inside the window wait for the trailing read")
-        try await Task.sleep(for: .milliseconds(500))
+        clock.advance(by: .milliseconds(1))
+        // The trailing read opens the next window, so its timer sleeping on the clock means the read started.
+        try await clock.waitForSleeper()
+        let trailing = try #require(directory.peerRead)
+        #expect(trailing != first)
+        await trailing.value
         #expect(lists() == 2, "the trailing read runs once the window ends")
         await directory.refresh()
         #expect(lists() == 3, "a person's own refresh reads at once")
@@ -346,8 +400,10 @@ import Testing
 
     /// Leo: "#2 seems reasonable i think... it's a gate that you can enable for your phone, which
     /// is an attack vector you opt in to". A phone paired with this Mac has its own acpmux record
-    /// (role `phone`, named for the phone), and its row carries that record's switch, off by
-    /// default. The record is never a row of its own, and a phone without one has no switch.
+    /// (role `phone`, named for the phone), and its row carries that record's switch: on unless the
+    /// person turned it off (acpmux's default for a phone; T45, Aziz 2026-12-06: "everything should be
+    /// allowed by default"), and its help says so. The record is never a row of its own, and a phone
+    /// without one has no switch.
     @Test func aPairedPhoneHasTheFullAccessSwitchOfItsOwnRecord() async throws {
         let phone = "6A7B8C9D-0000-4000-8000-000000000002"
         let record = DeviceDirectory.phoneRecordName(phone)
@@ -368,8 +424,11 @@ import Testing
                                            (id: "not-issued", name: "Old iPhone", connected: false)])
         #expect(rows.map(\.id) == ["paired:dv_imposter", "phone:\(phone)", "phone:not-issued"],
                 "a phone's record is not a row of its own")
-        #expect(rows[1].fullAccess == false, "off by default")
-        #expect(rows[1].fullAccessHelp == AddDeviceStrings.fullAccessHelp)
+        #expect(rows[1].fullAccess == false, "the person turned it off")
+        #expect(rows[1].fullAccessHelp == AddDeviceStrings.phoneFullAccessHelp)
+        #expect(rows[1].fullAccessHelp == "Does anything you can do here. Turn off to have it ask")
+        #expect(AddDeviceStrings.phoneFullAccessHelp.count <= 60, "a description line")
+        #expect(rows[0].fullAccessHelp == AddDeviceStrings.fullAccessHelp, "a computer keeps its own help")
         #expect(rows[2].fullAccess == nil && rows[2].fullAccessHelp == nil, "no record yet: no switch")
 
         #expect(await directory.setFullAccess(id: "phone:\(phone)", on: true) == nil)

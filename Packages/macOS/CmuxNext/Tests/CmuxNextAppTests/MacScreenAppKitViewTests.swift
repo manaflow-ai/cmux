@@ -183,7 +183,11 @@ struct MacScreenAppKitViewTests {
         let sharing = MacScreenHomeSnapshot.Sharing(isSharing: false, busy: false, screenRecordingGranted: false,
                                                      accessibilityGranted: false, showFirstUse: true)
         home.build(MacScreenHomeSnapshot(sharing: sharing, sharingLook: .list))
-        #expect(texts(under: home).contains("First time? 1. Turn on Allow Mac Screen on the other Mac. 2. Click View Only or Full Control here."))
+        // The guide is the numbered Enable screensharing card (#77080): its title, then each step on its own line.
+        let shown = texts(under: home)
+        #expect(shown.contains("Enable screensharing"))
+        #expect(shown.contains("1.") && shown.contains("Turn on Allow Mac Screen on the other Mac."))
+        #expect(shown.contains("2.") && shown.contains("Click View Only or Full Control here."))
         pages.tabClosed("home")
     }
 
@@ -202,7 +206,7 @@ struct MacScreenAppKitViewTests {
         let ask = MacScreenAccess(.ask)
         let connected = MacScreenHomeSnapshot.device(mac, access: ask, hubConnected: true)
         #expect(connected == MacScreenHomeSnapshot.Device(id: "mac", name: "Office", isPhone: false, online: false,
-                                                           macScreenShared: true, access: ask, onlineKnown: true))
+                                                           macScreenShared: true, access: ask, onlineKnown: true, platform: .macos))
         #expect(!MacScreenHomeSnapshot.device(mac, access: ask, hubConnected: false).onlineKnown)
     }
 
@@ -288,7 +292,9 @@ struct MacScreenAppKitViewTests {
         #expect(pane.model.card == .hubRefused(.notSignedIn, requested: .full))
         let refusedTitle = L.t("macScreen.hub.signedOutTitle", "Not Signed In")
         #expect(await settle { texts(under: pane.view.chrome.card).contains(refusedTitle) })
-        #expect(findView("macScreen.card.retry", under: pane.view.chrome.card) is NSButton)
+        // No Try Again: the pane asks again on its own once signed in; the card offers Sign In.
+        #expect(findView("macScreen.card.retry", under: pane.view.chrome.card) == nil)
+        #expect(findView("macScreen.card.signIn", under: pane.view.chrome.card) != nil)
         pane.view.layoutSubtreeIfNeeded()
         let card = pane.view.chrome.card.frame
         #expect(card.width == MacScreenCardView.width && card.height > 100)

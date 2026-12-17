@@ -14,7 +14,7 @@ Inputs, from the workflow's expression context (no token can read variables):
   CI_OWNED_POOL_SLOTS       the owned pool sizes pr_runner_pool.py reads
   CMUX_CI_XCODE_APP_PR      pairs a class entry in the slots with an Xcode
   CI_CLOUD_OVERFLOW_SAVED   the cloud overflow switch's record, present while
-                            Blacksmith overflow is off (cloud_overflow_switch.py)
+                            Blacksmith overflow is off (main's cloud_overflow_switch.py)
   RUNNER_POOLS              the pool labels runs-on reads; only a pool
                             .github/runners.json declares hosted may name a
                             GitHub-hosted runner
@@ -26,6 +26,7 @@ MACOS_RUNNER_* is otherwise refused.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -34,10 +35,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pr_runner_pool import PR_XCODE_VARIABLE, SLOTS_VARIABLE, slot_problems  # noqa: E402
 from runner_label_policy import PolicyUnreadable, drifted_runner_variables  # noqa: E402
-from cloud_overflow_switch import RECORD_VARIABLE, parse_record  # noqa: E402
 from signing_runner_variables import allowed_value  # noqa: E402
 
 RUNNER_VARIABLES_ENV = "CMUX_CI_RUNNER_VARIABLES"
+# The record main's overflow switch (ci-cloud-overflow-probe.yml, scripts/ci/cloud_overflow_switch.py on main)
+# writes while Blacksmith overflow is off.
+RECORD_VARIABLE = "CI_CLOUD_OVERFLOW_SAVED"
+
+
+def parse_record(raw: str | None) -> dict | None:
+    """The switch's record, or None when overflow is on. An unreadable record raises."""
+    if not (raw or "").strip():
+        return None
+    record = json.loads(str(raw))
+    if not isinstance(record, dict) or not isinstance(record.get("changed"), dict):
+        raise ValueError(f"{RECORD_VARIABLE} is not a switch record")
+    return record
+
+
 # The JSON every `fromJSON(vars.RUNNER_POOLS).<pool>` reads, passed on its own (one line, not NAME=value).
 POOLS_VARIABLE = "RUNNER_POOLS"
 # Blacksmith's 12 vCPU macOS 26 label stalls for hours at a time (2026-10-20, -26, -28: no job started from

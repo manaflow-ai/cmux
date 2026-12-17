@@ -31,7 +31,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "arrow.down.square",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "create", 1)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace new-below",
         starts_terminal: true,
@@ -300,7 +300,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "textformat.abc",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 100)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 100).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-name",
         ..Action::DEFAULT
@@ -313,7 +313,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "clock",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 101)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 101).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-last-used",
         ..Action::DEFAULT
@@ -326,7 +326,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 102)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "move", 102).folder("sort")], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "workspace sort-by-directory",
         ..Action::DEFAULT
@@ -339,7 +339,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.compress.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 120).folder("options"), Placement::at("sidebarBackground", "organize", 103)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 200).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group collapse-all",
         ..Action::DEFAULT
     },
@@ -351,7 +351,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.expand.vertical",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 121).folder("options"), Placement::at("sidebarBackground", "organize", 104)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "organize", 201).folder("group")], ..SurfacePlan::DEFAULT },
         cli_name: "workspace-group expand-all",
         ..Action::DEFAULT
     },
@@ -390,9 +390,26 @@ pub static ACTIONS: &[Action] = &[
         category: "pane",
         symbol: "rectangle.portrait.and.arrow.right",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "move", 300).folder("move"), Placement::at("tabStrip", "create", 3).label(t("SettingsActions", "menu.tabStrip.moveAllTabsToNewWorkspace", "Move All Tabs to a New Workspace"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabStrip", "create", 3).label(t("SettingsActions", "menu.tabStrip.moveAllTabsToNewWorkspace", "Move All Tabs to a New Workspace"))], ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "pane move-to-new-workspace",
+        ..Action::DEFAULT
+    },
+    // Lawrence 2026-11-28: "we need move pane to workspace cmd shift p action thing". The pane's
+    // tabs move as one pane into the picked workspace (a new column there), terminals alive; no
+    // pane-menu row (the pane menu stays trimmed), the palette, CLI and MCP run it.
+    Action {
+        id: "pane.moveToWorkspace",
+        group: GROUP,
+        title: t("WorkspaceActions", "action.pane.moveToWorkspace", "Move Pane to Workspace…"),
+        keywords: &["pane", "split", "workspace", "send", "other", "another"],
+        category: "pane",
+        symbol: "arrow.right.circle",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::WORKSPACE],
+        targets: &["pane"],
+        cli_name: "pane move-to-workspace",
         ..Action::DEFAULT
     },
     Action {
@@ -403,7 +420,7 @@ pub static ACTIONS: &[Action] = &[
         category: "pane",
         symbol: "macwindow.badge.plus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("pane", "move", 305).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "pane move-to-new-window",
         ..Action::DEFAULT

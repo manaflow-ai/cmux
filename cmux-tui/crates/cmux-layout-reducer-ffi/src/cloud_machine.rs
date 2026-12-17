@@ -5,8 +5,8 @@
 
 use cmux_cloud_machine::record::{self, Machine, Operation, Status};
 use cmux_cloud_machine::{
-    cap, changes, error, github, harness_copy, limits, list_facts, models, preview, push, rules,
-    vm_host,
+    cap, changes, error, github, github_setup, limits, list_facts, models, preview,
+    push, reads, rules, vm_host,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -15,12 +15,13 @@ use serde_json::{Value, json};
 use crate::ERR_INVALID;
 
 /// Whether `operation` is one of this module's: `cloud_model_*`, and `cloud_machine_*` but for
-/// `cloud_bootstrap`'s `cloud_machine_config_*` and `cloud_machine_step_*`.
+/// `cloud_bootstrap`'s `cloud_machine_config_*`, `cloud_machine_step_*` and `cloud_machine_repo_*`.
 pub(crate) fn handles(operation: &[u8]) -> bool {
     operation.starts_with(b"cloud_model_")
         || (operation.starts_with(b"cloud_machine_")
             && !operation.starts_with(b"cloud_machine_config_")
-            && !operation.starts_with(b"cloud_machine_step_"))
+            && !operation.starts_with(b"cloud_machine_step_")
+            && !operation.starts_with(b"cloud_machine_repo_"))
 }
 
 fn read<T: DeserializeOwned>(request: &[u8]) -> Result<T, i32> {
@@ -37,6 +38,26 @@ struct ChangesRequest {
     machine: String,
     #[serde(default)]
     id: String,
+}
+
+/// The read order's state and its arguments, the shape of every `cloud_machine_reads_*` but begin.
+#[derive(Deserialize)]
+struct ReadsRequest {
+    #[serde(default)]
+    state: reads::Reads,
+    #[serde(default)]
+    read: i64,
+    #[serde(default)]
+    machine: String,
+    /// A list's machines.
+    #[serde(default)]
+    machines: Vec<String>,
+    /// The machines the app holds sessions for.
+    #[serde(default)]
+    held: Vec<String>,
+    /// Cloud is off: tickets retire, no omission is released.
+    #[serde(default)]
+    disabled: bool,
 }
 
 pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
@@ -93,6 +114,19 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"holds": rules::holds_connect(&request.machine, request.origin, request.app_link)})
         }
+        b"cloud_machine_saved_chat_next" => {
+            let reads: cmux_cloud_machine::saved_chat::Reads = read(request)?;
+            json!(cmux_cloud_machine::saved_chat::next(&reads))
+        }
+        b"cloud_machine_resume_dial" => {
+            #[derive(Deserialize)]
+            struct Request {
+                machine: Machine,
+                waiting: bool,
+            }
+            let request: Request = read(request)?;
+            json!(rules::resume_dial(&request.machine, request.waiting))
+        }
         b"cloud_machine_kept_for_pin" => {
             #[derive(Deserialize)]
             struct Request {
@@ -118,9 +152,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             struct Request {
                 taken: Vec<String>,
                 candidates: Vec<String>,
+                /// The chat's folder on this Mac, when the machine is made for a chat.
+                #[serde(default)]
+                folder: Option<String>,
             }
-            let request: Request = read(request)?;
-            json!({"name": rules::default_name(&request.taken, &request.candidates)})
+            let Request { taken, candidates, folder } = read(request)?;
+            json!({"name": rules::default_name_for(&taken, &candidates, folder.as_deref())})
         }
         // The Pause, Resume and Kill overlay: each answers the new state.
         b"cloud_machine_changes_begin" => {
@@ -198,6 +235,41 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
             let request: Request = read(request)?;
             json!({"delayMs": changes::next_delay(request.delay_ms, request.listed), "settleDelayMs": changes::SETTLE_DELAY_MS})
+        }
+        // The order of record reads (`reads::Reads`): each answers the new state; the app removes
+        // the `removals` it holds.
+        b"cloud_machine_reads_begin" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                state: reads::Reads,
+                #[serde(default)]
+                machine: Option<String>,
+            }
+            let Request { mut state, machine } = read(request)?;
+            let ticket = state.begin(machine.as_deref());
+            json!({"state": state, "read": ticket})
+        }
+        b"cloud_machine_reads_finish" => {
+            let ReadsRequest { mut state, read: ticket, disabled, .. } = read(request)?;
+            let removals = state.finish(ticket, disabled);
+            json!({"state": state, "removals": removals, "idle": state.is_idle()})
+        }
+        b"cloud_machine_reads_admit" => {
+            let ReadsRequest { mut state, read: ticket, machine, .. } = read(request)?;
+            let admitted = state.admit(&machine, ticket);
+            json!({"state": state, "admitted": admitted})
+        }
+        b"cloud_machine_reads_listed" => {
+            let ReadsRequest { mut state, read: ticket, machines, held, disabled, .. } =
+                read(request)?;
+            let listed = state.listed(&machines, &held, ticket, disabled);
+            json!({"state": state, "add": listed.add, "removals": listed.removals})
+        }
+        b"cloud_machine_reads_removed" => {
+            let ReadsRequest { mut state, machine, .. } = read(request)?;
+            state.removed(&machine);
+            json!({"state": state})
         }
         // The pushed state's rules; the app holds the sockets.
         b"cloud_machine_push_url" => {
@@ -365,17 +437,60 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"path": github::path(&request.team)})
         }
-        b"cloud_model_harness_copy_current" => {
+        // Set Up GitHub on This Machine: the Mac's git identity checked, the exec's one script,
+        // and the machine's answer read (outcome, fallback reason and `action.run`'s result).
+        b"cloud_model_github_setup_validate" => {
+            let request: github_setup::GitIdentity = read(request)?;
+            match github_setup::validated(&request) {
+                Ok(identity) => json!({"identity": identity}),
+                Err(github_setup::Unsafe) => json!({"refused": "unsafe"}),
+            }
+        }
+        b"cloud_model_github_setup_command" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                identity: github_setup::GitIdentity,
+                #[serde(default)]
+                app: bool,
+            }
+            let request: Request = read(request)?;
+            json!({
+                "command": github_setup::command(&request.identity, request.app),
+                "timeoutMs": github_setup::TIMEOUT_MS,
+            })
+        }
+        // A refusal of the exec while the machine is still coming up: the wait before Set Up asks
+        // again, or null to give up (`github_setup::retry_after_ms`).
+        b"cloud_model_github_setup_retry" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
             struct Request {
-                #[serde(default)]
-                enabled: Option<bool>,
-                ttl_seconds: i64,
-                age_ms: i64,
+                code: String,
+                attempt: u32,
+                elapsed_ms: u64,
             }
             let request: Request = read(request)?;
-            json!({"enabled": harness_copy::current(request.enabled, request.ttl_seconds, request.age_ms)})
+            let wait =
+                github_setup::retry_after_ms(&request.code, request.attempt, request.elapsed_ms);
+            json!({"retryAfterMs": wait})
+        }
+        b"cloud_model_github_setup_read" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                exit_code: i64,
+                #[serde(default)]
+                stdout: String,
+                app: github_setup::App,
+                #[serde(default)]
+                identity: github_setup::GitIdentity,
+            }
+            let request: Request = read(request)?;
+            let outcome = github_setup::parse(request.exit_code, &request.stdout);
+            let fallback = github_setup::fallback(request.app, &outcome);
+            let fields = github_setup::fields(&outcome, &request.identity, fallback);
+            json!({"outcome": outcome, "ok": outcome.ok(), "fallback": fallback, "fields": fields})
         }
         b"cloud_model_preview_url" => {
             #[derive(Deserialize)]
@@ -424,6 +539,13 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
             let request: Request = read(request)?;
             json!({"stale": vm_host::stale(request.known, request.failed_age_ms)})
+        }
+        // The machine list a team last answered, kept for a cold start (`cloud_last_seen`).
+        b"cloud_machine_last_seen_save" => crate::cloud_last_seen::save(&read(request)?),
+        b"cloud_machine_last_seen_load" => crate::cloud_last_seen::load(&read(request)?),
+        b"cloud_machine_last_seen_forget" => crate::cloud_last_seen::forget(&read(request)?),
+        b"cloud_machine_last_seen_refresh_due" => {
+            crate::cloud_last_seen::refresh_due(&read(request)?)
         }
         _ => return Err(ERR_INVALID),
     };

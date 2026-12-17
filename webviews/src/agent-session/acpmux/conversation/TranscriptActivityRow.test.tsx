@@ -60,7 +60,7 @@ test("subagent, messaging, and inbox activity use the shared row and agent tag",
   expect(source("../subagents/DisclosureRow.tsx")).toContain("TranscriptActivityRowShell");
   expect(source("../subagents/DisclosureRow.tsx")).toContain("lineClassName");
   expect(source("../subagents/DisclosureRow.tsx")).toContain('"data-find-skip": ""');
-  expect(source("../subagents/DisclosureRow.tsx")).toContain("headerRef={onOpen ? collapse.headerRef : undefined}");
+  expect(source("../subagents/DisclosureRow.tsx")).toContain("headerRef={onOpen ? headerRef : undefined}");
   expect(source("./AgentMessageRow.tsx")).toContain("AgentTag");
   expect(source("./AgentTag.tsx")).toContain('data-interactive=""');
   expect(source("./TranscriptActivityRow.tsx")).toContain("<AgentTag name={name}");
@@ -74,7 +74,7 @@ test("the shared activity row lights only its chevron on hover and press, never 
   expect(css).not.toMatch(/\) > \.cv-agent-activity__control \{/);
   // A chevron beside the line's button lifts too (SubagentDoneLine.tsx).
   expect(css).toContain(":has(> button.cv-agent-activity__control:not(:disabled)) > .cv-agent-activity__chevron {");
-  expect(source("./AgentTag.css")).toContain(":is(:hover, :focus-visible, :active)");
+  expect(source("./AgentTag.css")).toContain(":is([data-pointed]:hover, :focus-visible, :active)");
 });
 
 test("the three activity kinds render through one row with an agent tag", () => {

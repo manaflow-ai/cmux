@@ -13,7 +13,6 @@
 //! mirror shows besides the bytes (a resize or host replay, a color change):
 //! a viewer that held another epoch gets today's replay.
 
-use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,8 +40,121 @@ impl StreamStamp {
     }
 }
 
+/// Contiguous circular byte buffer bounded strictly at `budget` bytes.
+///
+/// Grows lazily for small/idle terminals up to `budget` using `reserve_exact`
+/// clamped to `budget`, then overwrites in place with at most two
+/// `copy_from_slice` calls (`memcpy`). Unlike `VecDeque<u8>::extend` followed
+/// by `drain`, peak capacity never doubles past `budget` (4 MiB vs 8 MiB per
+/// active terminal).
+#[derive(Default)]
+struct ByteRing {
+    buf: Vec<u8>,
+    /// Index of the oldest byte in `buf`. Always `0` while `buf.len() < budget`.
+    head: usize,
+}
+
+impl ByteRing {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    fn append(&mut self, output: &[u8], budget: usize) {
+        if budget == 0 || output.is_empty() {
+            return;
+        }
+        if output.len() >= budget {
+            let (_, tail) =
+                output.split_at_checked(output.len() - budget).unwrap_or(([].as_slice(), output));
+            if self.buf.len() == budget {
+                self.buf.copy_from_slice(tail);
+            } else {
+                let mut next = Vec::with_capacity(budget);
+                next.extend_from_slice(tail);
+                self.buf = next;
+            }
+            self.head = 0;
+            return;
+        }
+        if self.buf.len() < budget {
+            let total = self.buf.len() + output.len();
+            if total <= budget {
+                if total > self.buf.capacity() {
+                    let target = self.buf.capacity().saturating_mul(2).max(total).min(budget);
+                    self.buf.reserve_exact(target - self.buf.len());
+                }
+                self.buf.extend_from_slice(output);
+                return;
+            }
+            let keep = budget - output.len();
+            let drop_prefix = self.buf.len() - keep;
+            if self.buf.capacity() >= budget {
+                self.buf.copy_within(drop_prefix.., 0);
+                self.buf.truncate(keep);
+                self.buf.extend_from_slice(output);
+            } else {
+                let mut next = Vec::with_capacity(budget);
+                next.extend_from_slice(self.buf.get(drop_prefix..).unwrap_or_default());
+                next.extend_from_slice(output);
+                self.buf = next;
+            }
+            self.head = 0;
+            return;
+        }
+        // Steady-state circular overwrite in place: at most two `memcpy` calls.
+        let first = (budget - self.head).min(output.len());
+        let (now, later) = output.split_at_checked(first).unwrap_or((output, [].as_slice()));
+        if let Some(slots) = self.buf.get_mut(self.head..self.head + first) {
+            slots.copy_from_slice(now);
+        }
+        let rest = output.len() - first;
+        if rest > 0 {
+            if let Some(slots) = self.buf.get_mut(..rest) {
+                slots.copy_from_slice(later);
+            }
+            self.head = rest;
+        } else {
+            let next = self.head + first;
+            self.head = if next == budget { 0 } else { next };
+        }
+    }
+
+    fn copy_from(&self, skip: usize) -> Vec<u8> {
+        let len = self.buf.len();
+        if skip >= len {
+            return Vec::new();
+        }
+        let count = len - skip;
+        let mut out = Vec::with_capacity(count);
+        if self.head == 0 {
+            out.extend_from_slice(self.buf.get(skip..len).unwrap_or_default());
+        } else {
+            let sum = self.head + skip;
+            let start = if sum >= len { sum - len } else { sum };
+            let first = (len - start).min(count);
+            out.extend_from_slice(self.buf.get(start..start + first).unwrap_or_default());
+            let rest = count - first;
+            if rest > 0 {
+                out.extend_from_slice(self.buf.get(..rest).unwrap_or_default());
+            }
+        }
+        out
+    }
+}
+
 struct RingInner {
-    bytes: VecDeque<u8>,
+    bytes: ByteRing,
     /// Offset after the last byte.
     end: u64,
     epoch: u64,
@@ -79,19 +191,14 @@ impl ResumeRing {
         Self {
             nonce: fresh_nonce(),
             budget,
-            inner: Mutex::new(RingInner { bytes: VecDeque::new(), end: 0, epoch: 0 }),
+            inner: Mutex::new(RingInner { bytes: ByteRing::new(), end: 0, epoch: 0 }),
         }
     }
 
     pub(crate) fn append(&self, output: &[u8]) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.end += output.len() as u64;
-        let tail = output.get(output.len().saturating_sub(self.budget)..).unwrap_or_default();
-        inner.bytes.extend(tail.iter().copied());
-        let over = inner.bytes.len().saturating_sub(self.budget);
-        if over > 0 {
-            inner.bytes.drain(..over);
-        }
+        inner.bytes.append(output, self.budget);
     }
 
     /// The terminal ended: no viewer resumes a dead stream (`attach.rs` refuses
@@ -102,7 +209,7 @@ impl ResumeRing {
     /// The stamp (nonce, epoch, end) stays.
     pub(crate) fn release(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.bytes = VecDeque::new();
+        inner.bytes = ByteRing::new();
     }
 
     /// A change a viewer holding the old epoch cannot resume across.
@@ -143,65 +250,11 @@ impl ResumeRing {
             return None;
         }
         let skip = (offset - start) as usize;
-        let missing: Vec<u8> = inner.bytes.range(skip..).copied().collect();
+        let missing = inner.bytes.copy_from(skip);
         Some((missing, StreamStamp { nonce, epoch, offset: inner.end }))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_bytes_are_exact_and_the_ring_is_bounded() {
-        let ring = ResumeRing::with_budget(8);
-        ring.append(b"abcd");
-        let stamp = ring.stamp();
-        let held = (stamp.nonce, stamp.epoch);
-        assert_eq!(ring.missing_after(held, 2).unwrap().0, b"cd");
-        assert_eq!(ring.missing_after(held, 4).unwrap().0, b"");
-        assert!(ring.missing_after(held, 5).is_none());
-        {
-            let released = ResumeRing::with_budget(8);
-            released.append(b"abcd");
-            let before = released.stamp();
-            released.release();
-            assert_eq!(released.stamp(), before);
-            assert_eq!(released.inner.lock().unwrap().bytes.capacity(), 0);
-            assert_eq!(released.missing_after((before.nonce, before.epoch), 4).unwrap().0, b"");
-            assert!(released.missing_after((before.nonce, before.epoch), 2).is_none());
-        }
-        ring.append(b"efghij");
-        // Ten bytes written, the last eight kept: offsets 2.. resume.
-        assert_eq!(ring.missing_after(held, 2).unwrap().0, b"cdefghij");
-        assert!(ring.missing_after(held, 1).is_none());
-        ring.append(&[b'z'; 100]);
-        assert_eq!(ring.stamp().offset, 110);
-        assert_eq!(ring.missing_after(held, 102).unwrap().0.len(), 8);
-        ring.bump_epoch();
-        assert!(ring.missing_after(held, 110).is_none());
-        assert!(ring.missing_after((held.0 ^ 1, ring.stamp().epoch), 110).is_none());
-    }
-
-    #[test]
-    fn a_bounded_resume_refuses_more_missed_bytes_than_its_bound() {
-        let ring = ResumeRing::with_budget(64);
-        ring.append(b"0123456789");
-        let stamp = ring.stamp();
-        let held = (stamp.nonce, stamp.epoch);
-        assert_eq!(ring.missing_within(held, 6, Some(4)).unwrap().0, b"6789");
-        assert!(ring.missing_within(held, 5, Some(4)).is_none());
-        assert_eq!(ring.missing_within(held, 10, Some(0)).unwrap().0, b"");
-        assert_eq!(ring.missing_within(held, 0, None).unwrap().0.len(), 10);
-    }
-
-    #[test]
-    fn generation_strings_round_trip() {
-        let stamp = StreamStamp { nonce: 0xdead_beef_0123, epoch: 7, offset: 9 };
-        assert_eq!(
-            StreamStamp::parse_generation(&stamp.generation()),
-            Some((stamp.nonce, stamp.epoch))
-        );
-        assert_eq!(StreamStamp::parse_generation("nope"), None);
-    }
-}
+#[path = "resume_ring_tests.rs"]
+mod tests;

@@ -22,21 +22,46 @@ use crate::policy::Action;
 use crate::procs::{self, Open, Uses};
 use crate::store::{Manifest, Store, new_id};
 
-/// How long removing a folder (many files) may take before git is waited on
-/// anyway: removal is a write and is never killed midway.
-const BUNDLE: Duration = Duration::from_secs(600);
+/// How long writing an archive's bundle may take. Past it the bundle is
+/// dropped and the archive is its ref alone.
+const BUNDLE: Duration = Duration::from_secs(120);
+/// The most object bytes (as stored, `rev-list --disk-usage`) of what no
+/// remote has that an archive copies into a bundle. More stays in the
+/// repository under the archive ref only: streaming it into a bundle was a
+/// `pack-objects` of up to a gigabyte of memory and minutes of CPU per
+/// archive, to copy objects the ref already keeps.
+pub const MAX_BUNDLE_BYTES: u64 = 64 << 20;
+
+/// A last-moment check that a path and its contents may be removed.
+pub type Preservation<'a> = dyn Fn(&Path) -> Result<(), String> + 'a;
 
 /// Removes a kept worktree's build output, each folder only while nothing
 /// `uses` lists works in it. Returns the bytes the disk gained.
 pub fn trim(worktree: &Worktree, facts: &Facts, uses: &Uses) -> Result<u64, String> {
+    trim_guarded(worktree, facts, uses, &|_| Ok(()))
+}
+
+/// Trims build output only after `preserve` permits each deletion.
+pub fn trim_guarded(
+    worktree: &Worktree,
+    facts: &Facts,
+    uses: &Uses,
+    preserve: &Preservation<'_>,
+) -> Result<u64, String> {
     let before = available(&worktree.path);
     let processes = uses()?;
+    let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
     for entry in &facts.build_output {
         let path = worktree.path.join(entry.trim_end_matches('/'));
         if !path.starts_with(&worktree.path) || procs::inside(&processes, &path).is_some() {
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if entry.ends_with('/') != meta.is_dir() {
+            return Err(format!("output changed type: {}", path.display()));
+        }
+        preserve(&path)?;
+        crate::repository_boundary::check(&worktree.path, &path, deadline)?;
         let removed = if meta.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -65,6 +90,22 @@ pub fn reclaim(
     store: &Store,
     uses: &Uses,
     open: &Open,
+) -> Result<Manifest, String> {
+    reclaim_guarded(repo, worktree, facts, action, reason, store, uses, open, &|_| Ok(()))
+}
+
+/// Reclaims a worktree only after a final preservation check following archival.
+#[allow(clippy::too_many_arguments)]
+pub fn reclaim_guarded(
+    repo: &Repo,
+    worktree: &Worktree,
+    facts: &Facts,
+    action: Action,
+    reason: &str,
+    store: &Store,
+    uses: &Uses,
+    open: &Open,
+    preserve: &Preservation<'_>,
 ) -> Result<Manifest, String> {
     if let Some(why) = &facts.unarchivable {
         return Err(format!("cannot archive: {why}"));
@@ -102,6 +143,7 @@ pub fn reclaim(
         submodules: facts.submodules.clone(),
         dropped: facts.build_output.clone(),
         reason: reason.to_string(),
+        parked: action == Action::Park,
         freed: 0,
         restored_ms: None,
     };
@@ -114,21 +156,7 @@ pub fn reclaim(
         manifest.archive_ref = Some(reference.clone());
         manifest.archive_commit = Some(commit);
         if facts.has_remotes {
-            let bundle = store.bundle_path(&id);
-            let path = bundle.as_os_str();
-            let args: [&OsStr; 6] = [
-                "bundle".as_ref(),
-                "create".as_ref(),
-                path,
-                reference.as_ref(),
-                "--not".as_ref(),
-                "--remotes".as_ref(),
-            ];
-            if let Err(error) = git::write(&wt, None, &args, Bound::Deadline(BUNDLE)) {
-                discard(&wt, store, &manifest);
-                return Err(error);
-            }
-            manifest.bundle = Some(bundle);
+            manifest.bundle = bundle(&wt, &worktree.path, &repo.overrides, store, &id, &reference);
         }
         files = Some(tree);
     }
@@ -151,6 +179,21 @@ pub fn reclaim(
     ) {
         discard(&wt, store, &manifest);
         return Err(format!("{why}; it stays"));
+    }
+    if let Err(why) = preserve(&worktree.path) {
+        discard(&wt, store, &manifest);
+        return Err(format!("{why}; it stays"));
+    }
+    if action == Action::Park {
+        // Preserve even a late write that Git status could never see, such as
+        // an ignored file created after the final open-file check.
+        let parked = crate::park::destination(store, &id);
+        let result = crate::park::park(&wt, store, &manifest, &parked);
+        if result.is_err() && !parked.exists() {
+            discard(&wt, store, &manifest);
+        }
+        result?;
+        return Ok(manifest);
     }
     let before = available(&anchor);
     let main = WriteGit { root: &anchor, overrides: &repo.overrides, hooks: &hooks };
@@ -207,6 +250,54 @@ fn unchanged(
         Ok(Some(pid)) => Err(format!("process {pid} has it open")),
         Err(error) => Err(format!("could not check what has it open ({error})")),
     }
+}
+
+/// A second copy of the archive outside the repository: a bundle of what
+/// no remote has, for a restore whose ref was lost. Only a small one: the
+/// ref in the repository is the archive, and keeps its objects from `gc`.
+/// `None` (the ref alone) when what the remotes lack is more than
+/// [`MAX_BUNDLE_BYTES`] or cannot be sized, and when writing the bundle
+/// fails or takes longer than [`BUNDLE`]. Packed without a delta search
+/// (`pack.window=0`) on one thread: the objects are copied as stored, not
+/// recompressed against each other.
+fn bundle(
+    wt: &WriteGit<'_>,
+    root: &Path,
+    overrides: &[cmux_git::run::Override],
+    store: &Store,
+    id: &str,
+    reference: &str,
+) -> Option<PathBuf> {
+    let size = git::line(
+        root,
+        overrides,
+        &["rev-list", "--objects", "--disk-usage", reference, "--not", "--remotes"],
+    )
+    .ok()?;
+    if size.parse::<u64>().ok()? > MAX_BUNDLE_BYTES {
+        return None;
+    }
+    let path = store.bundle_path(id);
+    let args: [&OsStr; 10] = [
+        "-c".as_ref(),
+        "pack.window=0".as_ref(),
+        "-c".as_ref(),
+        "pack.threads=1".as_ref(),
+        "bundle".as_ref(),
+        "create".as_ref(),
+        path.as_os_str(),
+        reference.as_ref(),
+        "--not".as_ref(),
+        "--remotes".as_ref(),
+    ];
+    if git::write(wt, None, &args, Bound::Deadline(BUNDLE)).is_err() {
+        let _ = std::fs::remove_file(&path);
+        let mut lock = path.clone().into_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
+        return None;
+    }
+    Some(path)
 }
 
 /// Drops an archive whose worktree stays: its ref, bundle and manifest.
@@ -278,12 +369,19 @@ fn trees(
         std::fs::copy(&source, &index).map_err(|e| format!("{}: {e}", source.display()))?;
     }
     let index_tree = git::write_str(wt, Some(&index), &["write-tree"], Bound::Unbounded)?;
-    git::write_str(wt, Some(&index), &["add", "-A", "--sparse"], Bound::Deadline(HASH))?;
+    // Two captures can agree on the same normalized bytes even when a checkout
+    // would change the user's line endings. Reject that conversion on both adds.
+    const CHECK_EOL: &str = "core.safecrlf=true";
+    git::write_str(
+        wt,
+        Some(&index),
+        &["-c", CHECK_EOL, "add", "-A", "--sparse"],
+        Bound::Deadline(HASH),
+    )?;
     for chunk in chunks(&facts.ignored_data) {
-        let mut args: Vec<&OsStr> =
-            vec!["add".as_ref(), "-f".as_ref(), "--sparse".as_ref(), "--".as_ref()];
-        args.extend(chunk.iter().map(|path| OsStr::new(path.trim_end_matches('/'))));
-        git::write(wt, Some(&index), &args, Bound::Deadline(HASH))?;
+        let mut args = vec!["-c", CHECK_EOL, "add", "-f", "--sparse", "--"];
+        args.extend(chunk.iter().map(|path| path.trim_end_matches('/')));
+        git::write_str(wt, Some(&index), &args, Bound::Deadline(HASH))?;
     }
     let files_tree = git::write_str(wt, Some(&index), &["write-tree"], Bound::Unbounded)?;
     Ok((index_tree, files_tree))
@@ -311,14 +409,17 @@ fn chunks(paths: &[String]) -> Vec<&[String]> {
     let mut groups = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (index, path) in paths.iter().enumerate() {
-        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES && index > start {
-            groups.push(&paths[start..index]);
+        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES
+            && index > start
+            && let Some(group) = paths.get(start..index)
+        {
+            groups.push(group);
             (start, bytes) = (index, 0);
         }
         bytes += path.len() + 1;
     }
-    if start < paths.len() {
-        groups.push(&paths[start..]);
+    if let Some(group) = paths.get(start..).filter(|rest| !rest.is_empty()) {
+        groups.push(group);
     }
     groups
 }
@@ -330,7 +431,9 @@ pub fn expire(store: &Store, now: u64, keep_ms: u64) -> Result<Vec<String>, Stri
     let hooks = empty_hooks(store)?;
     let mut dropped = Vec::new();
     for manifest in store.list() {
-        if now.saturating_sub(manifest.created_ms) < keep_ms {
+        if (manifest.parked && manifest.restored_ms.is_none())
+            || now.saturating_sub(manifest.created_ms) < keep_ms
+        {
             continue;
         }
         let anchor = manifest.main_root.clone().unwrap_or_else(|| manifest.common_dir.clone());
@@ -371,3 +474,7 @@ impl Drop for Remove {
 #[cfg(test)]
 #[path = "archive_care_tests.rs"]
 mod care_tests;
+
+#[cfg(test)]
+#[path = "archive_preservation_tests.rs"]
+mod preservation_tests;

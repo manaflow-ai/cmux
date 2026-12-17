@@ -413,8 +413,8 @@ import CmuxNextWakeupsTestSupport
         // The opt-in off leaves it running (the pushed build's check then asks first).
         s.configure(downloads: false)
         #expect(!s.sockets[1].closed && s.updater.releasePush.task != nil, "the opt-in off closed the push")
-        // The app quits: the socket closes.
-        s.updater.stopReleasePush()
+        // A decided quit closes the socket before AppKit's termination callback.
+        #expect(s.updater.prepareForQuit() == .proceed)
         #expect(s.sockets[1].closed && s.updater.releasePush.task == nil && !s.updater.releasePushRetry.isScheduled)
     }
 
@@ -427,7 +427,7 @@ import CmuxNextWakeupsTestSupport
         defer { s.updater.stopReleasePush() }
         try #require(await eventually { s.sockets.count == 1 }, "the push waited for the automatic-install opt-in")
         var downloads = 0
-        s.updater.acceptAvailable = { downloads += 1 }
+        s.updater.acceptAvailable = { _ in downloads += 1; return false }
         s.feed.publish(200)
         s.sockets[0].deliver(Self.frame(200))
         try #require(await eventually { s.fake.checks == 1 }, "the pushed build started no check")
@@ -435,7 +435,10 @@ import CmuxNextWakeupsTestSupport
         s.updater.debugIndicatorPhase = .checking
         #expect(s.updater.card == nil, "the pushed build's check showed its progress")
         s.updater.debugIndicatorPhase = .available(version: "2.0.0")
-        #expect(s.updater.availableButton == UpdateAvailableButton(version: "2.0.0"), "the pushed build did not ask")
+        // Downloads off is Notify Only: the found build asks on the notice card, the one the person
+        // sees, not the footer's quiet icon (cmux#66319).
+        #expect(s.updater.card == .available(version: "2.0.0"), "the pushed build did not ask on the card")
+        #expect(s.updater.availableButton == nil, "the pushed build asked twice: the card and the footer icon")
         #expect(downloads == 0 && s.updater.readyCard == nil, "the pushed build downloaded without an answer")
         // Update answers the found step: it downloads, and nothing installs yet.
         s.updater.downloadClicked()

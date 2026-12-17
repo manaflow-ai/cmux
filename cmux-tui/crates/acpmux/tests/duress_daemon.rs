@@ -60,7 +60,8 @@
 //! Writes `duress-bench.json` (schema `acpmux.duress-bench.v1`) and `duress-bench.md` to
 //! `$FAST_CHECKS_OUT` (else a scratch folder it prints) and prints the table. No gate yet.
 //! Refuses to run unless `ACPMUX_DURESS=1`, and on any host whose name contains `cosmic-gray`.
-//! Linux only. Each leg prints `DURESS-SUMMARY <line>`, and the daemon's own log (kept in the
+//! Linux and macOS; on macOS the `disk`, `bigchat`, `all`, `host150` and `starved` legs refuse
+//! (they need tmpfs, prlimit or cgroups) and `os` in the report says which. Each leg prints `DURESS-SUMMARY <line>`, and the daemon's own log (kept in the
 //! scratch folder, off the home) is searched for ENOSPC, panics and socket loss
 //! (`daemonLogFindings`; the disk leg also reads `home/daemon.log` a CLI-started daemon wrote).
 //!
@@ -86,7 +87,7 @@
 //!
 //! (`ACPMUX_DURESS_LEGS=relay,bigchat` works too; libtest takes `legs=...` as a name filter that
 //! matches nothing, so `duress_bench` must be named with it.)
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
@@ -96,6 +97,10 @@ mod host150;
 // RFD 0050 rule 7's drill: 90% CPU and RAM, the broker answering in 100 s.
 #[path = "support/duress_rfd0050.rs"]
 mod rfd0050;
+// The host readers (load, processes, memory, CPU ticks) on Linux and macOS.
+#[path = "support/duress_host_os.rs"]
+mod host_os;
+use host_os::{harness_in, hostname, load1, proc_count, procs};
 // The prompts go to tests/fake_agent.py; the knobs and the output folder hold no credential.
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_DURESS",
@@ -121,6 +126,14 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     // The fleet's output directory, not a credential.
     "FAST_CHECKS_OUT",
     "ACPMUX_DURESS_BIG_RECORDS",
+    // The bigchat leg's parts left out, to find which one slows the daemon (`bigchat_off`).
+    "ACPMUX_DURESS_BIGCHAT_OFF",
+    // The CPU shares arm (`cpu_weights`) and the cgroup its hogs go in.
+    "ACPMUX_DURESS_CPU_WEIGHTS",
+    "ACPMUX_DURESS_HOG_CGROUP",
+    "ACPMUX_DURESS_HOGS_HERE",
+    "ACPMUX_DURESS_CLI_KEEP_CGROUP",
+    "ACPMUX_DURESS_CLI_PREEXEC",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -185,6 +198,96 @@ const UNSETTLED: usize = 300;
 /// The memory ceiling of the `bigchat` leg's daemon (`systemd-run --user -p MemoryHigh=`).
 const MEMORY_HIGH: &str = "768M";
 
+/// Whether the bigchat leg runs without `part` (`ACPMUX_DURESS_BIGCHAT_OFF`, a comma list of
+/// `fork`, `resend`, `watch+team`, `outbox`, `gauges`, `readers`, `memoryhigh`, `cpu`): the
+/// leg with one part off at a time says which part slows the daemon.
+/// `ACPMUX_DURESS_CPU_WEIGHTS=1`: the CPU shares a Linux host gives, as shipped: the daemon at
+/// `acpmux.service`'s `CPUWeight=` ([`acpmux::daemon_priority::UNIT_WEIGHT`]), the CPU hogs at an
+/// agent session's ([`AGENT_CPU_WEIGHT`]); without it the hogs compete with the daemon as equals.
+/// `ACPMUX_DURESS_HOG_CGROUP` names a cgroup v2 leaf the runner made at the agents' weight (its
+/// sibling holds this bench and its daemon at the unit's); else a user-manager scope; else nice.
+fn cpu_weights() -> bool {
+    std::env::var("ACPMUX_DURESS_CPU_WEIGHTS").is_ok_and(|v| v == "1")
+}
+
+/// `ACPMUX_DURESS_HOGS_HERE=1`: the CPU hogs stay in this bench's own cgroup, beside its CLI
+/// calls, as an agent's busy work sits in the scope its hook's `acpmux ls` starts in; the runner
+/// puts the bench in a scope at the agents' weight. The calls then reach the daemon's weight only
+/// by joining its cgroup (`daemon_priority::cli_join_daemon`), which
+/// `ACPMUX_DURESS_CLI_KEEP_CGROUP=1` turns off for the arm without it.
+fn hogs_here() -> bool {
+    std::env::var("ACPMUX_DURESS_HOGS_HERE").is_ok_and(|v| v == "1")
+}
+
+/// `ACPMUX_DURESS_CLI_PREEXEC=1`: the launcher, not the call, puts every call it times (the
+/// `/bin/true` floor, `--version`, the CLI's) in the daemon's cgroup between fork and exec, as a
+/// spawn helper in the daemon's slice would: the exec and the runtime's start then run at the
+/// daemon's weight too, where a call's own join comes only after them.
+fn cli_preexec() -> bool {
+    std::env::var("ACPMUX_DURESS_CLI_PREEXEC").is_ok_and(|v| v == "1")
+}
+
+/// The daemon's `cgroup.procs`, for [`cli_preexec`]'s child to write itself into.
+static PREEXEC_PROCS: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+
+/// The cgroup the daemon recorded in its lock (third line, `daemon/lock.rs`).
+fn daemon_cgroup(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join("daemon.lock")).ok()?;
+    text.lines().nth(2).filter(|l| l.starts_with('/')).map(str::to_owned)
+}
+
+/// A cgroup's file, trimmed (`cpu.weight`, `pids.current`).
+fn cgroup_file(cgroup: &str, file: &str) -> Option<String> {
+    std::fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/{file}"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+}
+
+/// This process's cgroup v2 path.
+fn bench_cgroup() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    text.lines().find_map(|l| l.strip_prefix("0::")).map(str::to_owned)
+}
+
+/// The CLI's join trace (`daemon_priority::JOIN_TRACE_ENV`) counted: calls that moved into the
+/// daemon's cgroup, started there already, or stayed out of it, by the kernel's after-read.
+fn join_counts(trace: &Path, daemon: Option<&str>) -> Value {
+    let text = std::fs::read_to_string(trace).unwrap_or_default();
+    let (mut moved, mut started_there, mut stayed_out, mut claimed_not_seen) =
+        (0u64, 0u64, 0u64, 0u64);
+    let mut example = String::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let [word, before, after] = f[..] else { continue };
+        let in_daemon = |c: &str| daemon.is_some_and(|d| d == c);
+        if in_daemon(before) {
+            started_there += 1;
+        } else if in_daemon(after) {
+            moved += 1;
+        } else {
+            stayed_out += 1;
+        }
+        if word == "moved" && !in_daemon(after) {
+            claimed_not_seen += 1;
+        }
+        if example.is_empty() {
+            example = line.to_owned();
+        }
+    }
+    json!({"moved": moved, "startedInDaemon": started_there, "stayedOut": stayed_out,
+           "claimedButNotSeen": claimed_not_seen, "example": example})
+}
+
+/// An agent session scope's `CPUWeight=` (`session_budget::CPU_WEIGHT`).
+const AGENT_CPU_WEIGHT: u64 = 50;
+/// The CPU hogs' nice where no cgroup can be had: ten steps under this bench, the ten that
+/// `daemon_priority::DAEMON_NICE` (-5) and an agent's `AGENT_NICE` (+5) put between them.
+const HOG_NICE: i32 = 10;
+
+fn bigchat_off(part: &str) -> bool {
+    std::env::var("ACPMUX_DURESS_BIGCHAT_OFF").is_ok_and(|v| v.split(',').any(|p| p.trim() == part))
+}
+
 fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
@@ -219,7 +322,14 @@ impl Knobs {
             .or_else(|| std::env::var("ACPMUX_DURESS_LEGS").ok())
             .filter(|v| !v.trim().is_empty())
             .map(|v| v.split(',').map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect())
-            .unwrap_or_else(|| ALL_LEGS.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>());
+            .unwrap_or_else(|| {
+                // Off Linux the default skips the legs that need it (`host_os::LINUX_ONLY_LEGS`).
+                ALL_LEGS
+                    .iter()
+                    .filter(|l| host_os::refuses(l).is_none())
+                    .map(|l| (*l).to_owned())
+                    .collect::<Vec<_>>()
+            });
         let legs = host150::expand(legs);
         for leg in &legs {
             assert!(
@@ -227,6 +337,9 @@ impl Knobs {
                 "unknown leg {leg:?}; legs: {ALL_LEGS:?} and {:?}",
                 host150::EXTRA_LEGS
             );
+            if let Some(why) = host_os::refuses(leg) {
+                panic!("{why}");
+            }
         }
         let window = Duration::from_secs(env_or("ACPMUX_DURESS_SECS", 90u64).max(5));
         let cap = Duration::from_secs(env_or("ACPMUX_DURESS_CAP_SECS", 120u64))
@@ -303,45 +416,14 @@ impl Stress {
 // ---------------------------------------------------------------------------------------------
 // The host's own state.
 
-fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_owned()
-}
-
 fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
-}
-
-fn load1() -> Option<f64> {
-    std::fs::read_to_string("/proc/loadavg").ok()?.split_whitespace().next()?.parse().ok()
 }
 
 fn psi_cpu_some_avg10() -> Option<f64> {
     let text = std::fs::read_to_string("/proc/pressure/cpu").ok()?;
     let some = text.lines().find(|l| l.starts_with("some"))?;
     some.split_whitespace().find_map(|f| f.strip_prefix("avg10=")).and_then(|v| v.parse().ok())
-}
-
-/// Every process's pid, and its `/proc/PID/stat` fields from the state on.
-fn procs() -> Vec<(i32, Vec<String>)> {
-    let Ok(dir) = std::fs::read_dir("/proc") else { return vec![] };
-    dir.flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter_map(|pid| {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            let rest = stat.rsplit_once(')')?.1;
-            Some((pid, rest.split_whitespace().map(str::to_owned).collect()))
-        })
-        .collect()
-}
-
-fn proc_count() -> usize {
-    std::fs::read_dir("/proc")
-        .map(|d| {
-            d.flatten()
-                .filter(|e| e.file_name().to_str().is_some_and(|n| n.parse::<u32>().is_ok()))
-                .count()
-        })
-        .unwrap_or(0)
 }
 
 /// Live (not zombie) processes in process group `pgid`. Fields from the state: 0 state, 2 pgrp.
@@ -477,7 +559,8 @@ fn cpu_script(count: usize) -> String {
 fn fork_script() -> String {
     format!(
         "i=0; while [ $i -lt {SLEEPERS} ]; do /bin/sleep 100000 & i=$((i+1)); done; \
-         for j in 1 2 3 4; do ( while :; do /bin/true; done ) & done; wait"
+         for j in 1 2 3 4; do ( while :; do {t}; done ) & done; wait",
+        t = host_os::TRUE_BIN
     )
 }
 
@@ -518,12 +601,20 @@ fn mount_tmpfs(home: &Path) -> Result<(), String> {
     sudo(&["/bin/mount", "-t", "tmpfs", "-o", &opts, "tmpfs", &home.display().to_string()])
 }
 
+#[allow(
+    clippy::useless_conversion,
+    reason = "fsblkcnt_t is u32 on macOS: `u64::from` is a no-op only on Linux"
+)]
 fn statvfs(path: &Path) -> Option<(u64, u64)> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: a zeroed statvfs is a valid out parameter; `c` is a valid C string.
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0)
-        .then(|| (s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize))
+        // fsblkcnt_t is 32 bits on macOS, 64 on Linux; `u64::from` widens either.
+        .then(|| {
+            let frsize = u64::from(s.f_frsize);
+            (u64::from(s.f_blocks) * frsize, u64::from(s.f_bavail) * frsize)
+        })
 }
 
 /// Fills the filesystem at `filler`'s folder until under 1% of it is free: the bytes written.
@@ -548,6 +639,12 @@ fn fill(filler: &Path) -> Result<u64, String> {
     Ok(written)
 }
 
+#[cfg(not(target_os = "linux"))]
+fn set_fsize(_pid: u32, _limit: u64) -> Result<(), String> {
+    Err("prlimit is Linux only".into())
+}
+
+#[cfg(target_os = "linux")]
 fn set_fsize(pid: u32, limit: u64) -> Result<(), String> {
     let mut old: libc::rlimit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: reading this process's... the target's limits into `old`.
@@ -803,8 +900,11 @@ impl Daemon {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
-                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}"), "--"])
-                    .arg(pinned_bin());
+                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")]);
+                if cpu_weights() {
+                    c.args(["-p", &format!("CPUWeight={}", acpmux::daemon_priority::UNIT_WEIGHT)]);
+                }
+                c.arg("--").arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);
                 for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
                     if let Ok(v) = std::env::var(key) {
@@ -818,6 +918,18 @@ impl Daemon {
         // The daemon logs to its stdout (`log_sink.rs`): both go to a file in the scratch folder,
         // off the home, so a full home (the disk leg) still leaves its log readable.
         let stdout = stderr.try_clone().unwrap();
+        // A `dhat-heap` build's heap by allocation site (`heap_profile.rs`), written when the
+        // daemon stops, into `ACPMUX_DURESS_DHAT_DIR` (one file per daemon started).
+        if let Some(dir) = std::env::var_os("ACPMUX_DURESS_DHAT_DIR") {
+            static N: AtomicU64 = AtomicU64::new(0);
+            let _ = std::fs::create_dir_all(&dir);
+            let file = PathBuf::from(dir).join(format!(
+                "dhat-{}-{}.json",
+                std::process::id(),
+                N.fetch_add(1, Ordering::SeqCst)
+            ));
+            cmd.env(acpmux::heap_profile::OUT_ENV, file);
+        }
         cmd.args(["daemon", "run", "--log", "info,acpmux::hub::desktop_bridge=debug"])
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
@@ -900,7 +1012,9 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         // SAFETY: the pid is this bench's own child, not yet reaped.
         unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
-        if self.child.wait_timeout(Duration::from_secs(20)).ok().flatten().is_none() {
+        // A heap profile is written on the way out, which takes longer than a plain stop.
+        let stop = if std::env::var_os("ACPMUX_DURESS_DHAT_DIR").is_some() { 600 } else { 20 };
+        if self.child.wait_timeout(Duration::from_secs(stop)).ok().flatten().is_none() {
             let _ = self.child.kill();
             let _ = self.child.wait_timeout(Duration::from_secs(5));
         }
@@ -942,6 +1056,10 @@ impl Cli {
             .env("ACPMUX_LOGIN_ENV", "0")
             .env("CLAUDE_CONFIG_DIR", &self.claude)
             .current_dir(&self.cwd);
+        if std::env::var("ACPMUX_DURESS_CLI_KEEP_CGROUP").is_ok_and(|v| v == "1") {
+            cmd.env(acpmux::daemon_priority::KEEP_CGROUP_ENV, "1");
+        }
+        cmd.env(acpmux::daemon_priority::JOIN_TRACE_ENV, self.scratch.join("cli-join.trace"));
         run_command(cmd)
     }
 }
@@ -957,6 +1075,22 @@ fn run_plain(prog: &str, args: &[&str]) -> Ran {
 fn run_command(mut cmd: Command) -> Ran {
     {
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(procs) = PREEXEC_PROCS.get() {
+            let procs = procs.clone();
+            // SAFETY: between fork and exec only open, write and close, which are async-signal
+            // safe; the path was built before the fork. A failed write leaves the call where it
+            // was, which the join trace then shows.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let fd = libc::open(procs.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if fd >= 0 {
+                        libc::write(fd, b"0".as_ptr().cast(), 1);
+                        libc::close(fd);
+                    }
+                    Ok(())
+                });
+            }
+        }
         let started = Instant::now();
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -1362,16 +1496,6 @@ fn poll_liveness(cli: &Cli, tracked: &Tracked, until: Instant, out: &Mutex<Liven
     }
 }
 
-/// The pid of a stand-in harness working in `cwd`.
-fn harness_in(cwd: &Path) -> Option<i32> {
-    let want = std::fs::canonicalize(cwd).ok()?;
-    procs().into_iter().map(|(pid, _)| pid).find(|pid| {
-        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        String::from_utf8_lossy(&cmd).contains("fake_agent.py")
-            && std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|c| c == want)
-    })
-}
-
 // ---------------------------------------------------------------------------------------------
 // One leg.
 
@@ -1436,7 +1560,7 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .unwrap();
         config["sendRelay"] =
-            json!({"argv": ["/bin/true"], "lsArgv": [script.display().to_string()]});
+            json!({"argv": [host_os::TRUE_BIN], "lsArgv": [script.display().to_string()]});
         stress_json_early.insert(
             "relayLs".into(),
             json!(if stress.rfd0050 {
@@ -1481,7 +1605,7 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         }
     }
     let host150_high = host150::host150_memory_high();
-    let memory_high = if stress.bigchat || stress.host150 {
+    let memory_high = if (stress.bigchat && !bigchat_off("memoryhigh")) || stress.host150 {
         let high = if stress.host150 { host150_high.as_str() } else { MEMORY_HIGH };
         match memory_ceiling_works() {
             Ok(()) => {
@@ -1558,6 +1682,22 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         claude: claude.clone(),
         cwd: work.clone(),
     };
+    // Where the calls run against where the daemon does: the proof a join arm needs.
+    let daemon_cg = daemon_cgroup(&home);
+    if let Some(d) = &daemon_cg {
+        stress_json_early.insert("daemonCgroup".into(), json!(d));
+        stress_json_early.insert("daemonCpuWeight".into(), json!(cgroup_file(d, "cpu.weight")));
+        if cli_preexec() {
+            let _ = PREEXEC_PROCS
+                .set(std::ffi::CString::new(format!("/sys/fs/cgroup{d}/cgroup.procs")).unwrap());
+            stress_json_early.insert("cliPreexec".into(), json!(true));
+        }
+    }
+    if let Some(b) = bench_cgroup() {
+        stress_json_early.insert("benchCpuWeight".into(), json!(cgroup_file(&b, "cpu.weight")));
+        stress_json_early.insert("benchCgroup".into(), json!(b));
+    }
+    let mut daemon_tasks: (Option<u64>, Option<u64>) = (None, None);
 
     // The live sessions, each in its own folder (so its harness is found by its cwd), and a
     // first turn each so every harness runs.
@@ -1634,9 +1774,37 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     let watchdog = Watchdog::arm(k.cap + host150::extra_cap(name));
     let mut stressors: Vec<Stressor> = vec![];
     let mut stress_json = std::mem::take(&mut stress_json_early);
-    if stress.cpu {
+    if stress.bigchat
+        && let Ok(off) = std::env::var("ACPMUX_DURESS_BIGCHAT_OFF")
+    {
+        stress_json.insert("bigchatOff".into(), json!(off));
+    }
+    if stress.cpu && !(stress.bigchat && bigchat_off("cpu")) {
         let count = k.cpu_x * cores();
-        match Stressor::spawn("cpu", &cpu_script(count), k.cap) {
+        let hog_cgroup = std::env::var("ACPMUX_DURESS_HOG_CGROUP").ok().filter(|_| cpu_weights());
+        let script = if hogs_here() {
+            stress_json.insert("cpuWeights".into(), json!("hogs beside the CLI calls"));
+            let keep = std::env::var("ACPMUX_DURESS_CLI_KEEP_CGROUP").is_ok_and(|v| v == "1");
+            stress_json.insert("cliJoinsDaemon".into(), json!(!keep));
+            cpu_script(count)
+        } else if let Some(dir) = hog_cgroup {
+            stress_json.insert("cpuWeights".into(), json!(format!("hogs in {dir}")));
+            format!("echo $$ > {dir}/cgroup.procs && exec /bin/sh -c '{}'", cpu_script(count))
+        } else if cpu_weights() && memory_high.is_some() {
+            stress_json.insert("cpuWeights".into(), json!("hogs in a user-manager scope"));
+            format!(
+                "exec /usr/bin/systemd-run --user --scope --quiet -p CPUWeight={AGENT_CPU_WEIGHT} -- /bin/sh -c '{}'",
+                cpu_script(count)
+            )
+        } else if cpu_weights() {
+            // No cgroup to give: the same share by nice, the hogs `HOG_NICE` below this bench
+            // and its daemon (1024 against 110, as `DAEMON_NICE` against `AGENT_NICE` gives).
+            stress_json.insert("cpuWeights".into(), json!(format!("hogs at nice +{HOG_NICE}")));
+            format!("exec /usr/bin/nice -n {HOG_NICE} /bin/sh -c '{}'", cpu_script(count))
+        } else {
+            cpu_script(count)
+        };
+        match Stressor::spawn("cpu", &script, k.cap) {
             Ok(s) => stressors.push(s),
             Err(e) => notes.push(format!("cpu: spawn failed: {e}")),
         }
@@ -1673,6 +1841,29 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         {
             std::thread::sleep(Duration::from_millis(500));
         }
+        // macOS pages a hog out to swap as it fills (swapped pages are not "used"), so one hog
+        // sized at the start held 80% (Mac round 4c, run 46096844314): top it up, re-sized
+        // each time, until 88% or the rounds run out.
+        let mut top_ups = 0u64;
+        while top_ups < rfd0050::TOP_UPS
+            && stress_json.contains_key("ramHogMiB")
+            && rfd0050::mem_used_pct().is_some_and(|p| p < 88.0)
+        {
+            let Some(bytes) = rfd0050::hog_bytes().filter(|b| *b >= 64 << 20) else { break };
+            match Stressor::spawn("rfd0050-ram-top-up", &rfd0050::hog_script(bytes), cap) {
+                Ok(s) => stressors.push(s),
+                Err(e) => {
+                    notes.push(format!("rfd0050 ram top-up: spawn failed: {e}"));
+                    break;
+                }
+            }
+            top_ups += 1;
+            let by = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < by && rfd0050::mem_used_pct().is_some_and(|p| p < 88.0) {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        stress_json.insert("ramHogTopUps".into(), json!(top_ups));
         stress_json.insert("memUsedPctAtClock".into(), json!(rfd0050::mem_used_pct()));
         rfd_cpu0 = rfd0050::cpu_jiffies();
     }
@@ -1796,7 +1987,11 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     let mut readers: Vec<Rpc> = vec![];
     let mut drivers = vec![];
     if stress.bigchat {
-        let (held, failed) = slow_readers(&daemon.socket, &big);
+        let (held, failed) = if bigchat_off("readers") {
+            (vec![], BTreeMap::new())
+        } else {
+            slow_readers(&daemon.socket, &big)
+        };
         stress_json.insert("slowReaders".into(), json!({"attached": held.len(), "failed": failed}));
         readers = held;
         // The first peer (`peers` names it `peer00`) held down.
@@ -1894,6 +2089,18 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     let wake_targets: Vec<&String> = names.iter().skip(1 + names.len() / 2).collect();
     let mut round = 0usize;
     'window: while Instant::now() < until {
+        // The daemon cgroup's task count (`pids.current`, no pid list read): a call that joins
+        // lifts it above the daemon's own threads while it runs.
+        if let Some(n) = daemon_cg
+            .as_deref()
+            .and_then(|d| cgroup_file(d, "pids.current"))
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            daemon_tasks = (
+                Some(daemon_tasks.0.map_or(n, |m| m.min(n))),
+                Some(daemon_tasks.1.map_or(n, |m| m.max(n))),
+            );
+        }
         let mut any = false;
         for &(op, via) in &pairs {
             if Instant::now() >= until {
@@ -1910,7 +2117,7 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
             let entry = samples.entry(key).or_default();
             if via == "cli" {
                 let r = match op {
-                    "true" => run_plain("/bin/true", &[]),
+                    "true" => run_plain(host_os::TRUE_BIN, &[]),
                     "version" => cli.run(&["--version"]),
                     "ls" => cli.run(&["--json", "ls"]),
                     "status" => cli.run(&["--json", "daemon", "status"]),
@@ -1978,6 +2185,12 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         }
     }
     let _ = poller.join();
+    stress_json.insert(
+        "cliCgroup".into(),
+        join_counts(&scratch.join("cli-join.trace"), daemon_cg.as_deref()),
+    );
+    stress_json
+        .insert("daemonPidsCurrent".into(), json!({"min": daemon_tasks.0, "max": daemon_tasks.1}));
     if stress.rfd0050 {
         stress_json.insert(
             "cpuBusyPct".into(),
@@ -2002,6 +2215,10 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
             Ok((name, v)) => drop(drivers_json.insert(name, v)),
             Err(_) => drop(drivers_json.insert("panicked".into(), json!(true))),
         }
+    }
+    let dead = dead_drivers(&Value::Object(drivers_json.clone()));
+    for d in &dead {
+        notes.push(format!("load driver dead: {d}"));
     }
     let readers_held = readers.len();
     drop(readers);
@@ -2053,6 +2270,7 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         if stress.disk && home_log.exists() { log_findings(&home_log) } else { vec![] };
     drop(rpc);
     drop(daemon);
+    let heap = heap_sites();
     for p in &proxies {
         p.cut(false);
     }
@@ -2109,6 +2327,7 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
         "hubRequests": hub_requests,
         "hubPaths": hub_paths,
         "drivers": drivers_json,
+        "deadDrivers": dead,
         "slowReadersHeldToEnd": readers_held,
         "daemonAliveAtEnd": daemon_alive,
         "daemonEnded": daemon_ended,
@@ -2126,7 +2345,72 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     let _ = external.kill();
     let _ = external.wait();
     drop(scratch_dir);
+    if let Some(h) = heap {
+        row["heap"] = h;
+    }
     LegOut { row, removal_errors }
+}
+
+/// The newest dhat profile in `ACPMUX_DURESS_DHAT_DIR` (a `dhat-heap` build), by site: the
+/// bytes each held at the heap's peak, grouped by its first three frames in acpmux's own source.
+fn heap_sites() -> Option<Value> {
+    let dir = std::env::var_os("ACPMUX_DURESS_DHAT_DIR")?;
+    let newest = std::fs::read_dir(&dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("dhat-"))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?
+        .path();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(&newest).ok()?).ok()?;
+    let ftbl: Vec<&str> =
+        doc["ftbl"].as_array()?.iter().map(|f| f.as_str().unwrap_or("")).collect();
+    let mut sites: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+    let mut peak = 0u64;
+    for pp in doc["pps"].as_array()? {
+        let frames: Vec<&str> = pp["fs"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|i| ftbl.get(i.as_u64()? as usize).copied()).collect())
+            .unwrap_or_default();
+        let own: Vec<String> = frames
+            .iter()
+            .filter(|f| {
+                f.contains("acpmux/src/")
+                    && !f.contains("src/main.rs")
+                    && !f.contains("heap_profile")
+            })
+            .take(3)
+            .map(|f| {
+                let f = f.split_once(": ").map_or(*f, |(_, r)| r);
+                let (name, file) = f.rsplit_once(" (").unwrap_or((f, ""));
+                let name = name.split("::h").next().unwrap_or(name);
+                let name: Vec<&str> =
+                    name.split('<').next().unwrap_or(name).rsplit("::").take(2).collect();
+                let file = file.trim_end_matches(')').rsplit("acpmux/src/").next().unwrap_or(file);
+                format!("{} ({file})", name.into_iter().rev().collect::<Vec<_>>().join("::"))
+            })
+            .collect();
+        let key = if own.is_empty() { "[outside acpmux]".to_owned() } else { own.join(" < ") };
+        let gb = pp["gb"].as_u64().unwrap_or(0);
+        let e = sites.entry(key).or_default();
+        e.0 += gb;
+        e.1 += pp["eb"].as_u64().unwrap_or(0);
+        e.2 += pp["gbk"].as_u64().unwrap_or(0);
+        peak += gb;
+    }
+    let mut rows: Vec<_> = sites.into_iter().collect();
+    rows.sort_by_key(|(_, (gb, _, _))| std::cmp::Reverse(*gb));
+    for (site, (gb, eb, blocks)) in rows.iter().take(40) {
+        eprintln!(
+            "DURESS-HEAP peak {:>8} KiB end {:>8} KiB blocks {blocks:>8} {site}",
+            gb >> 10,
+            eb >> 10
+        );
+    }
+    Some(json!({
+        "profile": newest.display().to_string(),
+        "peakBytes": peak,
+        "byPeak": rows.iter().take(40).map(|(s, (gb, eb, n))| json!({"site": s, "peakBytes": gb, "endBytes": eb, "peakBlocks": n})).collect::<Vec<_>>(),
+    }))
 }
 
 /// The binary under test, copied once into a folder this run owns. On a shared runner another
@@ -2223,6 +2507,36 @@ fn timed_call(
     }
 }
 
+/// Each load driver that made calls and had every one fail, as `path: n of n failed (example)`.
+/// A dead driver means the leg ran without that load, so its numbers are not the leg's; the bench
+/// notes it on the leg and fails after writing the report.
+fn dead_drivers(v: &Value) -> Vec<String> {
+    fn walk(path: &str, v: &Value, out: &mut Vec<String>) {
+        let Value::Object(m) = v else { return };
+        if let (Some(n), Some(e)) =
+            (m.get("n").and_then(Value::as_u64), m.get("errors").and_then(Value::as_u64))
+        {
+            if n > 0 && e == n {
+                let example = m
+                    .get("examples")
+                    .and_then(Value::as_object)
+                    .and_then(|x| x.values().next())
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                out.push(format!("{path}: {e} of {n} failed ({example})"));
+            }
+            return;
+        }
+        for (k, child) in m {
+            let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+            walk(&p, child, out);
+        }
+    }
+    let mut out = vec![];
+    walk("", v, &mut out);
+    out
+}
+
 /// The bigchat leg's load, beside the measurements until `until`: forks of the big chats (the
 /// fork view's exclusive lock), resends of one prompt id to them and to live sessions (the
 /// prompt ledger's kind-index scan), watches, team messages, `UNSETTLED` deliveries to a peer
@@ -2239,6 +2553,9 @@ fn bigchat_drivers(
     let mut threads = vec![];
     let spawn = |name: &str, f: Box<dyn FnOnce() -> Value + Send>| {
         let name = name.to_owned();
+        if bigchat_off(&name) {
+            return std::thread::spawn(move || (name, json!("off")));
+        }
         std::thread::spawn(move || (name, f()))
     };
     let (sock, b, c) = (socket.to_owned(), big.to_vec(), cwd.display().to_string());
@@ -2284,7 +2601,9 @@ fn bigchat_drivers(
             s.json()
         }),
     ));
-    let (sock, b) = (socket.to_owned(), big.to_vec());
+    // The watcher is a live session, never one of the watched big chats: a socket client has
+    // no caller session, so a watch with no `to` is refused (round 4 lost all 288 that way).
+    let (sock, b, watcher) = (socket.to_owned(), big.to_vec(), live.first().cloned());
     threads.push(spawn(
         "watch+team",
         Box::new(move || {
@@ -2292,13 +2611,11 @@ fn bigchat_drivers(
                 (None, Samples::default(), Samples::default(), 0usize);
             while Instant::now() < until && !b.is_empty() {
                 let id = &b[j % b.len()];
-                timed_call(
-                    &mut rpc,
-                    &sock,
-                    &mut watch,
-                    "_acpmux/watch_add",
-                    json!({"sessions": [id], "once": true}),
-                );
+                let mut params = json!({"sessions": [id], "once": true});
+                if let Some(to) = &watcher {
+                    params["to"] = json!(to);
+                }
+                timed_call(&mut rpc, &sock, &mut watch, "_acpmux/watch_add", params);
                 timed_call(
                     &mut rpc,
                     &sock,
@@ -2335,8 +2652,21 @@ fn bigchat_drivers(
         Box::new(move || {
             let (mut rpc, mut s) = (None, Samples::default());
             let (mut last, mut max_ms, mut max_dropped) = (Value::Null, 0f64, 0u64);
+            // What every connection's outbound queue held together, at its most, and the
+            // status's queues row then (`server/queue_gauge.rs`).
+            let (mut held_max, mut conns_max, mut queues_at_max) = (0u64, 0u64, Value::Null);
             while Instant::now() < until {
                 if let Some(v) = timed_call(&mut rpc, &sock, &mut s, "_acpmux/status", json!({})) {
+                    let queues = &v["gauges"]["queues"];
+                    let held = queues["heldBytes"].as_u64().unwrap_or(0);
+                    conns_max = conns_max.max(queues["connections"].as_u64().unwrap_or(0));
+                    if held >= held_max {
+                        held_max = held;
+                        queues_at_max = queues.clone();
+                        if let Some(rows) = queues_at_max.get_mut("largest") {
+                            *rows = json!(rows.as_array().map_or(0, Vec::len));
+                        }
+                    }
                     let fanout = v["gauges"]["recordWrites"]["fanout"].clone();
                     max_ms = max_ms.max(fanout["maxMs"].as_f64().unwrap_or(0.0));
                     max_dropped = max_dropped.max(fanout["dropped"].as_u64().unwrap_or(0));
@@ -2347,7 +2677,8 @@ fn bigchat_drivers(
                 std::thread::sleep(Duration::from_secs(2));
             }
             json!({"status": s.json(), "fanoutLast": last, "fanoutMaxMs": max_ms,
-                   "fanoutDroppedMax": max_dropped})
+                   "fanoutDroppedMax": max_dropped, "queuesHeldMaxBytes": held_max,
+                   "queuesConnectionsMax": conns_max, "queuesAtMax": queues_at_max})
         }),
     ));
     threads
@@ -2642,7 +2973,7 @@ fn markdown(report: &Value) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "manual: loads the host for minutes; ACPMUX_DURESS=1 on a fleet Linux host"]
+#[ignore = "manual: loads the host for minutes; ACPMUX_DURESS=1 on a fleet Linux host or Mac"]
 async fn duress_bench() {
     let host = hostname();
     if host.to_ascii_lowercase().contains("cosmic-gray") {
@@ -2673,6 +3004,7 @@ async fn duress_bench() {
     let report = json!({
         "schema": "acpmux.duress-bench.v1",
         "host": host,
+        "os": std::env::consts::OS,
         "cores": cores(),
         "commit": commit(),
         "knobs": {"legs": k.legs, "windowSecs": k.window.as_secs(), "capSecs": k.cap.as_secs(),
@@ -2692,4 +3024,21 @@ async fn duress_bench() {
     println!("{md}");
     println!("duress bench: wrote {}", out.join("duress-bench.json").display());
     assert!(removal_errors.is_empty(), "stressors that could not be removed: {removal_errors:?}");
+    let dead: Vec<String> = legs
+        .iter()
+        .flat_map(|l| {
+            let leg = l["leg"].as_str().unwrap_or("?").to_owned();
+            l["deadDrivers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.as_str())
+                .map(move |d| format!("{leg}: {d}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        dead.is_empty(),
+        "load drivers whose every call failed (the leg ran without that load): {dead:?}"
+    );
 }

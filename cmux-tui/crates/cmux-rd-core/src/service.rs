@@ -35,6 +35,8 @@ pub mod caps {
     /// viewer draws the cursor itself. A viewer that does not offer it keeps the cursor in
     /// the picture.
     pub const CURSOR: &str = "cursor";
+    /// VideoToolbox long-term-reference loss recovery.
+    pub const LTR: &str = "video.ltr";
     /// Frames over one FEC block (255 shards) keep their parity, split across interleaved
     /// blocks (cmux-rd-proto `fec_blocks`); the viewer rebuilds each block on its own. A
     /// viewer that does not offer it refuses such headers, so it gets those frames with
@@ -51,6 +53,9 @@ pub mod caps {
     /// Clipboard text both ways (`clipboard` control messages, cmux-rd-proto `clipboard`):
     /// the host applies the viewer's text and sends its own only in a control session.
     pub const CLIPBOARD_TEXT: &str = "clipboard.text";
+    /// With `clipboard.text`: PNG images and files too (`clipboard` messages with a `kind`,
+    /// cmux-rd-proto `clipboard`), under the same control-only rule.
+    pub const CLIPBOARD_MEDIA: &str = "clipboard.media";
     /// The viewer decodes H.264 Constrained Baseline only (OpenH264: the Linux and Windows
     /// viewers, the bench): an H.264 host encodes that profile for this session instead of
     /// High. A viewer that does not offer it (VideoToolbox) gets the host's profile.
@@ -60,8 +65,13 @@ pub mod caps {
     /// its switching screen usage, not camera usage. A viewer that does not offer it gets the
     /// host's shipped usage. `CMUX_RD_OPENH264_USAGE` on the host still wins.
     pub const SHARP_TEXT: &str = "video.sharp_text";
+    /// Trackpad scroll phases: the viewer sends `InputEvent::ScrollPhased` (tag 6) with
+    /// AppKit's gesture and momentum phases, and the host posts them as scroll-wheel phases
+    /// (cmux-rd-core `scroll_phase`). Listed by a macOS host; a viewer whose welcome does not
+    /// list it sends plain `Scroll` events.
+    pub const SCROLL_PHASE: &str = "input.scroll_phase";
     /// Every named cap.
-    pub const ALL: [&str; 14] = [
+    pub const ALL: [&str; 17] = [
         INPUT_SERVICE,
         TILE,
         UP_MEDIA,
@@ -74,8 +84,11 @@ pub mod caps {
         VIDEO_SCALED,
         LEDGER,
         CLIPBOARD_TEXT,
+        CLIPBOARD_MEDIA,
         H264_BASELINE,
         SHARP_TEXT,
+        LTR,
+        SCROLL_PHASE,
     ];
 }
 

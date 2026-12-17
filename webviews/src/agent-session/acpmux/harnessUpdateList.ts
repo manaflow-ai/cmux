@@ -7,9 +7,16 @@
 // The chat's own agent keeps its offer (UpdateOffer: the composer's notice runs it and then offers
 // Restart Chat, and Skip This Version). Any other agent updates in place through the host's
 // `harness.update {id}`; nothing of its runs here, so no restart follows.
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { agentKey } from "../shared/agentKey";
-import { type HarnessHealth, skipped, type UpdateOffer } from "./harnessHealthNoticeModel";
+import {
+  type HarnessHealth,
+  skip,
+  skipped,
+  subscribeSkipped,
+  type UpdateOffer,
+  updatedVersion,
+} from "./harnessHealthNoticeModel";
 import { installName, oneRowPerInstall, sameInstall } from "./harnessInstalls";
 
 /// One agent CLI with an update, as a menu row shows it.
@@ -18,12 +25,14 @@ export type HarnessUpdateRow = {
   agent: string;
   version: string;
   latest: string;
+  /// Whether this row is the chat's own agent (its Update runs in the composer's notice, so the menu closes).
+  own?: boolean;
   /// The update this list started is running, or failed (the updater's words go to the log).
   phase?: "updating" | "failed";
   update(): void;
   /// Starts it on its answer from Update all's one `harness.update {ids}` call.
   updateWith?(reply: Promise<unknown>): void;
-  /// Skip This Version: the chat's own agent only, as before.
+  /// Dismisses this update prompt for this harness and version (persisted; returns only for a newer version).
   skip?(): void;
 };
 
@@ -85,6 +94,9 @@ export function answerFor(batch: Promise<unknown>, id: string): Promise<unknown>
 /// a binary only one they do not offer runs is not listed. Two profiles of one binary (acpmux's
 /// hidden `cmux` router fallback runs Claude Code's own `claude`) are one row, named for the binary
 /// (harnessInstalls.ts). Two rows of one brand ("opencode", "opencode-v2") never share a name.
+/// `ownOnly` (Settings > Agent Chat > Only This Chat's Agent Updates, chatDisplay.ts
+/// OWN_HARNESS_UPDATES_KEY, off by default): the chat's own offer alone, as a one-agent app's model
+/// menu is (the Claude Code app's lists no Codex update in a Claude chat; customize-app-profiles).
 export function useHarnessUpdateList({
   rows,
   offer,
@@ -93,18 +105,35 @@ export function useHarnessUpdateList({
   native,
   onUpdated,
   offered = () => true,
+  ownOnly = false,
 }: {
   rows: readonly unknown[];
   offer: UpdateOffer | undefined;
   own: string | undefined;
   nameFor(id: string): string;
   offered?: (id: string) => boolean;
+  ownOnly?: boolean;
   native(method: string, params: Record<string, unknown>): Promise<unknown>;
   onUpdated(): void;
 }): HarnessUpdates | undefined {
   const [progress, setProgress] = useState<Progress>({});
+  const [dismissedTick, setDismissedTick] = useState(0);
+  const [memorySkipped, setMemorySkipped] = useState<Record<string, string>>({});
+  useEffect(() => subscribeSkipped(() => setDismissedTick((tick) => tick + 1)), []);
+  const dismiss = useCallback((id: string, latest: string) => {
+    const stored = skip(id, latest);
+    if (stored) {
+      setMemorySkipped((now) => {
+        if (!(id in now)) return now;
+        const { [id]: _, ...rest } = now;
+        return rest;
+      });
+    } else {
+      setMemorySkipped((now) => (now[id] === latest ? now : { ...now, [id]: latest }));
+    }
+  }, []);
   const start = useCallback(
-    (id: string, latest: string, reply?: Promise<unknown>) => {
+    (id: string, latest: string, previous: string, reply?: Promise<unknown>) => {
       setProgress((now) => ({ ...now, [id]: { latest, phase: "updating" } }));
       // The row says the update failed in plain words; the updater's own text goes to the log.
       const failed = (error: unknown) => {
@@ -114,7 +143,7 @@ export function useHarnessUpdateList({
       (reply ?? native("harness.update", { id })).then(
         (value) => {
           const reply = record(value);
-          if (reply.ok !== true) return failed(reply.error);
+          if (!updatedVersion(reply, previous)) return failed(reply.error);
           setProgress((now) => ({ ...now, [id]: { latest, phase: "done" } }));
           onUpdated();
         },
@@ -134,11 +163,15 @@ export function useHarnessUpdateList({
         agent: ownRow ? installName(ownRow, () => offer.agent) : offer.agent,
         version: offer.version,
         latest: offer.latest,
+        own: true,
         update: offer.update,
         ...(offer.updateWith ? { updateWith: offer.updateWith } : {}),
         skip: offer.skip,
       });
-    for (const health of outdatedHarnesses(rows, skipped(), own ?? offer?.harness, offered)) {
+    // dismissedTick forces recomputation when another row or pane persists a skip to localStorage.
+    void dismissedTick;
+    const skippedVersions = Object.keys(memorySkipped).length > 0 ? { ...skipped(), ...memorySkipped } : skipped();
+    for (const health of ownOnly ? [] : outdatedHarnesses(rows, skippedVersions, own ?? offer?.harness, offered)) {
       const id = health.id;
       const latest = health.latest ?? "";
       // A row's progress holds only for the version it was started for.
@@ -151,12 +184,13 @@ export function useHarnessUpdateList({
         version: health.version ?? "",
         latest,
         ...(state ? { phase: state.phase } : {}),
-        update: () => start(id, latest),
-        updateWith: (reply) => start(id, latest, reply),
+        update: () => start(id, latest, health.version ?? ""),
+        updateWith: (reply) => start(id, latest, health.version ?? "", reply),
+        skip: () => dismiss(id, latest),
       });
     }
     return distinctNames(out);
-  }, [rows, offer, own, progress, nameFor, start, offered]);
+  }, [rows, offer, own, progress, dismissedTick, memorySkipped, nameFor, start, dismiss, offered, ownOnly]);
   return useMemo(() => {
     if (list.length === 0) return undefined;
     const updateAll = () => {

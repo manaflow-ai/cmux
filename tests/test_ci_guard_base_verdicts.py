@@ -76,6 +76,75 @@ class FindSourceTests(unittest.TestCase):
         self.assertGreater(len(changed), 400)
 
 
+    def test_cancelled_runs_are_never_compared(self) -> None:
+        # 98 of 100 completed push runs were cancelled (2026-11-26); each one compared was a shared-budget read.
+        runs = [{"id": 9, "head_sha": OTHER, "conclusion": "cancelled"},
+                {"id": 8, "head_sha": BASE, "conclusion": "skipped"},
+                {"id": 2, "head_sha": ANCESTOR, "conclusion": "failure"}]
+        compares = {ANCESTOR: {"status": "ahead", "ahead_by": 3, "behind_by": 0, "files": []}}
+        run, changed = gbv.find_source(REPO, BASE, "t", get=fake_get(runs, compares, {}))  # OTHER: KeyError if read
+        self.assertEqual(run["id"], 2)
+        self.assertEqual(changed, [])
+
+    def test_first_ancestor_stops_the_compares(self) -> None:
+        runs = [{"id": 3, "head_sha": ANCESTOR}, {"id": 2, "head_sha": OTHER}]
+        compares = {ANCESTOR: {"status": "ahead", "ahead_by": 2, "behind_by": 0, "files": []}}
+        run, _changed = gbv.find_source(REPO, BASE, "t", get=fake_get(runs, compares, {}))  # OTHER: KeyError if read
+        self.assertEqual(run["id"], 3)
+
+    def test_an_ancestor_past_reach_ends_the_search(self) -> None:
+        runs = [{"id": 3, "head_sha": ANCESTOR}, {"id": 2, "head_sha": OTHER}]
+        compares = {ANCESTOR: {"status": "ahead", "ahead_by": gbv.MAX_BEHIND + 1, "behind_by": 0, "files": []}}
+        self.assertEqual(list(gbv.sources(REPO, BASE, "t", get=fake_get(runs, compares, {}))), [])
+
+
+
+class LocalCompareTests(unittest.TestCase):
+    def test_real_git_history_avoids_compare_api_and_includes_deleted_rename_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                                               stderr=subprocess.DEVNULL).decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / "old.txt").write_text("original\n")
+            git("add", ".")
+            git("commit", "-qm", "old")
+            ancestor = git("rev-parse", "HEAD")
+            git("mv", "old.txt", "new.txt")
+            git("commit", "-qm", "rename")
+            base = git("rev-parse", "HEAD")
+            # No compare entry exists: an API comparison would fail the test.
+            run, changed = next(gbv.sources(REPO, base, "t", root=root,
+                                get=fake_get([{"id": 1, "head_sha": ancestor}], {}, {})))
+            self.assertEqual(run["id"], 1)
+            self.assertEqual(changed, ["new.txt", "old.txt"])
+            self.assertEqual(gbv.local_compare(root, base, ancestor), {"status": "diverged"})
+            self.assertIsNone(gbv.local_compare(root, "f" * 40, base))
+            self.assertIsNone(gbv.local_compare(root, "HEAD", base))
+            with tempfile.TemporaryDirectory() as other:
+                subprocess.run(["git", "clone", "-q", "--depth=1", root.as_uri(), other], check=True)
+                self.assertIsNone(gbv.local_compare(Path(other), ancestor, base))
+                remote = {ancestor: {"status": "ahead", "ahead_by": 1, "behind_by": 0,
+                                     "files": [{"filename": "new.txt", "previous_filename": "old.txt",
+                                                "status": "renamed"}]}}
+                _run, changed = next(gbv.sources(REPO, base, "t", root=Path(other),
+                                      get=fake_get([{"id": 1, "head_sha": ancestor}], remote, {})))
+                self.assertEqual(changed, ["new.txt", "old.txt"])
+
+    def test_remote_rename_paths_are_complete_or_force_rerun(self):
+        self.assertEqual(gbv.compared_paths({"files": [
+            {"filename": "b", "previous_filename": "a", "status": "renamed"}]}), ["a", "b"])
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": "b", "status": "renamed"}]}))
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": "f"}] * 300}))
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": ""}]}))
+        self.assertEqual(gbv.compared_paths({"files": []}), [])
+
+
 class DownloadTests(unittest.TestCase):
     def test_reads_results_and_failures(self) -> None:
         run = {"id": 7, "head_sha": BASE}
@@ -123,17 +192,28 @@ class MainTests(unittest.TestCase):
     def test_api_error_reruns_every_step(self) -> None:
         def broken(*_args, **_kwargs):
             raise OSError("network down")
-        left, body = self.run_main(["A", "B"], find_source=broken)
+        left, body = self.run_main(["A", "B"], sources=broken)
         self.assertEqual(left, ["A", "B"])
         self.assertEqual(body, {})
 
     def test_reused_results_are_incomplete(self) -> None:
         left, body = self.run_main(
             ["A", "C"],
-            find_source=lambda *_: ({"id": 1, "head_sha": BASE}, None),
+            sources=lambda *_, **_kwargs: iter([({"id": 1, "head_sha": BASE}, None)]),
             download_results=lambda *_: ({"A": False, "_cmux_complete": True}, {}),
         )
         self.assertEqual(left, ["C"])
+        self.assertEqual(body, {"A": False, "_cmux_complete": False})
+
+
+    def test_a_run_with_no_artifact_falls_to_the_next(self) -> None:
+        older = {"id": 2, "head_sha": ANCESTOR}
+        left, body = self.run_main(
+            ["A"],
+            sources=lambda *_, **_kwargs: iter([({"id": 3, "head_sha": OTHER}, ["docs/x.md"]), (older, None)]),
+            download_results=lambda _repo, run, _token: None if run["id"] == 3 else ({"A": False}, {}),
+        )
+        self.assertEqual(left, [])
         self.assertEqual(body, {"A": False, "_cmux_complete": False})
 
 
@@ -161,11 +241,11 @@ class MergeTests(unittest.TestCase):
             reds = ROOT / "scripts" / "ci" / "guards_new_reds.py"
             head.write_text(json.dumps({"A": False, "_cmux_complete": True}))
             self.assertEqual(subprocess.run([sys.executable, str(reds), str(head), str(out)],
-                                            capture_output=True).returncode, 0)
+                                            capture_output=True, stdin=subprocess.DEVNULL).returncode, 0)
             recorded.write_text(json.dumps({"A": True, "_cmux_complete": False}))
             gbv.merge(recorded, None, out)
             self.assertEqual(subprocess.run([sys.executable, str(reds), str(head), str(out)],
-                                            capture_output=True).returncode, 1)
+                                            capture_output=True, stdin=subprocess.DEVNULL).returncode, 1)
 
 
 class UnreachableTests(unittest.TestCase):

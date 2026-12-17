@@ -2,12 +2,12 @@
 
 use crate::cli::command::*;
 use crate::cli::host_budget::{host_pressure_line, warn_host_pressure};
-use crate::cli::output::*;
 use crate::cli::session_folder::new_session_cwd;
 use crate::cli::{errors, orchestrate};
 use crate::client::Client;
 use crate::config::{Config, home};
 use crate::daemon::connect;
+use crate::output::*;
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
@@ -18,16 +18,20 @@ pub(crate) use send_async::{list_lines as sent_list_lines, status_line as sent_s
 
 mod extra;
 pub(crate) mod fanout;
+mod history_upkeep;
+mod host_drain;
 pub(crate) mod launch;
 pub(crate) mod ls;
-mod ls_archived;
+pub(crate) mod ls_archived;
 mod ls_leads;
 mod ls_pages;
 mod ls_tools;
+mod machine_unreachable;
 pub use ls::LsArgs;
 mod move_end;
 mod parent;
 mod rebalance;
+mod route_death;
 mod send_async;
 pub(crate) mod session_move;
 pub(crate) use session_move::move_auto;
@@ -45,7 +49,7 @@ pub(crate) async fn run_client(cmd: Command, json_out: bool, suppress_reads: boo
 }
 
 pub(crate) async fn resolve_id(client: &Client, key: &str) -> Result<String> {
-    crate::cli::resolve::routed_id(&session_info(client, key, true).await?)
+    crate::resolve::routed_id(&session_info(client, key, true).await?)
 }
 
 /// Resolve the name and read its record in one request. Identity-only callers can use the
@@ -65,8 +69,8 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
         Ok(v) => Ok(v),
         // A row `ls` lists from the send relay (`send_relay.rs`) is no session here: the refusal
         // says what reaches it and carries its row.
-        Err(e) if crate::cli::send_relay::no_such_session(&e) => {
-            use crate::cli::send_relay::{Lookup, listed_refusal, listed_row, unknown_refusal};
+        Err(e) if crate::send_relay::no_such_session(&e) => {
+            use crate::send_relay::{Lookup, listed_refusal, listed_row, unknown_refusal};
             Err(match listed_row(&key).await {
                 Lookup::Listed(row) => listed_refusal(&key, row).into(),
                 Lookup::NotListed => e,
@@ -77,10 +81,37 @@ pub(crate) async fn session_info(client: &Client, key: &str, row_will_do: bool) 
     }
 }
 
-#[cfg(all(test, unix))]
+/// `session info KEY --fields F`: the record those fields are read from. A peer chat's mirrored
+/// row (`row: true`, `server/peer_forward.rs` `ROW_WILL_DO`) when it holds every field asked and is
+/// not a parked peer's last-known row; else the owner's full record, as without `--fields`.
+/// Scripts on a fleet machine ask `--fields status,name` of other machines' chats every few
+/// seconds, and each such read went to the peer for its whole detail (fs-agent-lane-28,
+/// 2026-11-29: `_acpmux/info` from peers at 8-18 a minute, 47-131 KB a reply, the daemon at
+/// 120-160% CPU) to print two members its row already held.
+pub(crate) async fn session_info_fields(
+    client: &Client,
+    key: &str,
+    fields: &[String],
+) -> Result<Value> {
+    let row = session_info(client, key, true).await?;
+    // `from_row` marks a mirrored row `row: true`; the owner's own detail carries no such member.
+    let mirrored = row.get("row") == Some(&Value::Bool(true));
+    let stale = row.get("stale") == Some(&Value::Bool(true));
+    let holds = |path: &String| crate::cli::select::field(&row, path).is_some();
+    if !mirrored || (!stale && fields.iter().all(holds)) {
+        return Ok(row);
+    }
+    session_info(client, key, false).await
+}
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod list_callers_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
+#[path = "run/info_fields_tests.rs"]
+mod info_fields_tests;
+
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use crate::rpc::{Message, RpcError};
@@ -119,7 +150,7 @@ mod tests {
             let client = Client::connect(&socket).await.unwrap();
             let error = resolve_id(&client, "peer/name").await.unwrap_err();
             server.await.unwrap();
-            assert_eq!(crate::cli::send_relay::no_such_session(&error), should_relay, "{error}");
+            assert_eq!(crate::send_relay::no_such_session(&error), should_relay, "{error}");
         }
     }
 }

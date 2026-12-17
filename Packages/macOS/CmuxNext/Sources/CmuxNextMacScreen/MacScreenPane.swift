@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxScreenKit
 public import CmuxNextDevices
@@ -26,6 +27,9 @@ public final class MacScreenPaneModel {
     /// The streamed Mac's displays (pixel sizes) and the one shown.
     public internal(set) var displays: [CGSize] = []
     public internal(set) var currentDisplay = 0
+    /// The streamed Mac's windows a viewer may show alone (the app pane), and the one shown (nil: a display).
+    public internal(set) var windows: [MacScreenAppWindow] = []
+    public internal(set) var currentWindow: UInt32?
     /// A picture arrived in this connection.
     public internal(set) var hasFrame = false
     /// This tab has shown the Mac at least once (its connecting card then says Reconnecting).
@@ -40,6 +44,8 @@ public final class MacScreenPaneModel {
     public internal(set) var deviceSetup: MacScreenDeviceSetup?
     /// The device hub tab's session: its request, approval and ticket; nil for an unsupported record.
     public let hub: MacScreenHubViewer?
+    /// While the pane retries a failure on its own: what shows in place of it (``card``); nil otherwise.
+    var retryCover: MacScreenRetryCover?
     /// The agent that started this tab's view without a person's click; nil for a person's.
     public internal(set) var startedBy: MacScreenStarter?
     /// Holds the card's in-between states back (``MacScreenCardQuiet``); tests give it a manual clock.
@@ -60,6 +66,12 @@ public final class MacScreenPaneModel {
     var toolbarBarOverride: MacScreenToolbarBar?
     /// How the floating bar arranges its controls, read live like ``viewerLook``.
     var toolbarBar: MacScreenToolbarBar { toolbarBarOverride ?? MacScreenTunables.toolbarBar.value }
+    /// The gallery's reveal variant; nil reads Debug Settings.
+    var topBarRevealOverride: MacScreenTopBarReveal?
+    /// How look A's bar comes back once it fades, read live like ``viewerLook``.
+    var topBarReveal: MacScreenTopBarReveal { topBarRevealOverride ?? MacScreenTunables.topBarReveal.value }
+    /// The person chose More › Keep Toolbar Shown: the bar stays while live (this tab only).
+    var keepsToolbarShown = false
     /// The toolbar's Record button: this stream copied into an MP4 as it arrives.
     public let recording = MacScreenRecording()
 
@@ -73,6 +85,12 @@ public final class MacScreenPaneModel {
 
     /// A View Only device hub session: the picture streams, no input is sent.
     public var viewOnly: Bool { hub?.phase.streamingScope == .view }
+
+    /// Open Terminal and Run Command on this machine show only in a Full Control device hub session: the
+    /// person already holds the machine's keyboard there (View Only never gets them). The machine itself
+    /// still decides (`MacScreenTabEvents/openTerminal`): this only keeps the items out of a session that
+    /// could not use them.
+    public var offersTerminal: Bool { hub?.phase.streamingScope == .full }
 }
 
 /// What the pane asks of its owner.
@@ -83,11 +101,16 @@ public struct MacScreenPaneHandlers {
     public var openHome: () -> Void = {}
     /// Sign In pressed on a card that says this Mac is not signed in to cmux.
     public var signIn: () -> Void = {}
+    /// What that Sign In signs in to ("Signs in to cmux.com"), the line under the card's buttons.
+    public var signInBackend: String?
     /// cmux shortcut matcher: true keeps the chord in this app.
     public var isLocalShortcut: (NSEvent) -> Bool = { _ in false }
     /// Whether this screen holds the keyboard may have changed (focus, the
     /// release chord, the session's phase): the system shortcut tap follows.
     public var keyboardChanged: () -> Void = {}
+    /// More › Open Terminal on NAME (nil command) or Run Command on NAME… (the line typed): the owner
+    /// opens a terminal on the machine this tab shows (``MacScreenTabEvents/openTerminal``).
+    public var openTerminal: (_ command: String?) -> Void = { _ in }
 
     public init() {}
 }
@@ -111,21 +134,38 @@ public final class MacScreenPane {
     private var visible = false
     private let hideTimer = DemandTimer(owner: "mac-screen.hidden-grace")
     /// The decoder of the current transport (one per session).
-    private var decodeTask: Task<Void, Never>?
+    private var decodeTask: Task<Void, Never>?, phaseTracking: CancellableTracking.Held? // the armed tracking of the session's phase
+    private var retryWatch: Task<Void, Never>?
     /// The current transport's remote cursor (cap `cursor`) into the pane's one cursor.
     private var cursorTask: Task<Void, Never>?
+    /// Asks the hub again, on its own, after a failure whose only sensible answer is yes
+    /// (``MacScreenPaneModel/retriesOnItsOwn(_:)``): no Try Again or Reconnect button for it. Runs only while the tab shows.
+    private let retry = AutoRetry(owner: "mac-screen.reconnect")
+    /// A retry asked the hub: the next failure is its outcome.
+    private var retryAttempting = false
+    /// The retry stretch began with a stream that failed or dropped (a blip): it shows Reconnecting until the bound.
+    private var retryQuiet = false
+    /// The stretch's last failure, as its card said it then.
+    private var retryFailure: MacScreenRetryCover?
     /// The current transport's clipboard sync (cap `clipboard.text`); nil until a session offers it.
     private var clipboardBridge: RemoteClipboardBridge?
+    /// The recording a replay pane plays (``init(replay:name:preferences:)``); nil for a device's screen.
+    private var replaySource: RemoteMovieReplaySource?
+    /// The local session's server, for a window of this Mac (``init(local:window:name:preferences:)``); nil otherwise.
+    let localHost: MacScreenLocalHost?
+    /// An app pane's follow through relaunches and resizes (``MacScreenAppPaneFollow``); nil otherwise.
+    var appPaneFollow: MacScreenAppPaneFollow?
 
     /// One of the user's devices from the device hub. Each stream is one
     /// approved session: `viewer` asks for it and hands its ticket's
-    /// signaling to the session once; a dropped stream does not reconnect on
-    /// its own (Try Again asks again).
+    /// signaling to the session once; a dropped stream asks the hub again on its own
+    /// while the tab shows, when that prompts nobody (``retry``).
     /// `viewerLook` fixes the look (the gallery and tests); nil follows the setting.
     public init(hubDevice viewer: MacScreenHubViewer, name: String, platform: DevicePlatform? = nil, preferences: ScreenPreferences,
                 viewerLook: MacScreenViewerLook? = nil) {
         let session = MacScreenSession(title: name, preferences: preferences, signaling: { [weak viewer] in viewer?.takeSignaling() })
         model = MacScreenPaneModel(session: session, name: name, platform: platform, gate: .open, hub: viewer)
+        localHost = nil
         model.viewerLookOverride = viewerLook
         // A quality or display change: the ticket admits once, so the hub gives a new session.
         session.restart = { [weak viewer] in
@@ -147,6 +187,39 @@ public final class MacScreenPane {
             if session.stream != nil || session.isReconnecting { session.disconnect() }
         }
         view.input.waitForClick()
+        // Out of sight until the tab shows (`resume()`).
+        retry.setInSight(false)
+        retry.setAttempt { [weak self] in self?.retryNow() }
+        observeRetry()
+    }
+
+    /// One of This Mac's windows alone, the app pane (``MacScreenLocalHost``; MacScreenPane+Local.swift).
+    init(local: MacScreenLocalHost, window: UInt32?, name: String, preferences: ScreenPreferences) {
+        let session = MacScreenSession(title: name, preferences: preferences, signaling: { [local] in local.makeSignaling() })
+        model = MacScreenPaneModel(session: session, name: name, gate: .open)
+        localHost = local
+        let sink = MacScreenInputSink(session: session)
+        inputSink = sink
+        view = MacScreenPaneView(model: model)
+        view.input.sink = sink
+        wire(session)
+        Self.prepareLocal(session, window: window, model: model, view: view)
+        setUpFollow()
+    }
+
+    /// A recorded screen share played through this pane's decoder and presenter with no peer
+    /// (`mac_screen.replay`, goal screen-share-viewer-present): `mac_screen.state` reads its
+    /// Decode and Present as it would a live stream's. No hub, no input, nothing reconnects.
+    init(replay source: RemoteMovieReplaySource, name: String, preferences: ScreenPreferences) {
+        let session = MacScreenSession(title: name, preferences: preferences, signaling: { nil })
+        model = MacScreenPaneModel(session: session, name: name, gate: .open)
+        inputSink = nil
+        localHost = nil
+        replaySource = source
+        view = MacScreenPaneView(model: model)
+        wire(session)
+        session.beginReplay(width: source.width, height: source.height)
+        startDecoding(source) { [weak session] in session?.endReplay() }
     }
 
     /// A tab restored on an old pairing-link record: link pairing is no
@@ -154,6 +227,7 @@ public final class MacScreenPane {
     public init(unsupportedLink: Void) {
         model = MacScreenPaneModel(session: nil, name: L.t("macScreen.tab.homeTitle", "Screen Sharing"), gate: .unsupported)
         inputSink = nil
+        localHost = nil
         view = MacScreenPaneView(model: model)
         view.chrome.actions.openHome = { [weak self] in self?.handlers.openHome() }
         view.chrome.actions.closeTab = { [weak self] in self?.handlers.closeTab() }
@@ -173,12 +247,19 @@ public final class MacScreenPane {
             self?.model.displays = sizes
             self?.model.currentDisplay = current
         }
+        session.onStreamWindows = { [weak self] windows in
+            self?.model.windows = windows
+        }
         // Only a live screen takes the keyboard (no card shows: not unsupported,
         // connecting, waiting, failed or ended).
         view.input.onFocusChange = { [weak self] focused in
             guard let self else { return }
             if focused { clipboardBridge?.checkNow() }
-            model.capturesKeyboard = focused && MacScreenPaneView.takesInput(gate: model.gate, card: model.liveCard, viewOnly: model.viewOnly)
+            model.capturesKeyboard = focused && MacScreenPaneView.takesInput(gate: model.gate, card: model.liveCard, viewOnly: model.viewOnly,
+                                                                                hasFrame: model.hasFrame,
+                                                                                sessionConnected: model.session?.phase == .connected,
+                                                                                stalled: model.session?.isStalled == true,
+                                                                                reconnecting: model.session?.isReconnecting == true)
             handlers.keyboardChanged()
         }
         view.onInputGateChange = { [weak self] in self?.handlers.keyboardChanged() }
@@ -190,9 +271,16 @@ public final class MacScreenPane {
         actions.closeTab = { [weak self] in self?.handlers.closeTab() }
         actions.openHome = { [weak self] in self?.handlers.openHome() }
         actions.signIn = { [weak self] in self?.handlers.signIn() }
+        actions.openTerminal = { [weak self] command in self?.handlers.openTerminal(command) }
+        actions.signInBackend = { [weak self] in self?.handlers.signInBackend }
         actions.selectDisplay = { [weak self] index in
             session.selectDisplay(index)
             self?.model.currentDisplay = index
+            self?.model.currentWindow = nil
+        }
+        actions.selectWindow = { [weak self] id in
+            session.selectWindow(id)
+            self?.model.currentWindow = id
         }
         actions.setQuality = { quality in
             session.preferences.quality = quality
@@ -235,25 +323,38 @@ public final class MacScreenPane {
             bridge.start()
             clipboardBridge = bridge
         }
-        let presenter = view.presenter
-        let counter = MacScreenFrameCounter()
-        session?.frameCounter = counter
-        let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
-            presenter.present(frame)
-            // The stats and the first picture, without a main-actor hop per frame.
-            guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
-                                     decodedAtNanos: frame.decodedAtNanos) else { return }
-            Task { @MainActor [weak self] in self?.framesShown(counter) }
-        }
-        let pipeline = RemoteDecodePipeline(source: transport, deliver: deliver, presented: { counter.shown($0) })
-        // task-owner: this transport's decoder; ends with its stream or the next session's
-        decodeTask = Task.detached(priority: .userInitiated) { await pipeline.run() }
+        startDecoding(transport)
         cursorTask?.cancel()
         view.cursor.setRemoteCursor(nil)
         let cursors = transport.cursorUpdates()
         // task-owner: this transport's cursor feed; ends with its stream or the next session's
         cursorTask = Task { [weak self] in
             for await cursor in cursors { self?.view.cursor.setRemoteCursor(cursor) }
+        }
+    }
+
+    /// `source`'s video through the remote view decoder into the presenter, its frames counted on the session.
+    /// `ended` runs on the main actor once the source finishes (a replay's file played out).
+    private func startDecoding(_ source: any RemoteViewStreamSource, ended: (@MainActor () -> Void)? = nil) {
+        let presenter = view.presenter
+        let counter = MacScreenFrameCounter()
+        session?.frameCounter = counter
+        let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
+            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
+            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
+                counter.sampledLuma(variance)
+            }
+            presenter.present(frame)
+            // The stats and the first picture, without a main-actor hop per frame.
+            guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
+                                     decodedAtNanos: frame.decodedAtNanos) else { return }
+            Task { @MainActor [weak self] in self?.framesShown(counter) }
+        }
+        let pipeline = RemoteDecodePipeline(source: source, deliver: deliver, presented: { counter.shown($0) })
+        // task-owner: this source's decoder; ends with its stream or the next session's
+        decodeTask = Task.detached(priority: .userInitiated) {
+            await pipeline.run()
+            if let ended, !Task.isCancelled { await ended() }
         }
     }
 
@@ -270,7 +371,7 @@ public final class MacScreenPane {
 
     /// Follows the session's phase: the picture and the hub hear about a stall or a failure.
     private func observePhase(_ session: MacScreenSession) {
-        withObservationTracking {
+        phaseTracking = CancellableTracking.track {
             _ = session.phase
             _ = session.isStalled
         } onChange: { [weak self, weak session] in
@@ -287,12 +388,15 @@ public final class MacScreenPane {
                 }
                 model.hub?.streamStalled(session.isStalled)
                 // A device hub stream that could not start, or dropped: the hub hears it too.
-                if case .failed = session.phase, model.hub?.phase.streamingScope != nil { model.hub?.streamFailed() }
+                if case let .failed(message, _) = session.phase, model.hub?.phase.streamingScope != nil {
+                    model.hub?.streamFailed(stage: session.connectStage.name, message: message)
+                }
                 view.needsLayout = true
                 handlers.keyboardChanged()
+                followPhase(session)
                 observePhase(session)
             }
-        }
+        }.registration.held
     }
 
     public var session: MacScreenSession? { model.session }
@@ -314,12 +418,15 @@ public final class MacScreenPane {
         // A device's tab asks the hub when shown with a scope waiting
         // (hidden past its grace mid-session, or opened unseen and not started yet).
         start()
+        // A failure the pane retries itself: one attempt now, then the backoff while the tab shows.
+        retry.setInSight(true)
     }
 
     /// A device tab with a scope waiting asks the hub now, shown or not: a person's open (or
     /// `macScreen.open --autoconnect`) starts its session even when its tab is not on screen.
     /// Only the picture waits for the tab to show; the hidden grace starts once it was shown and hidden.
     public func start() {
+        if localHost != nil { return startLocal() }
         guard let hub = model.hub, hub.phase == .idle, let scope = hub.resumeScope else { return }
         hub.resumeScope = nil
         hub.request(scope)
@@ -330,6 +437,7 @@ public final class MacScreenPane {
     public func pause() {
         guard visible else { return }
         visible = false
+        retry.setInSight(false)
         view.input.releaseKeyboard()
         hideTimer.schedule(after: hiddenGrace) { @MainActor [weak self] in
             guard let self, !visible else { return }
@@ -340,8 +448,12 @@ public final class MacScreenPane {
     /// The tab closed: end the session now.
     public func close() {
         hideTimer.cancel()
+        retry.stop()
+        retry.setInSight(false)
         model.recording.stop()
         decodeTask?.cancel()
+        replaySource?.stop()
+        retryWatch?.cancel()
         cursorTask?.cancel()
         visible = false
         if let hub = model.hub, hub.phase != .idle {
@@ -351,6 +463,8 @@ public final class MacScreenPane {
         } else {
             session?.close()
         }
+        localHost?.stop()
+        appPaneFollow?.stop()
         handlers.keyboardChanged()
     }
 
@@ -376,25 +490,66 @@ public final class MacScreenPane {
         hub.request(MacScreenHubViewer.scopeToRequest(last: hub.lastScope, access: hub.accessToHost))
     }
 
+    // MARK: Retry
+
+    /// Follows the state card and the retry: a failure the pane answers itself starts or continues the retry, a live
+    /// picture ends it, anything else (a person's choice, a prompt on the host) stops it.
+    private func observeRetry() {
+        retryWatch?.cancel()
+        retryWatch = Task { [weak self] in
+            let changes = ObservationStream { [weak self] () -> [Bool] in
+                guard let self else { return [] }
+                return [model.retriesOnItsOwn(model.stateCard), retry.isFailing, retry.showsNotice]
+            }
+            for await _ in changes {
+                guard let self else { return }
+                syncRetry()
+            }
+        }
+    }
+
+    private func syncRetry() {
+        let state = model.stateCard
+        if let state, model.retriesOnItsOwn(state) {
+            // The first failure of a stretch, or the outcome of a retry's attempt (never a redraw of the same failure).
+            if retryAttempting || !retry.isFailing {
+                if !retry.isFailing {
+                    if case .hubRefused = state { retryQuiet = false } else { retryQuiet = true }
+                }
+                retryAttempting = false
+                retry.failed()
+            }
+            retryFailure = MacScreenRetryCover(card: state, detail: MacScreenCardView.stateFailedDetail(state, model))
+        } else if let state, state.isAttemptInFlight, retry.isFailing {
+            // An attempt is under way: the cover stays.
+        } else {
+            retryAttempting = false
+            retryFailure = nil
+            if retry.isFailing {
+                // A live picture ends the stretch; anything else is the person's to answer.
+                if state == nil { retry.succeeded() } else { retry.stop() }
+            }
+        }
+        var cover: MacScreenRetryCover?
+        if retry.isFailing, let failure = retryFailure {
+            cover = retryQuiet && !retry.showsNotice
+                ? MacScreenRetryCover(card: .connecting(reconnecting: model.everConnected), detail: "") : failure
+        }
+        if model.retryCover != cover { model.retryCover = cover }
+    }
+
+    /// The retry's attempt: ask the hub again for what the failure was asking for.
+    private func retryNow() {
+        guard let hub = model.hub, let state = model.stateCard, model.retriesOnItsOwn(state) else { return }
+        retryAttempting = true
+        if case let .hubRefused(_, requested) = state { hub.request(requested) } else { reconnect() }
+    }
+
     /// The viewer toolbar or a targeted Stop Viewing action ends this session.
     public func disconnectByPerson() {
         view.input.releaseKeyboard()
         model.hub?.disconnect(reason: .viewerDisconnected)
     }
-}
-
-/// A fill that takes no clicks: the veil over a dimmed picture.
-final class MacScreenVeilView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        isHidden = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The pane's view: toolbar on top, the fitted screen and its input surface
@@ -482,6 +637,7 @@ public final class MacScreenPaneView: NSView {
         let style = style
         chrome.toolbar.frame = toolbarFrame()
         capture.frame = screenRect
+        onScreenSize?(screenRect.size)
         layer?.backgroundColor = style.backdrop.color(chrome.toolbar.colors).cgColor
         // Auto streams at the pane's size; the next session (Connect, a quality change) reads it.
         let pixels = Int((screenRect.width * (window?.backingScaleFactor ?? 2)).rounded(.up))
@@ -516,27 +672,20 @@ public final class MacScreenPaneView: NSView {
         }
     }
 
-    /// Input goes to the other Mac only while the screen is live with no card
-    /// over it (connected, with a picture), and the keyboard state says
-    /// exactly that. Under a card a click neither reaches the host nor takes
-    /// the keyboard. A screen that had the keyboard before a drop keeps it
-    /// (nothing is sent meanwhile; keys stay in cmux) and uses it again once
-    /// the picture is back; a released one still needs a click.
+    /// Input goes to the other Mac only while the screen has a current live frame.
+    /// A hidden reconnect card must not make a stale frame interactive; turning
+    /// the mode off also releases any held host keys through the input controller.
     func syncInputGate() {
-        // The live card, not the held one: no input reaches a screen that is still coming up.
-        let live = Self.takesInput(gate: model.gate, card: model.liveCard, viewOnly: model.viewOnly)
+        let live = Self.takesInput(gate: model.gate, card: model.liveCard, viewOnly: model.viewOnly,
+                                   hasFrame: model.hasFrame,
+                                   sessionConnected: model.session?.phase == .connected,
+                                   stalled: model.session?.isStalled == true,
+                                   reconnecting: model.session?.isReconnecting == true)
         input.controlMode = live
         input.acceptsPointer = live
         let captures = input.hasKeyboard
         if model.capturesKeyboard != captures { model.capturesKeyboard = captures }
         onInputGateChange?()
-    }
-
-    /// Whether the screen takes input: open, with no card (live, with a
-    /// picture), and not a View Only session (its keys, clicks and scrolls
-    /// stay here; the host would ignore them too).
-    static func takesInput(gate: MacScreenPaneModel.Gate, card: MacScreenCard?, viewOnly: Bool = false) -> Bool {
-        gate == .open && card == nil && !viewOnly
     }
 
     /// Tells the session how fast this window's display refreshes (nil: no
@@ -584,15 +733,18 @@ public final class MacScreenPaneView: NSView {
 
     /// The input gate was synced (the pane tells the system shortcut tap).
     var onInputGateChange: (() -> Void)?
+    /// The screen area's size (points) at each layout (an app pane's window follows it).
+    var onScreenSize: ((CGSize) -> Void)?
 
     #if DEBUG
     /// Where the picture sits in the pane, for `debug.mac_screen`.
     public var debugVideoFrame: CGRect { video.frame }
     #endif
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// Lays out again when the chrome's state changes the card or the picture.
     private func observe() {
-        withObservationTracking {
+        tracking = CancellableTracking.track {
             _ = model.card
             _ = model.session?.isStalled
             _ = model.session?.streamSize
@@ -607,6 +759,6 @@ public final class MacScreenPaneView: NSView {
                 self?.syncInputGate()
                 self?.observe()
             }
-        }
+        }.registration.held
     }
 }

@@ -48,6 +48,9 @@ pub const READ_CHUNK: usize = 256 * 1024;
 const KEY_EVERY: Duration = Duration::from_secs(2);
 /// Finished recordings the engine remembers (and keeps the files of).
 const KEEP: usize = 8;
+/// Give an earlier worker time to finish during a handoff. This is longer
+/// than the maximum recording duration.
+const PART_GRACE: Duration = Duration::from_secs(3600);
 const FILE_PREFIX: &str = "cmux-recording-";
 
 /// Turns frames into H.264. One per recording, made by the desktop
@@ -170,22 +173,43 @@ impl Recorder {
         recorder
     }
 
-    /// An engine that starts knows no earlier recording, so nobody can ask
-    /// for one by id: the files of earlier runs go, but for the newest few
-    /// (a caller may still be copying one).
+    /// Preserve the newest completed files for callers still copying them.
+    /// An unfinished file has no published result; prune abandoned ones
+    /// after the handoff grace period.
     fn drop_leftovers(&self) {
+        self.drop_leftovers_at(SystemTime::now());
+    }
+
+    fn drop_leftovers_at(&self, now: SystemTime) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
         };
-        let mut ours: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                    n.starts_with(FILE_PREFIX) && (n.ends_with(".mp4") || n.ends_with(".part"))
-                })
-            })
-            .collect();
+        let mut ours = Vec::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with(FILE_PREFIX) {
+                continue;
+            }
+            if name.ends_with(".part") {
+                let expired = entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .is_some_and(|age| age >= PART_GRACE);
+                if expired {
+                    let _ = std::fs::remove_file(&path);
+                }
+            } else if name.ends_with(".mp4") {
+                ours.push(path);
+            }
+        }
         // The names start with the time they were made.
         ours.sort();
         let drop = ours.len().saturating_sub(KEEP);
@@ -428,8 +452,18 @@ impl Source {
 
 /// Scales `raw` so its long edge is at most `max_edge`, with even sides
 /// (4:2:0 video needs them).
-fn fit(raw: &RawFrame, max_edge: u32) -> RawFrame {
-    let (w, h, rgba) = frame::downscale(raw, max_edge);
+fn fit(raw: RawFrame, max_edge: u32) -> RawFrame {
+    // An already fitted frame can go straight to the encoder. The capture
+    // owns its pixels; avoid cloning the whole buffer on every tick.
+    if raw.width >= 2
+        && raw.height >= 2
+        && raw.width.is_multiple_of(2)
+        && raw.height.is_multiple_of(2)
+        && raw.width.max(raw.height) <= max_edge
+    {
+        return raw;
+    }
+    let (w, h, rgba) = frame::downscale(&raw, max_edge);
     let (even_w, even_h) = ((w & !1).max(2), (h & !1).max(2));
     let ratio = f64::from(w) / f64::from(raw.width.max(1));
     if (even_w, even_h) == (w, h) {
@@ -449,7 +483,11 @@ fn fit(raw: &RawFrame, max_edge: u32) -> RawFrame {
             let sx = x.min(w as usize - 1);
             let from = (sy * w as usize + sx) * 4;
             let to = (y * even_w as usize + x) * 4;
-            out[to..to + 4].copy_from_slice(&rgba[from..from + 4]);
+            // A frame shorter than its size leaves the missing pixels black.
+            let (Some(dst), Some(src)) = (out.get_mut(to..to + 4), rgba.get(from..from + 4)) else {
+                continue;
+            };
+            dst.copy_from_slice(src);
         }
     }
     RawFrame {
@@ -495,20 +533,21 @@ impl Recorder {
         options: Options,
     ) -> Result<String, RecordError> {
         let (id, path, stop) = self.begin(session)?;
+        let partial = path.with_extension("part");
         let job = (|| {
             let config = source.config();
             let mut first = source
                 .shoot(&config, options.display.as_deref())
                 .map_err(|e| RecordError::desktop(&e))?;
-            first.frame = fit(&first.frame, options.max_edge);
+            first.frame = fit(first.frame, options.max_edge);
             let encoder = source
                 .desktop
                 .frame_encoder(first.frame.width, first.frame.height, options.fps)
                 .map_err(|e| RecordError::desktop(&e))?;
             private_dir(&self.dir);
-            let writer = mp4::Mp4Writer::create(&path, first.frame.width, first.frame.height)
+            let writer = mp4::Mp4Writer::create(&partial, first.frame.width, first.frame.height)
                 .map_err(|e| {
-                    RecordError::new("recording_failed", format!("{}: {e}", path.display()))
+                    RecordError::new("recording_failed", format!("could not start recording: {e}"))
                 })?;
             Ok(Job {
                 id: id.clone(),
@@ -525,6 +564,7 @@ impl Recorder {
         let job = match job {
             Ok(job) => job,
             Err(e) => {
+                let _ = std::fs::remove_file(&partial);
                 self.abandon(&id);
                 return Err(e);
             }
@@ -537,7 +577,7 @@ impl Recorder {
             recorder.finish(&id, &session, outcome);
         });
         if let Err(e) = spawned {
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&partial);
             self.finish(
                 &thread_id,
                 &thread_session,
@@ -553,6 +593,7 @@ impl Recorder {
 /// file's index, then the file read back.
 fn run(job: Job) -> Result<Summary, RecordError> {
     let Job { path, options, stop, source, mut encoder, mut writer, first, session, .. } = job;
+    let partial = path.with_extension("part");
     let began = Instant::now();
     let interval = Duration::from_secs_f64(1.0 / f64::from(options.fps.max(1)));
     let size = (first.frame.width, first.frame.height);
@@ -622,7 +663,7 @@ fn run(job: Job) -> Result<Summary, RecordError> {
         }
         shot = match source.shoot(&config, options.display.as_deref()) {
             Ok(mut next) => {
-                next.frame = fit(&next.frame, options.max_edge);
+                next.frame = fit(next.frame, options.max_edge);
                 next
             }
             Err(e) => {
@@ -643,14 +684,19 @@ fn run(job: Job) -> Result<Summary, RecordError> {
     let encoder_name = encoder.name();
     drop(encoder);
     if let Err(e) = writer.finish(end) {
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&partial);
         let why = detail.map(|d| format!(" ({ended}: {d})")).unwrap_or_default();
         return Err(RecordError::new("recording_failed", format!("{e}{why}")));
     }
-    // The result is what the file says.
-    let info = mp4::probe(&path).map_err(|e| {
-        let _ = std::fs::remove_file(&path);
+    // Publish only a finished, readable file. Until then the private
+    // partial file can be cleaned up after an interrupted worker.
+    let info = mp4::probe(&partial).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
         RecordError::new("recording_failed", format!("the file does not read back: {e}"))
+    })?;
+    std::fs::rename(&partial, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        RecordError::new("recording_failed", format!("could not publish recording: {e}"))
     })?;
     let seconds = info.duration_ms as f64 / 1000.0;
     Ok(Summary {

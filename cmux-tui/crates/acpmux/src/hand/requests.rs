@@ -32,41 +32,14 @@ fn path_of(p: &Value, key: &str, cwd: Option<&Path>) -> Result<PathBuf, HandErro
     resolve(s(p, key)?, cwd).map_err(|m| HandError::new("request.invalid", m))
 }
 
-/// Runs `action` after the policy allows it. `approve(summary)` asks the
-/// owner and resolves to their answer.
-pub async fn handle<F, Fut>(
-    ctx: &Ctx<'_>,
-    action: &str,
-    p: &Value,
-    approve: F,
-) -> Result<Value, HandError>
-where
-    F: FnOnce(Value) -> Fut,
-    Fut: Future<Output = Result<bool, HandError>>,
-{
-    handle_with_consent(ctx, action, p, approve, || {
-        crate::machine_record::require_joined_consent("control")
-            .map_err(|_| HandError::new("consent_required", "local control consent is required"))
-    })
-    .await
+struct RequestPlan {
+    paths: Vec<PathBuf>,
+    patch_files: Option<Vec<Planned>>,
 }
 
-pub(crate) async fn handle_with_consent<F, Fut, C>(
-    ctx: &Ctx<'_>,
-    action: &str,
-    p: &Value,
-    approve: F,
-    consent: C,
-) -> Result<Value, HandError>
-where
-    F: FnOnce(Value) -> Fut,
-    Fut: Future<Output = Result<bool, HandError>>,
-    C: Fn() -> Result<(), HandError>,
-{
-    consent()?;
+fn request_plan(ctx: &Ctx<'_>, action: &str, p: &Value) -> Result<RequestPlan, HandError> {
     let cwd = cwd_of(p)?;
     let cwd_ref = cwd.as_deref();
-    // The paths each action touches; the policy sees all of them.
     let (paths, patch_files): (Vec<PathBuf>, Option<Vec<Planned>>) = match action {
         "fs.read" | "fs.write" | "fs.edit" | "fs.list" => {
             (vec![path_of(p, "path", cwd_ref)?], None)
@@ -93,9 +66,11 @@ where
                 planned.iter().flat_map(|(o, n, _)| [o.clone(), n.clone()]).flatten().collect();
             (targets, Some(planned))
         }
-        // No cwd: the hand's default work folder (config.rs).
         "exec" | "agent.start" => {
-            (vec![cwd.clone().unwrap_or_else(super::config::default_workdir)], None)
+            let workdir = cwd.unwrap_or_else(super::config::default_workdir);
+            let workdir = resolve(&workdir.to_string_lossy(), None)
+                .map_err(|m| HandError::new("request.invalid", m))?;
+            (vec![workdir], None)
         }
         "agent.send" | "agent.cancel" | "agent.events" | "agent.deny" | "agent.stop" => {
             (vec![ctx.agents.cwd_of(s(p, "session")?)?], None)
@@ -107,6 +82,53 @@ where
             ));
         }
     };
+    Ok(RequestPlan { paths, patch_files })
+}
+
+/// Runs `action` after the policy allows it. `approve(summary)` asks the
+/// owner and resolves to their answer.
+pub async fn handle<F, Fut>(
+    ctx: &Ctx<'_>,
+    action: &str,
+    p: &Value,
+    approve: F,
+) -> Result<Value, HandError>
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: Future<Output = Result<bool, HandError>>,
+{
+    // The hand was paired on this machine by its person, for their own Cloud account: their own
+    // machine reaching it, so joining is the consent and only their Off here refuses it.
+    handle_with_consent(ctx, action, p, approve, || {
+        crate::machine_record::require_joined_consent_from(
+            "control",
+            crate::machine_record::Requester::OwnMachine,
+        )
+        .map_err(|_| {
+            HandError::new(
+                "consent_required",
+                "Control is turned off on this machine; turn it on in Settings > Devices or with `acpmux host consent grant --control`",
+            )
+        })
+    })
+    .await
+}
+
+pub(crate) async fn handle_with_consent<F, Fut, C>(
+    ctx: &Ctx<'_>,
+    action: &str,
+    p: &Value,
+    approve: F,
+    consent: C,
+) -> Result<Value, HandError>
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: Future<Output = Result<bool, HandError>>,
+    C: Fn() -> Result<(), HandError>,
+{
+    consent()?;
+    let plan = request_plan(ctx, action, p)?;
+    let paths = plan.paths;
     let argv: Option<Vec<String>> = (action == "exec")
         .then(|| {
             p.get("argv")
@@ -137,7 +159,14 @@ where
     // Approval may have suspended this request for minutes. A later answer
     // authorizes this action, never a grant revoked while the owner was away.
     consent()?;
-    let path = paths.first().cloned().unwrap_or_default();
+    let approved = request_plan(ctx, action, p)?;
+    if approved.paths != paths {
+        return Err(HandError::new(
+            "policy.path_changed",
+            "an approved path changed while waiting; approve it again",
+        ));
+    }
+    let path = approved.paths.first().cloned().unwrap_or_default();
     match action {
         "fs.read" => fsops::read(&path, p.get_u64("start_line"), p.get_u64("end_line")),
         "fs.write" => fsops::write(&path, s(p, "text")?, p.get_str("expect_sha256")),
@@ -170,7 +199,7 @@ where
             .await
             .map_err(|e| HandError::new("fs.search_failed", e.to_string()))?
         }
-        "fs.patch" => apply_patch(patch_files.unwrap_or_default()),
+        "fs.patch" => apply_patch(approved.patch_files.unwrap_or_default()),
         "exec" => {
             let argv = p
                 .get("argv")
@@ -303,46 +332,6 @@ fn apply_patch(files: Vec<Planned>) -> Result<Value, HandError> {
     Ok(json!({ "files": result }))
 }
 
-#[cfg(test)]
-mod consent_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[tokio::test]
-    async fn revocation_during_owner_approval_prevents_execution() {
-        let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("must-not-exist");
-        let cfg = HandConfig {
-            api: "https://example.com".into(),
-            hand: "test".into(),
-            key: "test".into(),
-            profile: super::super::config::Profile::Mac,
-            roots: vec![root.path().to_owned()],
-            allow: vec![],
-            agent_policy: "ask".into(),
-        };
-        let agents = Agents::default();
-        let ctx = Ctx { cfg: &cfg, agents: &agents, sink: tokio::sync::mpsc::channel(1).0 };
-        let granted = AtomicBool::new(true);
-        let result = handle_with_consent(
-            &ctx,
-            "fs.write",
-            &json!({"path":destination,"text":"forbidden","_level":"ask"}),
-            |_| async {
-                tokio::task::yield_now().await;
-                granted.store(false, Ordering::SeqCst);
-                Ok(true)
-            },
-            || {
-                if granted.load(Ordering::SeqCst) {
-                    Ok(())
-                } else {
-                    Err(HandError::new("consent_required", "revoked"))
-                }
-            },
-        )
-        .await;
-        assert_eq!(result.unwrap_err().code, "consent_required");
-        assert!(!destination.exists());
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "requests_consent_tests.rs"]
+mod consent_tests;

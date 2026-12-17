@@ -104,6 +104,7 @@ nonisolated final class MacScreenRdHost: Sendable {
                     var document = answer ?? MacScreenRdDocument(key: "")
                     document.displays = displays.compactMap { $0.count == 2 ? CGSize(width: Double($0[0]), height: Double($0[1])) : nil }
                     document.currentDisplay = line.current
+                    document.windows = (line.windowLines ?? []).compactMap(MacScreenRdDocument.Window.init(line:))
                     answer = document
                 }
                 if let key = line.key {
@@ -189,10 +190,11 @@ nonisolated final class MacScreenRdHost: Sendable {
                 process.send(Setup(session: session.id, peerKey: offer.key,
                                    viewer: Setup.Viewer(user: session.viewerID, install: session.viewerID),
                                    scope: session.viewOnly ? "view" : "control", stun: session.servers.stun,
-                                   turn: session.servers.turn,
+                                   turn: session.servers.turn, turnStream: session.servers.turnStream,
                                    display: offer.display.map(String.init) ?? "main", maxFps: offer.maxFps.map { min($0, 120) },
                                    maxWidth: offer.maxWidth, maxKbps: offer.maxKbps, cursor: offer.cursor,
-                                   encodeProfile: offer.encodeProfile))
+                                   encodeProfile: offer.encodeProfile, clipboard: !session.viewOnly,
+                                   window: offer.window))
                 watchExclusions()
                 for candidate in offer.candidates { process.send(Later(candidate: candidate)) }
             case let .candidate(candidate) where candidate.sdpMid == "cmux-rd":
@@ -338,6 +340,8 @@ nonisolated final class MacScreenRdHost: Sendable {
         var scope: String
         var stun: [String]
         var turn: [MacScreenRdServers.Turn]
+        /// TCP and TLS relays, after the UDP ones, for a network that blocks UDP.
+        var turnStream: [MacScreenRdServers.Turn]
         var display: String
         var maxFps: Int?
         var maxWidth: Int?
@@ -346,10 +350,17 @@ nonisolated final class MacScreenRdHost: Sendable {
         var cursor: Bool?
         /// `encode_profile`: the viewer's `a=cmux-rd-encode-profile:` (`ultra`); omitted when nil, the standard profile.
         var encodeProfile: String?
+        /// Clipboard text both ways while the session holds control (Leo, 2026-11-29: "the clipboard
+        /// was not shared to the screen sharing thing"); a view session never syncs it.
+        var clipboard: Bool
+        /// The viewer's `a=cmux-rd-window:` (the app pane): one window streamed alone, its app driven in the
+        /// background; omitted when nil, the display.
+        var window: UInt32?
 
         enum CodingKeys: String, CodingKey {
-            case session, viewer, scope, stun, turn, display, cursor
+            case session, viewer, scope, stun, turn, display, cursor, clipboard, window
             case peerKey = "peer_key"
+            case turnStream = "turn_stream"
             case maxFps = "max_fps"
             case maxWidth = "max_width"
             case maxKbps = "max_kbps"

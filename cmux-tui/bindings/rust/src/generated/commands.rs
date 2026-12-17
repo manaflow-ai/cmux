@@ -1,5 +1,5 @@
 // This file is generated. Do not edit by hand.
-// cmux-tui mux protocol 12, IR 904084da7c7269d2c068894336d66cb1aa68bb6f467a7992efd2ee435a2ad886.
+// cmux-tui mux protocol 12; the IR SHA-256 is SDK_IR_SHA256 in metadata.rs.
 // The emitter owns this layout so generation is independent of the installed rustfmt.
 
 use super::metadata::*;
@@ -41,6 +41,31 @@ pub struct AddTabsToTabGroupRequest {
 
 #[rustfmt::skip]
 pub type AddTabsToTabGroupResult = T::TabGroupOutcome;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiDescribeRequest {
+    pub method: String,
+}
+
+#[rustfmt::skip]
+pub type ApiDescribeResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiListRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiListResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiLlmsRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiLlmsResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -407,6 +432,9 @@ pub struct ClientFocusResult {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClosePaneRequest {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub close_sizing: Optional<T::CloseSizingPolicy>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub end_terminals: Option<bool>,
     pub pane: T::Id,
@@ -451,6 +479,9 @@ pub type CloseScreenGroupResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloseSurfaceRequest {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub close_sizing: Optional<T::CloseSizingPolicy>,
     pub surface: T::Id,
 }
 
@@ -460,6 +491,9 @@ pub type CloseSurfaceResult = T::EmptyResult;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloseTabGroupRequest {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub close_sizing: Optional<T::CloseSizingPolicy>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub end_terminals: Option<bool>,
     pub group: String,
@@ -480,6 +514,9 @@ pub struct CloseTabGroupResult {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloseTabsRequest {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub close_sizing: Optional<T::CloseSizingPolicy>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub end_terminals: Option<bool>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -502,7 +539,7 @@ pub struct CloseTabsRequest {
 pub type CloseTabsResult = T::JsonValue;
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CloseTerminalRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub expected_generation: Optional<String>,
@@ -512,7 +549,10 @@ pub struct CloseTerminalRequest {
     pub mutation_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub origin: Optional<String>,
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub terminal_incarnation: Optional<String>,
 }
@@ -1819,6 +1859,14 @@ pub struct DeleteWorkspaceGroupRequest {
 pub type DeleteWorkspaceGroupResult = T::JsonValue;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DescribeApiRequest {
+}
+
+#[rustfmt::skip]
+pub type DescribeApiResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DetachAttachedViewRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -2096,6 +2144,8 @@ pub struct IdentifyRequest {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub machine_metadata: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub restore_progress: Option<bool>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub revisions: Option<bool>,
 }
 
@@ -2223,6 +2273,8 @@ pub type ListNotificationsResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ListPersonalRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub known: Optional<T::ListPersonalKnown>,
 }
 
 #[rustfmt::skip]
@@ -2293,15 +2345,30 @@ pub struct ListWorkspacesRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub after: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub have: Optional<T::ListWorkspacesHave>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub known: Optional<T::ListWorkspacesKnown>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub limit: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub since: Optional<T::ListWorkspacesSince>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub snapshot: Optional<T::ListWorkspacesSnapshot>,
 }
 
 #[rustfmt::skip]
 pub type ListWorkspacesResult = T::Tree;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveAutoRequest {
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub worktree: Optional<String>,
+}
+
+#[rustfmt::skip]
+pub type LiveAutoResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -2496,6 +2563,9 @@ pub struct MoveTabGroupToSplitRequest {
     pub pane: T::PaneRef,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub ratio: Optional<f32>,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub sizing: Optional<T::SplitSizingPolicy>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub transaction: Optional<String>,
 }
@@ -2555,9 +2625,14 @@ pub struct MoveTabToSplitRequest {
     pub keep_focus: Option<bool>,
     pub pane: T::Id,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub pane_id: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub ratio: Optional<f32>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub respawn: Optional<T::SplitRespawn>,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub sizing: Optional<T::SplitSizingPolicy>,
     pub surface: T::Id,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub transaction: Optional<String>,
@@ -2965,6 +3040,16 @@ pub struct NotifyRequest {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OfferLinkToPhoneRequest {
+    pub terminal_id: String,
+    pub url: String,
+}
+
+#[rustfmt::skip]
+pub type OfferLinkToPhoneResult = T::PhoneLinkOfferResult;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PageCredentialRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -3055,6 +3140,13 @@ pub type ProcessCensusResult = T::JsonValue;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcessInfoRequest {
     pub surface: T::Id,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProgramResumeRecordsRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
 }
 
 #[rustfmt::skip]
@@ -3150,6 +3242,20 @@ pub struct ReattachViewRequest {
     pub counts: Optional<bool>,
     pub surface: T::Id,
 }
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordNotificationDeliveryRequest {
+    /// shown or suppressed.
+    pub desktop: String,
+    pub notification: u64,
+    /// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub reason: Optional<String>,
+}
+
+#[rustfmt::skip]
+pub type RecordNotificationDeliveryResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3426,9 +3532,12 @@ pub struct ResizeSurfaceRequest {
 }
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ResolveTerminalRequest {
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
 }
 
 #[rustfmt::skip]
@@ -3548,7 +3657,7 @@ pub struct SendRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub flow: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub key: Optional<String>,
+    pub input_id: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub paste: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -3564,6 +3673,8 @@ pub struct SendRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SendResult {
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub queued: Option<bool>,
 }
@@ -3583,6 +3694,8 @@ pub type SendKeyResult = T::EmptyResult;
 pub struct ServerStatsRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub include: Optional<Vec<String>>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub restore_progress: Option<bool>,
 }
 
 #[rustfmt::skip]
@@ -3729,6 +3842,9 @@ pub struct SetHostSizePolicyRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetLayoutSizesRequest {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub expected_layout_revision: Optional<u64>,
     pub transaction: u64,
     pub values: Vec<T::LayoutSizeValue>,
 }
@@ -3793,6 +3909,9 @@ pub type SetRatioResult = T::EmptyResult;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetRowHeightsRequest {
     pub column: T::Id,
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub expected_layout_revision: Optional<u64>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub fit: Option<bool>,
     pub heights: Vec<T::RowHeight>,
@@ -3867,6 +3986,9 @@ pub struct SetSizePolicyRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetSplitRatioRequest {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub expected_layout_revision: Optional<u64>,
     pub ratio: f32,
     pub split: T::Id,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -3931,6 +4053,9 @@ pub struct SetTerminalTailPinRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetViewportPaneWidthRequest {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub expected_layout_revision: Optional<u64>,
     pub pane: T::Id,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub transaction: Optional<u64>,
@@ -3960,6 +4085,8 @@ pub struct SetWorkspaceMetadataRequest {
     pub expected_revision: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub icon: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub keep_awake: Optional<bool>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub key: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -4024,6 +4151,8 @@ pub struct ShutdownDaemonRequest {
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub force: Option<bool>,
     pub generation: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub hand_listener_to: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub if_idle: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -4080,6 +4209,9 @@ pub struct SplitRequest {
     pub rows: Optional<u16>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub shell_args: Optional<Vec<String>>,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub sizing: Optional<T::SplitSizingPolicy>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub split_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -4375,6 +4507,9 @@ pub type UpdateBrowserProfileResult = T::JsonValue;
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateFrontendBrowserTabRequest {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub engine: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub favicon_url: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -4536,6 +4671,18 @@ pub type UrlOpenSubscribeResult = T::GuestUrlSubscribeResult;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultEnvRequest {
+    pub access_token: String,
+    pub action: String,
+    pub params: Nullable<T::JsonValue>,
+    pub platform_origin: String,
+}
+
+#[rustfmt::skip]
+pub type VaultEnvResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VtStateRequest {
     pub surface: T::Id,
 }
@@ -4593,6 +4740,18 @@ impl CmuxClient {
 
     pub fn add_tabs_to_tab_group(&mut self, request: AddTabsToTabGroupRequest) -> Result<AddTabsToTabGroupResult> {
         self.execute(&ADD_TABS_TO_TAB_GROUP_METADATA, &request)
+    }
+
+    pub fn api_describe(&mut self, request: ApiDescribeRequest) -> Result<ApiDescribeResult> {
+        self.execute(&API_DESCRIBE_METADATA, &request)
+    }
+
+    pub fn api_list(&mut self, request: ApiListRequest) -> Result<ApiListResult> {
+        self.execute(&API_LIST_METADATA, &request)
+    }
+
+    pub fn api_llms(&mut self, request: ApiLlmsRequest) -> Result<ApiLlmsResult> {
+        self.execute(&API_LLMS_METADATA, &request)
     }
 
     pub fn apply_layout(&mut self, request: ApplyLayoutRequest) -> Result<T::ApplyLayoutResult> {
@@ -4746,6 +4905,9 @@ impl CmuxClient {
     }
 
     pub fn close_pane(&mut self, request: ClosePaneRequest) -> Result<ClosePaneResult> {
+        if !request.close_sizing.is_missing() {
+            self.require_capability_field("close-pane", "close-sizing-policy-v1")?;
+        }
         if request.end_terminals.is_some() {
             self.require_protocol_field("close-pane", 12)?;
             self.require_capability_field("close-pane", "batch-close-v1")?;
@@ -4770,10 +4932,16 @@ impl CmuxClient {
     }
 
     pub fn close_surface(&mut self, request: CloseSurfaceRequest) -> Result<CloseSurfaceResult> {
+        if !request.close_sizing.is_missing() {
+            self.require_capability_field("close-surface", "close-sizing-policy-v1")?;
+        }
         self.execute(&CLOSE_SURFACE_METADATA, &request)
     }
 
     pub fn close_tab_group(&mut self, request: CloseTabGroupRequest) -> Result<CloseTabGroupResult> {
+        if !request.close_sizing.is_missing() {
+            self.require_capability_field("close-tab-group", "close-sizing-policy-v1")?;
+        }
         if request.end_terminals.is_some() {
             self.require_protocol_field("close-tab-group", 12)?;
             self.require_capability_field("close-tab-group", "batch-close-v1")?;
@@ -4782,6 +4950,9 @@ impl CmuxClient {
     }
 
     pub fn close_tabs(&mut self, request: CloseTabsRequest) -> Result<CloseTabsResult> {
+        if !request.close_sizing.is_missing() {
+            self.require_capability_field("close-tabs", "close-sizing-policy-v1")?;
+        }
         if !request.reason.is_missing() {
             self.require_capability_field("close-tabs", "close-reason-v1")?;
         }
@@ -4789,6 +4960,10 @@ impl CmuxClient {
     }
 
     pub fn close_terminal(&mut self, request: CloseTerminalRequest) -> Result<T::CloseTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("close-terminal", 12)?;
+            self.require_capability_field("close-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&CLOSE_TERMINAL_METADATA, &request)
     }
 
@@ -5166,6 +5341,10 @@ impl CmuxClient {
         self.execute(&DELETE_WORKSPACE_GROUP_METADATA, &request)
     }
 
+    pub fn describe_api(&mut self, request: DescribeApiRequest) -> Result<DescribeApiResult> {
+        self.execute(&DESCRIBE_API_METADATA, &request)
+    }
+
     pub fn detach_attached_view(&mut self, request: DetachAttachedViewRequest) -> Result<DetachAttachedViewResult> {
         if !request.view.is_missing() {
             self.require_protocol_field("detach-attached-view", 12)?;
@@ -5275,6 +5454,9 @@ impl CmuxClient {
             self.require_protocol_field("identify", 12)?;
             self.require_capability_field("identify", "machine-identity-v1")?;
         }
+        if request.restore_progress.is_some() {
+            self.require_protocol_field("identify", 12)?;
+        }
         if request.revisions.is_some() {
             self.require_protocol_field("identify", 12)?;
         }
@@ -5314,6 +5496,10 @@ impl CmuxClient {
     }
 
     pub fn list_personal(&mut self, request: ListPersonalRequest) -> Result<ListPersonalResult> {
+        if !request.known.is_missing() {
+            self.require_protocol_field("list-personal", 12)?;
+            self.require_capability_field("list-personal", "list-personal-known-v1")?;
+        }
         self.execute(&LIST_PERSONAL_METADATA, &request)
     }
 
@@ -5346,6 +5532,10 @@ impl CmuxClient {
             self.require_protocol_field("list-workspaces", 12)?;
             self.require_capability_field("list-workspaces", "list-workspaces-page-v1")?;
         }
+        if !request.have.is_missing() {
+            self.require_protocol_field("list-workspaces", 12)?;
+            self.require_capability_field("list-workspaces", "list-workspaces-have-v1")?;
+        }
         if !request.known.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
             self.require_capability_field("list-workspaces", "list-workspaces-known-v1")?;
@@ -5357,7 +5547,14 @@ impl CmuxClient {
         if !request.since.is_missing() {
             self.require_capability_field("list-workspaces", "workspace-list-delta-v1")?;
         }
+        if !request.snapshot.is_missing() {
+            self.require_capability_field("list-workspaces", "list-workspaces-snapshot-v1")?;
+        }
         self.execute(&LIST_WORKSPACES_METADATA, &request)
+    }
+
+    pub fn live_auto(&mut self, request: LiveAutoRequest) -> Result<LiveAutoResult> {
+        self.execute(&LIVE_AUTO_METADATA, &request)
     }
 
     pub fn machine_listening_tcp(&mut self, request: MachineListeningTcpRequest) -> Result<T::MachineListeningTcpResult> {
@@ -5429,6 +5626,9 @@ impl CmuxClient {
     }
 
     pub fn move_tab_group_to_split(&mut self, request: MoveTabGroupToSplitRequest) -> Result<MoveTabGroupToSplitResult> {
+        if !request.sizing.is_missing() {
+            self.require_capability_field("move-tab-group-to-split", "split-sizing-policy-v1")?;
+        }
         self.execute(&MOVE_TAB_GROUP_TO_SPLIT_METADATA, &request)
     }
 
@@ -5464,9 +5664,16 @@ impl CmuxClient {
             self.require_protocol_field("move-tab-to-split", 12)?;
             self.require_capability_field("move-tab-to-split", "tab-split-keep-focus-v1")?;
         }
+        if !request.pane_id.is_missing() {
+            self.require_protocol_field("move-tab-to-split", 12)?;
+            self.require_capability_field("move-tab-to-split", "tab-split-client-pane-v1")?;
+        }
         if !request.respawn.is_missing() {
             self.require_protocol_field("move-tab-to-split", 12)?;
             self.require_capability_field("move-tab-to-split", "tab-split-respawn-v1")?;
+        }
+        if !request.sizing.is_missing() {
+            self.require_capability_field("move-tab-to-split", "split-sizing-policy-v1")?;
         }
         self.execute(&MOVE_TAB_TO_SPLIT_METADATA, &request)
     }
@@ -5703,6 +5910,10 @@ impl CmuxClient {
         self.execute(&NOTIFY_METADATA, &request)
     }
 
+    pub fn offer_link_to_phone(&mut self, request: OfferLinkToPhoneRequest) -> Result<OfferLinkToPhoneResult> {
+        self.execute(&OFFER_LINK_TO_PHONE_METADATA, &request)
+    }
+
     pub fn page_credential(&mut self, request: PageCredentialRequest) -> Result<PageCredentialResult> {
         self.execute(&PAGE_CREDENTIAL_METADATA, &request)
     }
@@ -5742,6 +5953,10 @@ impl CmuxClient {
         self.execute(&PROCESS_INFO_METADATA, &request)
     }
 
+    pub fn program_resume_records(&mut self, request: ProgramResumeRecordsRequest) -> Result<T::ProgramResumeRecordsResult> {
+        self.execute(&PROGRAM_RESUME_RECORDS_METADATA, &request)
+    }
+
     pub fn put_blob(&mut self, request: PutBlobRequest) -> Result<PutBlobResult> {
         self.execute(&PUT_BLOB_METADATA, &request)
     }
@@ -5768,6 +5983,10 @@ impl CmuxClient {
 
     pub fn reattach_view(&mut self, request: ReattachViewRequest) -> Result<T::ReattachViewResult> {
         self.execute(&REATTACH_VIEW_METADATA, &request)
+    }
+
+    pub fn record_notification_delivery(&mut self, request: RecordNotificationDeliveryRequest) -> Result<RecordNotificationDeliveryResult> {
+        self.execute(&RECORD_NOTIFICATION_DELIVERY_METADATA, &request)
     }
 
     pub fn register_browser_provider(&mut self, request: RegisterBrowserProviderRequest) -> Result<RegisterBrowserProviderResult> {
@@ -5906,6 +6125,10 @@ impl CmuxClient {
     }
 
     pub fn resolve_terminal(&mut self, request: ResolveTerminalRequest) -> Result<T::ResolveTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("resolve-terminal", 12)?;
+            self.require_capability_field("resolve-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&RESOLVE_TERMINAL_METADATA, &request)
     }
 
@@ -5951,8 +6174,8 @@ impl CmuxClient {
         if !request.expect_foreground.is_missing() {
             self.require_capability_field("send", "send-expect-foreground-v1")?;
         }
-        if !request.key.is_missing() {
-            self.require_capability_field("send", "send-key-v1")?;
+        if !request.input_id.is_missing() {
+            self.require_capability_field("send", "send-input-id-v1")?;
         }
         if request.paste.is_some() {
             self.require_protocol_field("send", 7)?;
@@ -5971,6 +6194,9 @@ impl CmuxClient {
     }
 
     pub fn server_stats(&mut self, request: ServerStatsRequest) -> Result<T::ServerStatsResult> {
+        if request.restore_progress.is_some() {
+            self.require_protocol_field("server-stats", 12)?;
+        }
         self.execute(&SERVER_STATS_METADATA, &request)
     }
 
@@ -6076,6 +6302,9 @@ impl CmuxClient {
     }
 
     pub fn set_layout_sizes(&mut self, request: SetLayoutSizesRequest) -> Result<SetLayoutSizesResult> {
+        if !request.expected_layout_revision.is_missing() {
+            self.require_capability_field("set-layout-sizes", "layout-revision-fence-v1")?;
+        }
         self.execute(&SET_LAYOUT_SIZES_METADATA, &request)
     }
 
@@ -6100,6 +6329,9 @@ impl CmuxClient {
     }
 
     pub fn set_row_heights(&mut self, request: SetRowHeightsRequest) -> Result<SetRowHeightsResult> {
+        if !request.expected_layout_revision.is_missing() {
+            self.require_capability_field("set-row-heights", "layout-revision-fence-v1")?;
+        }
         self.execute(&SET_ROW_HEIGHTS_METADATA, &request)
     }
 
@@ -6124,6 +6356,9 @@ impl CmuxClient {
     }
 
     pub fn set_split_ratio(&mut self, request: SetSplitRatioRequest) -> Result<SetSplitRatioResult> {
+        if !request.expected_layout_revision.is_missing() {
+            self.require_capability_field("set-split-ratio", "layout-revision-fence-v1")?;
+        }
         if !request.transaction.is_missing() {
             self.require_protocol_field("set-split-ratio", 9)?;
             self.require_capability_field("set-split-ratio", "layout-undo-v1")?;
@@ -6152,6 +6387,9 @@ impl CmuxClient {
     }
 
     pub fn set_viewport_pane_width(&mut self, request: SetViewportPaneWidthRequest) -> Result<SetViewportPaneWidthResult> {
+        if !request.expected_layout_revision.is_missing() {
+            self.require_capability_field("set-viewport-pane-width", "layout-revision-fence-v1")?;
+        }
         if !request.transaction.is_missing() {
             self.require_protocol_field("set-viewport-pane-width", 9)?;
             self.require_capability_field("set-viewport-pane-width", "layout-undo-v1")?;
@@ -6164,6 +6402,10 @@ impl CmuxClient {
     }
 
     pub fn set_workspace_metadata(&mut self, request: SetWorkspaceMetadataRequest) -> Result<SetWorkspaceMetadataResult> {
+        if !request.keep_awake.is_missing() {
+            self.require_protocol_field("set-workspace-metadata", 12)?;
+            self.require_capability_field("set-workspace-metadata", "workspace-keep-awake-v1")?;
+        }
         if !request.marked_unread.is_missing() {
             self.require_protocol_field("set-workspace-metadata", 12)?;
             self.require_capability_field("set-workspace-metadata", "notification-mark-unread-v1")?;
@@ -6195,6 +6437,10 @@ impl CmuxClient {
         if request.force.is_some() {
             self.require_protocol_field("shutdown-daemon", 10)?;
             self.require_capability_field("shutdown-daemon", "daemon-handoff-force-v1")?;
+        }
+        if !request.hand_listener_to.is_missing() {
+            self.require_protocol_field("shutdown-daemon", 12)?;
+            self.require_capability_field("shutdown-daemon", "daemon-takeover-v1")?;
         }
         if request.if_idle.is_some() {
             self.require_protocol_field("shutdown-daemon", 12)?;
@@ -6250,6 +6496,9 @@ impl CmuxClient {
         if !request.shell_args.is_missing() {
             self.require_protocol_field("split", 12)?;
             self.require_capability_field("split", "terminal-shell-args-v1")?;
+        }
+        if !request.sizing.is_missing() {
+            self.require_capability_field("split", "split-sizing-policy-v1")?;
         }
         if !request.split_id.is_missing() {
             self.require_protocol_field("split", 12)?;
@@ -6423,6 +6672,10 @@ impl CmuxClient {
 
     pub fn url_open_subscribe(&mut self, request: UrlOpenSubscribeRequest) -> Result<CmuxStream> {
         self.execute_stream(&URL_OPEN_SUBSCRIBE_METADATA, &request)
+    }
+
+    pub fn vault_env(&mut self, request: VaultEnvRequest) -> Result<VaultEnvResult> {
+        self.execute(&VAULT_ENV_METADATA, &request)
     }
 
     pub fn vt_state(&mut self, request: VtStateRequest) -> Result<T::VtStateResult> {

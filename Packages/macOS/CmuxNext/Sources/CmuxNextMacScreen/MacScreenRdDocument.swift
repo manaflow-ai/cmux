@@ -24,6 +24,7 @@ import Foundation
 ///     a=cmux-rd-displays:3342x2160,1920x1080          (answer: the host's displays)
 ///     a=cmux-rd-display-ids:1,69734208                (answer: the displays' CGDirectDisplayIDs, same order)
 ///     a=cmux-rd-current:0                             (answer: the display it streams)
+///     a=cmux-rd-window:4242                           (offer: one window instead of a display, the app pane)
 nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     static let header = "cmux.rd/1"
     static let keyPrefix = "cmux-rd-key "
@@ -44,6 +45,42 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
     /// The host's displays' CGDirectDisplayIDs, in `displays` order (empty from an older host).
     var displayIDs: [UInt32] = []
     var currentDisplay: Int?
+    /// The window to show instead of a display (a CGWindowID): the app pane. The host streams it alone and drives its
+    /// app in the background (cmux-rd-host `mac/input.rs`). A host that predates it shows the display.
+    var window: UInt32?
+    /// Answer: the windows the viewer may show one of (`a=cmux-rd-window-offer:ID WxH TITLE`, the title percent-encoded),
+    /// for the app pane. Empty from an older host.
+    var windows: [Window] = []
+
+    /// One window the host offers: its CGWindowID, its size in pixels and its title.
+    struct Window: Equatable, Sendable {
+        var id: UInt32
+        var size: CGSize
+        var title: String
+
+        /// `ID WxH TITLE` (cmux-rd-proto `DocWindow`); nil when malformed.
+        init?(line: String) {
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count >= 2, let id = UInt32(parts[0]) else { return nil }
+            let size = parts[1].split(separator: "x").compactMap { Double($0) }
+            guard size.count == 2 else { return nil }
+            let raw = parts.count == 3 ? String(parts[2]) : ""
+            guard let title = raw.removingPercentEncoding ?? (raw.contains("%") ? nil : raw) else { return nil }
+            self.init(id: id, size: CGSize(width: size[0], height: size[1]), title: title)
+        }
+
+        init(id: UInt32, size: CGSize, title: String) {
+            self.id = id; self.size = size; self.title = title
+        }
+
+        var line: String {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.insert(charactersIn: " ")
+            allowed.remove(charactersIn: "%\r\n")
+            let title = title.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            return "\(id) \(Int(size.width))x\(Int(size.height)) \(title)"
+        }
+    }
 
     /// Whether this answer says `id` is gone: it lists its display ids and `id` is not one. An older host lists
     /// none, so it says nothing either way.
@@ -64,6 +101,8 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
         }
         if !displayIDs.isEmpty { lines.append("a=cmux-rd-display-ids:" + displayIDs.map(String.init).joined(separator: ",")) }
         if let currentDisplay { lines.append("a=cmux-rd-current:\(currentDisplay)") }
+        if let window { lines.append("a=cmux-rd-window:\(window)") }
+        lines += windows.map { "a=cmux-rd-window-offer:\($0.line)" }
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
@@ -89,6 +128,8 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
             case "cmux-rd-cursor": cursor = value == "1" ? true : value == "0" ? false : nil
             case "cmux-rd-encode-profile": encodeProfile = value
             case "cmux-rd-current": currentDisplay = Int(value)
+            case "cmux-rd-window": window = UInt32(value).flatMap { $0 == 0 ? nil : $0 }
+            case "cmux-rd-window-offer": if let offered = Window(line: value) { windows.append(offered) }
             case "cmux-rd-displays":
                 displays = value.split(separator: ",").compactMap { size in
                     let parts = size.split(separator: "x").compactMap { Double($0) }
@@ -130,33 +171,71 @@ nonisolated struct MacScreenRdDocument: Equatable, Sendable {
 }
 
 /// The hub's ICE servers as the cmux.rd link takes them: STUN servers for this
-/// side's public address, and TURN relays (UDP) with their credentials for a
-/// relayed path when no direct one works. `turns:` and TCP-only relays are not
-/// carriers of the link yet and are left out.
+/// side's public address, UDP TURN relays (`turn`) for a relayed path when no
+/// direct one works, and the TCP and TLS (`turns:`) relays (`turn_stream`), the
+/// only way through a network that blocks UDP. Mirrors `rd_doc::servers` in
+/// cmux-hub-host: TCP before TLS, the ticket's order within each, and a bare
+/// `turns:` host on 5349.
 nonisolated struct MacScreenRdServers: Equatable, Sendable {
+    /// How a relay is reached: `turn:` over UDP, `turn:..?transport=tcp`, or `turns:` (TLS).
+    enum Transport: String, Encodable, Equatable, Sendable {
+        case udp, tcp, tls
+    }
+
+    /// One relay. `transport` is left out for UDP, so a UDP relay reads as it always has.
     struct Turn: Encodable, Equatable, Sendable {
         var addr: String
         var username: String
         var password: String
+        var transport: Transport = .udp
+
+        private enum CodingKeys: String, CodingKey { case addr, username, password, transport }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(addr, forKey: .addr)
+            try container.encode(username, forKey: .username)
+            try container.encode(password, forKey: .password)
+            if transport != .udp { try container.encode(transport, forKey: .transport) }
+        }
     }
 
     var stun: [String] = []
+    /// UDP relays, as every `cmux-rd` reads `turn`.
     var turn: [Turn] = []
+    /// TCP relays, then TLS ones, as `cmux-rd` reads `turn_stream`.
+    var turnStream: [Turn] = []
 
     init(_ servers: [ICEServerConfig]) {
+        var relays: [Turn] = []
         for server in servers {
             for url in server.urls {
-                let parts = url.split(separator: "?", maxSplits: 1)
-                let query = parts.count > 1 ? String(parts[1]) : ""
-                if url.hasPrefix("stun:") {
-                    let address = Self.address(parts[0].dropFirst("stun:".count))
+                let parts = url.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+                let base = parts[0]
+                let query = parts.count > 1 ? parts[1] : ""
+                if base.hasPrefix("stun:") {
+                    let address = Self.address(base.dropFirst("stun:".count))
                     if !address.isEmpty, !stun.contains(address) { stun.append(address) }
-                } else if url.hasPrefix("turn:"), !query.contains("transport=tcp"),
-                          let username = server.username, let password = server.credential {
-                    let address = Self.address(parts[0].dropFirst("turn:".count))
-                    let relay = Turn(addr: address, username: username, password: password)
-                    if !address.isEmpty, !turn.contains(relay) { turn.append(relay) }
+                    continue
                 }
+                let tls = base.hasPrefix("turns:")
+                guard tls || base.hasPrefix("turn:") else { continue }
+                let host = base.dropFirst(tls ? "turns:".count : "turn:".count)
+                var transport: Transport = tls ? .tls : .udp
+                guard let username = server.username, let password = server.credential else { continue }
+                if transport == .udp,
+                   query.split(separator: "&").contains(where: { $0.lowercased() == "transport=tcp" }) {
+                    transport = .tcp
+                }
+                let address = transport == .tls && !host.contains(":") ? String(host) + ":5349" : Self.address(host)
+                let relay = Turn(addr: address, username: username, password: password, transport: transport)
+                if !host.isEmpty, !relays.contains(relay) { relays.append(relay) }
+            }
+        }
+        // UDP first, then TCP, then TLS; the ticket's order within each (a stable partition).
+        for kind in [Transport.udp, .tcp, .tls] {
+            for relay in relays where relay.transport == kind {
+                if kind == .udp { turn.append(relay) } else { turnStream.append(relay) }
             }
         }
     }

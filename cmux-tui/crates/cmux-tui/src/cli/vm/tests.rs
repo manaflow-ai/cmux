@@ -793,6 +793,138 @@ fn vm_runs_every_cloud_verb_and_keeps_its_machine_verbs() {
     }
 }
 
+#[test]
+fn legacy_cloud_open_port_alias_uses_open_browser() {
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374"])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["--json", "cloud", "open", "vm:vm_1:port/49374/docs"])),
+        Some(args(&[
+            "--json",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:vm_1",
+            "--port",
+            "49374",
+            "--path",
+            "/docs",
+        ])),
+    );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
+        assert_eq!(
+            cloud_open_alias(&args(&["cloud", flag, "open", "brave-otter:port/49374"])),
+            Some(args(&[
+                expected_flag,
+                "cloud",
+                "open-browser",
+                "--target",
+                "machine:brave-otter",
+                "--port",
+                "49374",
+            ])),
+            "{flag}",
+        );
+    }
+    assert_eq!(
+        cloud_open_alias(&args(
+            &["cloud", "open", "brave-otter:port/49374", "--jsonl", "--quiet",]
+        )),
+        Some(args(&[
+            "--jsonl",
+            "--quiet",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+            "--",
+            "--quiet",
+        ])),
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
+    let vm = args(&["vm", "open", "brave-otter:port/49374"]);
+    let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+    assert_eq!(
+        cloud_open_alias(&cloud),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ]))
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+        None
+    );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let expected_flag = if flag == "-q" { "--quiet" } else { flag };
+        let vm = args(&["vm", flag, "open", "brave-otter:port/49374"]);
+        let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+        assert_eq!(
+            cloud,
+            args(&[expected_flag, "cloud", "open", "brave-otter:port/49374",]),
+            "{flag}",
+        );
+    }
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--jsonl",])),
+        Some(args(&["--jsonl", "cloud", "open", "brave-otter:port/49374",])),
+    );
+    assert_eq!(
+        cloud_alias(&args(&["vm", "open", "brave-otter:port/49374", "--", "--quiet",])),
+        Some(args(&["cloud", "open", "brave-otter:port/49374", "--", "--quiet",])),
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_rejects_invalid_endpoints() {
+    for endpoint in [
+        "brave-otter:port/0",
+        "brave-otter:port/65536",
+        "brave-otter:port/not-a-port",
+        "brave-otter:desktop",
+        ":port/49374",
+    ] {
+        assert_eq!(cloud_open_alias(&args(&["cloud", "open", endpoint])), None, "{endpoint}");
+    }
+}
+
 /// `cmux cloud … --yes` is the app's `--confirm` only on a verb that deletes.
 #[test]
 fn a_yes_that_is_a_value_stays_as_typed() {
@@ -942,14 +1074,15 @@ fn vm_help_teaches_vm_and_machine_help_points_at_it() {
 }
 
 /// A DEV build names its own `vm.json` (`CMUX_VM_DEFAULT_CONFIG`, BuildStatePaths): the person's
-/// `~/.config/cmux/vm.json` is NIGHTLY's and stable's, never a DEV build's credential.
+/// `~/.config/cmux-next/vm.json` (`cmux` off macOS) is NIGHTLY's and stable's, never a DEV build's
+/// credential.
 #[test]
 fn dev_build_own_vm_config_is_the_one_counted() {
     let base = std::env::temp_dir().join(format!("cmux-vm-dev-config-{}", std::process::id()));
-    std::fs::create_dir_all(base.join("home/.config/cmux")).unwrap();
+    let config = base.join("home/.config").join(cmux_config::NEXT_DIR);
+    std::fs::create_dir_all(&config).unwrap();
     std::fs::create_dir_all(base.join("build")).unwrap();
-    std::fs::write(base.join("home/.config/cmux/vm.json"), r#"{"apiKey":"cmuxvm_sk_person"}"#)
-        .unwrap();
+    std::fs::write(config.join("vm.json"), r#"{"apiKey":"cmuxvm_sk_person"}"#).unwrap();
     let own = base.join("build/vm.json");
     let home = base.join("home").to_string_lossy().into_owned();
     let own_text = own.to_string_lossy().into_owned();

@@ -10,10 +10,11 @@
 // moving the row's controls. Each row has a star (appearance.favoriteThemes, Leo 2026-10-20: "you
 // should also be able to star themes and pick from them"): the starred themes list first, under
 // their own heading. The star, or Cmd-S on the highlighted row, toggles it without picking the row.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
+import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { ThemeBall } from "../../../ui/ThemeBall";
 import type { GhosttyTheme } from "../../../theme/ghosttyTheme";
 import { useSettingsSelector, useStore } from "../context";
@@ -119,9 +120,8 @@ export function ThemePicker({
       onPreview(null, currentOwner ?? undefined);
     }
   };
-  const endOnUnmount = useRef(() => {});
-  endOnUnmount.current = () => end();
-  useEffect(() => () => endOnUnmount.current(), []);
+  const onUnmount = useEffectEvent(() => end());
+  useEffect(() => () => onUnmount(), []);
   // The highlighted row, for Cmd-S.
   const highlighted = useRef<string | null>(null);
   const highlight = (row: string | undefined, by: "keyboard" | "pointer" | "none") => {
@@ -135,22 +135,26 @@ export function ThemePicker({
     dwell.current = setTimeout(() => preview(target), DWELL_MS);
   };
   const label = (name: string) => (custom(name) ? t("settingsPage.theme.custom", name) : name);
-  const shown = pickerRows({ names, query, nullChoice, favorites });
+  const popupOpen = open && !disabled;
+  // Build the filtered theme rows, group headings, and favorites set only while the popover is open.
+  const shown = popupOpen ? pickerRows({ names, query, nullChoice, favorites }) : [];
   // The heading each group's first row carries (Starred, then All Themes).
   const headings = new Map<string, "starred" | "all">();
-  shown.forEach((row, index) => {
-    const start = rowGroupStart(shown, index);
-    if (start) headings.set(row, start);
-  });
-  const starred = new Set(favorites);
+  if (popupOpen) {
+    shown.forEach((row, index) => {
+      const start = rowGroupStart(shown, index);
+      if (start) headings.set(row, start);
+    });
+  }
+  const starred = popupOpen ? new Set(favorites) : null;
   const star = (name: string) =>
     onToggleFavorite && (
       <button
         type="button"
         className="theme-option-star"
         data-theme-star={name}
-        data-starred={starred.has(name) ? "" : undefined}
-        aria-pressed={starred.has(name)}
+        data-starred={starred?.has(name) ? "" : undefined}
+        aria-pressed={starred?.has(name) ?? false}
         aria-label={t("settingsPage.theme.star", name)}
         aria-keyshortcuts="Meta+S"
         // The row's input keeps the focus and the row is not picked: the press stops here.
@@ -194,6 +198,11 @@ export function ThemePicker({
       if (pickOwner) end(pickOwner);
     });
   };
+  const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
+    if (disabled) return;
+    if (next) setOpen(true);
+    else close();
+  });
   return (
     <>
       <Button
@@ -201,17 +210,17 @@ export function ThemePicker({
         type="button"
         className="button theme-button"
         data-theme-picker=""
+        data-popup-open={open && !disabled ? "" : undefined}
         aria-labelledby={labelId}
-        aria-haspopup="dialog"
-        aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        {...triggerProps}
       >
         <ThemeBall name={value ?? undefined} colors={value ? colors?.get(value) : configColors} />
         <span className="theme-button-name">{value ? label(value) : configLabel}</span>
         <Icon name="chevron.popup" className="popup-caret" />
       </Button>
       <Popover
+        id={triggerProps["aria-controls"]}
         open={open && !disabled}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
         anchor={anchor}
@@ -239,6 +248,10 @@ export function ThemePicker({
           inputClassName="field theme-search"
           listClassName="theme-list"
           itemClassName="theme-option"
+          // Past a menu's worth of themes only the rows in view mount. A group's heading sits in its
+          // first row's top margin and moves as stars and the search change: that row's size is
+          // keyed by its heading, and every row's by its theme, so one that moves keeps its own.
+          virtualRows={{ estimate: 28, sizeKey: (row) => headings.get(row) ?? "" }}
           renderItem={(row) => {
             const name = rowTheme(row);
             const heading = headings.get(row);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn temp_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -44,29 +45,143 @@ fn workspace_names(snapshot: &Value) -> Vec<String> {
 /// only as many as it must, and names them.
 #[test]
 fn an_oversized_snapshot_drops_the_largest_projections_first() {
-    let projection = |subject: &str, bytes: usize| {
-        json!({"frontend":"cmux-next","scope":"personal","subject_key":subject,
-               "projection":{"pad":"x".repeat(bytes)}})
+    let projection = |subject: &str, bytes: usize| crate::workspace_registry::FrontendProjection {
+        frontend: "cmux-next".into(),
+        scope: "personal".into(),
+        subject_key: subject.into(),
+        schema_version: 1,
+        projection_revision: 1,
+        projection: json!({"pad":"x".repeat(bytes)}),
     };
     let big = MAX_LAUNCH_SNAPSHOT_BYTES / 2;
-    let mut value = json!({"tree":{},"frontend_projections":[
-        projection("windows", 1000),
-        projection("history", big),
-        projection("bookmarks", big),
-    ]});
-    let bytes = serde_json::to_vec(&value).unwrap().len();
+    let projections =
+        vec![projection("windows", 1000), projection("history", big), projection("bookmarks", big)];
+    let size = |keep: &[bool]| {
+        let kept: Vec<_> = projections
+            .iter()
+            .zip(keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(projection, _)| SortedProjection::from(projection))
+            .collect();
+        serde_json::to_vec(&json!({"tree":{},"frontend_projections":kept})).unwrap().len()
+    };
+    let mut keep = vec![true; projections.len()];
+    let bytes = size(&keep);
     assert!(bytes > MAX_LAUNCH_SNAPSHOT_BYTES);
-    let dropped = drop_largest_projections(&mut value, bytes);
+    let dropped = drop_largest_projections(&projections, &mut keep, bytes);
     assert_eq!(dropped.len(), 1, "only as many as needed: {dropped:?}");
     assert!(dropped[0].ends_with("/history") || dropped[0].ends_with("/bookmarks"));
-    assert!(serde_json::to_vec(&value).unwrap().len() <= MAX_LAUNCH_SNAPSHOT_BYTES);
-    let kept: Vec<_> = value["frontend_projections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["subject_key"].as_str().unwrap().to_string())
-        .collect();
-    assert!(kept.contains(&"windows".to_string()), "the small window state is kept: {kept:?}");
+    assert!(size(&keep) <= MAX_LAUNCH_SNAPSHOT_BYTES);
+    assert!(keep[0], "the small window state is kept: {keep:?}");
+}
+
+/// The snapshot as it was built before it streamed: one `serde_json::Value`
+/// for the whole file. The streamed bytes must be these bytes.
+fn launch_snapshot_value_reference(mux: &Mux, include_projections: bool) -> Value {
+    let tree = list_workspaces_reply(mux).unwrap();
+    let (registry_id, generation) = mux.registry_identity();
+    let personal = match mux.personal_snapshot() {
+        Ok(personal) => {
+            let mut personal = serde_json::to_value(personal).unwrap();
+            for profile in
+                personal.get_mut("profiles").and_then(Value::as_array_mut).into_iter().flatten()
+            {
+                if let Some(defaults) = profile.get_mut("defaults").and_then(Value::as_object_mut) {
+                    defaults.remove("env");
+                }
+            }
+            for session in
+                personal.get_mut("sessions").and_then(Value::as_array_mut).into_iter().flatten()
+            {
+                if let Some(session) = session.as_object_mut() {
+                    session.remove("capabilities");
+                }
+            }
+            personal
+        }
+        Err(_) => Value::Null,
+    };
+    let projections = if include_projections {
+        serde_json::to_value(mux.launch_snapshot_frontend_projections().unwrap()).unwrap()
+    } else {
+        json!([])
+    };
+    let sidebar_doc = if include_projections { launch_sidebar_doc(mux) } else { Value::Null };
+    json!({
+        "schema_version": LAUNCH_SNAPSHOT_SCHEMA_VERSION,
+        "app": "cmux-tui",
+        "version": env!("CARGO_PKG_VERSION"),
+        "session": mux.session,
+        "registry_id": registry_id,
+        "generation": generation,
+        "written_at_ms": 1_764_000_000_000u64,
+        "tree": tree,
+        "personal": personal,
+        "frontend_projections": projections,
+        "sidebar_doc": sidebar_doc,
+    })
+}
+
+/// The streamed snapshot is byte for byte the `Value` form it replaced, with
+/// personal state, a room env, session capabilities and projections in it,
+/// and the file compares equal to it apart from its write time.
+#[test]
+fn the_streamed_launch_snapshot_matches_the_value_form_byte_for_byte() {
+    let root = temp_root("bytes");
+    let mux =
+        Mux::open_persistent("launch-snapshot-bytes", SurfaceOptions::default(), &root).unwrap();
+    mux.create_empty_workspace(Some("one".into()), None, None).unwrap();
+    mux.create_empty_workspace(Some("two \"quoted\" \u{e9}".into()), None, None).unwrap();
+    run_command(
+        &mux,
+        json!({"cmd":"create-profile","profile":"prof_work","name":"Work",
+               "defaults":{"cwd":"/tmp","env":{"TOKEN":"secret"}}}),
+    );
+    run_command(
+        &mux,
+        json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh"},
+               "capabilities":["profiles-v1"]}),
+    );
+    run_command(
+        &mux,
+        json!({"cmd":"put-frontend-projection","frontend":"cmux-next","scope":"personal",
+               "subject_key":"windows","schema_version":1,
+               "projection":{"windows":[{"id":"w1","z":1.5,"b":[true,null]}]},
+               "origin":"test","mutation_id":"bytes-1"}),
+    );
+    for include_projections in [true, false] {
+        let parts = launch_snapshot_parts(&mux, include_projections).unwrap();
+        let keep = vec![true; parts.projections.len()];
+        let mut streamed = launch_snapshot_body(&mux, &parts, &keep).unwrap();
+        streamed.extend_from_slice(b"1764000000000}");
+        let reference =
+            serde_json::to_vec(&launch_snapshot_value_reference(&mux, include_projections))
+                .unwrap();
+        assert_eq!(
+            String::from_utf8(streamed).unwrap(),
+            String::from_utf8(reference).unwrap(),
+            "include_projections={include_projections}"
+        );
+    }
+    let path = root.join(LAUNCH_SNAPSHOT_FILE);
+    let (_, written) = write_launch_snapshot(&mux, &path).unwrap();
+    assert!(written > 0);
+    let (_, again) = write_launch_snapshot(&mux, &path).unwrap();
+    assert_eq!(again, 0, "the same contents are not written again");
+    let parts = launch_snapshot_parts(&mux, true).unwrap();
+    let keep = vec![true; parts.projections.len()];
+    let body = launch_snapshot_body(&mux, &parts, &keep).unwrap();
+    assert!(same_snapshot_on_disk(&path, &body));
+    assert!(!same_snapshot_on_disk(&path, &body[..body.len() - 1]));
+    let mut other = body;
+    other[1] = b' ';
+    assert!(!same_snapshot_on_disk(&path, &other));
+    mux.create_empty_workspace(Some("three".into()), None, None).unwrap();
+    let (_, changed) = write_launch_snapshot(&mux, &path).unwrap();
+    assert!(changed > 0, "a change is written");
+    mux.shutdown();
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -382,8 +497,8 @@ fn cmux_next_launch_snapshot_has_no_path_without_a_persistent_registry() {
 }
 
 /// A quit's last save asks for the file at once (`flush-launch-snapshot`):
-/// with a settle, delay and byte budget far past the wait, only that request
-/// writes the moved window in time, and its answer says it landed. A quick
+/// with a settle, delay and byte budget an hour away, only that request
+/// writes the moved window, and its answer says it landed. A quick
 /// relaunch then draws the move, not the write before it.
 #[test]
 fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
@@ -393,8 +508,8 @@ fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
     let writer = start_launch_snapshot_writer_with(
         &mux,
         LaunchSnapshotTiming {
-            settle: Duration::from_secs(10),
-            max_delay: Duration::from_secs(30),
+            settle: Duration::from_secs(3600),
+            max_delay: Duration::from_secs(7200),
             max_bytes_per_second: 1,
         },
     )
@@ -409,9 +524,10 @@ fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
             .any(|capability| capability == LAUNCH_SNAPSHOT_FLUSH_CAPABILITY)
     );
     // The start write: from here the byte budget alone holds the next one
-    // back for (its size / 1) seconds.
-    let start = run_command(&mux, json!({"cmd":"flush-launch-snapshot"}));
-    assert_eq!(start["flushed"], json!(true));
+    // back for (its size / 1) seconds. It waits for the writer's answer: it
+    // also starts the writer and writes a fresh Mux's first snapshot, which a
+    // loaded runner can take past the request's 1 s bound.
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
     let started = read_snapshot(writer.path()).expect("the start write");
     assert!(!workspace_names(&started).contains(&"moved".to_string()));
 
@@ -440,23 +556,32 @@ fn cmux_next_launch_snapshot_flush_writes_at_once_without_waiting_to_settle() {
     };
     mux.create_empty_workspace(Some("moved".into()), None, None).unwrap();
     save("moved");
-    // The normal path waits out its 10 s settle.
+    // The normal path waits out its settle, an hour here.
     std::thread::sleep(Duration::from_millis(300));
     let lagging = read_snapshot(writer.path()).unwrap();
     assert_eq!(frame(&lagging), frame(&started), "the settle holds the normal write back");
 
-    let asked = Instant::now();
+    // `flushed: true` is the writer's answer inside the request's own bound
+    // (LAUNCH_SNAPSHOT_FLUSH_WAIT); on a loaded runner the answer can come
+    // later and the reply says `false`. With the settle, delay and budget an
+    // hour away, any answer is this request's write, so the test waits for
+    // that answer, not a clock.
     let reply = run_command(&mux, json!({"cmd":"flush-launch-snapshot"}));
-    let took = asked.elapsed();
-    assert_eq!(reply["flushed"], json!(true));
-    assert!(took < Duration::from_secs(1), "the flush took {took:?}");
+    assert!(
+        reply["flushed"] == json!(true) || mux.launch_snapshot_answered_so_far(),
+        "the flush request's write: {reply}"
+    );
     // The file holds the save when the answer comes, with no wait.
     let flushed = read_snapshot(writer.path()).unwrap();
     assert_eq!(frame(&flushed), Some(json!("moved")));
     assert!(workspace_names(&flushed).contains(&"moved".to_string()));
     // One write a request: a second one with nothing new writes no bytes.
     let bytes = writer.bytes_written();
-    assert_eq!(run_command(&mux, json!({"cmd":"flush-launch-snapshot"}))["flushed"], json!(true));
+    let again = run_command(&mux, json!({"cmd":"flush-launch-snapshot"}));
+    assert!(
+        again["flushed"] == json!(true) || mux.launch_snapshot_answered_so_far(),
+        "the second request's answer: {again}"
+    );
     assert_eq!(writer.bytes_written(), bytes);
 
     drop(writer);
@@ -479,15 +604,16 @@ fn cmux_next_launch_snapshot_writes_at_once_when_the_app_connection_closes() {
     let writer = start_launch_snapshot_writer_with(
         &mux,
         LaunchSnapshotTiming {
-            settle: Duration::from_secs(10),
-            max_delay: Duration::from_secs(30),
+            settle: Duration::from_secs(3600),
+            max_delay: Duration::from_secs(7200),
             max_bytes_per_second: 1,
         },
     )
     .unwrap()
     .unwrap();
-    // The start write; the byte budget alone then holds the next one back.
-    assert_eq!(run_command(&mux, json!({"cmd":"flush-launch-snapshot"}))["flushed"], json!(true));
+    // The start write (waits for the writer's answer, as above); the byte
+    // budget alone then holds the next one back.
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
     let frame = |snapshot: &Value| {
         snapshot["frontend_projections"]
             .as_array()
@@ -521,16 +647,12 @@ fn cmux_next_launch_snapshot_writes_at_once_when_the_app_connection_closes() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(frame(&read_snapshot(writer.path()).unwrap()), started);
 
-    let closed = Instant::now();
+    // The app's close asks for a write (synchronously, in the disconnect);
+    // with the settle, delay and budget an hour away, only that request
+    // writes the move. Wait for the writer's answer to it, not a clock.
     assert!(disconnect_client(&mux, APP, false));
-    let deadline = closed + Duration::from_secs(1);
-    loop {
-        if frame(&read_snapshot(writer.path()).unwrap()) == Some(json!("moved")) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the app's close did not write the snapshot in 1 s");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(mux.launch_snapshot_answered_so_far(), "the app's close write");
+    assert_eq!(frame(&read_snapshot(writer.path()).unwrap()), Some(json!("moved")));
 
     drop(writer);
     mux.shutdown();
@@ -549,4 +671,41 @@ fn run_command_as(mux: &Arc<Mux>, client: u64, request: Value) -> Value {
         control: None,
     });
     handle_command(mux, mux.local_test_client(client), command, &writer).unwrap()
+}
+
+/// A flush's answer comes after the writer counted what it wrote: a test (or
+/// a diagnostic) that reads `bytes_written` the moment the answer lands sees
+/// that write, not the one before it. The count used to be added after the
+/// answer, so a second read could differ from the first with nothing written
+/// in between (launch_snapshot_tests.rs:585 red on feat-cmux-next).
+#[test]
+fn cmux_next_launch_snapshot_flush_answer_comes_after_the_write_is_counted() {
+    let root = temp_root("flush-counted");
+    let mux =
+        Mux::open_persistent("launch-snapshot-flush-counted", SurfaceOptions::default(), &root)
+            .unwrap();
+    let writer = start_launch_snapshot_writer_with(
+        &mux,
+        LaunchSnapshotTiming {
+            settle: Duration::from_secs(3600),
+            max_delay: Duration::from_secs(7200),
+            max_bytes_per_second: 1,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
+    for index in 0..300 {
+        mux.create_empty_workspace(Some(format!("counted-{index}")), None, None).unwrap();
+        let before = writer.bytes_written();
+        assert!(mux.flush_launch_snapshot_answered(), "write {index}");
+        assert!(
+            writer.bytes_written() > before,
+            "write {index}: the answer came before the bytes were counted"
+        );
+    }
+    drop(writer);
+    mux.shutdown();
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
 }

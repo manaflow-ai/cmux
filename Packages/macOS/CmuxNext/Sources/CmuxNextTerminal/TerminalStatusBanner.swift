@@ -38,10 +38,9 @@ final class TerminalStatusBanner: NSView {
     var onClose: (@MainActor () -> Void)?
     /// Whether it shows the in-between mark instead of its words.
     private(set) var showsMark = false
-    /// The mark's side, the size of a tab's loading mark.
-    static let markSide: CGFloat = 14
-    /// The mark's opacity: present, never louder than the terminal under it.
-    static let markOpacity: CGFloat = 0.4
+    /// The mark's side: every pane's loading mark (``PaneLoadingMark``), so a restoring terminal
+    /// and an agent chat beside it show the same mark.
+    static var markSide: CGFloat { PaneLoadingMark.side }
 
     init() {
         super.init(frame: .zero)
@@ -160,7 +159,7 @@ final class TerminalStatusBanner: NSView {
         guard mark == nil else { return }
         let made = StatusIndicatorView.spinner()
         made.translatesAutoresizingMaskIntoConstraints = false
-        made.alphaValue = Self.markOpacity
+        PaneLoadingMark.style(made)
         made.setAccessibilityElement(false)
         addSubview(made)
         let pad: CGFloat = 4
@@ -251,7 +250,7 @@ final class TerminalStatusBanner: NSView {
         switch status {
         case .restoring: return restoringRevealDelay
         case .starting: return startingRevealDelay
-        case .disconnected(.turnedOffByOrganization, _): return nil
+        case .disconnected(.turnedOffByOrganization, _), .disconnected(.terminalClosed, _): return nil
         case .disconnected(_, reconnecting: true): return nil  // never said (``text(for:hostLoss:cause:stall:strings:)``)
         case .disconnected(_, reconnecting: false): return disconnectedRevealDelay
         case .connected, .exited: return nil
@@ -326,6 +325,8 @@ final class TerminalStatusBanner: NSView {
             }
         case .disconnected(.turnedOffByOrganization, _):
             return strings.text("terminal.link.turnedOffByOrganization", defaultValue: "Turned off by your organization")
+        case .disconnected(.terminalClosed, _):  // final: the session said the terminal no longer exists
+            return strings.text("terminal.link.terminalClosed", defaultValue: "This terminal was closed")
         case .disconnected(_, reconnecting: true):
             // A reattach on its way says nothing, however long it takes: the last frame stays (Leo, 2026-11-24:
             // "let's just keep optimistically connecting and reinforcing the connection and sync-ups can be
@@ -339,13 +340,14 @@ final class TerminalStatusBanner: NSView {
                 strings.text("terminal.link.connectionLost", defaultValue: "Disconnected: connection lost")
             case .attachFailed:
                 strings.text("terminal.link.attachFailed", defaultValue: "Disconnected: could not attach")
-            case .turnedOffByOrganization:
+            case .turnedOffByOrganization, .terminalClosed:  // both said above, never with "Still retrying"
                 strings.text("terminal.link.turnedOffByOrganization", defaultValue: "Turned off by your organization")
             case .fellBehind:
                 strings.text("terminal.link.fellBehind", defaultValue: "Disconnected: output fell behind")
             }
-            let hint = strings.text("terminal.link.hint", defaultValue: "Click or type to reconnect")
-            return "\(reason) · \(hint)"
+            // The view keeps re-attaching by itself while it shows (cx-wwtam); no "click to reconnect" ask.
+            let retrying = strings.text("terminal.link.stall.retryingHint", defaultValue: "Still retrying")
+            return "\(reason) · \(retrying)"
         }
     }
 

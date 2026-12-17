@@ -27,6 +27,8 @@ enum Behavior {
     Refuse,
     /// Answer as the engine does once the person stopped the session.
     Stopped,
+    /// Refuse the first presence attachment after an unrelated reply, then accept it.
+    RefuseFirstAttach,
 }
 
 /// A worker: one socket, one secret, answering per [`Behavior`], and
@@ -89,9 +91,28 @@ impl FakeWorker {
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
                 if request["method"] == "session/attach" {
-                    attaches2.lock().unwrap().push(request.clone());
-                    let _ =
-                        writeln!(out, "{}", json!({"id": request["id"], "ok": true, "result": {}}));
+                    let first = {
+                        let mut attaches = attaches2.lock().unwrap();
+                        attaches.push(request.clone());
+                        attaches.len() == 1
+                    };
+                    if behavior == Behavior::RefuseFirstAttach && first {
+                        // An unrelated success cannot acknowledge this attachment.
+                        let _ = writeln!(out, "{}", json!({"id": 0, "ok": true, "result": {}}));
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": false, "error": "fixture refusal"})
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": true, "result": {}})
+                        );
+                    }
+                    // Keep even the refused socket open: success must depend
+                    // on its acknowledgment, not a racing EOF in the watcher.
                     held.push(out);
                     continue;
                 }
@@ -143,6 +164,8 @@ struct FakeDaemon {
     asks: Arc<AtomicUsize>,
     remote: Arc<Mutex<Vec<Value>>>,
     workspace_reads: Arc<AtomicUsize>,
+    /// How many more `not_running` asks answer "no socket" (`usize::MAX`: always).
+    missing: Arc<AtomicUsize>,
 }
 
 impl FakeDaemon {
@@ -152,7 +175,14 @@ impl FakeDaemon {
             asks: Arc::default(),
             remote: Arc::default(),
             workspace_reads: Arc::default(),
+            missing: Arc::default(),
         }
+    }
+
+    /// The first `asks` `not_running` asks find no daemon socket.
+    fn missing(self, asks: usize) -> Self {
+        self.missing.store(asks, Ordering::SeqCst);
+        self
     }
 }
 
@@ -170,6 +200,16 @@ impl Daemon for FakeDaemon {
     }
     fn machines(&self) -> Result<Value, DaemonError> {
         Ok(json!({"machines": [{"name": "studio", "reachable": true, "computer_use": "ready"}]}))
+    }
+    fn not_running(&self) -> Option<String> {
+        let left = self.missing.load(Ordering::SeqCst);
+        if left == 0 {
+            return None;
+        }
+        if left != usize::MAX {
+            self.missing.store(left - 1, Ordering::SeqCst);
+        }
+        Some("cmux NIGHTLY is not running on this Mac (no socket at /tmp/x.sock)".into())
     }
     fn workspace_name(&self, id: &str) -> Option<String> {
         self.workspace_reads.fetch_add(1, Ordering::SeqCst);
@@ -403,6 +443,22 @@ fn machine_goes_through_the_daemon_route_and_list_machines_is_local() {
     assert_eq!(sent["session"], "s-1");
     // The machine leaves the tool's own arguments.
     assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+
+    let Outcome::Output(out) = caller.call(
+        "screenshot",
+        &json!({
+            "machine": "studio",
+            "window_id": "w",
+            "scope": {"app_id": "com.apple.Safari", "window_id": "w"}
+        }),
+        "c-scope",
+    ) else {
+        panic!()
+    };
+    assert_eq!(out.body, json!({"remote": "studio"}));
+    let sent = remote.lock().unwrap()[1].clone();
+    assert_eq!(sent["arguments"], json!({"window_id": "w"}));
+    assert_eq!(sent["scope"], json!({"app_id": "com.apple.Safari", "window_id": "w"}));
     let Outcome::Output(list) = caller.call("list_machines", &json!({}), "c-l") else { panic!() };
     assert_eq!(list.body["machines"][0]["name"], "studio");
 }
@@ -553,6 +609,59 @@ fn a_session_attaches_once_and_a_relayed_one_never() {
 }
 
 #[test]
+fn a_refused_presence_attachment_is_retried_on_the_next_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::RefuseFirstAttach, Arc::default());
+    let local = caller(FakeDaemon::new(vec![Ok(worker.ready())]));
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c1"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_none());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 1);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c2"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_some());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c3"), Outcome::Output(_)));
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 3);
+}
+
+/// The `cmux computer-use call` CLI is one process per call: a presence connection would close
+/// at its exit and end its session on the worker, so the element ids one call showed were stale
+/// in the next. A detached caller never attaches and hides its cursor with `session/idle`, which
+/// keeps the session's state.
+#[test]
+fn a_detached_caller_never_attaches_and_idles_after_its_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    for id in ["c1", "c2"] {
+        // A new process per call, as the CLI runs.
+        let cli =
+            Caller::new(FakeDaemon::new(vec![Ok(worker.ready())]), "cli".into(), "cmux CLI".into())
+                .detached();
+        assert!(!cli.attaches());
+        assert!(matches!(cli.call("get_ui_tree", &json!({}), id), Outcome::Output(_)));
+        cli.idle();
+    }
+    assert!(worker.attaches.lock().unwrap().is_empty());
+    let seen = worker.seen.lock().unwrap().clone();
+    let methods: Vec<&str> = seen.iter().map(|r| r["method"].as_str().unwrap()).collect();
+    assert_eq!(methods, ["tools/call", "session/idle", "tools/call", "session/idle"]);
+    assert!(seen.iter().all(|r| r["session"] == "cli"), "{seen:?}");
+    assert!(!methods.contains(&"session/end"));
+}
+
+#[test]
+fn a_caller_that_never_reached_the_worker_sends_no_idle() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let cli = Caller::new(FakeDaemon::new(vec![]), "cli".into(), "cmux CLI".into()).detached();
+    cli.idle();
+    assert!(worker.seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn routable_machines_are_reachable_ready_and_not_the_locked_one() {
     let data = json!({"machines": [
         {"name": "studio", "reachable": true, "computer_use": "ready"},
@@ -566,4 +675,133 @@ fn routable_machines_are_reachable_ready_and_not_the_locked_one() {
     assert!(routable_in(&json!({}), None).is_empty());
     assert_eq!(caller(FakeDaemon::new(Vec::new())).routable_machines(None), ["studio"]);
     assert!(caller(FakeDaemon::new(Vec::new())).routable_machines(Some("studio")).is_empty());
+}
+
+/// No daemon socket at all (cmux19, 2026-11-27: NIGHTLY installed, not open): `status` says the
+/// app is not running at once instead of waiting out the budget, and never "restarts by itself".
+#[test]
+fn status_with_no_daemon_socket_says_the_app_is_not_running_at_once() {
+    let unreachable = Err(DaemonError::Unreachable("No such file or directory".into()));
+    let caller = caller(FakeDaemon::new(vec![unreachable]).missing(usize::MAX))
+        .with_budget(Duration::from_secs(30));
+    let started = std::time::Instant::now();
+    let Outcome::Output(status) = caller.call("status", &json!({}), "c") else { panic!() };
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    assert!(!status.is_error);
+    assert_eq!(status.body["mode"], "not_running");
+    let reason = status.body["reason"].as_str().unwrap();
+    assert!(reason.contains("cmux NIGHTLY is not running"), "{reason}");
+    assert!(!reason.contains("restarts by itself"), "{reason}");
+}
+
+/// A tool call gives a missing socket the short grace (an app restart), then fails as
+/// `daemon_not_running` with the same words, long before the 30 s budget.
+#[test]
+fn a_call_with_no_daemon_socket_fails_after_the_grace_not_the_budget() {
+    let unreachable = Err(DaemonError::Unreachable("No such file or directory".into()));
+    let caller = caller(FakeDaemon::new(vec![unreachable]).missing(usize::MAX))
+        .with_budget(Duration::from_secs(30));
+    let started = std::time::Instant::now();
+    let Outcome::Failed { code, message } = caller.call("click", &json!({}), "c") else { panic!() };
+    let took = started.elapsed();
+    assert!(
+        took >= NOT_RUNNING_GRACE && took < NOT_RUNNING_GRACE + Duration::from_secs(3),
+        "{took:?}"
+    );
+    assert_eq!(code, DAEMON_NOT_RUNNING);
+    assert!(message.contains("not running"), "{message}");
+    assert!(!message.contains("restarts by itself"), "{message}");
+}
+
+/// A socket that comes back within the grace (the app restarted) is used: the call runs.
+#[test]
+fn a_daemon_socket_back_within_the_grace_runs_the_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let unreachable = Err(DaemonError::Unreachable("No such file or directory".into()));
+    let daemon =
+        FakeDaemon::new(vec![unreachable.clone(), unreachable, Ok(worker.ready())]).missing(2);
+    let caller = caller(daemon).with_budget(Duration::from_secs(30));
+    let Outcome::Output(out) = caller.call("list_windows", &json!({}), "c") else { panic!() };
+    assert_eq!(out.body, json!({"ran": "list_windows"}));
+}
+
+/// Two separate periods of socket absence must not share the same grace timer.
+#[test]
+fn a_daemon_answer_resets_the_missing_socket_grace() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::Answer, Arc::default());
+    let unreachable = Err(DaemonError::Unreachable("fixture socket absent".into()));
+    let daemon = FakeDaemon::new(vec![
+        unreachable.clone(),
+        Ok(json!({"state": "starting"})),
+        unreachable,
+        Ok(worker.ready()),
+    ])
+    .missing(2);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + Duration::from_secs(match asks.load(Ordering::SeqCst) {
+                0 | 1 => 0,
+                2 => 2,
+                3 => 4,
+                _ => 5,
+            })
+    };
+    let request = json!({
+        "id": 1, "method": "tools/call", "name": "list_windows",
+        "arguments": {}, "session": "s-1", "call_id": "fixture"
+    });
+
+    // At t=4 the first absence is older than the grace, but the
+    // second absence just started. The worker answers at t=5.
+    let result = caller.send_with_clock(&request, clock).unwrap();
+    assert_eq!(result["body"], json!({"ran": "list_windows"}));
+    assert_eq!(asks.load(Ordering::SeqCst), 4);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn continuous_socket_absence_expires_at_the_grace_boundary() {
+    let daemon =
+        FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
+            .missing(usize::MAX);
+    let asks = daemon.asks.clone();
+    let mut caller = caller(daemon).detached();
+    caller.sleep = |_| {};
+    let start = Instant::now();
+    let clock = || {
+        start
+            + match asks.load(Ordering::SeqCst) {
+                0 | 1 => Duration::ZERO,
+                2 => NOT_RUNNING_GRACE - Duration::from_millis(1),
+                _ => NOT_RUNNING_GRACE,
+            }
+    };
+    let request = json!({"id": 1, "method": "tools/call", "name": "list_windows"});
+    let Err(Outcome::Failed { code, .. }) = caller.send_with_clock(&request, clock) else {
+        panic!("expected daemon absence to expire")
+    };
+    assert_eq!(code, DAEMON_NOT_RUNNING);
+    assert_eq!(asks.load(Ordering::SeqCst), 3);
+}
+
+/// A socket that exists but does not answer is a restart in progress: the budget's retry and
+/// its message stay.
+#[test]
+fn a_socket_that_exists_is_retried_for_the_budget_as_before() {
+    let dir = tmp();
+    let socket = dir.path().join("d.sock");
+    std::fs::write(&socket, b"").unwrap();
+    assert_eq!(not_running_message(Some("cmux NIGHTLY"), &[socket.as_path()]), None);
+    let gone = dir.path().join("gone.sock");
+    let why = not_running_message(Some("cmux NIGHTLY"), &[gone.as_path(), socket.as_path()]);
+    assert_eq!(why, None, "one candidate exists");
+    let why = not_running_message(None, &[gone.as_path()]).unwrap();
+    assert!(why.starts_with("the cmux app is not running"), "{why}");
+    assert!(why.contains(&gone.display().to_string()), "{why}");
 }

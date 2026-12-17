@@ -15,17 +15,28 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
 use crate::panic_free::JsonFields;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
+
+#[path = "sidebar_doc_follow.rs"]
+mod sidebar_doc_follow;
+use sidebar_doc_follow::Follower as SidebarDocFollower;
+pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
+
+#[path = "personal_follow.rs"]
+mod personal_follow;
+use personal_follow::Follower as PersonalFollower;
+pub(crate) use personal_follow::PERSONAL_DELTAS_CAPABILITY;
 
 pub(super) fn subscribe_activity(
     mux: &Arc<Mux>,
     client: u64,
     writer: &MessageWriter,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("subscribe-activity requires a trusted local connection");
     }
     mux.activity.subscribe(mux, client, writer)
@@ -43,6 +54,11 @@ pub(crate) const TREE_SELECTION_DELTAS_CAPABILITY: &str = "tree-selection-deltas
 /// An owner app that understands the authenticated worker's screen identity
 /// opts into its initial replay and live `screen-device-changed` events.
 pub(crate) const SCREEN_DEVICE_IDENTITY_CAPABILITY: &str = "screen-device-identity-v1";
+/// A client that says it in `set-client-info` gets, first on each `subscribe`, an
+/// `agent-presence-changed` for every terminal's presence, a cleared one with nulls. It can then
+/// keep the presence it shows across a reconnect to the same daemon instead of dropping it until
+/// each agent's next hook event (hq#19373, ask c-ea62b204f6). `identify` lists it.
+pub(crate) const AGENT_PRESENCE_REPLAY_CAPABILITY: &str = "agent-presence-replay-v1";
 
 pub(super) fn subscribe_command(
     mux: &Arc<Mux>,
@@ -59,7 +75,7 @@ pub(super) fn subscribe_command(
     // Its thread holds the permit until the stream ends (the connection
     // closed or the stream overflowed), so a client that sends `subscribe`
     // in a loop gets refusals, not a thread and a mailbox per line.
-    let admission = &mux.control_clients.event_subscription_admission;
+    let admission = &mux.control_clients().event_subscription_admission;
     let permit = admission.try_reserve(client).map_err(|error| match error {
         ResourceWorkerAdmissionError::ClientCapacity => anyhow::anyhow!(
             "too many event subscriptions are open on this connection (limit {}); \
@@ -91,21 +107,21 @@ pub(super) fn subscribe_command(
         },
     };
     let event_mux = mux.clone();
-    let trusted_pairing_client = mux.control_clients.is_unix(client);
+    let trusted_pairing_client = mux.control_clients().is_unix(client);
     // Read once: the handshake sends `set-client-info` before `subscribe`.
     let scroll_on_attach =
-        mux.control_clients.supports_capability(client, SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY);
+        mux.control_clients().supports_capability(client, SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY);
     let selection_deltas =
-        mux.control_clients.supports_capability(client, TREE_SELECTION_DELTAS_CAPABILITY);
+        mux.control_clients().supports_capability(client, TREE_SELECTION_DELTAS_CAPABILITY);
     // Conversation events go to the person's own clients: the Unix socket
     // and authenticated WebSocket connections (`ws-conversations-v1`).
-    let conversation_client = mux.control_clients.is_owner_client(client);
+    let conversation_client = mux.control_clients().is_owner_client(client);
     // Screen identity is an app-owned projection. The local app may arrive
     // over its authenticated owner WebSocket as well as the Unix socket;
     // page relays and unowned carriers never receive it.
-    let trusted_screen_client = mux.control_clients.is_owner_client(client)
+    let trusted_screen_client = mux.control_clients().is_owner_client(client)
         && page_events.is_none()
-        && mux.control_clients.supports_capability(client, SCREEN_DEVICE_IDENTITY_CAPABILITY);
+        && mux.control_clients().supports_capability(client, SCREEN_DEVICE_IDENTITY_CAPABILITY);
     // Its events are never tree deltas: render none only to drop them.
     let tree_deltas = tree_deltas && page_events.is_none();
     // A remote device hears nothing of an incognito workspace (#31210).
@@ -115,6 +131,25 @@ pub(super) fn subscribe_command(
     } else {
         Vec::new()
     };
+    // Read after the subscription exists: a change after this read also comes live, after these.
+    let presence_replay =
+        if mux.control_clients().supports_capability(client, AGENT_PRESENCE_REPLAY_CAPABILITY) {
+            mux.agent_presence_replay()
+        } else {
+            Vec::new()
+        };
+    // Read after the subscription exists, as the replay above: a `sidebar.get` the client reads
+    // from here on is this document or a later one (server/sidebar_doc_follow.rs).
+    let mut sidebar_doc = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, SIDEBAR_DOC_DELTAS_CAPABILITY))
+    .then(|| SidebarDocFollower::start(mux));
+    // Read after the subscription exists, as the document above: a `list-personal` the client
+    // reads from here on is this state or a later one (server/personal_follow.rs).
+    let mut personal_rows = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, PERSONAL_DELTAS_CAPABILITY))
+    .then(|| PersonalFollower::start(mux, client));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
     std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
@@ -126,7 +161,7 @@ pub(super) fn subscribe_command(
         if trusted_screen_client {
             let initial = json!({
                 "event": "screen-device-changed",
-                "screen_device_id": event_mux.control_clients.remote_host.screen_device_id(),
+                "screen_device_id": event_mux.remote_host.screen_device_id(),
             });
             if let Err(error) = writer.send_stream_backpressured(&initial, &outbound_stream) {
                 transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
@@ -153,12 +188,29 @@ pub(super) fn subscribe_command(
         writer.register_interrupt(&interrupt);
         outbound_stream.register_interrupt(&interrupt);
         events.wake_on(&interrupt);
+        // The replay goes through the same filters as a live event (incognito, page relays).
+        let mut presence_replay = presence_replay.into_iter();
         while writer.is_open() && outbound_stream.is_open() {
-            let event = match events.recv_until_interrupted(&interrupt) {
+            let next = match presence_replay.next() {
+                Some(event) => Ok(event),
+                None => events.recv_until_interrupted(&interrupt),
+            };
+            let event = match next {
                 Ok(event) => event,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // The sidebar document's rows written since this subscription was last told go
+            // first, through the same incognito filter as the event (`sidebar-doc-deltas-v1`).
+            if let Some(follower) = sidebar_doc.as_mut()
+                && SidebarDocFollower::triggers(&event)
+                && let Some(mut changed) = follower.changed(&event_mux)
+                && !incognito.hides(&event_mux, client, &event, &mut changed)
+                && let Err(error) = writer.send_stream_backpressured(&changed, &outbound_stream)
+            {
+                transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
+                break;
+            }
             let mut value = match &event {
                 // The client applies none (SWITCH FRAMES SF-5); attach streams still carry it.
                 MuxEvent::ScrollChanged { .. } if scroll_on_attach => continue,
@@ -180,14 +232,14 @@ pub(super) fn subscribe_command(
                 // payload; a rapid rotation/removal cannot regress the app.
                 MuxEvent::ScreenDeviceChanged(_) => json!({
                     "event": "screen-device-changed",
-                    "screen_device_id": event_mux.control_clients.remote_host.screen_device_id(),
+                    "screen_device_id": event_mux.remote_host.screen_device_id(),
                 }),
                 // A draft goes only to a trusted local connection that asked
                 // for drafts in set-client-info (the admission of
                 // `conversation.events`; old clients never see the event).
                 MuxEvent::Conversation(event) if event.is_draft() => {
                     let wanted = conversation_client
-                        && event_mux.control_clients.supports_capability(
+                        && event_mux.control_clients().supports_capability(
                             client,
                             super::conversations::CONVERSATION_DRAFT_EVENTS_CAPABILITY,
                         );
@@ -227,7 +279,7 @@ pub(super) fn subscribe_command(
                 // see the event, and its steps can be large.
                 MuxEvent::Conversation(event)
                     if event.is_run()
-                        && !event_mux.control_clients.supports_capability(
+                        && !event_mux.control_clients().supports_capability(
                             client,
                             super::conversation_runs::CONVERSATION_RUNS_CAPABILITY,
                         ) =>
@@ -238,7 +290,7 @@ pub(super) fn subscribe_command(
                 // them in set-client-info (`chief-live-v1`).
                 MuxEvent::Conversation(event)
                     if event.is_live()
-                        && !event_mux.control_clients.supports_capability(
+                        && !event_mux.control_clients().supports_capability(
                             client,
                             super::conversation_live::CHIEF_LIVE_CAPABILITY,
                         ) =>
@@ -249,7 +301,7 @@ pub(super) fn subscribe_command(
                 // set-client-info (`participant-avatars-v1`).
                 MuxEvent::Conversation(event)
                     if event.is_avatar()
-                        && !event_mux.control_clients.supports_capability(
+                        && !event_mux.control_clients().supports_capability(
                             client,
                             super::participant_avatars::PARTICIPANT_AVATARS_CAPABILITY,
                         ) =>
@@ -263,7 +315,7 @@ pub(super) fn subscribe_command(
                     if event.is_chief()
                         && (event_mux.conversation_principal(client)
                             != crate::conversation_store::LOCAL_USER
-                            || !event_mux.control_clients.supports_capability(
+                            || !event_mux.control_clients().supports_capability(
                                 client,
                                 super::chief_registry_resource::CHIEF_EVENTS_CAPABILITY,
                             )) =>
@@ -304,7 +356,7 @@ pub(super) fn subscribe_command(
                     if matches!(
                         event.as_ref(),
                         crate::cloud_conversations::CloudEvent::RunChanged { .. }
-                    ) && !event_mux.control_clients.supports_capability(
+                    ) && !event_mux.control_clients().supports_capability(
                         client,
                         super::conversation_runs::CONVERSATION_RUNS_CAPABILITY,
                     ) =>
@@ -317,7 +369,7 @@ pub(super) fn subscribe_command(
                     if matches!(
                         event.as_ref(),
                         crate::cloud_conversations::CloudEvent::Live { .. }
-                    ) && !event_mux.control_clients.supports_capability(
+                    ) && !event_mux.control_clients().supports_capability(
                         client,
                         super::conversation_live::CHIEF_LIVE_CAPABILITY,
                     ) =>
@@ -330,7 +382,7 @@ pub(super) fn subscribe_command(
                     if matches!(
                         event.as_ref(),
                         crate::cloud_conversations::CloudEvent::Typing { .. }
-                    ) && !event_mux.control_clients.supports_capability(
+                    ) && !event_mux.control_clients().supports_capability(
                         client,
                         super::cloud_conversations::CLOUD_TYPING_CAPABILITY,
                     ) =>
@@ -343,12 +395,20 @@ pub(super) fn subscribe_command(
                     if matches!(
                         event.as_ref(),
                         crate::cloud_conversations::CloudEvent::Presence { .. }
-                    ) && !event_mux.control_clients.supports_capability(
+                    ) && !event_mux.control_clients().supports_capability(
                         client,
                         super::cloud_conversations::CLOUD_PRESENCE_CAPABILITY,
                     ) =>
                 {
                     continue;
+                }
+                // With the rows that changed since this subscription was last told, for a
+                // subscriber that follows them (`personal-deltas-v1`).
+                MuxEvent::PersonalChanged { personal_revision } if personal_rows.is_some() => {
+                    match personal_rows.as_mut() {
+                        Some(follower) => follower.changed(&event_mux, *personal_revision),
+                        None => subscribed_event_json(&event),
+                    }
                 }
                 MuxEvent::PairingRequested(challenge) => json!({
                     "event": "pairing-requested",
@@ -370,7 +430,7 @@ pub(super) fn subscribe_command(
                 {
                     event_mux
                         .with_state(|state| {
-                            crate::server::selection_changed_json(state, *workspace)
+                            crate::tree_wire::selection_changed_json(state, *workspace)
                         })
                         .unwrap_or_else(|| json!({"event": "tree-changed"}))
                 }
@@ -383,7 +443,7 @@ pub(super) fn subscribe_command(
                 {
                     event_mux
                         .with_state(|state| {
-                            crate::server::workspace_presentation_changed_json(
+                            crate::tree_wire::workspace_presentation_changed_json(
                                 state,
                                 &event_mux.tree_decorations_in_state(state),
                                 *workspace,
@@ -394,13 +454,13 @@ pub(super) fn subscribe_command(
                 MuxEvent::WorkspacePresentationChanged(_) => json!({"event": "tree-changed"}),
                 MuxEvent::SizeStateChanged { surface, runtime, state } => {
                     if !event_mux
-                        .control_clients
+                        .control_clients()
                         .supports_capability(client, SHARED_SIZING_CAPABILITY)
                     {
                         continue;
                     }
                     let open = event_mux
-                        .control_clients
+                        .control_clients()
                         .supports_capability(client, OPEN_DEVICE_KINDS_CAPABILITY);
                     size_state_event_json(*surface, *runtime, state, Some((client, open)))
                 }
@@ -412,8 +472,12 @@ pub(super) fn subscribe_command(
                 MuxEvent::StashChanged { .. } if page_events.is_none() => continue,
                 // Only the Tasks page hears its owner's changes.
                 MuxEvent::TasksChanged(_) if page_events.is_none() => continue,
-                // What agents do with the person's apps: their own local connections only.
-                MuxEvent::ComputerUseActivity(_) | MuxEvent::ComputerUsePreview(_)
+                // What agents do with the person's apps, and live swaps of their
+                // checkouts: their own local connections only.
+                MuxEvent::ComputerUseActivity(_)
+                | MuxEvent::ComputerUsePreview(_)
+                | MuxEvent::SwapDone(_)
+                | MuxEvent::AgentResumeOffer(_)
                     if !trusted_pairing_client || page_events.is_some() =>
                 {
                     continue;
@@ -422,6 +486,8 @@ pub(super) fn subscribe_command(
                 MuxEvent::ChatsChanged { .. } => continue,
                 // Apps hear it as `github.changed`; no subscribe event carries it.
                 MuxEvent::GitHubChanged { .. } => continue,
+                // Apps hear it as `window_record.changed`; the app that wrote it reads its own.
+                MuxEvent::WindowRecordsChanged => continue,
                 _ => subscribed_event_json(&event),
             };
             if incognito.hides(&event_mux, client, &event, &mut value) {
@@ -512,10 +578,15 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         MuxEvent::AppsChanged(payload)
         | MuxEvent::TasksChanged(payload)
         | MuxEvent::ComputerUseActivity(payload)
-        | MuxEvent::ComputerUsePreview(payload) => {
+        | MuxEvent::ComputerUsePreview(payload)
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => {
             return payload.get("event").and_then(Value::as_str);
         }
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             return None;
         }
     })
@@ -587,8 +658,10 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
                 "last_prompt": last_prompt.as_deref(),
             });
             // Optional, never null: an older remote daemon's forwarded event names no terminal.
-            if let Some(terminal_id) = terminal_id.as_deref() {
-                event["terminal_id"] = json!(terminal_id);
+            if let (Some(terminal_id), Some(fields)) =
+                (terminal_id.as_deref(), event.as_object_mut())
+            {
+                fields.insert("terminal_id".to_owned(), json!(terminal_id));
             }
             event
         }
@@ -796,11 +869,15 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         }
         MuxEvent::AppsChanged(payload) => payload.as_ref().clone(),
         MuxEvent::TasksChanged(payload) => payload.as_ref().clone(),
-        MuxEvent::ComputerUseActivity(payload) | MuxEvent::ComputerUsePreview(payload) => {
-            payload.as_ref().clone()
-        }
+        MuxEvent::ComputerUseActivity(payload)
+        | MuxEvent::ComputerUsePreview(payload)
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => payload.as_ref().clone(),
         // The subscribe loop never sends a chat change (apps hear it as `chat.changed`).
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             json!({"event": "empty"})
         }
     }

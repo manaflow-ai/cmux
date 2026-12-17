@@ -15,6 +15,12 @@
 //! it is (only one an earlier acpmux wrote is replaced, as `host update` does); the unit is
 //! enabled and started, after a daemon that runs outside it is shut down keeping its agents.
 //!
+//! On Linux, once acpmux's own unit runs, `install` also installs `acpmux-update.timer` with the
+//! script `host setup` and `host update` run on a machine ([`hosts::install_script`]), so a
+//! machine joined by the one-line join or a pair code keeps its daemon on the newest build by
+//! itself, as one added with `host setup` does ([`ensure_update_timer`]). The marker
+//! `~/.acpmux/no-auto-update` keeps it off, and a unit someone else wrote is left alone.
+//!
 //! On Windows it is a per-user logon task in Task Scheduler, `\acpmux` ([`TASK_NAME`]), that runs
 //! `acpmux daemon start` at this user's logon (the start detaches the daemon with a hidden
 //! console, `daemon/windows.rs`). It needs no administrator: the task runs as this user with
@@ -24,7 +30,7 @@
 //! the same command goes in this user's `HKCU\...\Run` key ([`RUN_KEY`]), which also starts it at
 //! logon. `install` does not start the daemon; the join line starts it right after.
 
-use crate::cli::hosts;
+use crate::hosts;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -116,7 +122,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "manager": self.manager,
             "path": self.path.display().to_string(),
@@ -127,7 +133,7 @@ impl Report {
         })
     }
 
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let what = match self.manager {
             "launchd" => format!("the {LAUNCHD_LABEL} LaunchAgent"),
             "task" => format!("the {TASK_NAME} logon task"),
@@ -445,12 +451,96 @@ fn uid() -> u32 {
 
 pub(crate) fn install(m: &dyn Machine) -> Result<Report> {
     if m.windows() {
-        install_task(m)
-    } else if m.linux() {
-        install_systemd(m)
-    } else {
-        install_launchd(m, uid())
+        return install_task(m);
     }
+    if !m.linux() {
+        return install_launchd(m, uid());
+    }
+    let mut report = install_systemd(m)?;
+    if report.state == State::Running
+        && let Some(off) = update_timer(m)
+    {
+        report.note = Some(match report.note.take() {
+            Some(note) => format!("{note}; {off}"),
+            None => off,
+        });
+    }
+    Ok(report)
+}
+
+/// How long the timer's install (or its probe) may take.
+const TIMER_WAIT: Duration = Duration::from_secs(30);
+
+/// Installs `acpmux-update.timer` when `acpmux.service` is acpmux's own unit (one someone else
+/// wrote is theirs, and so is how it updates), with `machine enroll --fix`'s guarded install
+/// (`host_enroll_update.rs`): `hosts::install_script`, run only when a probe of the user manager
+/// finds no unit or drop-in acpmux did not write, no other `XDG_CONFIG_HOME` (systemd would read
+/// units from there, not `~/.config/systemd/user`), and a lingering manager. Then the probe runs
+/// again, and the timer counts as installed only when the manager says it is enabled and active.
+/// Idempotent: units with this build's text are kept. None when it runs (or the owner's
+/// `~/.acpmux/no-auto-update` keeps it off); Some(why) when this machine does not update itself.
+fn update_timer(m: &dyn Machine) -> Option<String> {
+    let existing = std::fs::read_to_string(unit_path(&m.home())).ok();
+    if existing.is_none() || unit_plan(existing.as_deref()) == UnitFile::Foreign {
+        return None;
+    }
+    let script = crate::host_enroll::guarded_install_script();
+    let Some((_, out, _)) = m.run("sh", &["-c", &script], TIMER_WAIT) else {
+        return Some("installing acpmux-update.timer did not finish in time".to_owned());
+    };
+    let found = crate::host_enroll::parse_update_probe(&out);
+    if found.foreign {
+        return Some(
+            "an acpmux-update unit or drop-in acpmux did not write is here, so it is left alone and acpmux-update.timer is not installed"
+                .to_owned(),
+        );
+    }
+    if found.xdg {
+        return Some(
+            "XDG_CONFIG_HOME is set, so systemd reads user units from there, not ~/.config/systemd/user: acpmux-update.timer is not installed"
+                .to_owned(),
+        );
+    }
+    if found.unchecked {
+        return Some(
+            "the user manager's units could not be read to the end, so acpmux-update.timer is not installed"
+                .to_owned(),
+        );
+    }
+    if found.nolinger {
+        return Some(
+            "this user's systemd manager does not linger and loginctl enable-linger was refused, so acpmux-update.timer is not installed"
+                .to_owned(),
+        );
+    }
+    if let Some(why) = hosts::take_auto_update_off(&out).1 {
+        return Some(why);
+    }
+    let probe = crate::host_enroll::update_probe_script();
+    let after = m
+        .run("sh", &["-c", &probe], TIMER_WAIT)
+        .map(|(_, out, _)| crate::host_enroll::parse_update_probe(&out));
+    match after {
+        Some(after) if after.off => None,
+        Some(after) if after.checked && after.timer => None,
+        _ => Some(
+            "acpmux-update.timer is not enabled and running in the user manager, so this machine does not update itself"
+                .to_owned(),
+        ),
+    }
+}
+
+/// After a join with no `daemon service install` of its own (a pair code's `host join`): the
+/// update timer, when this Linux machine's daemon runs under acpmux's own `acpmux.service`.
+/// Nothing on a Mac, and nothing when that service is not running. Some(why) as
+/// [`update_timer`] says.
+pub(crate) fn ensure_update_timer(m: &dyn Machine) -> Option<String> {
+    if !m.linux()
+        || !ok(m.run("systemctl", &["--user", "is-active", "--quiet", SYSTEMD_SERVICE], CALL_WAIT))
+    {
+        return None;
+    }
+    update_timer(m)
 }
 
 /// This user as Task Scheduler names them: `whoami`'s `DOMAIN\name`, else the environment's.
@@ -663,6 +753,34 @@ fn install_systemd(m: &dyn Machine) -> Result<Report> {
     }
 }
 
+/// `daemon restart` on Linux, before it stops anything: a daemon that runs while no
+/// `acpmux.service` exists was started some other way (a detached start, a sync tool's or an
+/// update unit's restart), so it lives in its starter's cgroup and under that unit's memory limit,
+/// and every in-place restart keeps it there. When the unit is absent (no file, and the user
+/// manager says `not-found`), this home is the default one and a daemon answers, the restart
+/// installs the unit instead: the install hands the daemon over into it, keeping its agents.
+/// A masked unit is someone's decision to keep the daemon unsupervised there, so it is left as
+/// it is, as is a unit the manager knows from anywhere else. None when the restart goes on as
+/// before; Some with the install's result when the install was the restart.
+pub(crate) fn adopt_into_unit(m: &dyn Machine, default_home: bool) -> Option<Result<Report>> {
+    if !m.linux() || !default_home || unit_path(&m.home()).symlink_metadata().is_ok() {
+        return None;
+    }
+    let (_, out, err) =
+        m.run("systemctl", &["--user", "is-enabled", SYSTEMD_SERVICE], CALL_WAIT)?;
+    if !unit_absent(&out, &err) || !m.daemon_running() {
+        return None;
+    }
+    Some(install(m))
+}
+
+/// Whether `systemctl --user is-enabled` says the unit does not exist: `not-found` on current
+/// systemd, a "No such file" error on older ones. Masked, disabled or any other answer is a unit.
+fn unit_absent(out: &str, err: &str) -> bool {
+    let word = out.trim();
+    word == "not-found" || (word.is_empty() && err.contains("No such file"))
+}
+
 pub(crate) fn uninstall(m: &dyn Machine) -> Result<Report> {
     if m.windows() {
         return uninstall_task(m);
@@ -823,13 +941,13 @@ pub(crate) fn run(action: ServiceAction, json_out: bool) -> Result<()> {
         ServiceAction::Status => status(&Here),
     };
     if json_out {
-        crate::cli::output::print_json(&report.json());
+        crate::output::print_json(&report.json());
     } else {
         println!("{}", report.line());
     }
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "daemon_service_tests.rs"]
 mod tests;

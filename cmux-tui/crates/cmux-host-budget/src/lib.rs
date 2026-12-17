@@ -6,8 +6,9 @@
 //!
 //! So this only warns. The budget is derived from the host itself, never
 //! hand-set: the host is over budget while any of these holds:
-//! - the 1-minute load is at least `load1_per_core` per core. macOS counts the
-//!   performance cores: the `hw.perflevelN.physicalcpu` of every level whose
+//! - the CPUs are at least `cpu_busy_pct` busy (user plus system, iowait not counted; Leo,
+//!   2026-12-12: nobody cares what "load" means, the headline numbers are CPU, RAM plus swap,
+//!   disk, GPU). The core count shown is macOS's performance cores: the `hw.perflevelN.physicalcpu` of every level whose
 //!   `hw.perflevelN.name` is not `Efficiency` (M1 to M4: the P-cores; M5: the
 //!   Super cores, plus an M5 Pro's Performance cores, so 15 on an M5 Pro and 4
 //!   on an M5), else `hw.physicalcpu`. Linux counts the CPUs this process may
@@ -16,8 +17,9 @@
 //!   `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical; Linux
 //!   `/proc/pressure/memory` `some avg10` at or above `psi_some_avg10` is warn);
 //! - available RAM is under `min_available_ram_fraction` of the total;
-//! - swap grows faster than `swap_growth_mb_per_min` (pages swapped out: macOS
-//!   `vm_stat` Swapouts, Linux `/proc/vmstat` pswpout).
+//! - swap grows faster than `swap_growth_mb_per_min`: the rise of swap in use (Linux
+//!   `/proc/meminfo` SwapTotal - SwapFree, macOS `vm.swapusage` used), never below 0; the
+//!   swap-out counter (`vm_stat` Swapouts, `/proc/vmstat` pswpout) only where that is unread.
 //!
 //! The formula's defaults are built in. An optional file, `$ACPMUX_HOST_BUDGET`
 //! or else `~/.config/cmux/host-budget.json` (`cmux-next` on macOS), overrides them: `{"enforce",
@@ -51,8 +53,8 @@ const MAX_FILE_BYTES: u64 = 64 << 10;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Formula {
-    /// Over when the 1-minute load is at least `cores * load1_per_core`.
-    pub load1_per_core: f64,
+    /// Over when the share of all CPUs busy is at least this percent.
+    pub cpu_busy_pct: f64,
     /// `performance` (performance cores on Apple silicon, else physical, else
     /// logical) or `logical` (every CPU).
     pub cores: String,
@@ -71,7 +73,7 @@ pub struct Formula {
 impl Default for Formula {
     fn default() -> Self {
         Self {
-            load1_per_core: 1.0,
+            cpu_busy_pct: 90.0,
             cores: "performance".into(),
             pressure: "normal".into(),
             psi_some_avg10: 10.0,
@@ -120,7 +122,7 @@ fn apply_key(f: &mut Formula, key: &str, value: &Value) {
     let fraction = value.as_f64().filter(|n| (0.0..=1.0).contains(n));
     let word = value.as_str();
     match key {
-        "load1_per_core" => positive.map(|n| f.load1_per_core = n),
+        "cpu_busy_pct" => positive.filter(|n| *n <= 100.0).map(|n| f.cpu_busy_pct = n),
         "psi_some_avg10" => positive.map(|n| f.psi_some_avg10 = n),
         "swap_growth_mb_per_min" => positive.map(|n| f.swap_growth_mb_per_min = n),
         "sample_seconds" => positive.map(|n| f.sample_seconds = n),
@@ -182,7 +184,6 @@ pub fn read_override(path: &Path) -> Option<Vec<u8>> {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Sample {
-    pub load1: Option<f64>,
     /// macOS: the cores of every perf level not named `Efficiency` ([`performance_cores`]).
     pub performance_cores: Option<u32>,
     /// macOS `hw.physicalcpu`.
@@ -194,8 +195,14 @@ pub struct Sample {
     /// Linux `/proc/pressure/memory` `some avg10`.
     pub psi_some_avg10: Option<f64>,
     pub available_ram_fraction: Option<f64>,
-    /// Bytes swapped out since boot.
+    /// Bytes swapped out since boot (swap traffic, not growth: a host paging out and back in
+    /// counts both ways). Used for the rate only where [`Sample::swap_used_bytes`] is unread.
     pub swapout_bytes: Option<u64>,
+    /// Swap in use now (Linux `SwapTotal - SwapFree`, macOS `vm.swapusage` used). Its rise
+    /// between samples is the swap growth the budget judges: 2026-12-01 03:23Z a 48-core dedicated host swapped
+    /// out 597 MB in 20 s (1790 MB/min by `pswpout`) while swap in use fell 779 -> 715 MB, and
+    /// the swap-out rate made every placer read its memory "saturated" with 78.6% RAM free.
+    pub swap_used_bytes: Option<u64>,
     // RFD 0072 signals. Read, never judged: `evaluate` ignores them.
     /// The share of all CPUs busy since the last sample (0..1); none on the first.
     pub cpu_busy: Option<f64>,
@@ -229,13 +236,27 @@ pub struct Verdict {
     /// The cores the load is measured against, and which kind they are.
     pub cores: u32,
     pub cores_kind: &'static str,
-    pub load1: Option<f64>,
-    pub load_limit: f64,
+    /// The percent of all CPUs busy at which the host is over budget.
+    pub cpu_limit_pct: f64,
     /// `normal`, `warn`, `critical`, or `unknown`.
     pub pressure: &'static str,
     pub available_ram_fraction: Option<f64>,
     /// `None` until two samples at least `sample_seconds` apart.
     pub swap_mb_per_min: Option<f64>,
+    /// The share of all CPUs busy since the last sample, in percent (one decimal);
+    /// none on the first sample or where the platform has no reading. Judged: at or over
+    /// `cpu_limit_pct` it is in `over`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<f64>,
+    /// The time-weighted p50 (nearest rank) of `cpu_busy_pct` over the meter's
+    /// ring of its own samples (ten minutes), the way
+    /// host_budget.py's cpu-ring reads it: lane-place's measured lane cap needs it
+    /// (`measured_lane_cap`). None until the ring covers a minute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_p50_pct: Option<f64>,
+    /// The seconds the ring behind `cpu_p50_pct` covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_window_s: Option<f64>,
     /// Why it is over budget, one phrase each; empty when within it.
     pub over: Vec<String>,
     pub ok: bool,
@@ -261,7 +282,6 @@ pub fn evaluate(
             ("performance", _, Some(n)) if n > 0 => (n, "physical"),
             _ => (sample.logical_cpus.max(1), "logical"),
         };
-    let load_limit = f64::from(cores) * f.load1_per_core;
     let pressure = match (sample.vm_pressure_level, sample.psi_some_avg10) {
         (Some(level), _) => pressure_word(level),
         (None, Some(psi)) if psi >= f.psi_some_avg10 => "warn",
@@ -269,9 +289,8 @@ pub fn evaluate(
         (None, None) => "unknown",
     };
     let mut over = Vec::new();
-    if let Some(load) = sample.load1.filter(|l| *l >= load_limit) {
-        let kind = if cores_kind == "performance" { "P-cores" } else { "cores" };
-        over.push(format!("load1 {load:.1} >= {} ({cores} {kind})", trim(load_limit)));
+    if let Some(busy) = sample.cpu_busy.and_then(busy_pct).filter(|b| *b >= f.cpu_busy_pct) {
+        over.push(format!("CPU {busy:.0}% busy >= {}%", trim(f.cpu_busy_pct)));
     }
     if pressure_is_over(pressure, &f.pressure) {
         over.push(memory_reason(pressure));
@@ -293,19 +312,26 @@ pub fn evaluate(
         host: host.to_owned(),
         cores,
         cores_kind,
-        load1: sample.load1.map(|l| (l * 100.0).round() / 100.0),
-        load_limit,
+        cpu_limit_pct: f.cpu_busy_pct,
         pressure,
         available_ram_fraction: sample
             .available_ram_fraction
             .map(|a| (a * 1000.0).round() / 1000.0),
         swap_mb_per_min: swap_mb_per_min.map(|r| r.round()),
+        cpu_busy_pct: sample.cpu_busy.and_then(busy_pct),
+        cpu_p50_pct: None,
+        cpu_window_s: None,
         over,
         ok,
         warning,
         enforce: budget.enforce,
         formula: f.clone(),
     }
+}
+
+/// A busy share (0..1) as a percent with one decimal; none when it is not a share.
+pub fn busy_pct(share: f64) -> Option<f64> {
+    (share.is_finite() && (0.0..=1.0).contains(&share)).then(|| (share * 1000.0).round() / 10.0)
 }
 
 /// The word for a memory-pressure level as macOS numbers it
@@ -385,14 +411,18 @@ pub use meter::{Meter, SAMPLE_WAIT};
 // The real host's readings, and the parsers of Linux's `/proc` files.
 mod probe;
 pub use probe::{
-    HostProbe, Reclaim, cpu_busy, parse_loadavg, parse_meminfo_available, parse_meminfo_swap_used,
-    parse_proc_stat_cpu, parse_psi_avg60, parse_psi_some_avg10, parse_thermal_millic_max,
-    parse_vmstat_oom_kill, parse_vmstat_pswpout, parse_vmstat_reclaim, performance_cores,
-    thermal_pressure_word,
+    HostProbe, Reclaim, cpu_busy, owner_idle_seconds, parse_loadavg, parse_meminfo_available,
+    parse_meminfo_swap_used, parse_meminfo_swap_used_bytes, parse_proc_stat_cpu, parse_psi_avg60,
+    parse_psi_some_avg10, parse_thermal_millic_max, parse_vmstat_oom_kill, parse_vmstat_pswpout,
+    parse_vmstat_reclaim, performance_cores, thermal_pressure_word,
 };
 
 // Timer lateness, the interactive-speed signal (RFD 0072): a thread, and the pure window.
 pub mod lateness;
+
+// Memory stall shaped as PSI from `/proc/vmstat` where PSI is off (RFD 0182 B1): a thread,
+// and the pure averages.
+pub mod mem_stall;
 
 // The level the app shows, which does not flicker, and a verdict judged again
 // with a newer memory pressure.
@@ -405,6 +435,8 @@ pub use rejudge::with_pressure;
 pub mod place;
 // Which idle sessions leave this machine while it stays over budget (beside `place::decide`).
 pub mod evacuate;
+// What AutoCloud-placed work does when an enrolled machine's owner comes back (beside `evacuate`).
+pub mod owner_return;
 
 // The shadow admission verdict (cmuxterm-hq#7342): logged beside a pick, never acted on.
 mod shadow;
@@ -418,9 +450,16 @@ pub use shadow::{
 mod pressure_digest;
 pub use pressure_digest::{canonical_pressure, host_short, pressure_digest};
 
+// Auto on reserve (RFD 0072): what Auto would move while agents use more than the
+// person left them; stage 1 only records it.
+pub mod reserve;
+
 // The JSON calls the app's C ABI makes, and that C ABI (`include/cmux_host_budget_ffi.h`).
 pub mod ffi;
 pub mod json;
+
+// One gauge per pressure the verdict carries (RFD 0182 B10), for the app's one gauge component.
+pub mod gauges;
 
 #[cfg(test)]
 mod tests;

@@ -1,13 +1,13 @@
 ---
 name: cmux-browser
-description: "Browser automation in cmux: the Playwright-style browser REPL (waits, screenshots, cookies with undo, storage, history, incognito tabs, downloads) and per-tab CLI commands. Use to open sites, read or drive browser tabs, and extract data without stealing focus."
+description: "Automate cmux browser tabs without stealing focus: open sites, read or drive pages, screenshots, waits, cookies, storage, downloads (REPL and per-tab CLI)."
 ---
 
 # Browser Automation with cmux
 
 Use this skill to open a page in cmux, read it, and fill or click elements from
-a script or agent. Every command below targets a browser tab by id, so nothing
-depends on which tab is visibly focused.
+a script or agent. Target the requested tab explicitly, even if another tab
+has focus.
 
 ## Pick the surface
 
@@ -17,20 +17,39 @@ storage, downloads, history and incognito tabs. Reach it in this order:
 
 1. MCP tools `browser_repl_eval`, `browser_repl_open`, `browser_repl_list`,
    `browser_repl_reset`, `browser_repl_close`, `browser_repl_guide` from the
-   `cmux` MCP server. cmux attaches that server to every agent session it
-   starts; `"mcp": {"enabled": false}` in `~/.config/cmux/cmux-next.json` turns
-   it off.
+   `cmux` MCP server. If only `cmux_exec` is listed, call these tools inside
+   its script, for example `return await cmux.browser_repl_guide({})`.
+   cmux attaches that server to every agent session it starts unless
+   `"mcp": {"enabled": false}` in `~/.config/cmux/cmux-next.json` turns it off.
 2. The bundled CLI, from the app's `Contents/Resources/bin`:
    `cmux-browser-host eval --session NAME 'await page.goto("https://example.com"); snapshot()'`
    (also `list`, `close --session NAME`, `guide`). `cmux browser repl` is
    the planned name for the same thing.
 
+Which host a call reaches: the browser host of the daemon your session
+belongs to (`CMUX_TUI_SOCKET`; a Chief's agents name it through the Chief
+home's `state/app-daemon.sock` link). Only that host reaches the app's own
+tabs (`engine: "cef"`, `tabs.list({ all: true })`). When a call answers
+`engine_unavailable: ... not connected` or `tabs.list({ all: true })` is
+empty while the person's tabs are open, the app's tabs are still driven in
+the background with the per-tab commands below (`cmux browser <tab_…>
+snapshot|click|type|upload ...`). Never switch the person's window, workspace
+or tab to reach a cmux tab, and never use Computer Use on the cmux window for
+a web page: report the error with the socket it names instead.
+
 Read [references/repl-guide.md](references/repl-guide.md) (the REPL's own
 guide) before the first call. What it gives you that the per-tab commands
 below do not:
 
-- Tabs: `tabs.list()` reads every tab without waking it; `tabs.open(url, {
-  incognito: true })` opens a tab that keeps no cookie, history or state;
+- `browser_repl_list` lists sessions. In `browser_repl_eval`,
+  `await tabs.list()` lists tabs in the workspace without waking them.
+  Use `await tabs.list({ all: true })` to include other workspaces and windows.
+  Listing leaves `page` unchanged. To target an existing tab, call
+  `await tabs.use("tab_…")` with its id or the person's tab link in that
+  session before using `page` or `snapshot()`. This changes the REPL's
+  current page without moving focus.
+- `tabs.open(url, { incognito: true })` opens a tab that keeps no cookie,
+  history or state.
   `session.configure({ incognito: true })` makes every later tab of the
   session incognito.
 - History: `tabs.history({ query, from, to, limit })` searches cmux browser
@@ -50,6 +69,16 @@ below do not:
   or no answer within 3 minutes fails the command; do not ask again unless the
   person tells you to. Never print cookie values. See
   [references/authentication.md](references/authentication.md).
+- Passkeys: at a passkey, security-key or Touch ID step, run
+  `cmux browser "$TAB" passkey --agent "<your name>" --reason "why"` with no
+  selector. The app finds the page's "Sign in with a passkey" (or "Security
+  key", "Touch ID") button itself, else the passkey autofill field, and
+  leaves a page that already asked be. It answers `triggered` when the tab is
+  in front of the person, else `pending`: they get a banner, and their click
+  brings the tab forward and starts the step. Pass a selector or snapshot ref
+  (`passkey e7`) only when it would pick the wrong control. Never run the
+  ceremony yourself. See
+  [references/authentication.md](references/authentication.md#passkeys).
 - Remote tabs (a page that runs on another machine) use the same tab ids and
   the same REPL calls once that machine's browser host serves them
   (`plans/cmux-next/remote-tab.md`); never assume a remote tab shares this
@@ -57,8 +86,28 @@ below do not:
 - Input never takes the user's focus. The app shows your input with the cmux
   agent cursor; it does not move the user's pointer.
 
-For desktop apps (not web pages) the tool is cmux Computer Use (the
-`cmux-cua` skill), for a task that needs an app on the computer; never `osascript`.
+## Browser and native steps in one task
+
+Keep web-page work in Browser Use. Use the page's locators, snapshots and
+waits to confirm the expected effect on the same tab. If the result already
+establishes the expected effect, move on without a second snapshot or screenshot.
+A timeout or an uncertain result is a reason to inspect that tab, not to repeat
+a possibly completed action.
+
+JavaScript dialogs and file choosers belonging to a browser tab stay with
+Browser Use (`page.dialog()` and `page.fileChooser()`; see
+[the REPL guide](references/repl-guide.md#dialogs-and-file-choosers)). A prompt
+owned by the person stays with the person. Never use desktop input to work
+around a browser refusal, protected capture, or consent prompt.
+
+For a task the person asked to perform in a separate native application, read
+the `cmux-computer-use` skill and follow its admission and approval rules.
+Identify the intended native window on the correct machine before acting;
+a browser tab id is not a desktop window id. Keep the original browser tab id
+for the return to Browser Use. Recheck the expected page state there before the
+next action, especially after a native dialog or navigation. Never change the
+person's focus or workspace to make a target accessible, and never use
+`osascript` or another driver to bypass Computer Use restrictions.
 
 ## Read the CLI contract first
 
@@ -77,12 +126,15 @@ There are two kinds of browser in cmux, with different ids:
 | `browser_…` | the cmux-tui daemon | `cmux browser browser_… navigate --url URL`, `key`, `text`, `show`, `close` |
 
 In the app, use the `tab_…` form. Page commands accept a tab id or any unique
-prefix of one. `page` means the browser nearest you: one in your own workspace,
-then one in your sidebar group, then one in your window, never the person's
-focused tab in another window, and never one in another session. With none near
-you it fails (`page new-tab URL` opens your first one instead); list every tab
-with `cmux browser page tabs --all` and name one. `cmux --json identify` reports it
-as `browser`.
+prefix of one. Work only in a browser in your own workspace, never one in Home
+beside the Chief, the person's focused tab elsewhere, or another workspace,
+even one in your sidebar group, unless the person names it. `page` means the
+browser in your own workspace; with none there it fails. Your default is your
+own tab in a split right of your chat: `cmux browser right navigate URL --agent
+"<your name>"` opens it there (making the split when there is none), and later
+`cmux browser right <verb>` drives it. To use another tab the person named,
+list every tab with `cmux browser page tabs --all` and name it. `cmux --json
+identify` reports your browser as `browser`.
 
 ## Open a browser tab
 
@@ -160,6 +212,32 @@ masks every browser pane in gray, its toolbar included, and refuses a browser ta
 ([cmux skill](../cmux/SKILL.md)): only the REPL's `page.screenshot()` hides
 the secrets a page shows.
 
+### Agent screenshots go through the REPL
+
+From an agent, `cmux browser TAB|page|right screenshot` is refused with "Only
+a person in cmux can run this action", and that includes the background tab
+the agent opened itself (`browser right`). The refusal is a security rule, not
+a focus rule (`unguardedCaptureRefusal`, fix(security) 45fe246e). The app's
+control plane takes raw pixels. Only the browser host knows the vault, TOTP and
+per-tab typed-secret values it must mask before pixels reach an agent, and a
+tab an agent opened can still show a secret (the person signs in there, or
+`secret` fills a field). The CLI capture answers only a person, or a loopback
+page in a CI test build. Agents use the browser host's guarded capture on the
+`cef` engine, which reaches the app's own tabs. It is a background read and
+moves no focus:
+
+```bash
+BH="$(dirname "$(command -v cmux)")/cmux-browser-host"   # the app's Contents/Resources/bin
+TAB=$(cmux browser right navigate "$URL" --agent "$NAME" | awk '$1=="tab"{print $2}')
+"$BH" eval --engine cef --session "$NAME" \
+  "await screenshot(await tabs.get('$TAB'), { path: 'page.png' })"
+```
+
+The PNG is written to the directory you ran the command in (the REPL's files
+are limited to it and the system temp dir). `{ fullPage: true }`, a locator or
+a ref work as in `screenshot()`. Without `--engine cef`, the REPL drives its
+own headless tabs and `tabs.get` does not find the app's tab.
+
 ## Prove a local preview
 
 When a web UI change runs on a Cloud machine, use the built-in proof helper so
@@ -206,6 +284,20 @@ dev server on the port it fails with "No dev server answers at …"; start the
 server with `bg_start` first. Step shapes and limits:
 [references/repl-guide.md](references/repl-guide.md).
 
+## Passkeys: ask the person, do not stop and wait in chat
+
+Request the passkey (the Passkeys bullet above) and wait for the person's
+click, instead of asking in chat:
+
+```bash
+cmux browser right passkey --agent "<your name>" --reason "GitHub sudo" --wait
+```
+
+`--wait` returns once they clicked the banner (`status: triggered`, exit 0),
+or the request lapsed (`expired`, 5 minutes; `--timeout-ms N`) or failed
+(exit 1). Without `--wait`, read it later with `passkey-status REQUEST`. Then
+`snapshot` to see where the page went.
+
 ## What the per-tab CLI does not cover
 
 The per-tab commands have no saved state, console
@@ -220,8 +312,8 @@ no data:
 `cmux browser screenshot-page`, `browser screenshot-section`,
 `browser toggle-developer-tools`, `browser show-javascript-console`,
 `browser delete-site-data`,
-`browser toggle-design-mode`, `browser toggle-focus-mode`,
-`browser toggle-react-grab`. List them with `cmux action list --noun browser`.
+`browser toggle-design-mode` (Annotate Page), `browser toggle-focus-mode`.
+List them with `cmux action list --noun browser`.
 Page zoom of an app browser tab is `cmux tab <tab_…> zoom in|out|reset`, which
 runs the app's zoom action on the tab's pane (the tab must be the one its pane
 shows); the CLI never writes the browser tab record.

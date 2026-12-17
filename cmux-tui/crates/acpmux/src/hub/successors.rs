@@ -120,6 +120,24 @@ impl Hub {
         self.alias_remote_route(target)
     }
 
+    /// The id of the live session here whose id or harness session id (`agentSessionId`, the
+    /// one an agent link carries) is `id`: None when none is, or when several are.
+    pub fn live_session_by_any_id(&self, id: &str) -> Option<String> {
+        if id.is_empty() {
+            return None;
+        }
+        let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found = sessions.values().filter(|s| {
+            let meta = s.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            meta.status != SessionStatus::Closed
+                && (s.id == id || meta.agent_session_id.as_deref() == Some(id))
+        });
+        match (found.next(), found.next()) {
+            (Some(s), None) => Some(s.id.clone()),
+            _ => None,
+        }
+    }
+
     /// `acpmux succeed OLD... [--session S]`: `session` takes over each of `olds`. Each one's own
     /// former names come along, from a peer's row or a session here that still lists them: a
     /// bare one qualified by its host (`HOST/NAME`), a successor entry as it is. Every other
@@ -286,7 +304,8 @@ impl Hub {
         Ok(json!({"sessionId": session.id, "address": address, "released": true}))
     }
 
-    /// `acpmux role ls`: every role and successor entry the sessions here hold.
+    /// `acpmux role ls`: every role and successor entry the sessions here hold, and the roles
+    /// sessions on this person's other machines hold, from the hub book.
     pub fn roles_list(&self) -> Value {
         let sessions: Vec<Arc<Session>> = self
             .sessions
@@ -313,10 +332,17 @@ impl Hub {
             })
             .collect();
         rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        json!({"sessions": rows})
+        // A role held on another machine is held: `mesh` lists those holders, and `meshRead`
+        // false or `meshError` says the list is not known, never that no one holds a role.
+        // `meshHosts`: the machines whose roles `mesh` covers.
+        let (mesh, read, hosts, error) = self.mesh_role_holders();
+        json!({"sessions": rows, "mesh": mesh, "meshRead": read, "meshHosts": hosts, "meshError": error})
     }
 }
 
-#[cfg(test)]
+#[path = "start_roles.rs"]
+mod start_roles;
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "successors_tests.rs"]
 mod tests;

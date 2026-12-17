@@ -130,8 +130,15 @@ fn displays_doctor_and_display_screenshots_parse() {
 }
 
 mod doctor_checks {
-    use super::super::doctor::{Endpoint, Reply, evaluate, human};
+    use super::super::doctor::{
+        Endpoint, Marker, Reply, evaluate, evaluate_with, helper, human, read_marker, read_replies,
+    };
     use serde_json::json;
+
+    /// Where every build stages the helper (`cmux_signed_bundle::helper_folder`, #50850).
+    const STAGED_EXE: &str = "/Users/p/Library/Application Support/cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing";
+    /// The per-build layout before the fixed path: an older daemon's copy.
+    const LEGACY_EXE: &str = "/Users/p/Library/Application Support/cmux-next/screen-sharing/com.cmuxterm.app.nightly/computer-use/0123456789abcdef/cmux Screen Sharing.app/Contents/MacOS/cmux-screen-sharing";
 
     fn ready() -> Endpoint {
         Endpoint::State(json!({"state": "ready", "pid": 7}))
@@ -144,7 +151,7 @@ mod doctor_checks {
             "mode": "fullAccess",
             "allow_own_machines": true,
             "screen_locked": false,
-            "worker": {"executable": "/Users/p/Library/Application Support/cmux-next/screen-sharing/com.cmuxterm.app.nightly/computer-use/cmux Screen Sharing.app/Contents/MacOS/cmux-screen-sharing", "pid": 9},
+            "worker": {"executable": STAGED_EXE, "pid": 9},
         })
     }
 
@@ -158,13 +165,50 @@ mod doctor_checks {
     }
 
     #[test]
+    fn doctor_skips_display_request_when_status_already_ends_the_report() {
+        for status in [
+            Reply::Ok(json!({"mode": "off"})),
+            Reply::Ok(json!({"mode": "not_running"})),
+            Reply::Off("disabled".into()),
+            Reply::Failed {
+                code: "computer_use_unavailable".into(),
+                message: "worker unavailable".into(),
+            },
+        ] {
+            let mut asked = Vec::new();
+            let (actual, displays) = read_replies(|tool| {
+                asked.push(tool.to_owned());
+                status.clone()
+            });
+            assert_eq!(actual, status);
+            assert_eq!(asked, ["status"]);
+            assert!(matches!(&displays, Reply::Failed { code, .. } if code == "not_asked"));
+            let checks = evaluate(None, &Endpoint::Skipped, &actual, &displays);
+            assert!(!checks.iter().any(|check| check.name == "displays"));
+        }
+    }
+
+    #[test]
+    fn doctor_still_reads_displays_after_healthy_status() {
+        let mut asked = Vec::new();
+        let (status, displays) = read_replies(|tool| {
+            asked.push(tool.to_owned());
+            if tool == "status" { Reply::Ok(healthy_status()) } else { one_display() }
+        });
+        assert_eq!(asked, ["status", "list_displays"]);
+        assert_eq!(displays, one_display());
+        assert!(failing(&evaluate(None, &ready(), &status, &displays)).is_empty());
+    }
+
+    #[test]
     fn a_healthy_machine_passes_every_check() {
         let checks = evaluate(None, &ready(), &Reply::Ok(healthy_status()), &one_display());
         assert!(failing(&checks).is_empty(), "{checks:?}");
         assert!(checks.iter().all(|c| c.fix.is_none()));
         let helper = checks.iter().find(|c| c.name == "helper").unwrap();
         assert!(
-            helper.detail.contains("staged") && helper.detail.contains("com.cmuxterm.app.nightly")
+            helper.detail.contains("staged")
+                && helper.detail.contains("com.cmuxterm.app.nightly.screen-sharing")
         );
         assert!(human(&checks, true).contains("can capture and act"));
     }
@@ -187,6 +231,117 @@ mod doctor_checks {
         );
         let checks = evaluate(None, &ready(), &Reply::Ok(status), &one_display());
         assert_eq!(failing(&checks), vec!["helper"]);
+    }
+
+    /// A worker running the copy at the fixed helper path passes, whether the marker was read
+    /// and matched or not read at all (another machine); a marker that disagrees fails.
+    #[test]
+    fn the_fixed_path_copy_passes_and_a_differing_marker_fails() {
+        let body = healthy_status();
+        let verified = helper(&body, &|exe| {
+            assert_eq!(exe, STAGED_EXE);
+            Marker::Matches
+        });
+        assert!(verified.ok && verified.detail.contains("verified copy"), "{verified:?}");
+        let path_only = helper(&body, &|_| Marker::Unread);
+        assert!(path_only.ok && path_only.detail.contains("digest not checked"), "{path_only:?}");
+        for (marker, detail) in [
+            (Marker::Missing, "missing"),
+            (Marker::Differs, "does not match"),
+            (Marker::Unreadable, "could not read"),
+        ] {
+            let check = helper(&body, &|_| marker);
+            assert!(!check.ok && check.detail.contains(detail), "{check:?}");
+            assert!(check.detail.contains(".verified"));
+            assert!(check.fix.is_some());
+        }
+        let checks =
+            evaluate_with(None, &ready(), &Reply::Ok(body), &one_display(), &|_| Marker::Differs);
+        assert_eq!(failing(&checks), ["helper"]);
+    }
+
+    /// A stale copy still fails: an older daemon's per-build copy, or the helper run from
+    /// inside the app. Neither fix says "Restart cmux.": the daemon outlives the app.
+    #[test]
+    fn a_stale_or_unstaged_helper_fails_with_a_fix_that_restarts_the_worker() {
+        for exe in [
+            LEGACY_EXE,
+            "/Applications/cmux NIGHTLY.app/Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing",
+        ] {
+            let mut body = healthy_status();
+            body["worker"]["executable"] = json!(exe);
+            let check = helper(&body, &|_| Marker::Matches);
+            assert!(!check.ok, "{check:?}");
+            let fix = check.fix.unwrap();
+            assert!(
+                fix.contains("Turn Computer Use off and on") && !fix.contains("Restart cmux."),
+                "{fix}"
+            );
+        }
+        let mut body = healthy_status();
+        body["worker"]["executable"] = json!(LEGACY_EXE);
+        assert!(helper(&body, &|_| Marker::Unread).detail.contains("older cmux"));
+    }
+
+    /// cmux#65759: under a relocated job HOME the worker reports its resolved path, which need
+    /// not contain `Library/Application Support/cmux-next/helper/`; a matching `.verified`
+    /// marker beside it still proves the staged copy. Without one it fails and says why.
+    #[test]
+    fn a_relocated_home_copy_with_a_matching_marker_passes() {
+        let mut body = healthy_status();
+        body["worker"]["executable"] = json!(
+            "/private/var/ci/job-7/support/cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing/cmux NIGHTLY Helper.app/Contents/MacOS/cmux-screen-sharing"
+        );
+        let check = helper(&body, &|_| Marker::Matches);
+        assert!(check.ok, "{check:?}");
+        assert!(check.detail.contains(".verified matches"), "{check:?}");
+        let check = helper(&body, &|_| Marker::Differs);
+        assert!(!check.ok && check.detail.contains("no .verified marker matching"), "{check:?}");
+    }
+
+    /// Another platform's worker binary is reported, never judged.
+    #[test]
+    fn a_non_mac_worker_is_reported_as_is() {
+        let mut body = healthy_status();
+        body["platform"]["os"] = json!("linux");
+        body["worker"]["executable"] = json!("/usr/libexec/cmux/cmux-tui");
+        assert!(helper(&body, &|_| Marker::Differs).ok);
+    }
+
+    /// The marker read: the folder's `.verified` against the bundle's own digest, as the
+    /// stager writes it after the swap (the marker newer than the bundle is the normal case).
+    #[test]
+    fn read_marker_compares_the_folder_marker_with_the_bundle_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing");
+        let app = folder.join("cmux NIGHTLY Helper.app");
+        for (part, bytes) in [
+            ("Contents/MacOS/cmux-screen-sharing", "binary"),
+            ("Contents/_CodeSignature/CodeResources", "seal"),
+            ("Contents/Info.plist", "plist"),
+        ] {
+            let path = app.join(part);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let exe = app.join("Contents/MacOS/cmux-screen-sharing");
+        let exe = exe.to_str().unwrap();
+        assert_eq!(read_marker(exe), Marker::Missing, "no marker yet");
+        let parts = cmux_signed_bundle::digest_parts("cmux-screen-sharing");
+        let digest = cmux_signed_bundle::digest_of(&app, &parts).unwrap();
+        std::fs::write(folder.join(".verified"), format!("{digest}\n")).unwrap();
+        assert_eq!(read_marker(exe), Marker::Matches);
+        std::fs::write(app.join("Contents/MacOS/cmux-screen-sharing"), "other").unwrap();
+        assert_eq!(read_marker(exe), Marker::Differs);
+
+        // A removed bundle component makes the local digest unreadable.
+        // It is a failure, never equivalent to a deliberately skipped read.
+        std::fs::remove_file(app.join("Contents/_CodeSignature/CodeResources")).unwrap();
+        assert_eq!(read_marker(exe), Marker::Unreadable);
+        std::fs::remove_file(folder.join(".verified")).unwrap();
+        std::fs::create_dir(folder.join(".verified")).unwrap();
+        assert_eq!(read_marker(exe), Marker::Unreadable);
+        assert_eq!(read_marker("/usr/bin/cmux-screen-sharing"), Marker::Unreadable);
     }
 
     #[test]
@@ -225,6 +380,46 @@ mod doctor_checks {
         let checks = evaluate(None, &endpoint, &failed, &failed);
         let worker = checks.iter().find(|c| c.name == "worker").unwrap();
         assert_eq!(worker.fix.as_deref(), Some(no_helper));
+    }
+
+    #[test]
+    fn a_worker_that_finishes_starting_during_doctor_passes() {
+        let endpoint = Endpoint::State(json!({"state": "starting"}));
+        let checks = evaluate(None, &endpoint, &Reply::Ok(healthy_status()), &one_display());
+        assert!(failing(&checks).is_empty(), "{checks:?}");
+
+        // A later grant failure still fails the report even though the worker answered.
+        let mut status = healthy_status();
+        status["permissions"]["accessibility"] = json!("denied");
+        let checks = evaluate(None, &endpoint, &Reply::Ok(status), &one_display());
+        assert_eq!(failing(&checks), ["accessibility"]);
+
+        let unavailable = Reply::Failed {
+            code: "computer_use_unavailable".into(),
+            message: "worker still starting".into(),
+        };
+        let checks = evaluate(None, &endpoint, &unavailable, &unavailable);
+        assert_eq!(failing(&checks), ["worker", "status"]);
+    }
+
+    #[test]
+    fn a_daemon_that_disappears_during_doctor_reports_the_actual_failure() {
+        let status = Reply::Ok(json!({
+            "mode": "not_running",
+            "reason": "no daemon socket",
+        }));
+        let unavailable =
+            Reply::Failed { code: "daemon_not_running".into(), message: "no daemon socket".into() };
+        let checks = evaluate(None, &ready(), &status, &unavailable);
+        assert_eq!(failing(&checks), ["status"]);
+        let check = checks.iter().find(|c| c.name == "status").unwrap();
+        assert!(check.detail.contains("no daemon socket"));
+        assert!(check.fix.as_deref().is_some_and(|fix| fix.contains("Open cmux")));
+        assert!(!checks.iter().any(|c| c.name == "helper" || c.name == "screen_locked"));
+
+        let checks = evaluate(Some("fixture"), &Endpoint::Skipped, &status, &unavailable);
+        assert_eq!(failing(&checks), ["status"]);
+        assert!(checks[0].detail.contains("fixture"));
     }
 
     #[test]
@@ -360,4 +555,30 @@ fn upgrade_on_a_named_machine_is_refused_before_anything_changes() {
         assert_eq!(run(&global, &rest), 2, "{text}");
     }
     assert!(parse(&words("upgrade --machine studio")[..]).is_err());
+}
+
+#[test]
+fn the_cli_session_key_is_cli_or_its_named_one() {
+    assert_eq!(session_key(None), "cli");
+    assert_eq!(session_key(Some("  ")), "cli");
+    assert_eq!(session_key(Some(" fleet-a ")), "cli:fleet-a");
+    assert_eq!(session_key(Some("a\u{7}b")), "cli:ab");
+    assert_eq!(session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
+}
+
+#[test]
+fn display_body_prints_ui_tree_outline_in_human_mode_and_keeps_full_json() {
+    let body = json!({
+        "window_id": "62",
+        "truncated": false,
+        "root": {"id": "1", "role": "window", "children": [{"id": "2", "role": "button", "name": "7"}]},
+        "tree": "[1] window \"Calculator\"\n  [2] button \"7\""
+    });
+    assert_eq!(
+        display_body(body.clone(), super::super::OutputMode::Human),
+        json!("[1] window \"Calculator\"\n  [2] button \"7\"")
+    );
+    assert_eq!(display_body(body.clone(), super::super::OutputMode::Json), body);
+    let empty_tree = json!({"window_id": "62", "truncated": false, "tree": ""});
+    assert_eq!(display_body(empty_tree.clone(), super::super::OutputMode::Human), empty_tree);
 }

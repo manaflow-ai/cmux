@@ -49,10 +49,6 @@ describe("make cmux yours", () => {
       "onboarding.makeItYours.work.gui",
       "onboarding.makeItYours.work.terminal",
       "onboarding.makeItYours.recommended",
-      "onboarding.makeItYours.runIn.label",
-      "onboarding.makeItYours.runIn.local",
-      "onboarding.makeItYours.runIn.cloud",
-      "onboarding.makeItYours.runIn.local.detail",
       "onboarding.makeItYours.background.none",
     ])
       expect(words).toContain(strings.t(key));
@@ -73,10 +69,9 @@ describe("make cmux yours", () => {
     expect(html).toContain(`aria-label="${strings.t("onboarding.makeItYours.background.shuffle")}"`);
     expect(words).toContain("Continue");
     expect(words).not.toContain("lassic");
-    // One checked radio per group: GUI-first, chats on this Mac, Default, no background; no material set.
+    // One checked radio per group: GUI-first, Default, no background; no material set.
     expect(await checked(makeItYoursState("fresh"))).toEqual({
       workStyle: "gui",
-      chatsRunIn: "local",
       density: "cozy",
       background: "",
     });
@@ -85,7 +80,6 @@ describe("make cmux yours", () => {
   test("the settings a person already has are what is checked", async () => {
     expect(await checked(makeItYoursState("picked"))).toEqual({
       workStyle: "gui",
-      chatsRunIn: "cloud",
       density: "compact",
       background: "dahl-dresden-moonlight",
       material: "frosted",
@@ -94,9 +88,9 @@ describe("make cmux yours", () => {
   });
 
   test("every look draws every choice; the default draws the window from the answers", () => {
-    // Two ways to work, two places chats run, five densities, None and eleven backgrounds, four materials.
+    // Two ways to work, five densities, None and eleven backgrounds, four materials.
     for (const look of ["preview", "segmented", "form", "cards", "rows"] as const)
-      expect(render(makeItYoursState("picked"), look).match(/type="radio"/g)?.length).toBe(2 + 2 + 5 + 12 + 4);
+      expect(render(makeItYoursState("picked"), look).match(/type="radio"/g)?.length).toBe(2 + 5 + 12 + 4);
     expect(render(makeItYoursState("picked"), "cards")).toContain("onb-make-tile-name");
     expect(render(makeItYoursState("picked"), "rows")).not.toContain("onb-make-tile-name");
     const preview = render(makeItYoursState("picked"));
@@ -111,19 +105,12 @@ describe("make cmux yours", () => {
     expect(terminal).not.toContain("onb-make-pane-chat");
   });
 
-  test("Cloud is offered to a person with nothing installed, and its caption says so", () => {
-    const fresh = text(render(makeItYoursState("fresh")));
-    expect(fresh).toContain(strings.t("onboarding.makeItYours.runIn.label"));
-    expect(fresh).not.toContain(strings.t("onboarding.makeItYours.runIn.cloud.detail"));
-    const cloud = text(render(makeItYoursState("picked")));
-    expect(cloud).toContain(strings.t("onboarding.makeItYours.runIn.cloud.detail"));
-  });
-
-  test("an older host that sends no chatsRunIn gets the screen without that row", () => {
-    const state = makeItYoursState("fresh");
-    const html = render({ ...state, makeItYours: { ...state.makeItYours!, chatsRunIn: undefined } });
-    expect(html).not.toContain('name="chatsRunIn"');
-    expect(html.match(/type="radio"/g)?.length).toBe(2 + 5 + 12 + 4);
+  test("Cloud is not offered in onboarding", () => {
+    for (const state of [makeItYoursState("fresh"), makeItYoursState("picked")]) {
+      const html = render(state);
+      expect(html).not.toContain('name="chatsRunIn"');
+      expect(text(html)).not.toContain(strings.t("onboarding.makeItYours.runIn.cloud.detail"));
+    }
   });
 
   test("while the previews load only None is offered", () => {
@@ -148,7 +135,6 @@ describe("make cmux yours", () => {
     const radio = (name: string, value: string) =>
       root.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
     await act(async () => radio("workStyle", "terminal").click());
-    await act(async () => radio("chatsRunIn", "local").click());
     await act(async () => radio("density", "comfortable").click());
     await act(async () => radio("density", "ultraCompact").click());
     await act(async () => radio("density", "spacious").click());
@@ -157,7 +143,6 @@ describe("make cmux yours", () => {
     await act(async () => radio("material", "glass-clear").click());
     expect(calls).toEqual([
       { op: OPS.workStyle, params: { value: "terminal" } },
-      { op: OPS.chatsRunIn, params: { value: "local" } },
       { op: OPS.density, params: { value: "comfortable" } },
       { op: OPS.density, params: { value: "ultraCompact" } },
       { op: OPS.density, params: { value: "spacious" } },
@@ -201,5 +186,37 @@ describe("make cmux yours", () => {
     expect(root.textContent).toContain("20%");
     await act(async () => slider.dispatchEvent(new Event("pointerup", { bubbles: true })));
     expect(calls).toEqual([{ op: OPS.opacity, params: { value: 0.2 } }]);
+  });
+
+  // https://github.com/manaflow-ai/cmux/issues/65781: a drag that starts on WebKit's thumb ends with
+  // a mouseup and no pointerup. It is written then, and the next key is its own write again.
+  test("Opacity: a drag on the thumb is written once on its mouseup, with no pointerup", async () => {
+    const calls: { op: string; params: unknown }[] = [];
+    const client = {
+      call: async (op: string, params: unknown) => {
+        calls.push({ op, params });
+        return {} as never;
+      },
+      subscribe: async () => () => {},
+      handle: () => () => {},
+    };
+    const store = new OnboardingStore(client, makeItYoursState("picked"));
+    const root = document.createElement("div");
+    document.body.append(root);
+    await act(async () => createRoot(root).render(<OnboardingPage store={store} strings={strings} />));
+    calls.length = 0;
+    const slider = root.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const setValue = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, value);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    await act(async () => slider.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => setValue("0.3"));
+    expect(calls).toEqual([]);
+    await act(async () => slider.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true })));
+    expect(calls).toEqual([{ op: OPS.opacity, params: { value: 0.3 } }]);
+    calls.length = 0;
+    await act(async () => setValue("0.35"));
+    expect(calls).toEqual([{ op: OPS.opacity, params: { value: 0.35 } }]);
   });
 });

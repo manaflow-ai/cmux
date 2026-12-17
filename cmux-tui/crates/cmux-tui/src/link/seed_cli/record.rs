@@ -57,6 +57,24 @@ pub(super) struct Record {
     /// the second machine, which its frozen pass builds on. Never kept past the commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) hop: Option<HopState>,
+    /// A copy's base record when `CMUX_LINK_SNAPSHOT_BASE` is on: the snapshot commit of the
+    /// folder as the copy sent it (`seed/snapshot.rs`), in this folder's snapshot store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) snapshot: Option<String>,
+    /// RFD 0206 option 3: the person kept the Cloud copy as the source (`cmux link seed promote`),
+    /// so this Mac no longer pushes the folder there ([`super::promote`]). An older build ignores
+    /// the field and answers `source_folder_missing` as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) promoted: Option<Promoted>,
+}
+
+/// When and why the Cloud copy became the source ([`Record::promoted`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Promoted {
+    /// Seconds since 1970 (UTC).
+    pub(super) at: u64,
+    /// The machine's partial note's reason then (`moves::promote::SOURCE_MISSING`).
+    pub(super) reason: String,
 }
 
 /// What a hop's bulk pass left on the second machine ([`Record::hop`]).

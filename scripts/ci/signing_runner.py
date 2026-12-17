@@ -46,8 +46,7 @@ job and never prints an empty `runner`:
         SNAPSHOT_TOKEN=<actions: read> CANDIDATE=<vars.MACOS_RUNNER_26> signing_runner.py
     -> owned=..., runner=..., alternate=..., placement=... in $GITHUB_OUTPUT
 
-`signing_runner.py owned` prints `owned` and its shared `owned_pool` label
-(pick-nightly-sign-runner already prints the Blacksmith pair).
+`signing_runner.py owned` prints `owned` and its shared `owned_pool` label.
 """
 
 from __future__ import annotations
@@ -77,33 +76,44 @@ from nightly_build_runner import NIGHTLY_SLOT_LABEL, owned_label  # noqa: E402
 # trustedRef host no nightly slot or shared pool label. A shared PR mini's nightly slot cannot sign safely: its other
 # runners run pull request jobs as the same user, whose persistent state outlives a whole-Mac claim.
 SIGNER_LABEL = "glaeda-trusted-next-signing"
+# RFD 0185 canonical version-free signing label (carried alongside SIGNER_LABEL on every trusted signing Mac).
+# Leo, 2026-12-15: "let's just deprecate glaeda etc it's too awkward to have them on labels at least".
+CANONICAL_SIGNER_LABEL = "mac-trusted-signing"
+SIGNER_LABELS = (SIGNER_LABEL, CANONICAL_SIGNER_LABEL)
 
 
 def signing_route_label(label: str) -> bool:
-    """The one label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's. A drifted
-    OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
-    return label == SIGNER_LABEL
+    """A label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's (canonical or legacy). A
+    drifted OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
+    return label in SIGNER_LABELS
 
 
 def owned_route_label(label: str) -> bool:
     """A label that puts a signing job on an owned Mac (for the at-most-one count): owned_label()'s, or the signer's."""
-    return owned_label(label) or label == SIGNER_LABEL
+    return owned_label(label) or label in SIGNER_LABELS
 
 
 def slot_label(label: str) -> bool:
     """A label the drain path offers: a nightly slot's, or the signer's (a nightly-only mini that runs no PR job)."""
-    return bool(NIGHTLY_SLOT_LABEL.fullmatch(label)) or label == SIGNER_LABEL
+    return bool(NIGHTLY_SLOT_LABEL.fullmatch(label)) or label in SIGNER_LABELS
 
 ENABLED_VALUE = "1"
 # The signing jobs glaeda gives the whole mini (glaeda SIGNING_JOBS): the workflow file and the job's display name
 # (its `name:` or id; a matrix adds " (...)"). The one copy in this repository: tests/test_ci_signing_owned_mac.py
 # reads it (picker_signing_jobs) and fails on any job that reads this script's owned pick and is not here.
-# publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac.
+# publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac. Nor is
+# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-need-secret-nightly), off the signer.
+# nightly-next-hedge is not one since 2026-12-09: it signs nothing and compiles on the nightly build pool, off every signer
+# (Leo, 2026-12-09: "we should be able to just have a super locked down thing that just signs if we need to").
+# publish-nightly is not one since cmux#80769: it publishes from the one-job secret Linux VM (cmux-need-secret-nightly), as
+# docs/design/signer-service.md puts publishing on Linux (Leo asked that the signer only signs).
+# generate-nightly-deltas and nightly-next-deltas hold the Sparkle private key, so they sign on the trusted signer
+# behind the claim gate (cmux#78956 undoes cmux#78425's move to the shared pool; cmuxterm-hq
+# docs/design/signer-service.md: the key stays with the signer). The keyless build-nightly-deltas is not one.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "publish-nightly",
-                    "keep-published-dsyms", "republish-nightly-deltas", "nightly-next-one",
-                    "nightly-next-pkg", "sign-live-code-variant"),
+                    "generate-nightly-deltas", "nightly-next-one",
+                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
 }
@@ -125,7 +135,7 @@ DRAIN_HORIZON_SECONDS = 120.0
 # DRAIN_ANYWAY: a caller that sets DRAIN_ANYWAY=1 (nightly.yml's legacy-identity sign) still drains a mini when none
 # frees up within the horizon, instead of signing on Blacksmith. Leo, 2026-10-30, when every legacy sign since #28555
 # queued on blacksmith-6vcpu-macos-26 (15 runners, all busy) and blacksmith-12vcpu-macos-26 (none online) while the
-# old feed sat a day behind: "JUST USE ONE OF THE EXISTING FUCKIBNG FLEET MINIS ... STOP FALLING ONLY TO A FUCKING
+# old feed sat a day behind: "Just use one of the existing fleet minis ... Stop falling only to a
 # BLACKSMITH THAT ISN'T AVAILABLE". A waiting nightly job comes first on the fleet (the rulebook), so the mini whose
 # busy runners finish soonest (a known estimate first, then the fewest busy runners, then by name) is drained; glaeda
 # still gives the job the whole mini or refuses it, and a refusal still sends the Blacksmith twin.
@@ -141,9 +151,14 @@ DRAIN_SNAPSHOT_MAX_MINUTES = 15.0
 ACTIVE_RUN_STATUSES = ("in_progress", "waiting", "pending", "requested")
 # A GitHub 5xx is retried this many times before the count gives up (run 40899583793's pick gave up on one 502).
 READ_RETRIES = 2
+# The mark a pool runner's name carries after its Mac: "-" and the pool name that opens the runner label
+# prefix (pr_runner_pool.RUNNER_LABEL_PREFIX is "<pool>-runner-"), read from that config, not spelled again.
+RUNNER_NAME_MARK = "-" + pool.RUNNER_LABEL_PREFIX.split("-runner-", 1)[0]
+
+
 def member(name: str) -> str:
     """The mini a glaeda runner runs on: its name before `-glaeda` (pool, gui, fast and dedicated runners alike)."""
-    head, found, _ = (name or "").partition("-glaeda")
+    head, found, _ = (name or "").partition(RUNNER_NAME_MARK)
     return head if found and head else ""
 
 

@@ -37,7 +37,12 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
 
     def test_it_runs_beside_resolve_on_decides_head(self) -> None:
         job = self.jobs[EARLY]
-        self.assertEqual(self.needs(EARLY), ["decide"], "only decide, so it runs alongside resolve")
+        expected = {"decide"}
+        if "runner-preflight" not in self.needs("decide"):
+            expected.add("runner-preflight")
+        self.assertEqual(set(self.needs(EARLY)), expected)
+        self.assertEqual(set(self.needs("resolve-nightly-cmux-tui-client")), expected,
+                         "webview checks and source resolution run in parallel")
         cond = one_line(job["if"])
         self.assertIn("needs.decide.outputs.one_job == 'true'", cond)
         self.assertIn("needs.decide.outputs.track == 'nightly-next'", cond)
@@ -53,34 +58,55 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertNotIn("secrets.", WORKFLOW.read_text(encoding="utf-8").split(f"  {EARLY}:\n", 1)[1]
                          .split("\n  prepare-nightly-variant-primary:", 1)[0])
         self.assertEqual(one_line(job["runs-on"]), one_line(self.jobs["check-nightly-webviews"]["runs-on"]),
-                         "check-nightly-webviews' owned nightly-only route")
+                         "check-nightly-webviews' Linux route")
 
     def test_the_signer_skips_only_the_red_commit(self) -> None:
-        self.assertIn(EARLY, self.needs("nightly-next-one"))
-        self.assertIn(RED_ON_BUILT, one_line(self.jobs["nightly-next-one"]["if"]))
+        # Leo, 2026-11-25: publish blocks on four things; the early webview check no longer holds the signer.
+        self.assertNotIn(EARLY, self.needs("nightly-next-one"))
         self.assertIn("steps.webview-checks.outcome == 'failure'",
-                      self.jobs["nightly-next-one"]["outputs"]["webview_red"])
+                      self.jobs["nightly-next-one-presign"]["outputs"]["webview_red"])
 
     def test_retry_skips_a_webview_red(self) -> None:
         self.assertIn(EARLY, self.needs("retry-nightly-next"))
         cond = one_line(self.jobs["retry-nightly-next"]["if"])
-        self.assertIn("needs.nightly-next-one.outputs.webview_red != 'true'", cond)
+        self.assertIn("nightly-next-one-presign", self.needs("retry-nightly-next"))
+        self.assertIn("needs.nightly-next-one-presign.outputs.webview_red != 'true'", cond)
         self.assertIn(RED_ON_BUILT, cond)
 
-    def test_retry_skips_a_compile_red_on_the_same_commit(self) -> None:
-        # Run 45556730650: the retry rebuilt an E0063 red on the same tree for 1 h of the signer slot.
+    def test_standalone_build_steps_cannot_recompile_on_an_actions_retry(self) -> None:
+        # Actions must fail a missing handoff before any compiler runs. Each step also skips a hit.
         job = self.jobs["nightly-next-one"]
-        red = one_line(job["outputs"].get("compile_red"))
-        for step in COMPILE_STEPS:
-            self.assertIn(step, [s.get("id") for s in job["steps"]], f"nightly-next-one has no {step} step")
-            self.assertIn(f"steps.{step}.outcome == 'failure'", red, f"compile_red misses {step}")
-        self.assertIn("needs.nightly-next-one.outputs.compile_red != 'true'",
-                      one_line(self.jobs["retry-nightly-next"]["if"]))
+        steps = job["steps"]
+        stop = next(s for s in steps if s.get("name", "").startswith("Stop when no prebuilt app arrived"))
+        for step_id in COMPILE_STEPS:
+            step = next(s for s in steps if s.get("id") == step_id)
+            self.assertLess(steps.index(stop), steps.index(step))
+            condition = one_line(step["if"])
+            self.assertIn("steps.nightly-product.outputs.hit != 'true'", condition)
+            self.assertIn("inputs.nightly_next_unsigned_run == ''", condition)
+            self.assertIn("!env.LEFT_SLOT", condition)
+            self.assertNotRegex(condition, r"(always|failure|cancelled)\(")
+        self.assertNotIn("compile_red", job.get("outputs") or {})
+        self.assertNotIn("needs.nightly-next-one.outputs.compile_red", one_line(self.jobs["retry-nightly-next"]["if"]))
 
     def test_a_skipped_signer_still_wakes_the_loop_and_reports(self) -> None:
         self.assertIn(EARLY, self.needs("wake-nightly-next-tick"))
         self.assertIn(f"needs.{EARLY}.outputs.red_sha != ''", one_line(self.jobs["wake-nightly-next-tick"]["if"]))
         self.assertIn(EARLY, self.needs("report-nightly-failure"))
+
+    def test_one_job_sets_up_bun_when_the_prebuilt_app_is_reused(self) -> None:
+        # A reused nightly product skips the shared web-bundle setup, but the one-job
+        # webview check still starts immediately afterward and needs Bun on PATH.
+        steps = self.jobs["nightly-next-one"]["steps"]
+        for name in ("Restore pinned Bun 1.4.4 for the one-job webview check",
+                     "Set up Bun (cmux-next web bundles)"):
+            matches = [step for step in steps if step.get("name") == name]
+            self.assertEqual(len(matches), 1, f"nightly-next-one has one {name} step")
+            condition = one_line(matches[0].get("if"))
+            self.assertIn("inputs.nightly_next_unsigned_run == ''", condition)
+            self.assertIn("needs.decide.outputs.track == 'nightly-next'", condition)
+            self.assertNotIn("steps.nightly-product.outputs.hit", condition,
+                             f"{name} must run when nightly-product is reused")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ struct AgentPaneAttachmentViewReplayTests {
         try Data("<html></html>".utf8).write(to: file)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file)))
         let page = try #require(JSContext())
+        // The persisted view is the one that is not the default (`inline` again since #76452), so the first
+        // push is a change: a push equal to the model's value is dropped.
         page.evaluateScript("var window = { attachmentView: 'inline', cmuxAcpmuxComposer(value) { this.attachmentView = value.attachmentView; } };")
         view.evaluateScript = { page.evaluateScript($0) }
         var persisted = AgentPaneComposerSetting.fallback

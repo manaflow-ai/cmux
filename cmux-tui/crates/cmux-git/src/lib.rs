@@ -17,10 +17,18 @@ pub mod diff;
 pub mod harness_head;
 pub mod head;
 pub mod home;
+pub mod index;
 #[cfg(unix)]
 pub mod native_hook;
 mod own_work_tree;
 pub mod parse;
+#[cfg(test)]
+#[path = "parse_differential_tests.rs"]
+mod parse_differential_tests;
+/// The parsers `parse` replaced, kept as its differential oracle (tests and the fuzz crate).
+#[cfg(any(test, feature = "reference"))]
+#[doc(hidden)]
+pub mod parse_reference;
 pub mod refs;
 mod repository;
 pub mod run;
@@ -32,7 +40,9 @@ pub mod worktree_root;
 pub mod write_run;
 
 pub use own_work_tree::two_folders;
-pub use repository::{OpenError, Repository, filter_overrides, main_root};
+pub use repository::{
+    OpenError, Repository, filter_overrides, in_progress, main_checkout_of, main_root,
+};
 
 /// The output limit for a run whose result is a line or a few names.
 pub const MAX_SMALL_OUTPUT_BYTES: usize = 64 * 1024;

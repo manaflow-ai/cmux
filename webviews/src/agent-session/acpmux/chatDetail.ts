@@ -6,7 +6,7 @@
 //   Messages  text bubbles, questions, permission asks; a subagent report is one line.
 //   Normal    adds the tool rows and groups, folded.
 //   Thinking  adds the thoughts, opened.
-//   Verbose   adds every tool group opened, with its raw output.
+//   Verbose   adds every tool group opened, with its raw output, and each hook run (conversation/hookRun.ts).
 //
 // A pending question or permission ask shows at every level (messagesRows keeps them).
 //
@@ -14,6 +14,8 @@
 // `agentPane.display.transcriptView` (Normal | Thinking | Verbose). Both still read
 // (detailFromLegacy): Messages wins, else the old view carries over. New choices go to DETAIL_KEY.
 import type { AcpmuxRow } from "./model";
+import { agentBrand } from "../shared/agentBrand";
+import { providerMark } from "./chipFace";
 import { messagesRows } from "./conversation/messagesRows";
 
 export type ChatDetail = "messages" | "normal" | "thinking" | "verbose";
@@ -37,18 +39,25 @@ export type Presentation = "transcript" | "messages";
 export const PRESENTATIONS: readonly Presentation[] = ["transcript", "messages"];
 export const isPresentation = (value: unknown): value is Presentation => value === "transcript" || value === "messages";
 
-/// What a level shows: tool rows at all, thoughts opened, tool groups opened.
+/// What a level shows: tool rows at all, thoughts at all and opened, tool groups opened.
 export interface DetailParts {
   tools: boolean;
+  /// The model's thoughts draw at all: Thinking and Verbose only. Normal, the default, draws the
+  /// tool rows with no reasoning between them (https://github.com/manaflow-ai/cmux/issues/66574).
+  thoughts: boolean;
   thoughtsOpen: boolean;
   toolsOpen: boolean;
+  /// The hooks' runs draw (acpmux `hook_run`): what they added to the context, printed, decided.
+  hooks: boolean;
 }
 
 export function detailParts(detail: ChatDetail): DetailParts {
   return {
     tools: detail !== "messages",
+    thoughts: detail === "thinking" || detail === "verbose",
     thoughtsOpen: detail === "thinking" || detail === "verbose",
     toolsOpen: detail === "verbose",
+    hooks: detail === "verbose",
   };
 }
 
@@ -69,6 +78,35 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
   if (isChatDetail(own)) return own;
   return detailFromLegacy(raw[PRESENTATION_KEY], raw[TRANSCRIPT_VIEW_KEY]) ?? "normal";
 }
+
+/// Whether a chat at this level draws its hooks' runs (`detailParts`).
+export const showsHooks = (detail: ChatDetail): boolean => detailParts(detail).hooks;
+
+/// Session identity read by `showsThoughts` so Gemini / Antigravity thinking stays visible in
+/// Normal mode instead of getting removed as tool calls arrive.
+export interface ThoughtSession {
+  family?: string;
+  harness?: string;
+  model?: string;
+}
+
+/// Whether `session` runs a Gemini model (or a Gemini / Antigravity harness whose model is not
+/// another provider's).
+export function isGeminiThoughtSession(session?: ThoughtSession): boolean {
+  if (!session) return false;
+  const mark = providerMark(session.model);
+  if (mark !== undefined) return mark === "gemini";
+  return isGeminiThoughtBrand(agentBrand(session.family)) || isGeminiThoughtBrand(agentBrand(session.harness));
+}
+
+/// Antigravity runs Gemini models but has had its own mark since #81247, so its brand counts too.
+const isGeminiThoughtBrand = (brand: string | undefined): boolean => brand === "gemini" || brand === "antigravity";
+
+/// Whether a chat at this level draws the model's thoughts (`detailParts`). Normal keeps thoughts
+/// for Gemini / Antigravity sessions so streaming thinking is not repeatedly removed as tool calls
+/// arrive; Messages still hides tools and thoughts.
+export const showsThoughts = (detail: ChatDetail, session?: ThoughtSession): boolean =>
+  detailParts(detail).thoughts || (detail === "normal" && isGeminiThoughtSession(session));
 
 /// The level as the old two knobs the rows still draw by (PresentationContext, the disclosure view).
 export const presentationOfDetail = (detail: ChatDetail): Presentation =>

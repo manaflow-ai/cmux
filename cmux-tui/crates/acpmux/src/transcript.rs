@@ -79,6 +79,9 @@ pub struct Transcript {
     pub model: Option<String>,
     pub usage: Option<(u64, u64)>,
     pub available_commands: Vec<String>,
+    /// What each of `available_commands` does, by name, when the agent says (ACP's
+    /// `availableCommands[].description`): the terminal's / rows show it, as the GUI's do (#50541).
+    pub command_descriptions: std::collections::BTreeMap<String, String>,
     /// Transient note for the working row, e.g. an API retry in progress.
     pub note: Option<String>,
     /// Provider-neutral live activity shown by every client.
@@ -101,6 +104,12 @@ pub struct Transcript {
     /// lands as its turn ends is run as the next prompt and logged again with the
     /// same promptId and no `steer` (`hub/steer_end.rs`); that record replaces its row.
     waiting_steers: Vec<(String, usize)>,
+    /// The row the next `turn_started` belongs to when it is not the last user row: a re-run
+    /// steer's, which stays where it was sent.
+    starts_turn: Option<usize>,
+    /// The next reply chunk starts a reply of its own: a re-run steer's turn adds no row at the
+    /// end, so its reply would otherwise run on into the reply before it.
+    reply_ends: bool,
     /// Item indices removed since the TUI last read them, in order, so it can move
     /// state it keys by index (folds) with the rows that stay.
     pub removed_items: Vec<usize>,
@@ -108,6 +117,10 @@ pub struct Transcript {
     /// `capacityWait`): acpmux holds the cut turn and goes on by itself. A client draws that
     /// turn's error as a calm wait, never red. Set by the TUI from the row; None otherwise.
     pub capacity_wait: Option<Value>,
+    /// The turn's own subagents still running (`_meta.acpmux.subagents`, `subagents.rs`), by id,
+    /// each with the wall-clock ms it started: what the working row's "waiting on N subagents"
+    /// counts and times. One that outlives its turn (`background`) is never waited on.
+    pub subagents_running: std::collections::BTreeMap<String, u64>,
 }
 
 /// Line diff of two texts: `+`, `-` and ` ` prefixed lines, in order. LCS
@@ -238,35 +251,6 @@ impl Transcript {
         self.layout_dirty_from = self.layout_dirty_from.min(from);
     }
 
-    /// Removes user item `pos`, keeping the per-item indices after it in step.
-    fn remove_user_item(&mut self, pos: usize) -> Item {
-        self.invalidate_layout(pos);
-        let item = self.items.remove(pos);
-        self.removed_items.push(pos);
-        let moved: std::collections::HashMap<usize, u64> = self
-            .user_at
-            .drain()
-            .filter_map(|(k, v)| match k.cmp(&pos) {
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Greater => Some((k - 1, v)),
-                std::cmp::Ordering::Less => Some((k, v)),
-            })
-            .collect();
-        self.user_at = moved;
-        for tt in self.turn_times.iter_mut() {
-            if tt.0 > pos {
-                tt.0 -= 1;
-            }
-        }
-        self.waiting_steers.retain(|(_, i)| *i != pos);
-        for (_, i) in self.waiting_steers.iter_mut() {
-            if *i > pos {
-                *i -= 1;
-            }
-        }
-        item
-    }
-
     /// Apply a `session/update` params object (live or replayed).
     /// Apply a live or replayed update. Records carry the daemon's sequence
     /// number; anything at or below what was already applied is a duplicate
@@ -287,6 +271,7 @@ impl Transcript {
     }
 
     fn apply_update_inner(&mut self, params: &Value) {
+        self.note_subagents(params);
         let Some(update) = params.get("update") else { return };
         // A subagent's words are its own view's, never the chat's reply.
         if crate::subagents::is_subagents(params) && is_words(update) {
@@ -328,9 +313,10 @@ impl Transcript {
             "agent_message_chunk" => {
                 let t = text_of(update.get("content").unwrap_or(&Value::Null));
                 match self.items.last_mut() {
-                    Some(Item::Assistant { text }) => text.push_str(&t),
+                    Some(Item::Assistant { text }) if !self.reply_ends => text.push_str(&t),
                     _ => self.items.push(Item::Assistant { text: t }),
                 }
+                self.reply_ends = false;
                 self.activity = Some("Writing response".into());
             }
             "agent_thought_chunk" => {
@@ -442,17 +428,22 @@ impl Transcript {
                 }
             }
             "available_commands_update" => {
-                self.available_commands = update
-                    .get("availableCommands")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|c| {
-                                c.get("name").and_then(Value::as_str).map(str::to_owned)
-                            })
-                            .collect()
+                let listed =
+                    update.get("availableCommands").and_then(Value::as_array).map(Vec::as_slice);
+                self.available_commands = listed
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|c| c.get("name").and_then(Value::as_str).map(str::to_owned))
+                    .collect();
+                self.command_descriptions = listed
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|c| {
+                        let name = c.get("name").and_then(Value::as_str)?;
+                        let text = c.get("description").and_then(Value::as_str)?.trim();
+                        (!text.is_empty()).then(|| (name.to_owned(), text.to_owned()))
                     })
-                    .unwrap_or_default();
+                    .collect();
             }
             _ => {}
         }
@@ -527,6 +518,10 @@ impl Transcript {
         if dir != "mux" {
             return;
         }
+        // A line the harness wrote into a turn (a task notification) is no prompt to draw here.
+        if kind == "user_message" && crate::adopt_replay::harness_row(msg) {
+            return;
+        }
         // A queued user can be promoted out of the middle of the transcript,
         // and a permission decision can update an older item.
         let from = match kind {
@@ -568,9 +563,24 @@ impl Transcript {
                     && let Some(w) = self.waiting_steers.iter().position(|(id, _)| id == prompt_id)
                 {
                     // A steer the turn ended before reading, now run as this prompt: its row
-                    // gives way. Only its own: another steer's re-run may still be queued.
+                    // stays where it was sent and becomes the prompt (RFD 0215 rule 1, as
+                    // `rows/fold.rs` keeps it: nothing already shown moves). Only its own:
+                    // another steer's re-run may still be queued. A docked echo of it goes.
                     let (_, pos) = self.waiting_steers.remove(w);
-                    self.remove_user_item(pos);
+                    self.invalidate_layout(pos);
+                    if let Some(Item::User { steer, .. }) = self.items.get_mut(pos) {
+                        *steer = false;
+                    }
+                    if let Some(q) = self.docked(&text, prompt_id) {
+                        self.queue.remove(q);
+                    }
+                    self.take_optimistic(&text);
+                    if at > 0 {
+                        self.user_at.insert(pos, at);
+                    }
+                    self.starts_turn = Some(pos);
+                    self.reply_ends = true;
+                    return;
                 }
                 // A queued prompt leaves the dock when it is delivered and takes its place at
                 // the delivery point, the end of `items`: nothing already shown moves. It is
@@ -615,7 +625,12 @@ impl Transcript {
                 }
             }
             "turn_started" => {
-                if let Some(idx) = self.items.iter().rposition(|i| matches!(i, Item::User { .. })) {
+                // A re-run steer starts its turn from its own row, wherever it sits.
+                let idx = self
+                    .starts_turn
+                    .take()
+                    .or_else(|| self.items.iter().rposition(|i| matches!(i, Item::User { .. })));
+                if let Some(idx) = idx {
                     self.turn_times.push((idx, at, None));
                 }
             }
@@ -634,6 +649,7 @@ impl Transcript {
                     self.activity = None;
                     self.active_tools = 0;
                     self.active_terminals = 0;
+                    self.subagents_running.clear();
                 }
             }
             "claude.system.api_retry" => {
@@ -656,6 +672,7 @@ impl Transcript {
                 self.activity = None;
                 self.active_tools = 0;
                 self.active_terminals = 0;
+                self.subagents_running.clear();
                 if let Some(last) = self.turn_times.last_mut()
                     && last.2.is_none()
                 {
@@ -868,6 +885,7 @@ impl Transcript {
         rebuilt.usage = self.usage.take().or(rebuilt.usage);
         if !self.available_commands.is_empty() {
             rebuilt.available_commands = std::mem::take(&mut self.available_commands);
+            rebuilt.command_descriptions = std::mem::take(&mut self.command_descriptions);
         }
         // A rebuild names every row afresh: folds move by the prepended count, not by
         // removals the replay made along the way.
@@ -1009,7 +1027,7 @@ pub fn item_text(item: &Item) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "transcript_tests.rs"]
 mod tests;
 
@@ -1036,6 +1054,56 @@ fn exited_text(msg: &Value) -> String {
         text.push_str("; the next message resumes it");
     }
     text
+}
+
+impl Transcript {
+    /// Track the turn's own running subagents from an update's `_meta.acpmux.subagents`: each by
+    /// id with the wall-clock ms it started (its first sighting less the `elapsedMs` it names).
+    fn note_subagents(&mut self, params: &Value) {
+        let Some(list) = params.pointer("/_meta/acpmux/subagents").and_then(Value::as_array) else {
+            return;
+        };
+        let now = wall_ms();
+        for s in list {
+            let Some(id) = s.get("id").and_then(Value::as_str) else { continue };
+            let own = s.get("parent").is_none_or(Value::is_null);
+            let waited = s.get("state").and_then(Value::as_str) == Some("running")
+                && s.get("background").and_then(Value::as_bool) != Some(true);
+            if own && waited {
+                let elapsed = s.get("elapsedMs").and_then(Value::as_u64).unwrap_or(0);
+                self.subagents_running.entry(id.to_owned()).or_insert(now.saturating_sub(elapsed));
+            } else {
+                self.subagents_running.remove(id);
+            }
+        }
+    }
+
+    /// "waiting on N subagents 2m 5s" while the turn's own subagents run: the time is the wait's
+    /// own, from the first one's start, never the turn's whole clock (GUI cmux#48009). None when
+    /// none runs; one that outlives the turn (`background`) is never waited on.
+    pub fn subagent_wait(&self, now_ms: u64) -> Option<String> {
+        let n = self.subagents_running.len();
+        let since = *self.subagents_running.values().min()?;
+        let s = if n == 1 { "" } else { "s" };
+        let ms = now_ms.saturating_sub(since);
+        let time = if ms >= 1000 { format!(" {}", short_duration(ms)) } else { String::new() };
+        Some(format!("waiting on {n} subagent{s}{time}"))
+    }
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn short_duration(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..=59 => format!("{s}s"),
+        60..=3599 => format!("{}m {}s", s / 60, s % 60),
+        _ => format!("{}h {}m", s / 3600, (s % 3600) / 60),
+    }
 }
 
 /// A message or thought chunk: the words a reader of the chat's own text keeps.

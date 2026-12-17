@@ -41,7 +41,7 @@ export function groupTurns(blocks: Block[], status?: string): TurnGroup[] {
   for (const block of blocks) {
     if (block.kind === "user") {
       push();
-      current = { id: `turn-${groups.length}-${block.text.slice(0, 24)}`, user: block, activity: [], done: false };
+      current = { id: `turn-${block.eventId ?? `user-${groups.length}-${block.text.slice(0, 24)}`}`, user: block, activity: [], done: false };
       pendingAssistantIndex = null;
       continue;
     }
@@ -50,14 +50,17 @@ export function groupTurns(blocks: Block[], status?: string): TurnGroup[] {
       // agent, or continued it after a reply, starts the turn it caused.
       if (!current || current.assistant || current.footer || current.activity.length) {
         push();
-        current = { id: `turn-${groups.length}-message-${block.id}`, activity: [], done: false };
+        current = { id: `turn-message-${block.id}`, activity: [], done: false };
         pendingAssistantIndex = null;
       }
-      current.messages = [...(current.messages ?? []), block];
+      // This group is local to this pass, so append in place. Copying the
+      // accumulated array for every message made a long agent turn quadratic
+      // while the transcript rebuilt during a live stream.
+      (current.messages ??= []).push(block);
       continue;
     }
     if (!current) {
-      current = { id: `turn-${groups.length}-prelude`, activity: [], done: false };
+      current = { id: `turn-${block.eventId ?? `prelude-${groups.length}`}-prelude`, activity: [], done: false };
       pendingAssistantIndex = null;
     }
     if (block.kind === "assistant") {
@@ -71,9 +74,8 @@ export function groupTurns(blocks: Block[], status?: string): TurnGroup[] {
     }
   }
   push();
-  return groups.map((group, index) => ({
+  return groups.map((group) => ({
     ...group,
-    id: `${index}:${group.id}`,
     done: Boolean(group.footer || (status !== "running" && !group.assistant?.open && !group.activity.some((b) =>
       (b.kind === "tool" && b.status === "running") || (b.kind === "assistant" && b.open)
     ))),

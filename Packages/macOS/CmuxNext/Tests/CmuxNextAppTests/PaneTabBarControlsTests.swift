@@ -86,7 +86,12 @@ import Testing
         #expect(chooser.frame.minX >= plus.frame.maxX)
         #expect(chooser.frame.maxX <= strip.bounds.width)
         let chooserPoint = chooser.convert(NSPoint(x: chooser.bounds.midX, y: chooser.bounds.midY), to: strip)
-        #expect(strip.titlebarHit(at: chooserPoint) == .strip, "the chooser never drags the window")
+        #expect(chooser.alphaValue == 0, "the hover-only chooser stays hidden until + is hovered")
+        #expect(strip.titlebarHit(at: chooserPoint) == .empty, "hidden chooser space stays empty/draggable at rest")
+        let plusPoint = plus.convert(NSPoint(x: plus.bounds.midX, y: plus.bounds.midY), to: strip)
+        strip.updateHover(at: plusPoint, moved: true)
+        #expect(chooser.alphaValue == 1, "hovering + reveals the chooser beside it")
+        #expect(strip.titlebarHit(at: chooserPoint) == .strip, "the revealed chooser never drags the window")
 
         var intents: [TabStripIntent] = []
         strip.model.intentHandler = { intents.append($0) }
@@ -243,7 +248,7 @@ import Testing
         #expect(presentations == 2, "Space/keyboard activation opens the same chooser")
     }
     /// Leo 2026-10-26: "If it's a toggle, if it's something like that, then you keep it on when you click the
-    /// context menu, when you click the top, the drop-down, the popover, whatever the fuck. We say we keep it."
+    /// context menu, when you click the top, the drop-down, the popover, whatever. We say we keep it."
     /// With controls on hover, the + and its chevron stay revealed and lit while the menu either one opened
     /// is open, though the pointer leaves the sidebar for the menu; the reveal follows the pointer again on close.
     @Test func theSidebarPlusAndChevronStayRevealedWhileTheirMenuIsOpen() throws {

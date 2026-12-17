@@ -126,13 +126,53 @@ fn report_is_ok_only_when_every_check_passed() {
 }
 
 #[test]
-fn terminal_ids_are_uuid_v4_hex() {
-    let id = terminal_id();
-    assert_eq!(id.len(), 32);
-    assert!(id.chars().all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase()));
-    assert_eq!(&id[12..13], "4");
-    assert!("89ab".contains(&id[16..17]));
-    assert_ne!(nonce(), nonce());
+fn the_terminal_check_uses_the_create_receipt_id_and_closes_after_a_failed_wait() {
+    let id = "term_045eec74a0f97f07ba1c7b803e0e88d9";
+    let mut operations = Vec::new();
+    let verdict = probe_terminal("83ab", |operation, params| {
+        operations.push(operation);
+        match operation {
+            ResourceOperation::TabCreateTerminal => Ok(json!({
+                "value": {
+                    "kind": "terminal",
+                    "tab_id": "tab_e08dd78ea857b4f1a92273b6e5695614",
+                    "terminal_id": id,
+                },
+                "generation": "generation-example",
+                "revision": "11",
+                "replayed": false,
+            })),
+            ResourceOperation::TerminalInputWrite | ResourceOperation::TerminalClose => {
+                assert_eq!(params["terminal"], id);
+                Ok(json!({}))
+            }
+            ResourceOperation::TerminalWait => {
+                assert_eq!(params["terminal"], id);
+                assert_eq!(params["pattern"], "cmuxhealth-83ab");
+                Err(json!({"message": "wait failed"}))
+            }
+            other => panic!("unexpected terminal probe operation {other:?}"),
+        }
+    });
+    assert_eq!(verdict.reason, "terminal.wait");
+    assert_eq!(
+        operations,
+        [
+            ResourceOperation::TabCreateTerminal,
+            ResourceOperation::TerminalInputWrite,
+            ResourceOperation::TerminalWait,
+            ResourceOperation::TerminalClose,
+        ]
+    );
+}
+
+#[test]
+fn the_terminal_check_rejects_a_bare_host_id_in_the_create_receipt() {
+    let verdict = probe_terminal("83ab", |operation, _| {
+        assert_eq!(operation, ResourceOperation::TabCreateTerminal);
+        Ok(json!({"value": {"terminal_id": "045eec74a0f97f07ba1c7b803e0e88d9"}}))
+    });
+    assert_eq!(verdict.reason, "terminal.create");
 }
 
 /// NIGHTLY 229690498cfd: the relay refused every chat page's `initialize` (unknown param `_meta`).

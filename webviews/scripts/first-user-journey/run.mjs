@@ -4,6 +4,12 @@
 // and working), walked the way a first user clicks around, with a "no busted state" verdict per step.
 //
 //   bun run journey:first-user [--out DIR] [--only CELL,...] [--workers N] [--max-controls N] [--no-video]
+//                              [--budget-s N]
+//
+// --budget-s (or CMUX_JOURNEY_BUDGET_S): once that many seconds have passed, no new cell starts; the cells
+// already walking finish, and results.json and summary.md are written with the cells not reached listed.
+// first-user-journey-web.yml sets it inside timeout-minutes, so a long matrix still ends with a verdict
+// instead of being cancelled with nothing written (11-29: 57 of 83 cells walked in 120 minutes, no results written).
 //
 // Each cell runs in its own browser context against the dev server (vite.config.ts) and the mock
 // daemon, which serves that cell (`?mock&journey=HARNESS:STATE`, src/agent-session/acpmux/journeyFixture.ts):
@@ -25,7 +31,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { launchBrowser, settle, startDevServer, stubMockBridge, webviews } from "../agent-pane/mockLaunch.mjs";
+import {
+  launchBrowser,
+  runInPrivateNetwork,
+  settle,
+  startDevServer,
+  stubMockBridge,
+  webviews,
+} from "../agent-pane/mockLaunch.mjs";
+
+runInPrivateNetwork();
 
 const RULES = [
   "error-without-next-step",
@@ -75,6 +90,8 @@ const workers = Math.max(1, Number(option("workers", process.env.CMUX_JOURNEY_WO
 /// A dev flag only: the full run clicks every control a surface shows.
 const maxControls = Number(option("max-controls", "Infinity"));
 const video = !flag("no-video");
+const budgetS = Number(option("budget-s", process.env.CMUX_JOURNEY_BUDGET_S || "Infinity"));
+if (!(budgetS > 0)) throw new Error("--budget-s needs a positive number of seconds");
 
 fs.rmSync(path.join(outRoot, "cells"), { recursive: true, force: true });
 fs.mkdirSync(outRoot, { recursive: true });
@@ -87,7 +104,7 @@ async function discover() {
   // The first load compiles the pane: give it time once, here, not in every cell.
   await page.goto(`${base}/agent-pane/?mock`, { waitUntil: "load", timeout: 300_000 });
   const harnesses = await page.evaluate(async () => {
-    const catalog = await import("/src/agent-session/acpmux/modelCatalogData.ts");
+    const catalog = await import("/src/agent-session/acpmux/bundledModelCatalog.ts");
     const fixture = await import("/src/agent-session/acpmux/journeyFixture.ts");
     const ids = catalog.BUNDLED_MODEL_CATALOG.harnesses.map((harness) => harness.id);
     for (const id of fixture.JOURNEY_HARNESSES) if (!ids.includes(id)) ids.push(id);
@@ -564,7 +581,7 @@ async function harnessCell(walk, cell) {
 
 async function harnessName(page, harness) {
   return page.evaluate(async (harness) => {
-    const catalog = await import("/src/agent-session/acpmux/modelCatalogData.ts");
+    const catalog = await import("/src/agent-session/acpmux/bundledModelCatalog.ts");
     const brands = await import("/src/agent-session/shared/agentBrands.generated.ts").catch(() => ({}));
     const fromCatalog = catalog.BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === harness)?.name;
     const fromBrands = (brands.SUPPORTED_AGENTS ?? []).find?.((entry) => entry.id === harness)?.name;
@@ -611,7 +628,7 @@ function scrub(text) {
     .slice(0, 200);
 }
 
-function write(results, harnesses) {
+function write(results, harnesses, notRun = [], budget = Infinity) {
   let build = process.env.GITHUB_SHA ?? null;
   try {
     build ??= execFileSync("git", ["rev-parse", "HEAD"], {
@@ -655,12 +672,14 @@ function write(results, harnesses) {
       doc,
       harnesses,
       results.flatMap((result) => result.allowed),
+      notRun,
+      budget,
     ),
   );
   console.log(`wrote ${path.join(outRoot, "results.json")} and summary.md`);
 }
 
-function summary(doc, harnesses, allowed) {
+function summary(doc, harnesses, allowed, notRun = [], budget = Infinity) {
   const byId = new Map(doc.cells.map((cell) => [cell.cell, cell]));
   const verdict = (cell) =>
     !cell ? "–" : cell.outcome === "pass" ? `pass (${cell.steps})` : `**red ${cell.reds.length}** (${cell.steps})`;
@@ -683,7 +702,14 @@ function summary(doc, harnesses, allowed) {
   }
   const all = doc.cells.flatMap((cell) => cell.reds.map((red) => ({ ...red, cell: cell.cell })));
   const pass = doc.cells.filter((cell) => cell.outcome === "pass").length;
-  lines.push("", `${pass} of ${doc.cells.length} cells pass; ${all.length} reds.`, "", "## Reds by rule");
+  lines.push("", `${pass} of ${doc.cells.length} cells pass; ${all.length} reds.`);
+  if (notRun.length) {
+    lines.push(
+      "",
+      `Not run: ${notRun.length} cells did not start within the ${budget}s budget (run them with --only): ${notRun.join(", ")}.`,
+    );
+  }
+  lines.push("", "## Reds by rule");
   for (const rule of RULES) {
     const reds = all.filter((red) => red.rule === rule);
     if (!reds.length) continue;
@@ -737,9 +763,10 @@ async function main() {
     console.log(`first-user journey: ${cells.length} cells, ${workers} at once, out ${outRoot}`);
     const results = [];
     let next = 0;
+    const deadline = started + budgetS * 1000;
     await Promise.all(
       Array.from({ length: Math.min(workers, cells.length) }, async () => {
-        while (next < cells.length) {
+        while (next < cells.length && Date.now() < deadline) {
           const cell = cells[next++];
           const result = await runCell(cell);
           results.push(result);
@@ -750,7 +777,13 @@ async function main() {
       }),
     );
     results.sort((a, b) => cells.findIndex((c) => c.id === a.cell) - cells.findIndex((c) => c.id === b.cell));
-    write(results, harnesses);
+    const notRun = cells.slice(next).map((cell) => cell.id);
+    if (notRun.length) {
+      console.log(
+        `::warning title=first-user journey budget::${notRun.length} of ${cells.length} cells not started within --budget-s ${budgetS}`,
+      );
+    }
+    write(results, harnesses, notRun, budgetS);
   } catch (error) {
     failed = true;
     console.error(error);

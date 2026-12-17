@@ -13,12 +13,41 @@
 //!
 //! A chat leaves only when the map's entry is the one handle anybody holds (checked under the map
 //! lock after the list order lets go of its own), so no request that already holds it can change
-//! a copy nobody sees again. Off unless `ACPMUX_EVICT_IDLE_SECS` is set (0: off).
+//! a copy nobody sees again. On by default: a chat idle [`DEFAULT_EVICT_IDLE_SECS`] leaves;
+//! `ACPMUX_EVICT_IDLE_SECS` sets another period, 0 turns it off (Leo 2026-10-21: "Fix it in small
+//! PRs, defaulting to aggressive savings."). At n=1,000 it took the whole app from 0.362 to 0.230
+//! MB a chat (acpmux 233.5 to 190.3 MB).
 
 use super::*;
 
-/// The env var that turns eviction on: seconds of no use after which an idle chat leaves memory.
+#[path = "evict_index.rs"]
+mod index;
+
+/// The env var that sets eviction's period: seconds of no use after which an idle chat leaves
+/// memory (0: off; unset or unreadable: [`DEFAULT_EVICT_IDLE_SECS`]).
 pub(crate) const EVICT_IDLE_ENV: &str = "ACPMUX_EVICT_IDLE_SECS";
+
+/// How long a chat stays in memory idle when `ACPMUX_EVICT_IDLE_SECS` is unset: ten minutes, five
+/// times the agent's own idle period (`ACPMUX_IDLE_CHILD_SECS`, 2 min), so a chat put down and
+/// picked up again within a few minutes never reads back from disk.
+pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 600;
+
+/// Eviction's period in seconds from `ACPMUX_EVICT_IDLE_SECS`'s value: 0 is off, unset or not a
+/// number is the default.
+pub(crate) fn evict_idle_secs(value: Option<&str>) -> u64 {
+    value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_EVICT_IDLE_SECS)
+}
+
+/// The env var that caps the chats in memory: past it the reaper evicts the least recently used
+/// chats that may leave, however recently they were used (0 or unset: no cap).
+pub(crate) const RESIDENT_CAP_ENV: &str = "ACPMUX_RESIDENT_CAP";
+
+/// How often the reaper looks at the resident count while a cap is set: a chat made or read back
+/// anywhere can push the count over it, and no one place sees them all.
+const CAP_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How many rehydrate times the tier keeps for `status` (the newest).
+const REHYDRATE_SAMPLES: usize = 4096;
 
 /// How many chats one pass evicts at most, so a pass after a long sleep stays short.
 const EVICT_AT_ONCE: usize = 256;
@@ -36,6 +65,7 @@ pub(crate) struct Evicted {
 
 /// What a whole-set read or a create's check matches an evicted chat by: the fields of its
 /// metadata they read, nothing else.
+#[derive(Clone)]
 pub(crate) struct EvictedKeys {
     pub(super) id: String,
     pub(super) name: String,
@@ -47,6 +77,9 @@ pub(crate) struct EvictedKeys {
     pub(super) former_names: Vec<String>,
     pub(super) create_key: Option<String>,
     pub(super) agent_session_id: Option<String>,
+    /// Its summary's `hasDraft` ([`super::views::has_draft`]) when it left: a census's
+    /// `activeOnly` keeps it by this, unbuilt (an evicted chat has no work below).
+    pub(super) has_draft: bool,
 }
 
 impl EvictedKeys {
@@ -61,6 +94,7 @@ impl EvictedKeys {
             former_names: m.former_names.clone(),
             create_key: m.create_key.clone(),
             agent_session_id: m.agent_session_id.clone(),
+            has_draft: super::views::has_draft(m),
         }
     }
 }
@@ -158,37 +192,63 @@ impl Evicted {
     pub(super) fn rows_held(&self) -> usize {
         self.list.held() + self.full.held()
     }
+
+    #[cfg(test)]
+    pub(super) fn from_keys_for_test(keys: EvictedKeys) -> Self {
+        let empty: Arc<str> = Arc::from("{}");
+        Self { keys, list: PackedRow::Plain(empty.clone()), full: PackedRow::Plain(empty) }
+    }
 }
 
 /// The evicted chats, by id.
 pub(crate) struct Tier {
-    rows: StdMutex<HashMap<String, Arc<Evicted>>>,
+    rows: StdMutex<index::EvictedIndex>,
     /// Idle period after which a chat leaves, in hub clock nanoseconds; 0: never.
     after_ns: AtomicU64,
     pub(super) evictions: AtomicU64,
     pub(super) rehydrations: AtomicU64,
+    /// The most chats left in memory ([`RESIDENT_CAP_ENV`]); 0: no cap.
+    cap: std::sync::atomic::AtomicUsize,
+    /// How long the newest rehydrates took, in microseconds (a ring of [`REHYDRATE_SAMPLES`]).
+    rehydrate_us: StdMutex<std::collections::VecDeque<u64>>,
     /// The last pass stopped at [`EVICT_AT_ONCE`]: due chats remain that nothing kept.
     pub(super) more_due: AtomicBool,
+    /// A partial pass left candidates it never tried. Allow a bounded pause before continuing.
+    overflow_retry: AtomicBool,
     /// The row every evicted row is packed against ([`PackedRow`]): the first one evicted.
     row_dict: StdMutex<Option<Arc<RowDict>>>,
 }
 
 impl Default for Tier {
     fn default() -> Self {
-        let secs = std::env::var(EVICT_IDLE_ENV).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        // A unit test's hub starts with eviction off and turns it on itself (`set_after`): a test
+        // that moves the hub clock past ten minutes would otherwise see its chats leave.
+        let secs = if cfg!(test) {
+            0
+        } else {
+            evict_idle_secs(std::env::var(EVICT_IDLE_ENV).ok().as_deref())
+        };
         Self {
             rows: Default::default(),
-            after_ns: AtomicU64::new(secs.unwrap_or(0).saturating_mul(1_000_000_000)),
+            after_ns: AtomicU64::new(secs.saturating_mul(1_000_000_000)),
             evictions: AtomicU64::new(0),
             rehydrations: AtomicU64::new(0),
+            cap: std::sync::atomic::AtomicUsize::new(
+                std::env::var(RESIDENT_CAP_ENV)
+                    .ok()
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0),
+            ),
+            rehydrate_us: Default::default(),
             more_due: AtomicBool::new(false),
+            overflow_retry: AtomicBool::new(false),
             row_dict: StdMutex::new(None),
         }
     }
 }
 
 impl Tier {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Evicted>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, index::EvictedIndex> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -207,6 +267,40 @@ impl Tier {
         self.lock().len()
     }
 
+    /// The most chats the reaper leaves in memory, None when no cap is set.
+    pub(super) fn cap(&self) -> Option<usize> {
+        Some(self.cap.load(Ordering::Relaxed)).filter(|c| *c != 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cap(&self, cap: Option<usize>) {
+        self.cap.store(cap.unwrap_or(0), Ordering::Relaxed);
+    }
+
+    fn note_rehydrate(&self, took: std::time::Duration) {
+        let mut ring = self.rehydrate_us.lock().unwrap_or_else(|e| e.into_inner());
+        if ring.len() == REHYDRATE_SAMPLES {
+            ring.pop_front();
+        }
+        ring.push_back(u64::try_from(took.as_micros()).unwrap_or(u64::MAX));
+    }
+
+    /// (samples, p50, p99) of the newest rehydrate times in microseconds; zeros when none.
+    pub(crate) fn rehydrate_quantiles(&self) -> (usize, u64, u64) {
+        let mut v: Vec<u64> =
+            self.rehydrate_us.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect();
+        if v.is_empty() {
+            return (0, 0, 0);
+        }
+        v.sort_unstable();
+        let last = v.len().saturating_sub(1);
+        let at = |q: f64| {
+            let rank = ((last as f64) * q).round() as usize;
+            v.get(rank.min(last)).copied().unwrap_or(0)
+        };
+        (v.len(), at(0.5), at(0.99))
+    }
+
     /// The shared row rows are packed against, `first` when there is none yet.
     fn row_dict(&self, first: &str) -> Arc<RowDict> {
         let mut dict = self.row_dict.lock().unwrap_or_else(|e| e.into_inner());
@@ -223,9 +317,9 @@ impl Tier {
         }
     }
 
-    /// How many evicted chats are not closed: they count as live, as they did in memory.
+    /// How many evicted chats are not closed: they count as live, as they did in memory (`O(1)`).
     pub(super) fn live_len(&self) -> usize {
-        self.lock().values().filter(|row| row.keys.status != SessionStatus::Closed).count()
+        self.lock().live_len()
     }
 
     pub(super) fn contains(&self, id: &str) -> bool {
@@ -236,24 +330,47 @@ impl Tier {
         self.lock().get(id).cloned()
     }
 
+    /// Whether any evicted chat carries exact `name` (`O(log N)`).
+    pub(super) fn has_name(&self, name: &str) -> bool {
+        self.lock().has_name(name)
+    }
+
     /// Every evicted row, in no order.
     pub(super) fn rows(&self) -> Vec<Arc<Evicted>> {
-        self.lock().values().cloned().collect()
+        self.lock().rows()
     }
 
-    /// Whether any evicted chat's keys answer `pred`: the whole-set reads' other half.
-    pub(super) fn any_keys(&self, mut pred: impl FnMut(&EvictedKeys) -> bool) -> bool {
-        self.lock().values().any(|row| pred(&row.keys))
+    /// Every non-closed evicted row, newest first (`O(K)`).
+    pub(super) fn open_rows(&self) -> Vec<Arc<Evicted>> {
+        self.lock().open_rows()
     }
 
-    /// Every evicted chat's name: the taken names a new chat's name avoids.
+    /// Up to `most` non-closed evicted rows with `updated_at <= from`, newest first (`O(log K + most)`).
+    pub(super) fn open_rows_from(&self, from: Option<u64>, most: usize) -> Vec<Arc<Evicted>> {
+        self.lock().open_rows_from(from, most)
+    }
+
+    /// Every evicted chat's name: used for not-found close-match suggestions.
     pub(super) fn names(&self) -> Vec<String> {
-        self.lock().values().map(|row| row.keys.name.clone()).collect()
+        self.lock().names()
     }
 
-    /// The ids of the evicted chats whose keys answer `pred`.
-    pub(super) fn ids_where(&self, mut pred: impl FnMut(&EvictedKeys) -> bool) -> Vec<String> {
-        self.lock().values().filter(|row| pred(&row.keys)).map(|row| row.keys.id.clone()).collect()
+    /// First unused `agent` or `agent-N` across `resident` and evicted names (single lock, zero `names()` clone).
+    pub(super) fn first_free_agent_name(
+        &self,
+        resident: &std::collections::HashSet<String>,
+        agent: &str,
+    ) -> String {
+        self.lock().first_free_agent_name(resident, agent)
+    }
+
+    /// `name` if unused across `resident` and evicted names, else first unused `name-N` (single lock).
+    pub(super) fn first_free_suffixed_name(
+        &self,
+        resident: &std::collections::HashSet<String>,
+        name: &str,
+    ) -> String {
+        self.lock().first_free_suffixed_name(resident, name)
     }
 }
 
@@ -288,6 +405,7 @@ impl Hub {
         let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         if session.is_some() && self.evicted.lock().remove(id).is_some() {
             self.evicted.rehydrations.fetch_add(1, Ordering::Relaxed);
+            self.evicted.note_rehydrate(began.elapsed());
             tracing::debug!(session = %id, took_us = began.elapsed().as_micros() as u64, "rehydrated");
         }
         session
@@ -297,35 +415,37 @@ impl Hub {
     /// last name segments, or a prefix of id, name or alias), so a resolve by key picks among the
     /// same chats it did before any left memory (`Hub::resolve_here` and the other name reads).
     pub(super) fn rehydrate_named(&self, key: &str) {
-        if key.is_empty() || self.evicted.len() == 0 {
+        if key.is_empty() {
             return;
         }
         let qualified = SessionReceipt::split_qualified_id(key)
             .filter(|(host, _)| *host == LOCAL_HOST_ID)
             .map(|(_, id)| id);
-        let bare = !key.contains('/');
-        let ids = self.evicted.ids_where(|m| {
-            let alias = m.alias.as_deref();
-            qualified == Some(m.id.as_str())
-                || m.id.starts_with(key)
-                || m.name.starts_with(key)
-                || alias.is_some_and(|alias| alias.starts_with(key))
-                || m.handle.as_deref().is_some_and(|h| h.starts_with(key))
-                || m.former_names.iter().any(|n| n.starts_with(key))
-                || (bare && crate::session_name::ends_with_segments(&m.name, key))
-        });
+        let ids = self.evicted.lock().ids_matching_named(key, qualified);
         for id in ids {
             self.rehydrate(&id);
         }
     }
 
-    /// Brings back every evicted chat whose keys answer `pred` (a create's id, key, name or
-    /// adopted session: the checks that pick or refuse it read the map).
-    pub(super) fn rehydrate_where(&self, pred: impl FnMut(&EvictedKeys) -> bool) {
-        if self.evicted.len() == 0 {
-            return;
+    /// Brings back any evicted chat created under `key` (`O(1)` via `by_create_key`).
+    pub(super) fn rehydrate_by_create_key(&self, key: &str) {
+        let ids = self.evicted.lock().ids_by_create_key(key);
+        for id in ids {
+            self.rehydrate(&id);
         }
-        for id in self.evicted.ids_where(pred) {
+    }
+
+    /// Brings back any evicted chat that `session/new` may collide with by `id`, `create_key`,
+    /// `name`, or adopted `agent_session_id` (`O(1)` / `O(log N)` across exact indexes).
+    pub(super) fn rehydrate_for_create(
+        &self,
+        id: &str,
+        create_key: Option<&str>,
+        name: Option<&str>,
+        agent_session_id: Option<&str>,
+    ) {
+        let ids = self.evicted.lock().ids_for_create(id, create_key, name, agent_session_id);
+        for id in ids {
             self.rehydrate(&id);
         }
     }
@@ -396,9 +516,17 @@ impl Hub {
     /// wakeups/s idle in the n=100 bench). Only when the last pass stopped at [`EVICT_AT_ONCE`] do
     /// past deadlines wake it at once.
     pub(super) fn next_evict_deadline(&self) -> Option<std::time::Duration> {
-        let after = self.evicted.after()?;
         let now = std::time::Duration::from_nanos(self.clock_now());
-        let retry = if self.evicted.more_due.load(Ordering::Relaxed) { now } else { now + after };
+        // With a cap set, look at the count every [`CAP_LOOK`].
+        let cap_look = self.evicted.cap().map(|_| now + CAP_LOOK);
+        let Some(after) = self.evicted.after() else { return cap_look };
+        let retry = if self.evicted.more_due.load(Ordering::Relaxed) {
+            now
+        } else if self.evicted.overflow_retry.load(Ordering::Relaxed) {
+            now + after.min(CAP_LOOK)
+        } else {
+            now + after
+        };
         self.session_handles()
             .iter()
             .filter(|s| s.child.try_lock().is_ok_and(|c| c.is_none()))
@@ -409,7 +537,39 @@ impl Hub {
                     + after
             })
             .map(|due| if due > now { due } else { retry })
+            .chain(cap_look)
             .min()
+    }
+
+    /// One pass of the resident cap: while more chats are in memory than the cap, the least
+    /// recently used chat that may leave does, whatever its idle time. A chat `kept_because` keeps
+    /// (a turn, an inbound item, a client attached, ...) is never taken, so the count can stay
+    /// over the cap while those hold. Returns how many left.
+    pub(super) fn evict_over_cap(&self) -> usize {
+        let Some(cap) = self.evicted.cap() else { return 0 };
+        let resident = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let Some(mut over) = resident.checked_sub(cap).filter(|o| *o > 0) else { return 0 };
+        let now = self.clock_now();
+        // After 0: its idle period does not keep a chat, only what `kept_because` finds in it.
+        let mut due: Vec<Arc<Session>> =
+            self.session_handles().into_iter().filter(|s| self.evictable(s, now, 0)).collect();
+        due.sort_by_key(|s| s.last_active.load(Ordering::Relaxed));
+        let mut left = 0;
+        // Each handle moves into `evict` (see `evict_idle_chats`).
+        for s in due {
+            if over == 0 {
+                break;
+            }
+            let id = s.id.clone();
+            match self.evict(s, now, 0) {
+                Ok(()) => {
+                    left += 1;
+                    over -= 1;
+                }
+                Err(why) => tracing::debug!(session = %id, %why, "kept in memory over the cap"),
+            }
+        }
+        left
     }
 
     /// One pass of the idle reaper: every chat due leaves memory (at most [`EVICT_AT_ONCE`]).
@@ -428,13 +588,13 @@ impl Hub {
             .collect();
         // The least recently tried go first (never tried: 0), so more than a batch of kept
         // chats cannot take every batch from the chats behind them in the map's order.
-        if due.len() > EVICT_AT_ONCE {
+        let overflow = due.len() > EVICT_AT_ONCE;
+        if overflow {
             due.select_nth_unstable_by_key(EVICT_AT_ONCE, |s| {
                 s.evict_tried_at.load(Ordering::Relaxed)
             });
             due.truncate(EVICT_AT_ONCE);
         }
-        let full = due.len() == EVICT_AT_ONCE;
         // Each handle moves into `evict`: a clone kept here would count as a third holder. Each
         // is marked tried first; one that leaves takes the mark with it.
         let evicted = due
@@ -447,8 +607,11 @@ impl Hub {
             })
             .filter(Result::is_ok)
             .count();
-        // More are due at once only when this pass was full and every chat in it left.
-        self.evicted.more_due.store(full && evicted == EVICT_AT_ONCE, Ordering::Relaxed);
+        // A held handle should delay its own retry by the idle period, without imposing
+        // that delay on untried chats. Only drain immediately when the entire batch left.
+        let drained = evicted == EVICT_AT_ONCE;
+        self.evicted.more_due.store(overflow && drained, Ordering::Relaxed);
+        self.evicted.overflow_retry.store(overflow && !drained, Ordering::Relaxed);
         evicted
     }
 
@@ -486,10 +649,57 @@ impl Hub {
         drop(sessions);
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");
         Ok(())
+    }
+
+    /// Evicted chat `id`'s rows with `stats` as their `usageStats` (none: without it), packed
+    /// again and placed where its row was; whether it was replaced. A pass that reads an evicted
+    /// chat's usage tells its row here (`usage_view.rs`): a chat that left memory before any pass
+    /// read it kept a row with no `usageStats` for good, and one that left with stats kept them
+    /// as of that hour. Its row's other fields stay as it left: nothing else of it changed.
+    pub(super) fn set_evicted_usage(
+        &self,
+        id: &str,
+        stats: Option<&crate::protocol::session::UsageStats>,
+    ) -> bool {
+        let Some(old) = self.evicted.lock().get(id).cloned() else { return false };
+        let value = match stats.map(serde_json::to_string) {
+            Some(Ok(text)) => Some(text),
+            Some(Err(_)) => return false,
+            None => None,
+        };
+        let (Some(list), Some(full)) = (
+            with_usage_field(&old.list.text(), value.as_deref()),
+            with_usage_field(&old.full.text(), value.as_deref()),
+        ) else {
+            return false;
+        };
+        let dict = self.evicted.row_dict(&list);
+        let row = Arc::new(Evicted {
+            keys: old.keys.clone(),
+            list: PackedRow::pack(list.into(), &dict),
+            full: PackedRow::pack(full.into(), &dict),
+        });
+        // Lock order as an eviction takes them: the order, then the tier.
+        let mut order = self.list_order_lock();
+        let mut rows = self.evicted.lock();
+        // A rehydrate or another eviction since leaves this row as it is.
+        if !rows.get(id).is_some_and(|now| Arc::ptr_eq(now, &old)) {
+            return false;
+        }
+        Self::order_evict(&mut order, id, &row);
+        rows.replace_same_keys(id, row);
+        true
+    }
+
+    /// Evicted chat `id`'s row, as the tier holds it.
+    #[cfg(test)]
+    pub(crate) fn evicted_row_for_test(&self, id: &str) -> Option<Arc<Evicted>> {
+        self.evicted.lock().get(id).cloned()
     }
 
     /// Why chat `id` would not leave memory now (None when it would, and then it has left): what
@@ -511,6 +721,65 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+/// Row `text` (a JSON object) with `usageStats` set to `stats` (JSON text), or taken out when
+/// `stats` is none; its other fields kept as written, in their order. None when it is no object.
+pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String> {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+    use serde_json::value::RawValue;
+    struct Fields<'a>(Vec<(String, &'a RawValue)>);
+    impl<'de> serde::Deserialize<'de> for Fields<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Each;
+            impl<'de> Visitor<'de> for Each {
+                type Value = Fields<'de>;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a row object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut fields = Vec::new();
+                    while let Some(entry) = map.next_entry::<String, &'de RawValue>()? {
+                        fields.push(entry);
+                    }
+                    Ok(Fields(fields))
+                }
+            }
+            d.deserialize_map(Each)
+        }
+    }
+    const KEY: &str = "usageStats";
+    let Fields(fields) = serde_json::from_str(text).ok()?;
+    let mut out = String::with_capacity(text.len() + stats.map_or(0, str::len) + 16);
+    out.push('{');
+    let mut put = |key: &str, value: &str| {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(key).unwrap_or_default());
+        out.push(':');
+        out.push_str(value);
+    };
+    let mut placed = false;
+    for (key, value) in &fields {
+        if key == KEY {
+            if let Some(stats) = stats {
+                put(key, stats);
+            }
+            placed = true;
+        } else {
+            put(key, value.get());
+        }
+    }
+    if let (false, Some(stats)) = (placed, stats) {
+        put(KEY, stats);
+    }
+    out.push('}');
+    Some(out)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "evict_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "evict_ivm_tests.rs"]
+mod ivm_tests;

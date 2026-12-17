@@ -168,7 +168,21 @@ pub async fn connect_ws(request: impl IntoClientRequest) -> Result<(Socket, Resp
         _ => return Err(WsError::Url(UrlError::UnsupportedUrlScheme)),
     };
     let tcp = connect_tcp(&host, port).await.map_err(WsError::Io)?;
-    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, None).await
+    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, tls_connector()).await
+}
+
+/// The TLS connector for an outbound `wss`: the platform's roots, read once per process, not at
+/// every connect (#64227). `cmux-hub-host` is a unix-only dependency, so Windows keeps
+/// tokio-tungstenite's own default (`None`), as before #64227.
+pub fn tls_connector() -> Option<tokio_tungstenite::Connector> {
+    #[cfg(unix)]
+    {
+        cmux_hub_host::net::native_tls_config().map(tokio_tungstenite::Connector::Rustls)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 /// reqwest's resolver for the daemon's HTTP clients: the system lookup, then [`interleave`].
@@ -214,13 +228,43 @@ impl reqwest::dns::Resolve for V6FirstResolver {
     }
 }
 
+/// The longest an HTTP client from [`http_client`] spends connecting (TCP and TLS). reqwest hands
+/// it to its connector, which gives each address of a family an equal share of it
+/// (hyper-util's `ConnectingTcpRemote`: the bound divided by the family's address count), so a
+/// name with two A records gives each 8 s before the next is dialed.
+///
+/// Without a bound the connector dials a family's addresses one after another and waits out the
+/// kernel's whole SYN retry window (75 s on macOS) on each, so the call's own timeout (the hub
+/// client's 30 s) ends first: one stalled address fails the call while the name's other address
+/// would answer in milliseconds. On a network that queues some destination addresses far behind
+/// others, every relay ticket ask then failed "the hub: error sending request", the failure held
+/// every machine's asks (`hub_carrier_tickets.rs` `hub_wide`), and every carrier dial from that
+/// network failed "credential-unavailable: no relay ticket" at once, whichever machine it named.
+///
+/// A caller that sets its own `connect_timeout` after this keeps its own.
+pub const CONNECT_BOUND: Duration = Duration::from_secs(16);
+
+/// `builder` with `bound` on its connects: each address of a family gets `bound` divided by the
+/// family's address count, then the next is dialed. [`http_client`] passes [`CONNECT_BOUND`].
+pub fn bounded(builder: reqwest::ClientBuilder, bound: Duration) -> reqwest::ClientBuilder {
+    builder.connect_timeout(bound)
+}
+
 /// `reqwest::Client::builder()` with [`V6FirstResolver`] behind the egress gate: every HTTP
 /// client the daemon builds starts here, so each passes docs/privacy.md's host list
 /// (`cmux_egress`) and then leads with IPv6 where the host has it, hedging IPv4 after 300 ms.
+/// Its connects are [`bounded`] by [`CONNECT_BOUND`], so one stalled address of a name does
+/// not hold the call while another answers.
 pub fn http_client() -> reqwest::ClientBuilder {
-    cmux_egress::client_builder_with("acpmux::happy_dial::http_client", V6FirstResolver::default())
+    bounded(
+        cmux_egress::client_builder_with(
+            "acpmux::happy_dial::http_client",
+            V6FirstResolver::default(),
+        ),
+        CONNECT_BOUND,
+    )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "happy_dial_tests.rs"]
 mod tests;

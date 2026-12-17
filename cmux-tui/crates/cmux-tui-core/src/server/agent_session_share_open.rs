@@ -50,7 +50,7 @@ impl NewIds {
 
 /// A create's or an invite-chat's terms, checked: a TTL of 1 minute to 7 days, 1 to 8 uses (to
 /// 1000 for a link made with a role, `view` or `talk`), and a `create_id` of 1 to 64 bytes when
-/// there is one.
+/// there is one. Drive is never a link role.
 fn terms(
     ttl_secs: u64,
     uses: u32,
@@ -60,13 +60,15 @@ fn terms(
 ) -> Result<ShareTerms, &'static str> {
     let id_ok =
         create_id.as_ref().is_none_or(|id| !id.is_empty() && id.len() <= MAX_CREATE_ID_BYTES);
-    if !(MIN_TTL_SECS..=MAX_TTL_SECS).contains(&ttl_secs)
+    if role == Some(Role::Drive)
+        || signed_in_role == Some(Role::Drive)
+        || !(MIN_TTL_SECS..=MAX_TTL_SECS).contains(&ttl_secs)
         || !(1..=if role.is_some() { MAX_LINK_USES } else { MAX_USES }).contains(&uses)
         || !id_ok
     {
         return Err("share.bad_request");
     }
-    Ok(ShareTerms { ttl_secs, uses, create_id, role, signed_in_role })
+    Ok(ShareTerms { ttl_secs, uses, create_id, role, signed_in_role, team_id: None })
 }
 
 /// The session `surface` shows, refused when the caller named another one.
@@ -92,22 +94,35 @@ fn room_for_new(
     Ok(Some((room, token.ok_or("share.needs_sign_in")?)))
 }
 
-/// `agent-session-share-create`: a guest link, provisioned in the room when there is one.
+/// `agent-session-share-create`: a guest link or a team address. Team access needs a hosted room.
 pub(super) fn create(
     mux: &Arc<Mux>,
     shares: &LinkShares,
     directory: Option<&Path>,
     p: Create,
 ) -> Result<Value, &'static str> {
-    let terms = terms(
+    if let Some(team) = &p.team_id
+        && (!valid_id(team)
+            || !team.bytes().all(|byte| byte.is_ascii_graphic())
+            || p.uses.is_some()
+            || p.signed_in_role.is_some())
+    {
+        return Err("share.bad_request");
+    }
+    let mut terms = terms(
         p.ttl_secs.unwrap_or(DEFAULT_TTL_SECS),
         p.uses.unwrap_or(1),
         p.create_id,
         p.role,
         p.signed_in_role,
     )?;
+    if p.team_id.is_some() {
+        terms.role = Some(p.role.unwrap_or(Role::View));
+        terms.team_id = p.team_id;
+    }
     let session = chat(mux, p.surface, p.session.as_deref())?;
     match room_for_new(shares, p.owner_token)? {
+        None if terms.team_id.is_some() => Err("share.room_unreachable"),
         None => shares.insert(directory, session, p.surface, terms, false),
         Some((room, token)) => {
             let created = shares.insert(directory, session, p.surface, terms, true)?;
@@ -122,9 +137,11 @@ pub(super) fn invite_chat(
     shares: &LinkShares,
     directory: Option<&Path>,
     p: InviteChat,
+    by: Option<String>,
 ) -> Result<Value, &'static str> {
     let account = normal_account(&p.account)?;
     let role = p.role.unwrap_or(Role::Talk);
+    let grant = (role, by.as_deref());
     let terms = terms(p.ttl_secs.unwrap_or(MAX_TTL_SECS), 1, p.create_id, None, None)?;
     let session = chat(mux, p.surface, p.session.as_deref())?;
     let ids = NewIds::draw()?;
@@ -136,6 +153,8 @@ pub(super) fn invite_chat(
             .iter()
             .filter(|s| s.session == session && s.state == ShareState::Active)
             .filter(|s| !s.invitees.is_empty())
+            // A team share admits by membership, never by a named invitation.
+            .filter(|s| s.team_id.is_none())
             .max_by_key(|s| s.created_at)
             .map(|s| s.share_id.clone());
         let (made, share_id) = match existing {
@@ -158,7 +177,21 @@ pub(super) fn invite_chat(
             }
         };
         let fresh = made.is_some();
-        let (mut answer, changed) = invite_in(all, &share_id, account, role, now, &connected)?;
+        // The chat's other shares that invite the account take the role too: one role per
+        // person on a chat, however many invite shares it has.
+        let others: Vec<String> = all
+            .iter()
+            .filter(|s| s.session == session && s.share_id != share_id && s.live().is_ok())
+            .filter(|s| {
+                s.invitees.iter().any(|i| i.account == account && i.state == InviteState::Invited)
+            })
+            .map(|s| s.share_id.clone())
+            .collect();
+        let (mut answer, mut changed) =
+            invite_in(all, &share_id, account.clone(), grant, now, &connected)?;
+        for other in others {
+            changed |= invite_in(all, &other, account.clone(), grant, now, &connected)?.1;
+        }
         answer.set("created_share", json!(fresh));
         let expires_at = find(all, &share_id)?.expires_at;
         answer.set("expires_at", json!(expires_at));
@@ -179,7 +212,7 @@ pub(super) fn invite_chat(
 }
 
 /// Adds a new share of `session` to `shares` (an ended one goes first when room is needed) and
-/// answers it with its secret.
+/// returns its create result. Only a share with link access returns its secret.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push(
     shares: &mut Vec<LinkShare>,
@@ -191,7 +224,7 @@ pub(super) fn push(
     terms: ShareTerms,
     provisioning: bool,
 ) -> Result<Value, &'static str> {
-    let ShareTerms { ttl_secs, uses, create_id, role, signed_in_role } = terms;
+    let ShareTerms { ttl_secs, uses, create_id, role, signed_in_role, team_id } = terms;
     let NewIds(share_id, secret, provision_key) = ids;
     if shares.len() >= MAX_SHARES {
         prune(shares);
@@ -218,26 +251,35 @@ pub(super) fn push(
         requests: Vec::new(),
         role,
         signed_in_role,
+        team_id: team_id.clone(),
     });
     // The records there may fit while the new one does not: ended ones go first.
     if !fits_or_prune(shares, now, connected) {
         return Err("share.limit");
     }
-    Ok(json!({"share_id": share_id, "secret": secret, "url": null, "expires_at": expires_at,
+    let mut answer = json!({"share_id": share_id, "url": null, "expires_at": expires_at,
         "session": session, "surface": surface, "uses_left": uses, "role": role,
-        "signed_in_role": signed_in_role}))
+        "signed_in_role": signed_in_role});
+    if let Some(team) = team_id {
+        answer.set("team_id", json!(team));
+    } else {
+        answer.set("secret", json!(secret));
+    }
+    Ok(answer)
 }
 
-/// Invites `account` to share `share_id` of `shares` (see [`LinkShares::invite`]); answers the
-/// invite and whether anything changed.
+/// Invites `account` to share `share_id` of `shares` as `role`, `by` a phone's lane or the person
+/// (see [`LinkShares::invite_by`]); answers the invite and whether anything changed. Only a Drive
+/// role keeps who granted it, and the person's own grant stands over a phone's.
 pub(super) fn invite_in(
     shares: &mut Vec<LinkShare>,
     share_id: &str,
     account: String,
-    role: Role,
+    (role, by): (Role, Option<&str>),
     now: u64,
     connected: Connected<'_>,
 ) -> Result<(Value, bool), &'static str> {
+    let by = by.filter(|_| role == Role::Drive).map(str::to_owned);
     let share = find(shares, share_id)?;
     if share.state != ShareState::Provisioning {
         share.live()?;
@@ -248,42 +290,61 @@ pub(super) fn invite_in(
     share.requests.retain(|r| r.account != account);
     if let Some(invitee) = share.invitees.iter_mut().find(|i| i.account == account) {
         if invitee.state == InviteState::Invited {
-            return if invitee.role == role { Ok((answer, false)) } else { Err("share.invited") };
+            if invitee.role == role {
+                let by = invitee.granted_by.clone().and(by);
+                let changed = by != invitee.granted_by;
+                invitee.granted_by = by;
+                return Ok((answer, changed));
+            }
+            // Another role: the invite keeps its place (the account never loses access on the
+            // way), and the guests it joined as take the new role. Their connections close at
+            // the next `settle` (`LinkShares::note_ended`), so each binds again with an author
+            // of that role; none keeps one its role no longer matches.
+            (invitee.role, invitee.granted_by) = (role, by);
+            for guest in share.guests.iter_mut() {
+                if guest.invited() && guest.account.as_ref() == Some(&account) {
+                    guest.role = Some(role);
+                }
+            }
+            return Ok((answer, true));
         }
         *invitee = Invitee {
             account: account.clone(),
             role,
             invited_at: now,
             state: InviteState::Invited,
+            granted_by: by,
         };
-        retire_link_guests(share, &account);
+        retire_general_access_guests(share, &account, role);
         return Ok((answer, true));
     }
-    retire_link_guests(share, &account);
-    if share.invitees.len() >= MAX_INVITEES {
-        // A removed account goes first, when room is needed.
+    retire_general_access_guests(share, &account, role);
+    if share.team_id.is_none() && share.invitees.len() >= MAX_INVITEES {
+        // Team shares keep removals: forgetting one would readmit the account through the team.
         share.invitees.retain(|i| i.state == InviteState::Invited);
     }
     if share.invitees.len() >= MAX_INVITEES {
         return Err("share.limit");
     }
-    share.invitees.push(Invitee { account, role, invited_at: now, state: InviteState::Invited });
+    let state = InviteState::Invited;
+    share.invitees.push(Invitee { account, role, invited_at: now, state, granted_by: by });
     if !fits_or_prune(shares, now, connected) {
         return Err("share.limit");
     }
     Ok((answer, true))
 }
 
-/// The account's guests that joined by the link end once it is invited: from then on it reaches
-/// the chat only as the invite's guest, with the role the owner chose (a viewer invite never
-/// leaves an earlier link guest able to send). Their connections close at the next `settle` and
-/// the room hears their end; their attempts answer nothing, so a retry joins by the invite.
-fn retire_link_guests(share: &mut LinkShare, account: &str) {
-    let joined_by_link = |g: &Guest| g.via.is_some() && g.account.as_deref() == Some(account);
-    for guest in share.guests.iter_mut().filter(|g| joined_by_link(g)) {
+/// Inviting an account ends its previous link or team grants. The earlier connections close
+/// at the next `settle`. A Drive invite preserves the old general-access attempt so it cannot
+/// be replayed as accepting the invitation.
+fn retire_general_access_guests(share: &mut LinkShare, account: &str, role: Role) {
+    let general_access = |g: &Guest| g.via.is_some() && g.account.as_deref() == Some(account);
+    for guest in share.guests.iter_mut().filter(|g| general_access(g)) {
         if guest.state == GuestState::Active {
             guest.state = GuestState::Left;
         }
-        guest.attempt_id_sha256 = String::new();
+        if role != Role::Drive {
+            guest.attempt_id_sha256.clear();
+        }
     }
 }

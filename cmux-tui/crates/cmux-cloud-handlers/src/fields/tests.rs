@@ -365,6 +365,24 @@ fn a_list_not_loaded_has_no_machines_but_keeps_creations() {
     assert_eq!(fields["account"], json!({"signed_in": true, "user": null}));
 }
 
+/// A record that exists is not a machine that runs: the row says when the provider reported it running, so a
+/// start's stages keep the two apart. A row with no such time (not running yet, paused) has no such key.
+#[test]
+fn a_listed_machine_says_when_the_provider_reported_it_running() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "team": false, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "up", "status": "running", "createdAt": 1_790_000_000.0,
+                      "providerRunningSince": 1_790_000_097.7},
+                     {"machineId": "vm-2", "title": "booting", "status": "provisioning", "createdAt": 1_790_000_000.0}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(fields["machines"][0]["running_since_ms"], json!(1_790_000_097_700_u64));
+    assert_eq!(fields["machines"][1].get("running_since_ms"), None);
+    // It is that key's alone: when a machine was last used is read from what it was before.
+    assert_eq!(fields["machines"][0]["last_active_at"], Value::Null);
+}
+
 #[test]
 fn a_loaded_list_names_each_machine_its_target_and_owner() {
     let list: MachineList = serde_json::from_value(json!({
@@ -457,4 +475,50 @@ fn a_loaded_list_says_who_is_signed_in_and_when_each_machine_was_last_used() {
     assert_eq!(fields["machines"][0]["last_active_at"], json!("2023-11-14T22:15:00Z"));
     assert_eq!(fields["machines"][1]["last_active_at"], json!("2023-11-14T22:13:20Z"));
     assert_eq!(fields["machines"][2]["last_active_at"], Value::Null);
+}
+
+#[test]
+fn a_listed_machine_whose_create_retries_carries_its_pending_error() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "box", "status": "provisioning",
+                      "pendingError": {"code": "cloud.provider.unavailable", "message": "retrying: VM API: HTTP 503"}},
+                     {"machineId": "vm-2", "title": "two", "status": "running"}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(
+        fields["machines"][0]["pending_error"],
+        json!({"code": "cloud.provider.unavailable", "message": "retrying: VM API: HTTP 503"})
+    );
+    assert_eq!(fields["machines"][0]["error"], Value::Null);
+    assert!(fields["machines"][1].get("pending_error").is_none());
+}
+
+/// Production 2026-11-29 (cmux `cloud-chat-proof`, run 46245954782): the CLI's fresh-machine bound read a running
+/// machine at 90 s and could not tell a linked one coming up from the 11-17 hang, so the row says whether it is linked.
+#[test]
+fn a_listed_machine_says_whether_the_apps_link_to_it_holds() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "up", "status": "running", "linked": true},
+                     {"machineId": "vm-2", "title": "hung", "status": "running", "linked": false},
+                     {"machineId": "vm-3", "title": "old", "status": "running"}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(fields["machines"][0]["linked"], json!(true));
+    assert_eq!(fields["machines"][1]["linked"], json!(false));
+    assert!(fields["machines"][2].get("linked").is_none());
+}
+
+#[test]
+fn a_shape_answer_says_its_vcpus_and_any_floor_it_was_raised_to() {
+    let asked = |size: &str| NewMachine { size: Some(size.into()), ..NewMachine::default() };
+    let made = new_machine(&asked("6x12"), None);
+    assert_eq!((made["cpu"].clone(), made["memory_mb"].clone()), (json!(6), json!(12_288)));
+    assert!(!made.contains_key("size_note"), "made as asked: no note");
+    let floor = new_machine(&asked("1x2"), None);
+    assert_eq!(floor["cpu"], json!(2));
+    assert!(floor["size_note"].as_str().unwrap().starts_with("made 2 vCPU, 4 GiB"));
 }

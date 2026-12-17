@@ -25,6 +25,7 @@
 mod lines;
 mod matcher;
 mod rows;
+pub mod wait_pattern;
 
 pub use lines::{LineMatch, find_in_lines};
 pub use matcher::{FindError, FindOptions, Matcher};
@@ -39,3 +40,6 @@ pub const SNIPPET_CHARS: usize = 160;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod long_line_tests;

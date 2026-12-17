@@ -11,8 +11,7 @@ import { translate } from "../i18n";
 import { resetHeaderStateForTests, setHeaderState, headerState } from "../header/headerState";
 import { EvacuateControl } from "./EvacuateControl";
 import { MoveProgress } from "./MoveProgress";
-import { PlaceControl } from "./PlaceControl";
-import { EVACUATES, MOVES, PLACES, at, evacuateAt } from "./fixtures";
+import { EVACUATES, MOVES, at, evacuateAt } from "./fixtures";
 import {
   elapsedNow,
   bringBackCount,
@@ -30,6 +29,11 @@ import {
   triggerKey,
 } from "./placeModel";
 import { evacuateActions, placeActions } from "./usePlace";
+import { MoveDock, AutoSizeDock } from "./PlaceMounts";
+import { autoSizeRowsOf } from "../autosize/autosizeModel";
+import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
+import { setExperimentSwitches } from "../../../experiments/switches";
+import { setChatDisplay } from "../chatDisplay";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -38,7 +42,16 @@ const saved = new Map<string, unknown>();
 
 function installDom(): HTMLElement {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
+  for (const key of [
+    "window",
+    "document",
+    "navigator",
+    "Node",
+    "HTMLElement",
+    "Element",
+    "CSS",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ])
     if (!saved.has(key)) saved.set(key, scope[key]);
   Object.assign(scope, {
     window: dom.window,
@@ -47,12 +60,17 @@ function installDom(): HTMLElement {
     Node: dom.window.Node,
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
+    CSS: dom.window.CSS ?? { escape: (text: string) => text },
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   return dom.window.document.getElementById("root")!;
 }
 
-beforeEach(() => resetHeaderStateForTests());
+beforeEach(() => {
+  resetHeaderStateForTests();
+  // AutoCloud is a normal Cloud placement choice. The legacy Labs value is ignored.
+  setChatDisplay({});
+});
 afterEach(async () => {
   resetHeaderStateForTests();
   if (root) await act(async () => root!.unmount());
@@ -148,6 +166,11 @@ test("place carries Rust's blocked reason and slot holders, and drops ones it do
   expect(placeOf({ mode: "auto", at: "local" })?.keep).toBeUndefined();
 });
 
+test("placeOf parses offered place modes and drops unknown values", () => {
+  expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);
+  expect(placeOf({ mode: "local", at: "local" })?.modes).toBeUndefined();
+});
+
 test("the header state keeps the place until a push names it again", () => {
   setHeaderState({ place: { mode: "auto", at: "local" } });
   expect(headerState().place?.mode).toBe("auto");
@@ -155,6 +178,17 @@ test("the header state keeps the place until a push names it again", () => {
   expect(headerState().place?.mode).toBe("auto");
   setHeaderState({ place: null });
   expect(headerState().place).toBeUndefined();
+});
+
+test("the chat's move dock draws only while Settings > Experiments' Cloud Toggle is on", async () => {
+  setHeaderState({ place: { mode: "auto", at: "local", move: MOVES.moving } });
+  setExperimentSwitches({});
+  const off = await draw(<MoveDock session="s1" />);
+  expect(off.textContent).toBe("");
+  await act(async () => setExperimentSwitches({ cloudToggle: true }));
+  expect(off.textContent).not.toBe("");
+  await act(async () => setExperimentSwitches({}));
+  expect(off.textContent).toBe("");
 });
 
 test("the clock ticks from the start while moving and stops at the app's time when it ended", () => {
@@ -277,39 +311,10 @@ test("every look draws the move and its state", async () => {
   }
 });
 
-test("the control offers Local, Cloud and Auto, marks the choice, and a pick calls onMode", async () => {
-  const picks: string[] = [];
-  const container = await draw(
-    <PlaceControl place={PLACES.autoLocal} look="segmented" onMode={(mode) => picks.push(mode)} />,
-  );
-  const radios = [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
-  expect(radios.map((radio) => radio.textContent)).toEqual(["Local", "Cloud", "Auto"]);
-  expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
-  expect(text(container)).toContain(translate("placeAuto.rule"));
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="place-cloud"]')!.click());
-  expect(picks).toEqual(["cloud"]);
-});
-
 test("the rule of Auto is one line and says what moves it", () => {
   const rule = translate("placeAuto.rule");
   expect(rule).not.toContain("\n");
-  for (const word of ["sleeps", "power", "memory", "disk", "10 min", "15 min", "idle"]) expect(rule).toContain(word);
-});
-
-test("the chip's face says the choice, where Auto runs, and a move's destination", async () => {
-  const faces = new Map<(typeof PLACES)[keyof typeof PLACES], string>([
-    [PLACES.local, "Local"],
-    [PLACES.cloud, "Cloud"],
-    [PLACES.autoLocal, "Auto · This Mac"],
-    [PLACES.autoCloud, "Auto · Cloud"],
-    [PLACES.moving, "Moving to swift-otter"],
-  ]);
-  for (const [place, face] of faces) {
-    const container = await draw(<PlaceControl place={place} look="menu" onMode={noop} />);
-    expect(container.querySelector('button[data-menu="Place"]')?.textContent).toBe(face);
-    await act(async () => root!.unmount());
-    root = undefined;
-  }
+  for (const word of ["sleeps", "runs low", "10 min", "15 min", "idle"]) expect(rule).toContain(word);
 });
 
 test("the calls are the app's actions, bound to the session", async () => {
@@ -358,16 +363,6 @@ test("a failed or cancelled move lists no carries; a running one does", async ()
     <MoveProgress move={MOVES.failed} look="steps" now={at(MOVES.failed)} onCancel={noop} onRetry={noop} />,
   );
   expect(steps.querySelector(".acpmux-move-carries")).toBeNull();
-});
-
-test("the menu's Auto rule wraps and the rows' Cloud row says what it does", async () => {
-  const rows = await draw(<PlaceControl place={PLACES.local} look="rows" onMode={noop} />);
-  const cloud = rows.querySelector('[data-testid="place-cloud"]')!;
-  expect(cloud.textContent).toBe("CloudIts own Cloud VM");
-  await act(async () => root!.unmount());
-  root = undefined;
-  const named = await draw(<PlaceControl place={PLACES.cloud} look="rows" onMode={noop} />);
-  expect(named.querySelector('[data-testid="place-cloud"]')!.textContent).toBe("Cloudswift-otter");
 });
 
 test("evacuate is read leniently: per-chat entries, the clock, and counts from the chats", () => {
@@ -627,4 +622,77 @@ test("a pick and a Retry send the queue and draft the page holds then", async ()
     { id: "chatMove.retry", queued: 0, hasDraft: false, session: "s-1" },
     { id: "chatMove.cancel", session: "s-1" },
   ]);
+});
+
+test("place.autosize is Rust's rows, oldest first, a malformed row dropped and none at all undefined", () => {
+  const wire = JSON.parse(JSON.stringify([GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT])) as unknown[];
+  const place = placeOf({ mode: "auto", at: "cloud", autosize: [...wire, { key: "x", kind: "grow" }, null, 7] });
+  expect(place?.autosize).toEqual(
+    [GREW_FOR_MEMORY, { ...HELD_AT_PLAN_LIMIT, to: undefined }].map((row) => JSON.parse(JSON.stringify(row))),
+  );
+  expect(place?.autosize?.[1]?.offer).toEqual({ do: "upgrade", plan: "next_pro", label: "Pro", vcpu: 8, mem_gib: 32 });
+  expect(autoSizeRowsOf([{ ...GREW_FOR_MEMORY, kind: "explode" }])).toBeUndefined();
+  expect(autoSizeRowsOf([{ ...GREW_FOR_MEMORY, from: { vcpu: 2 } }])).toBeUndefined();
+  expect(autoSizeRowsOf([{ ...HELD_AT_PLAN_LIMIT, offer: { do: "upgrade", plan: "" } }])?.[0]?.offer).toBeUndefined();
+  expect(autoSizeRowsOf([])).toBeUndefined();
+  expect(autoSizeRowsOf("rows")).toBeUndefined();
+  expect(placeOf({ mode: "auto", at: "cloud", autosize: [] })).not.toHaveProperty("autosize");
+});
+
+test("the AutoSize dock draws only with the Cloud Toggle on and a row", async () => {
+  setExperimentSwitches({});
+  setHeaderState({ place: { mode: "auto", at: "cloud", autosize: [GREW_FOR_MEMORY] } });
+  const dock = await draw(<AutoSizeDock />);
+  expect(text(dock)).toBe("");
+  await act(async () => setExperimentSwitches({ cloudToggle: true }));
+  expect(dock.querySelectorAll(".autosize-row")).toHaveLength(1);
+  // One row: no fold.
+  expect(dock.querySelector(".autosize-fold-toggle")).toBeNull();
+  await act(async () => setHeaderState({ place: { mode: "auto", at: "cloud" } }));
+  expect(text(dock)).toBe("");
+  await act(async () => setExperimentSwitches({}));
+});
+
+test("the AutoSize dock shows the newest row and folds the rest behind N earlier", async () => {
+  setExperimentSwitches({ cloudToggle: true });
+  setHeaderState({
+    place: { mode: "auto", at: "cloud", autosize: [GREW_FOR_MEMORY, SHRANK_IDLE, HELD_AT_PLAN_LIMIT] },
+  });
+  const dock = await draw(<AutoSizeDock />);
+  const keys = () => [...dock.querySelectorAll(".autosize-row")].map((row) => row.getAttribute("data-autosize-key"));
+  expect(keys()).toEqual([HELD_AT_PLAN_LIMIT.key]);
+  const fold = dock.querySelector<HTMLButtonElement>(".autosize-fold-toggle");
+  expect(fold?.textContent).toBe(translate("autosize.earlier", { count: "2" }, "en"));
+  expect(fold?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => fold!.click());
+  expect(keys()).toEqual([GREW_FOR_MEMORY.key, SHRANK_IDLE.key, HELD_AT_PLAN_LIMIT.key]);
+  expect(fold?.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => fold!.click());
+  expect(keys()).toEqual([HELD_AT_PLAN_LIMIT.key]);
+  await act(async () => setExperimentSwitches({}));
+});
+
+test("the dock's Upgrade asks for the row's plan, and a refusal is said", async () => {
+  setExperimentSwitches({ cloudToggle: true });
+  setHeaderState({ place: { mode: "auto", at: "cloud", autosize: [HELD_AT_PLAN_LIMIT] } });
+  const said: string[] = [];
+  const dock = await draw(<AutoSizeDock say={(line) => said.push(line)} />);
+  const calls: unknown[] = [];
+  let refuse = false;
+  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
+    "cloud.plan.subscribe": (params: unknown) => {
+      calls.push(params);
+      return refuse ? Promise.reject(new Error("Checkout isn't available for this team.")) : Promise.resolve();
+    },
+  };
+  const upgrade = dock.querySelector<HTMLButtonElement>(".autosize-row-upgrade");
+  expect(upgrade?.disabled).toBe(false);
+  await act(async () => upgrade!.click());
+  expect(calls).toEqual([{ plan: "next_pro" }]);
+  expect(said).toEqual([]);
+  refuse = true;
+  await act(async () => upgrade!.click());
+  expect(calls).toHaveLength(2);
+  expect(said).toEqual(["Checkout isn't available for this team."]);
+  await act(async () => setExperimentSwitches({}));
 });

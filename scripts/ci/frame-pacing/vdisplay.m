@@ -1,5 +1,5 @@
 // vdisplay: hold a virtual display at a chosen refresh rate until killed (or HOLD seconds).
-// Usage: VDisplay HZ HOLD_SECONDS [main|-] [WIDTHxHEIGHT] [hidpi|hidpi-points], or VDisplay probe. `hidpi` makes a
+// Usage: VDisplay HZ HOLD_SECONDS [main|mirror|-] [WIDTHxHEIGHT] [hidpi|hidpi-points], or VDisplay probe. `hidpi` makes a
 // backing-scale-2 display of WIDTHxHEIGHT points (twice the pixels): the Liquid Glass Parity matrix's 2x
 // cells on a host whose own screen is 1x (scripts/measure/glass-parity.sh). A copy of cmuxterm-hq's
 // build-fleet/mini-ops/vdisplay.m (`fleet vdisplay`); keep the two in step (this copy adds `main` and
@@ -11,6 +11,10 @@
 // it, keeping its place relative to the others) for this process only (kCGConfigureForAppOnly):
 // the old arrangement comes back when it exits. Without it, a host with any other display keeps
 // that one as main, and apps open there.
+// `mirror` makes every other online display a mirror of the virtual one, also for this process only: windows that
+// are already open (an app this caller did not launch, such as the running NIGHTLY that
+// scripts/measure/chats-felt-nightly.sh reads) move onto the virtual display and tick at its rate, and go back
+// when this process exits. Leo, 2026-11-29, on "fleet has no 120 Hz Mac,": "just give it a virtual screen tho?"
 // Prints "ready DISPLAY_ID p50_ms main=MAIN_ID ... drawn=MS maxfps=N" once CVDisplayLink ticks on it, so callers can
 // check the rate and the main display before measuring anything. Uses the private
 // CGVirtualDisplay API (as BetterDisplay and DeskPad do); the display goes away when this
@@ -22,6 +26,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>  // CADisplayLink: messages and a struct only, so no QuartzCore link flag
 #include <mach/mach_time.h>
+#include <unistd.h>
 
 @interface CGVirtualDisplayDescriptor : NSObject
 @property (retain, nonatomic) dispatch_queue_t queue;
@@ -70,6 +75,25 @@ static CGError makeMain(CGDirectDisplayID display) {
   return CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
 }
 
+/// Makes every other online display a mirror of DISPLAY, so open windows sit on DISPLAY (app-only: undone at exit).
+static CGError mirrorOnto(CGDirectDisplayID display) {
+  CGDirectDisplayID ids[32];
+  uint32_t count = 0;
+  CGError error = CGGetOnlineDisplayList(32, ids, &count);
+  if (error != kCGErrorSuccess) return error;
+  CGDisplayConfigRef config;
+  if ((error = CGBeginDisplayConfiguration(&config)) != kCGErrorSuccess) return error;
+  CGConfigureDisplayOrigin(config, display, 0, 0);
+  for (uint32_t i = 0; i < count; i++) {
+    if (ids[i] == display) continue;
+    if ((error = CGConfigureDisplayMirrorOfDisplay(config, ids[i], display)) != kCGErrorSuccess) {
+      CGCancelDisplayConfiguration(config);
+      return error;
+    }
+  }
+  return CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
+}
+
 /// Whether AppKit's screen list has DISPLAY yet.
 static NSScreen *screenFor(CGDirectDisplayID display) {
   for (NSScreen *screen in [NSScreen screens])
@@ -80,7 +104,7 @@ static NSScreen *screenFor(CGDirectDisplayID display) {
 /// Runs the main run loop until AppKit has handled a screen change (NSApplicationDidChangeScreenParametersNotification)
 /// and, when WANT is set, until DISPLAY is in [NSScreen screens] and AppKit's main screen. AppKit refreshes its
 /// screen list only on the main run loop: an NSThread sleep before the read left the new display out of
-/// [NSScreen screens], so "visible=0x0" (2026-10-25: cmux9s, cmuxs-Mac-mini, cmux20-bench). Bounded by SECONDS.
+/// [NSScreen screens], so "visible=0x0" (2026-10-25: three fleet minis). Bounded by SECONDS.
 static void waitForScreens(CGDirectDisplayID display, BOOL wantMain, NSTimeInterval seconds) {
   __block BOOL changed = NO;
   id token = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
@@ -130,7 +154,7 @@ static double medianInterval(CGDirectDisplayID display) {
 /// The median interval (ms) at which a window on SCREEN is drawn, over one second: a CADisplayLink of a view that
 /// repaints every frame, asking for up to 240 fps. Unlike the CVDisplayLink interval (the mode's nominal rate, a
 /// timer), this is the cadence WindowServer gives views on that display, which WebKit's and Chromium's frames
-/// follow: on aws-m4pro-7 the CVDisplayLink of a "120 Hz" virtual display ticked at 8.33 ms while both engines'
+/// follow: on a cloud Mac the CVDisplayLink of a "120 Hz" virtual display ticked at 8.33 ms while both engines'
 /// pages drew at 16.7 ms (step 1f3cd183). 0 when it cannot be measured (before macOS 14 or no callbacks).
 static double drawnInterval(NSScreen *screen) {
   if (!screen) return 0;
@@ -204,6 +228,20 @@ static void printScreenLink(CGDirectDisplayID display) {
   if ([web hasPrefix:@"https://"]) printf("screen %s\n", web.UTF8String);
 }
 
+// BEGIN vdisplay_serial
+// A virtual display is keyed by (vendorID, productID, serialNum): a second one with the same triple is refused (the
+// init returns nil, "error: CGVirtualDisplay unavailable"). 2026-12-09: a 60 Hz "mini-ops 60 Hz" holder was the main
+// display on two fleet Macs, so every 120 Hz request failed there and the split-scale bench read no
+// value. The serial is a hash of the refresh rate, the size and this process, so holders never collide.
+static unsigned int vdisplaySerial(double hz, unsigned int width, unsigned int height, unsigned int pid) {
+  unsigned int h = 2166136261u;  // FNV-1a over four 32-bit words
+  unsigned int words[4] = {(unsigned int)(hz * 100.0 + 0.5), width, height, pid};
+  for (int i = 0; i < 4; i++)
+    for (int b = 0; b < 4; b++) { h ^= (words[i] >> (8 * b)) & 0xffu; h *= 16777619u; }
+  return h ? h : 1;  // 0 means "no serial"
+}
+// END vdisplay_serial
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -214,7 +252,8 @@ int main(int argc, char **argv) {
     }
     double hz = argc > 1 ? atof(argv[1]) : 120;
     double hold = argc > 2 ? atof(argv[2]) : 1800;
-    BOOL wantMain = argc > 3 && strcmp(argv[3], "main") == 0;
+    BOOL wantMirror = argc > 3 && strcmp(argv[3], "mirror") == 0;
+    BOOL wantMain = argc > 3 && (strcmp(argv[3], "main") == 0 || wantMirror);
     // argv[4] WIDTHxHEIGHT (default 1920x1080). The measure scripts ask for 1920x1200: under the Dock and the
     // menu bar a 1080-pixel display leaves about 965 pt, and AppKit clamps a 1600 x 1000 STRESS window to it.
     unsigned int width = 1920, height = 1080;
@@ -235,7 +274,7 @@ int main(int argc, char **argv) {
     descriptor.maxPixelsWide = width * factor;
     descriptor.maxPixelsHigh = height * factor;
     descriptor.sizeInMillimeters = CGSizeMake(600, 600.0 * height / width);  // about 81 dpi, as 1920x1080 at 600 x 340
-    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = 1;
+    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = vdisplaySerial(hz, width, height, (unsigned int)getpid());
     CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
     if (!display) { printf("error: CGVirtualDisplay unavailable\n"); return 1; }
     CGVirtualDisplaySettings *settings = [CGVirtualDisplaySettings new];
@@ -280,6 +319,11 @@ int main(int argc, char **argv) {
       }
       if (picked) CGDisplayModeRelease(picked);
       waitForScreens(display.displayID, NO, 5.0);
+    }
+    if (wantMirror) {
+      CGError error = mirrorOnto(display.displayID);
+      if (error != kCGErrorSuccess) fprintf(stderr, "vdisplay: could not mirror the other displays onto %u (CGError %d)\n", display.displayID, error);
+      else waitForScreens(display.displayID, YES, 5.0);
     }
     if (wantMain && CGMainDisplayID() != display.displayID) {
       CGError error = makeMain(display.displayID);

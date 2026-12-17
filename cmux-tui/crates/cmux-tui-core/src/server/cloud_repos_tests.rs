@@ -1,12 +1,40 @@
 use super::*;
 use crate::server::agent_session_attach_tests::agent_tab;
 use crate::server::line_value::LineValue;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 use crate::server::{BoundedOutbound, QueuedSink};
 
 fn client(mux: &Mux, transport: ClientTransport) -> (u64, MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    (mux.control_clients.register(transport, writer.clone()), writer, outbound)
+    (mux.control_clients().register(transport, writer.clone()), writer, outbound)
+}
+
+#[test]
+fn duplicate_destinations_share_one_lock_while_other_folders_proceed() {
+    let first = destination_lock("gate-test/folder");
+    let held = first.lock().unwrap();
+    let duplicate = destination_lock("gate-test/folder");
+    assert!(matches!(duplicate.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+    assert!(destination_lock("gate-test/other").try_lock().is_ok());
+    drop(held);
+    assert!(duplicate.try_lock().is_ok());
+}
+
+#[test]
+fn cloud_repo_destination_key_normalizes_raw_urls_once() {
+    assert_eq!(
+        destination_key(&json!({"session":"chat","repo":"https://github.com/owner/tool.git"})),
+        Some("chat/tool".into())
+    );
+    assert_eq!(
+        destination_key(&json!({"session":"chat","repo":"git@github.com:owner/tool.git"})),
+        Some("chat/tool".into())
+    );
+    assert_eq!(
+        destination_key(&json!({"session":"chat","repo":"owner/tool.git"})),
+        Some("chat/tool.git".into())
+    );
 }
 
 #[test]
@@ -80,7 +108,7 @@ fn cloud_repo_remote_frames_require_the_surfaces_current_session() {
     let mux = Mux::new_for_test("repo-bound-surface", crate::SurfaceOptions::default());
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let remote = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let remote = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "repo-mac".into(),
         user: "user".into(),
@@ -92,7 +120,7 @@ fn cloud_repo_remote_frames_require_the_surfaces_current_session() {
     let unbound = agent_tab(&mux, None);
     assert!(permitted(&mux, remote, "cloud.repo.sync", &json!({"repos":[]})));
     assert!(!permitted(&mux, remote, "cloud.repo.local", &json!({})));
-    let local = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let local = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     assert!(permitted(&mux, local, "cloud.repo.attached", &json!({"session":"own-chat"})));
     for cmd in
         ["cloud.repo.list", "cloud.repo.add", "cloud.repo.attached", "cloud.repo.wait_github"]

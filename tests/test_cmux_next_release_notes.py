@@ -566,6 +566,103 @@ class ReleaseNotesTests(unittest.TestCase):
         with open(os.path.join(out, "index.json")) as f:
             self.assertEqual([b["build"] for b in json.load(f)["builds"]], ["3"])
 
+    def test_metadata_only_pr_list_skips_file_history(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_metadata", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "fix: preserve focus (#302)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls:
+            expected = [(s, a) for s, a, _ in notes.span_commits(self.base, self.head, limit=None)]
+            self.assertEqual(calls.call_count, 2)
+            for limit in (None, 1, 0):
+                calls.reset_mock()
+                self.assertEqual(notes.commits_with_authors(self.base, self.head, limit=limit),
+                                 expected[:limit])
+                self.assertEqual(calls.call_count, 1)
+                self.assertNotIn("--name-only", calls.call_args.args)
+
+    def test_bounded_span_path_scan_counts_filtered_commits(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_notes_bounded_paths", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for filename, subject in (("old.txt", "fix: old (#403)"),
+                                  ("visible.txt", "fix: visible (#404)"),
+                                  ("filtered.txt", "drop fixture (#405)")):
+            with open(os.path.join(self.repo, filename), "w") as f:
+                f.write(subject)
+            git(self.repo, "add", filename)
+            git(self.repo, "commit", "-q", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "private_text", side_effect=lambda s: None if s.startswith("drop fixture") else s):
+            expected = notes.span_details(since, self.head, limit=None)[:1]
+            self.assertEqual(expected[0][2], ["visible.txt"])
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=1), expected)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=2", path_call)
+            calls.reset_mock()
+            self.assertEqual(notes.span_details(since, self.head, limit=0), [])
+            self.assertEqual(calls.call_count, 1)
+
+    def test_appcast_uses_one_path_scan_and_keeps_full_pr_list(self):
+        import argparse
+        import contextlib
+        import importlib.util
+        import io
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        spec = importlib.util.spec_from_file_location("release_notes_appcast_scan", SCRIPT)
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        since = self.head
+        for subject in ("fix: keep selection (#401)", "fix: preserve focus (#402)",
+                        "fix: preserve focus again (#402)"):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
+        self.head = git(self.repo, "rev-parse", "HEAD")
+
+        def repo_git(*args):
+            return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
+                                  text=True, check=True).stdout
+
+        update = Mock()
+        fake = type(sys)("nightly_release_notes")
+        fake.update_appcasts = update
+        args = argparse.Namespace(since=since, head=self.head, build="8", appcasts=self.repo,
+                                  feeds=["appcast.xml"])
+        with patch.object(notes, "git", side_effect=repo_git) as calls, \
+                patch.object(notes, "MAX_CHANGES", 1), \
+                patch.dict(sys.modules, {"nightly_release_notes": fake}), \
+                patch.object(sys, "path", list(sys.path)), contextlib.redirect_stdout(io.StringIO()):
+            # Explicitly model the previous cap on summary subjects, but never the PR list.
+            old_subjects = [s for s, _, paths in notes.span_commits(since, self.head, limit=1)
+                            if not notes.tooling_only(paths)]
+            expected = notes.summary_text(notes.summarize_changes(old_subjects)) or "Maintenance and internal improvements."
+            calls.reset_mock()
+            notes.appcast(args)
+            self.assertEqual(calls.call_count, 2)
+            self.assertEqual(sum("--name-only" in c.args for c in calls.call_args_list), 1)
+            path_call = next(c.args for c in calls.call_args_list if "--name-only" in c.args)
+            self.assertIn("--max-count=1", path_call)
+            update.assert_called_once_with(Path(self.repo), "8", expected, ("appcast.xml",),
+                                           since=since, pull_requests=[402, 401])
+
     def test_prs_lists_each_pr_in_the_span_once_newest_first(self):
         since = self.head
         for subject in ("fix(sidebar): keep the row (#101)", "safe-push train: merge abc", "feat: a tab moves (#102)",
@@ -577,6 +674,55 @@ class ReleaseNotesTests(unittest.TestCase):
             "- [#101](https://github.com/o/r/pull/101) fix(sidebar): keep the row, again by t\n"
             "- [#102](https://github.com/o/r/pull/102) feat: a tab moves by t\n"
             "\n1 commit without a PR number not listed.\n"))
+
+    def private_names_file(self, redacts=True):
+        # A stand-in for the private checker: the real list never enters this repo.
+        path = os.path.join(self.repo, f"fake_private_names_{redacts}.py")
+        with open(path, "w") as f:
+            f.write("import re\nTEXT_MATCH = re.compile(r'(?i)\\bzorblax\\w*')\n"
+                    "def found_in_text(text):\n    return bool(text) and TEXT_MATCH.search(text) is not None\n")
+            if redacts:
+                f.write("def redact(text):\n    return TEXT_MATCH.sub('[private]', text or '')\n")
+        return path
+
+    def private_span(self):
+        since = self.head
+        for subject in ("fix: route zorblax-gateway calls (#201)", "feat: a tab moves (#202)"):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
+        git(self.repo, "-c", "user.name=Zorblax Bot", "commit", "-q", "--allow-empty", "-m", "fix: quiet (#203)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        return since
+
+    def test_prs_redacts_private_names_with_the_checker_file(self):
+        since = self.private_span()
+        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r",
+                                 "--private-names", self.private_names_file()],
+                                cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertNotIn("zorblax", result.stdout.lower())
+        self.assertEqual(result.stdout.splitlines()[2:5], [
+            "- [#203](https://github.com/o/r/pull/203) fix: quiet by [private] Bot",
+            "- [#202](https://github.com/o/r/pull/202) feat: a tab moves by t",
+            "- [#201](https://github.com/o/r/pull/201) fix: route [private]-gateway calls by t"])
+        self.assertNotIn("warning", result.stderr)
+
+    def test_prs_drops_commits_a_detect_only_checker_flags_and_reads_the_env(self):
+        since = self.private_span()
+        env = dict(os.environ, CMUX_RELEASE_PRIVATE_NAMES=self.private_names_file(redacts=False))
+        out = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r"],
+                             cwd=self.repo, capture_output=True, text=True, check=True, env=env).stdout
+        self.assertNotIn("zorblax", out.lower())
+        # The flagged subject's commit is left out; a flagged author name is left off.
+        self.assertEqual(out.splitlines()[2:], ["- [#203](https://github.com/o/r/pull/203) fix: quiet",
+                                                "- [#202](https://github.com/o/r/pull/202) feat: a tab moves"
+                                                " by t"])
+
+    def test_prs_without_the_checker_file_warns_and_does_not_filter(self):
+        since = self.private_span()
+        env = {k: v for k, v in os.environ.items() if k != "CMUX_RELEASE_PRIVATE_NAMES"}
+        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since],
+                                cwd=self.repo, capture_output=True, text=True, check=True, env=env)
+        self.assertIn("zorblax-gateway", result.stdout)
+        self.assertIn("not filtered for private names", result.stderr)
 
     def test_prs_caps_the_list_and_counts_the_rest(self):
         since = self.head
@@ -703,6 +849,56 @@ class ReleaseNotesTests(unittest.TestCase):
             f.write(" ")
         result = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_verify_rejects_non_canonical_base64_and_sign_envelope_roundtrip(self):
+        out = os.path.join(self.repo, "out")
+        self.build(self.base)
+        key = os.path.join(self.repo, "k.pem")
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", key], check=True, capture_output=True)
+        der = subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        public = base64.b64encode(der[-32:]).decode()
+        notes = os.path.join(out, "2.json")
+        run(self.repo, "sign", "--key", key, notes)
+        sig_path = notes + ".sig"
+        with open(sig_path, encoding="utf-8") as f:
+            sig = f.read().strip()
+        # Non-canonical base64 padding bits in detached signature must be refused.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        perturbed = sig[:85] + alphabet[alphabet.index(sig[85]) ^ 1] + sig[86:]
+        with open(sig_path, "w", encoding="utf-8") as f:
+            f.write(perturbed + "\n")
+        bad = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+        # Hybrid envelope sign/verify roundtrip (including purpose and expiry checks).
+        payload = os.path.join(out, "flags.payload.json")
+        envelope = os.path.join(out, "flags.envelope.json")
+        with open(payload, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "purpose": "cmux-feature-flags", "version": 1,
+                       "expires_at": 4102444800, "default": {"DisabledFeatures": []}, "cohorts": {}}, f)
+        run(self.repo, "sign-envelope", "--key", key, "--public-key", public, "--payload", payload, "--out", envelope)
+        self.assertIn("verified", run(self.repo, "verify-envelope", "--public-key", public,
+                                      "--purpose", "cmux-feature-flags", envelope))
+        wrong = subprocess.run([sys.executable, SCRIPT, "verify-envelope", "--public-key", public,
+                                "--purpose", "cmux-config-ring", envelope], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+        # Generated PQ partner keys file must match web-ota-pointer.py's {"id", "key", "required"} schema.
+        import importlib.util
+        rn_spec = importlib.util.spec_from_file_location("release_notes_pq_schema", SCRIPT)
+        rn_mod = importlib.util.module_from_spec(rn_spec)
+        rn_spec.loader.exec_module(rn_mod)
+        ptr_path = os.path.join(os.path.dirname(SCRIPT), "web-ota-pointer.py")
+        ptr_spec = importlib.util.spec_from_file_location("web_ota_ptr_pq_schema", ptr_path)
+        ptr_mod = importlib.util.module_from_spec(ptr_spec)
+        ptr_spec.loader.exec_module(ptr_mod)
+        fake_pq = base64.b64encode(bytes([0x42]) * 2592).decode("ascii")
+        keys_path = rn_mod._keys_file_for_content_key(out, public, pq_public_key=fake_pq, pq_required=True)
+        partners = ptr_mod.load_partners(keys_path)
+        self.assertEqual(len(partners), 1)
+        [(pq_id, pq_raw, required)] = next(iter(partners.values()))
+        self.assertEqual(len(pq_raw), 2592)
+        self.assertTrue(required)
+        self.assertEqual(len(pq_id), 16)
 
     def commits(self, *subjects):
         since = self.head
@@ -891,6 +1087,86 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("ok: 1 What's New entries: Click a background task to see everything it ran", result.stdout)
         self.assertNotIn("::warning", result.stdout)
         self.assertEqual(result.summary, "")
+
+
+
+class ReleaseNotesFetchSpanTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.source = os.path.join(self.tmp.name, "source")
+        git_fixture_env.init_repo(self.source, "-b", "main")
+        git(self.source, "config", "user.email", "t@example.com")
+        git(self.source, "config", "user.name", "t")
+        self.commits = [self.commit("base")]
+        for i in range(4):
+            self.commits.append(self.commit("main " + str(i)))
+        self.clone = os.path.join(self.tmp.name, "clone")
+
+    def commit(self, message):
+        git(self.source, "commit", "-q", "--allow-empty", "-m", message)
+        return git(self.source, "rev-parse", "HEAD")
+
+    def fetch(self, head, since=None):
+        script = os.path.join(os.path.dirname(SCRIPT), "fetch-release-notes-span.sh")
+        args = ["bash", script, "origin", head, "nightly-next"]
+        if since is not None:
+            args.append(since)
+        env = git_fixture_env.fixture_env({
+            **os.environ, "CMUX_NOTES_GIT_MIRRORS": "",
+            "ORIGIN_NET_TRIES": "1", "RELEASE_NOTES_FETCH_DEPTH": "10",
+        })
+        result = subprocess.run(args, cwd=self.clone, env=env,
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def test_full_local_span_needs_no_remote(self):
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertIn("span already complete locally", result.stderr)
+
+    def test_prefetched_shallow_span_needs_no_second_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+        git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "absent"))
+        result = self.fetch(self.commits[-1], self.commits[-3])
+        self.assertIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[-3] + ".." + self.commits[-1]), "2")
+        self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
+
+    def test_missing_since_uses_existing_fetch(self):
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=2")
+        result = self.fetch(self.commits[-1], self.commits[0])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count",
+                             self.commits[0] + ".." + self.commits[-1]), "4")
+
+    def test_shared_merge_base_with_cut_side_branch_still_fetches(self):
+        since = self.commits[-2]
+        git(self.source, "checkout", "-q", "-b", "side", since)
+        for i in range(5):
+            self.commit("side " + str(i))
+        git(self.source, "checkout", "-q", "main")
+        git(self.source, "merge", "--no-ff", "-q", "side", "-m", "merge side")
+        head = git(self.source, "rev-parse", "HEAD")
+        expected = git(self.source, "rev-list", "--count", since + ".." + head)
+        git_fixture_env.clone_repo("file://" + self.source, self.clone, "--depth=3")
+        self.assertEqual(git(self.clone, "merge-base", since, head), since)
+        self.assertNotEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+        result = self.fetch(head, since)
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-list", "--count", since + ".." + head), expected)
+
+    def test_mutable_tag_still_reads_remote(self):
+        git(self.source, "tag", "nightly-next", self.commits[0])
+        git_fixture_env.clone_repo(self.source, self.clone)
+        git(self.source, "tag", "-f", "nightly-next", self.commits[-2])
+        result = self.fetch(self.commits[-1])
+        self.assertNotIn("span already complete locally", result.stderr)
+        self.assertEqual(git(self.clone, "rev-parse", "refs/tags/nightly-next"), self.commits[-2])
 
 
 if __name__ == "__main__":

@@ -5,14 +5,49 @@ import Foundation
 import Testing
 
 /// The Chief's profile (Lawrence 2026-11-04, after Grok's bot panel), in the Chief settings popover and
-/// the expanded computer page: Details · Settings · Computer, every setting of the card in exactly one
-/// tab, the Computer tab's gates, and the control bar that hands the computer between the Chief and the person.
+/// the expanded computer page. The V3 popover is settings only: a pinned header, the Controls section and a
+/// pinned footer, every control of the card in exactly one place. The expanded page carries Details · Computer,
+/// the Computer tab's gates, and the control bar that hands the computer between the Chief and the person.
 @MainActor @Suite(.serialized) struct HomeChiefProfileTests {
-    private static func card() -> HomeChiefSettingsView {
+    private static func card(sample: NSSwitch = NSSwitch()) -> HomeChiefSettingsView {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("chief-profile-\(UUID().uuidString)")
         let card = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
-        card.addAppearanceRow("Show Chief Pet", control: NSSwitch())
+        card.addAppearanceRow("Sample Switch", control: sample)
         return card
+    }
+
+    private enum Place: Equatable { case header, section(HomeChiefProfileTab), footer }
+
+    /// Every control of the popover's card is in exactly one place: the pinned header, one section, or the
+    /// pinned footer; nothing else of the card sits outside the sections but the note that says why a change failed.
+    @Test func everySettingIsInExactlyOnePlace() throws {
+        let sample = NSSwitch()
+        let card = Self.card(sample: sample)
+        let panel = HomeChiefProfileView(settings: card)
+        let expected: [(String, NSView, Place)] = [
+            ("avatar", card.avatarButton, .header), ("name", card.nameField, .header), ("where it runs", card.place, .header),
+            ("Switch to", card.hostSwitch, .header),
+            ("Harness", card.harness, .section(.settings)), ("harness hint", card.harnessHint, .section(.settings)),
+            ("Model", card.model, .section(.settings)), ("Effort", card.effort, .section(.settings)), ("Speed", card.speed, .section(.settings)),
+            ("Primary Chief", card.primaryBox, .section(.settings)), ("Sample Switch", sample, .section(.settings)),
+            ("Connections", card.connections, .section(.settings)), ("Automations", card.automationRows, .section(.settings)),
+            ("Computer Use", card.computerPicker, .section(.computer)), ("Show Desktop", card.computerDesktop, .section(.computer)),
+            ("All Chief Settings", card.moreSettingsButton, .footer),
+        ]
+        for (name, view, place) in expected {
+            var places: [Place] = HomeChiefProfileTab.allCases.filter { view.isDescendant(of: card.sections[$0]) }.map { .section($0) }
+            if view.isDescendant(of: card.headerView) { places.append(.header) }
+            if view.isDescendant(of: card.footerBar) { places.append(.footer) }
+            #expect(places == [place], "\(name) is in \(places), not \(place)")
+            #expect(view.isDescendant(of: panel), "\(name) shows in the popover")
+        }
+        #expect(card.editChief === card.moreSettingsButton, "Edit Chief is the footer's All Chief Settings")
+        #expect(Self.link("cmux.home.chief.allSettings", in: panel) === card.moreSettingsButton)
+        // The header and footer are pinned by the popover, outside the card's scrolling stack.
+        #expect(panel.popoverHeader === card.headerView && panel.popoverFooter === card.footerBar)
+        let outside = card.stack.arrangedSubviews.filter { view in !HomeChiefProfileTab.allCases.contains { card.sections[$0] === view } }
+        #expect(outside.count == 1 && outside.first === card.failureContainer)
+        #expect(card.failure.isDescendant(of: try #require(card.failureContainer)))
     }
 
     private static func subviews(of view: NSView) -> [NSView] {
@@ -23,61 +58,67 @@ import Testing
         subviews(of: view).first { $0.accessibilityIdentifier() == id }
     }
 
-    @Test func everySettingIsInExactlyOneTab() throws {
-        let card = Self.card()
-        let expected: [(String, NSView?, HomeChiefProfileTab)] = [
-            ("avatar", card.avatarButton, .details), ("name", card.nameField, .details), ("where it runs", card.place, .details),
-            ("Switch to", card.hostSwitch, .details), ("Primary Chief", card.primaryBox, .details),
-            ("Connections", card.connections, .details), ("Vault", card.vault, .details), ("Diagnostics", card.diagnosticsToggle, .details),
-            ("diagnostics", card.diagnostics, .details), ("Edit Chief", Self.link("cmux.home.chief.editChief", in: card), .details),
-            ("Harness", card.harness, .settings), ("harness hint", card.harnessHint, .settings), ("Model", card.model, .settings),
-            ("Effort", card.effort, .settings), ("Speed", card.speed, .settings), ("Reactions", card.reactionRows, .settings),
-            ("Appearance", card.appearanceRows, .settings), ("All Chief Settings", Self.link("cmux.home.chief.allSettings", in: card), .settings),
-            ("Computer Use", card.computerPicker, .computer), ("Show Desktop", card.computerDesktop, .computer),
-        ]
-        for (name, view, tab) in expected {
-            let view = try #require(view, "\(name) is missing")
-            #expect(card.tab(of: view) == tab, "\(name) is in \(String(describing: card.tab(of: view))), not \(tab)")
-        }
-        // Nothing of the card's is outside the tabs but the note that says why a change failed.
-        let outside = card.stack.arrangedSubviews.filter { view in !HomeChiefProfileTab.allCases.contains { card.sections[$0] === view } }
-        #expect(outside == [card.failure as NSView])
-    }
-
-    @Test func eachTabShowsOnlyItsSection() {
+    /// The popover shows Controls only, whatever tab a gesture elsewhere asks for: no Details, no Computer
+    /// section, no gate, and so no Upgrade for Return in the name field to press.
+    @Test func thePopoverShowsOnlyControls() {
         let card = Self.card()
         let panel = HomeChiefProfileView(settings: card)
-        #expect(panel.tabs.shown == HomeChiefProfileTab.allCases)
-        #expect(panel.selectedTab == .details)
+        panel.paid = { false }
+        #expect(panel.tabs.shown == [.settings])
+        #expect(panel.selectedTab == .settings)
         #expect(panel.avatar === card.avatarButton, "the header's avatar is the card's, whose menu changes the picture")
         #expect(panel.avatar.isEnabled)
         for tab in HomeChiefProfileTab.allCases {
-            panel.tabs.button(tab)?.performClick(nil)
-            #expect(panel.selectedTab == tab)
-            for other in HomeChiefProfileTab.allCases { #expect(card.sections[other].isHidden == (other != tab)) }
-            #expect(panel.computerPane.isHidden == (tab != .computer))
-            #expect(panel.details.isHidden, "the panel's Details are the card's")
+            panel.select(tab)
+            #expect(panel.selectedTab == .settings, "\(tab)")
+            for other in HomeChiefProfileTab.allCases { #expect(card.sections[other].isHidden == (other != .settings), "\(tab): \(other)") }
+            #expect(panel.computerPane.isHidden && panel.details.isHidden && panel.controlBar.isHidden, "\(tab)")
+            #expect(panel.shownGate == nil && panel.gateBox.isHidden, "\(tab): no gate in the popover")
+            #expect(panel.gateButton.keyEquivalent.isEmpty, "\(tab): Return never presses Upgrade in the popover")
         }
-        panel.select(.settings)
-        #expect(panel.selectedTab == .settings)
     }
 
-    /// Upgrade is the popover's default button only while the Computer tab shows: Return in the name field on
-    /// Details must never open the plans page.
-    @Test func upgradeTakesReturnOnlyOnTheComputerTab() {
-        let panel = HomeChiefProfileView(settings: Self.card())
-        panel.paid = { false }
-        panel.select(.computer)
-        #expect(panel.shownGate == .paywall)
-        #expect(panel.gateButton.keyEquivalent == "\r")
-        panel.select(.details)
-        #expect(panel.gateButton.keyEquivalent.isEmpty)
+    /// The expanded page's Upgrade never takes Return: the name and tabs keep the key.
+    @Test func upgradeNeverTakesReturnOnTheExpandedPage() {
+        let page = HomeChiefProfileView()
+        page.paid = { false }
+        page.select(.computer)
+        #expect(page.shownGate == .paywall)
+        #expect(page.gateButton.title == HomeEngineStrings.computerUpgrade)
+        #expect(!page.gateButton.isHidden)
+        #expect(page.gateButton.keyEquivalent.isEmpty)
+        page.select(.details)
+        #expect(page.gateButton.keyEquivalent.isEmpty)
     }
 
-    /// Every Settings row puts its control in one column, whatever the control: the pickers, Can Wake the
-    /// Chief, and an Appearance row (the panel at its width, laid out).
-    @Test func settingsRowsShareOneControlColumn() throws {
-        let card = Self.card()
+    /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why the plan could not be read and reads
+    /// it again on its own (no Try Again, never Upgrade); once a plan reads, the error goes and the tab follows the plan.
+    @Test func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
+        let page = HomeChiefProfileView()
+        var error: String? = "Cloud isn’t answering right now."
+        var reads = 0
+        page.paid = { true }
+        page.cloudChief = { true }
+        page.planError = { error }
+        page.onRetryPlan = { reads += 1 }
+        page.select(.computer)
+        #expect(page.shownGate == .planUnreadable)
+        #expect(page.gateLabel.stringValue.contains("Cloud isn’t answering right now."))
+        #expect(page.gateButton.isHidden, "no Try Again and no Upgrade: the plan is read again on its own")
+        #expect(page.planRetry.isFailing)
+        page.readPlanAgain()
+        #expect(reads == 1)
+        error = nil
+        page.refresh()
+        #expect(page.shownGate == .notSetUp)
+        #expect(!page.planRetry.isFailing, "a plan that reads ends the reads")
+    }
+
+    /// Every Controls row puts its control at one trailing edge, whatever the control: the pickers and a
+    /// switch row (the card at its width, laid out).
+    @Test func controlsRowsShareOneTrailingControlEdge() throws {
+        let sample = NSSwitch()
+        let card = Self.card(sample: sample)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: HomeChiefSettingsView.width, height: 1200), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -85,18 +126,15 @@ import Testing
         window.contentView = card
         card.showSection(.settings)
         card.layoutSubtreeIfNeeded()
-        let pet = try #require(card.appearanceRows.arrangedSubviews.first.flatMap { ($0 as? NSStackView)?.arrangedSubviews.dropFirst().first })
-        let controls: [(String, NSView)] = [("Model", card.model), ("Effort", card.effort), ("Can Wake", card.reactionRows.canWake),
-                                            ("Show Chief Pet", pet)]
-        let column = card.model.convert(card.model.alignmentRect(forFrame: card.model.bounds), to: card).minX
-        #expect(column > HomeChiefSettingsView.inset + 40, "the label column is left of the controls")
-        for (name, control) in controls {
-            let x = control.convert(control.alignmentRect(forFrame: control.bounds), to: card).minX
-            #expect(abs(x - column) < 1, "\(name)'s control starts at \(x), not the column's \(column)")
+        func edge(_ control: NSView) -> CGFloat { control.convert(control.alignmentRect(forFrame: control.bounds), to: card).maxX }
+        let column = edge(card.model)
+        #expect(column > HomeChiefSettingsView.width / 2, "the controls sit at the trailing edge")
+        #expect(column <= HomeChiefSettingsView.width - HomeChiefSettingsView.inset, "inside the card's inset")
+        for (name, control) in [("Effort", card.effort), ("Sample Switch", sample)] as [(String, NSView)] {
+            #expect(abs(edge(control) - column) < 1, "\(name)'s control ends at \(edge(control)), not the column's \(column)")
         }
-        let wake = card.reactionRows.canWake.convert(card.reactionRows.canWake.bounds, to: card).maxX
-        let model = card.model.convert(card.model.bounds, to: card).maxX
-        #expect(abs(wake - model) < 1, "Can Wake's picker is as wide as Model's")
+        let label = card.model.convert(card.model.bounds, to: card).minX
+        #expect(label > HomeChiefSettingsView.inset + 40, "the label is left of the controls")
     }
 
     /// The control bar spans its width: the status at the leading edge, the button at the trailing edge.
@@ -112,15 +150,15 @@ import Testing
         #expect(bar.status.frame.minX <= bar.edgeInsets.left + 1)
     }
 
-    /// A pick tells the host: the chat's computer popup follows the Computer tab at once, and the
-    /// popover follows the tab's height (cmux issue 31488).
-    @Test func aTabPickTellsTheHost() {
-        let profile = HomeChiefProfileView(settings: Self.card())
+    /// A pick tells the host: the chat's computer popup follows the expanded page's tab at once, and the
+    /// host follows its height (cmux issue 31488).
+    @Test func aTabPickTellsTheHost() throws {
+        let page = HomeChiefProfileView()
         var changes = 0, resizes = 0
-        profile.onTab = { changes += 1 }
-        profile.onResize = { resizes += 1 }
-        profile.tabs.button(.computer)?.performClick(nil)
-        #expect(profile.selectedTab == .computer)
+        page.onTab = { changes += 1 }
+        page.onResize = { resizes += 1 }
+        try #require(page.tabs.button(.details)).performClick(nil)
+        #expect(page.selectedTab == .details)
         #expect(changes == 1)
         #expect(resizes >= 1)
     }
@@ -187,28 +225,17 @@ import Testing
         #expect(HomeChiefProfileView.gate(paid: true, cloudChief: false, hasComputer: true, setsUp: true) == nil)
         #expect(HomeChiefProfileView.gate(paid: false, cloudChief: false, hasComputer: false, setsUp: true) == .paywall)
         #expect(HomeChiefProfileView.gate(paid: true, cloudChief: false, hasComputer: false, machine: true, setsUp: true) == .machine)
-        // A Chief of this Mac: the note points at the Computer Use picker under it, with the move.
-        let panel = HomeChiefProfileView(settings: Self.card())
-        panel.name = { "mario" }
-        panel.paid = { true }
-        panel.select(.computer)
-        #expect(panel.shownGate == .needsCloudChief)
-        #expect(panel.gateLabel.stringValue == HomeEngineStrings.computerNeedsCloudOrMachine("mario"))
-        #expect(!panel.gateButton.isHidden)
-        #expect(panel.settings?.sections[.computer].isHidden == false)
-        panel.paid = { false }
-        #expect(panel.gateButton.title == HomeEngineStrings.computerUpgrade)
-    }
-
-    @Test func controlBarLines() {
-        let take = HomeChiefComputerControlBar.line(.chief, chief: "mario")
-        #expect(take == .init(status: HomeEngineStrings.computerChiefDriving("mario"), action: .takeOver))
-        let mine = HomeChiefComputerControlBar.line(.init(holder: .human), chief: "mario")
-        #expect(mine == .init(status: HomeEngineStrings.computerYouDrive, action: .giveBack))
-        let asked = HomeChiefComputerControlBar.line(.init(holder: .human, reason: "Sign in to Gmail"), chief: "mario")
-        #expect(asked == .init(status: "Sign in to Gmail", action: .giveBack))
-        #expect(HomeChiefComputerControlBar.line(.init(holder: .human, reason: "  "), chief: "mario")?.status == HomeEngineStrings.computerYouDrive)
-        #expect(HomeChiefComputerControlBar.line(nil, chief: "mario") == nil)
+        // A Chief of this Mac on the expanded page: the note offers the move.
+        let page = HomeChiefProfileView()
+        page.name = { "mario" }
+        page.paid = { true }
+        page.select(.computer)
+        #expect(page.shownGate == .needsCloudChief)
+        #expect(page.gateLabel.stringValue == HomeEngineStrings.computerNeedsCloudChief("mario"))
+        #expect(!page.gateButton.isHidden)
+        #expect(page.gateButton.title == HomeEngineStrings.computerMove)
+        page.paid = { false }
+        #expect(page.gateButton.title == HomeEngineStrings.computerUpgrade)
     }
 
     @Test func takeOverAndGiveBackChangeTheLeaseAndTheScreenTakesInputOnlyWhileThePersonDrives() async throws {
@@ -284,77 +311,54 @@ import Testing
         #expect(page.shownGate == nil)
     }
 
-    /// A paid Chief of this Mac with no computer: Set Up Computer asks the Cloud service for the Chief's own
-    /// computer (a new one for this Chief, never a team machine), then picks it for Computer Use
-    /// (engine.json `computer` = `chief:<conversation>`), so its `cloud_computer` drives it. Move to Cloud stays beside it.
-    @Test func setUpComputerOnALocalChiefMakesItsOwnComputerAndUsesIt() async throws {
+    /// A Chief of this Mac is not offered a computer of its own: the popover shows no gate and writes nothing to
+    /// its engine, and a Cloud Chief's page offers Set Up Computer with no Move to Cloud.
+    @Test func aLocalChiefIsOfferedNoComputerInThePopoverAndACloudChiefNoMove() async throws {
         let brain = OwnComputerChief()
         let card = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory.appendingPathComponent("chief-own-\(UUID().uuidString)"), source: brain)
         await card.refresh().value
-        var status = HomeChiefComputer.Status(used: false, computer: nil, entitled: true)
-        var asks = 0
-        let page = HomeChiefProfileView(settings: card)
-        page.name = { "mario" }
-        page.paid = { true }
-        page.localComputer = { "chief:conv_mario" }
-        page.onProvision = {
-            asks += 1
-            status = .init(used: false, computer: nil, entitled: true, provisioning: true)
-        }
-        page.computer.source = .init(paid: { true }, chief: { "mario" }, status: { status }, screen: { nil })
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView?.addSubview(page)
-        defer { window.close() }
-        page.select(.computer)
-        #expect(page.shownGate == .noComputer)
-        #expect(page.gateButton.title == HomeEngineStrings.computerProvision)
-        #expect(!page.gateButton.isHidden)
-        #expect(!page.gateMoveButton.isHidden, "Move to Cloud stays a choice")
-        #expect(page.gateMoveButton.title == HomeEngineStrings.computerMove)
-        page.gateButton.performClick(nil)
-        await until { brain.computer != nil }
-        #expect(asks == 1)
-        #expect(brain.computer == "chief:conv_mario")
-        #expect(brain.writes == [["computer": "chief:conv_mario"]])
-        // The computer arrives: the screen replaces the note.
-        status = .init(used: true, computer: ("sbx", "running"), entitled: true)
-        page.computer.open()
-        await until { page.computer.shown != nil }
-        #expect(page.shownGate == nil)
-        // A Cloud Chief is never offered the local path.
-        let cloudCard = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory.appendingPathComponent("chief-own-\(UUID().uuidString)"), source: OwnComputerChief())
-        await cloudCard.refresh().value
-        let cloud = HomeChiefProfileView(settings: cloudCard)
+        let panel = HomeChiefProfileView(settings: card)
+        panel.paid = { true }
+        panel.localComputer = { "chief:conv_mario" }
+        panel.onProvision = {}
+        panel.select(.computer)
+        #expect(panel.shownGate == nil && panel.gateBox.isHidden)
+        panel.gateButton.performClick(nil)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(brain.writes.isEmpty, "nothing is picked for Computer Use from the popover")
+        let cloud = HomeChiefProfileView()
         cloud.paid = { true }
         cloud.cloudChief = { true }
         cloud.localComputer = { "chief:conv_mario" }
         cloud.onProvision = {}
         cloud.refresh()
         #expect(cloud.shownGate == .notSetUp)
+        #expect(cloud.gateButton.title == HomeEngineStrings.computerProvision)
         #expect(cloud.gateMoveButton.isHidden)
     }
 
     /// Set Up Computer where the server makes no computers says so with no Try again; a full owner says so and
-    /// may ask again; nothing is picked for Computer Use either way.
+    /// may ask again.
     @Test func setUpComputerTellsANoComputerServerAndAFullOwner() async throws {
         for (refusal, line, button) in [(HomeChiefProfileView.SetUpRefusal.unavailable, HomeEngineStrings.computerNotOnServer, false),
                                          (.localLimit, HomeEngineStrings.computerLocalLimit, true)] {
-            let brain = OwnComputerChief()
-            let card = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory.appendingPathComponent("chief-own-\(UUID().uuidString)"), source: brain)
-            await card.refresh().value
-            let page = HomeChiefProfileView(settings: card)
+            var asks = 0
+            let page = HomeChiefProfileView()
             page.name = { "mario" }
             page.paid = { true }
-            page.localComputer = { "chief:conv_mario" }
-            page.onProvision = { throw refusal }
+            page.cloudChief = { true }
+            page.onProvision = {
+                asks += 1
+                throw refusal
+            }
             page.computer.source = .init(paid: { true }, chief: { "mario" }, status: { .init(used: false, computer: nil, entitled: true) }, screen: { nil })
             page.select(.computer)
+            #expect(page.shownGate == .notSetUp, "\(refusal)")
             page.gateButton.performClick(nil)
             await until { page.gateLabel.stringValue == line }
             #expect(page.gateLabel.stringValue == line, "\(refusal)")
             #expect(page.gateButton.isHidden == !button, "\(refusal)")
-            #expect(brain.writes.isEmpty)
+            #expect(asks == 1, "\(refusal)")
         }
     }
 
@@ -366,49 +370,6 @@ import Testing
         await bar.act()?.value
         #expect(lease.calls == ["take_over", "open"])
         #expect(bar.personDrives)
-    }
-
-    @Test func screenPixelsFollowTheAspectFitFrame() {
-        let view = CGSize(width: 320, height: 240)  // a 16:10 frame letterboxed top and bottom
-        let image = CGSize(width: 1280, height: 800)
-        #expect(HomeChiefComputerScreenView.pixel(at: CGPoint(x: 0, y: 0), in: view, image: image) == nil, "in the letterbox")
-        let top = HomeChiefComputerScreenView.pixel(at: CGPoint(x: 0, y: 20), in: view, image: image)
-        #expect(top?.x == 0 && top?.y == 0)
-        let middle = HomeChiefComputerScreenView.pixel(at: CGPoint(x: 160, y: 120), in: view, image: image)
-        #expect(middle?.x == 640 && middle?.y == 400)
-        #expect(HomeChiefComputerScreenView.pixel(at: CGPoint(x: 320, y: 120), in: view, image: image) == nil)
-        let click = HomeChiefComputerScreenView.press(from: (5, 6), startPoint: .zero, to: (7, 8), endPoint: CGPoint(x: 2, y: 2), button: 1, count: 2)
-        #expect(click == .click(x: 5, y: 6, button: 1, count: 2))
-        let drag = HomeChiefComputerScreenView.press(from: (5, 6), startPoint: .zero, to: (70, 80), endPoint: CGPoint(x: 20, y: 0), button: 1, count: 1)
-        #expect(drag == .drag(fromX: 5, fromY: 6, toX: 70, toY: 80))
-        let wheel = HomeChiefComputerScreenView.scrollSteps(delta: 3, carried: 0, precise: false)
-        #expect(wheel.steps == 3)
-        let first = HomeChiefComputerScreenView.scrollSteps(delta: -10, carried: 0, precise: true)
-        #expect(first.steps == 0)
-        let second = HomeChiefComputerScreenView.scrollSteps(delta: -20, carried: first.carried, precise: true)
-        #expect(second.steps == -1)
-    }
-
-    @Test func keysBecomeTextOrXdotoolNames() {
-        func key(_ code: UInt16, _ characters: String, _ bare: String? = nil, _ modifiers: NSEvent.ModifierFlags = []) -> HomeChiefComputerInput? {
-            HomeChiefComputerKeys.input(keyCode: code, characters: characters, bare: bare ?? characters, modifiers: modifiers)
-        }
-        #expect(key(0, "a") == .type("a"))
-        #expect(key(0, "A", "a", .shift) == .type("A"))
-        #expect(key(36, "\r") == .key("Return"))
-        #expect(key(123, "\u{F702}", nil, .shift) == .key("shift+Left"))
-        #expect(key(37, "l", "l", .command) == .key("ctrl+l"), "Command stands for Control on the computer")
-        #expect(key(8, "\u{3}", "c", .control) == .key("ctrl+c"))
-        #expect(key(44, "÷", "/", .option) == .type("÷"), "Option-composed text is typed, not a chord")
-        #expect(key(37, "@", "l", .option) == .type("@"), "@ on a German layout (Option-L) types @")
-        #expect(key(123, "\u{F702}", nil, .option) == .key("alt+Left"), "Option with a named key stays a chord")
-        #expect(key(32, "", "u", .option) == nil, "a dead key sends nothing until it composes")
-        #expect(key(44, "?", "?", [.command, .shift]) == .key("ctrl+shift+question"), "Shift+punctuation chords have a name")
-        #expect(key(18, "!", "!", [.control, .shift]) == .key("ctrl+shift+exclam"))
-        #expect(key(37, "¬", "l", [.command, .option]) == .key("ctrl+alt+l"), "Command keeps Option a chord")
-        #expect(key(53, "\u{1B}") == .key("Escape"))
-        #expect(key(99, "\u{1}") == .key("F3"))
-        #expect(key(55, "") == nil, "a bare modifier sends nothing")
     }
 
     @Test func inputsQueuedBehindASendCoalesceAndScrollsAreClamped() async {

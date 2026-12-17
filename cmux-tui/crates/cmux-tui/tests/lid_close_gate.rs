@@ -28,9 +28,9 @@
 //!
 //! ```text
 //! # the nightly gate (10 runs, 30 min each):
-//! LID_CLOSE_RUNS=10 LID_CLOSE_SECS=1800 cargo test -p cmux-tui --test lid_close_gate -- --ignored --nocapture
+//! LID_CLOSE_RUNS=10 LID_CLOSE_SECS=1800 cargo test -p cmux-tui --test it -- --ignored --nocapture lid_close_gate::
 //! # a quick check (the defaults: 1 run, 20 s):
-//! cargo test -p cmux-tui --test lid_close_gate -- --ignored --nocapture
+//! cargo test -p cmux-tui --test it -- --ignored --nocapture lid_close_gate::
 //! ```
 //!
 //! What it does not cover: a real Mac's sleep (its network goes down with it; here the Mac's
@@ -38,7 +38,7 @@
 //! pauses when no client is attached); `scripts/cmux-next/rfd0135-gates.sh` names both.
 #![cfg(target_os = "linux")]
 
-mod journey_support;
+use crate::journey_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -174,10 +174,10 @@ fn ticks(events: &[Value]) -> Vec<u64> {
             continue;
         }
         let Some(title) = e["msg"].pointer(TITLE).and_then(Value::as_str) else { continue };
-        if let Some(at) = title.strip_prefix("tick ").and_then(|t| t.split(" at ").nth(1)) {
-            if let Ok(at) = at.parse::<u64>() {
-                seen.push(at);
-            }
+        if let Some(at) = title.strip_prefix("tick ").and_then(|t| t.split(" at ").nth(1))
+            && let Ok(at) = at.parse::<u64>()
+        {
+            seen.push(at);
         }
     }
     seen
@@ -355,7 +355,7 @@ fn run_once(n: u64, lid_s: u64) -> Run {
     let longest_gap_ms = edges.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
     let covered_s = (edges.len() - 2) as u64;
     if longest_gap_ms > 5_000 {
-        why.push(format!("the work stopped for {} ms while the lid was closed", longest_gap_ms));
+        why.push(format!("the work stopped for {longest_gap_ms} ms while the lid was closed"));
     }
     if covered_s * 10 < lid_s * 8 {
         why.push(format!("{covered_s} ticks in a {lid_s} s window"));

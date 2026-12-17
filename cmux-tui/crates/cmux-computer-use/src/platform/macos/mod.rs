@@ -3,9 +3,8 @@
 //! window server's list for windows, NSWorkspace for apps, and pixels from
 //! the hosting worker (ScreenCaptureKit) with a CoreGraphics fallback.
 //!
-//! Background-first (see [`crate::desktop`]): no app is activated and the
-//! person's pointer never moves unless the call asked for
-//! [`Delivery::Foreground`].
+//! Background-first (see [`crate::desktop`]): no app is activated and the person's pointer
+//! never moves unless the call asked for [`Delivery::Foreground`].
 
 mod actions;
 mod activation;
@@ -13,16 +12,22 @@ mod alerts;
 mod ax;
 mod capture;
 mod cgwindows;
+mod clicked_field;
 mod displays;
+mod idle;
 mod input;
 mod key_focus;
 mod keymap;
+mod locked_keys;
 mod menus;
+pub mod overlay;
 mod readback;
 mod roles;
+mod secure_field;
 mod sys;
 #[cfg(test)]
 mod tests;
+mod uncover;
 mod watch;
 mod workspace;
 
@@ -33,6 +38,9 @@ use crate::desktop::*;
 use crate::keys::KeyCombo;
 use ax::{Ax, ElementCache};
 use cgwindows::CgWindow;
+
+pub use idle::person_activity;
+pub use overlay::{cursor_overlay, run_with_app};
 
 pub struct MacDesktop {
     host: Option<Arc<dyn HostServices>>,
@@ -89,12 +97,28 @@ impl MacDesktop {
         title: &str,
         resolve: &dyn Fn(&str) -> Option<Vec<String>>,
     ) -> roles::ItemCheck {
+        if self.guard().is_none() {
+            return roles::ItemCheck::Allowed;
+        }
+        self.menu_item_check_in(ax::menu_context(item).as_ref(), title, resolve)
+    }
+
+    /// [`Self::menu_item_check_with`] with the item's place in the menus
+    /// already read (None: it could not be). No AX read: usable inside a
+    /// key-in-app scope, to hold an item's new title to the deny list with
+    /// the place read before the scope opened.
+    fn menu_item_check_in(
+        &self,
+        place: Option<&ax::MenuContext>,
+        title: &str,
+        resolve: &dyn Fn(&str) -> Option<Vec<String>>,
+    ) -> roles::ItemCheck {
         let Some(guard) = self.guard() else { return roles::ItemCheck::Allowed };
         // Without its place in the menus (its own chain could not be read)
         // the item is still checked by name (protected apps count with
         // nothing denied); while something is denied it is blocked: an item
         // above it cannot be read.
-        let Some((top_index, depth, siblings)) = ax::menu_context(item) else {
+        let Some((top_index, depth, siblings)) = place else {
             if guard.denies_any() {
                 return roles::ItemCheck::Unplaced;
             }
@@ -111,8 +135,14 @@ impl MacDesktop {
         // inference from them; the launch-list rule applies while something
         // is denied (fail closed).
         let launch = siblings.is_none().then(|| guard.denies_any());
-        let siblings = siblings.unwrap_or_default();
-        let ctx = roles::MenuItemContext { title, top_index, depth, siblings: &siblings, launch };
+        let siblings: &[String] = siblings.as_deref().unwrap_or_default();
+        let ctx = roles::MenuItemContext {
+            title,
+            top_index: *top_index,
+            depth: *depth,
+            siblings,
+            launch,
+        };
         roles::menu_item_check(&*guard, &ctx, resolve)
     }
 
@@ -348,18 +378,26 @@ pub(super) fn active_pid() -> Option<i32> {
     workspace::frontmost_pid()
 }
 
-/// How a press posted to `pid` right now is aimed ([`roles::press_aiming`]).
+/// How a press posted to `pid` right now is aimed ([`locked_keys::press_aiming_now`]).
 pub(super) fn press_aiming(pid: i32) -> roles::Aiming {
-    roles::press_aiming(active_pid(), frontmost_pid(), pid)
+    locked_keys::press_aiming_now(locked_keys::locked(), active_pid(), frontmost_pid(), pid)
 }
 
 /// The press aiming as the posting function takes it: addressed or not,
 /// or the refusal.
+/// Readings that disagree (an app activating, a panel taking the keyboard
+/// for a moment) are read again for up to [`crate::reread::REREAD_WAIT`]
+/// before the press is refused; nothing is posted in between.
 pub(super) fn aimed(pid: i32) -> DResult<bool> {
-    match press_aiming(pid) {
-        roles::Aiming::Addressed => Ok(true),
-        roles::Aiming::Unaddressed => Ok(false),
-        roles::Aiming::Refuse => Err(DesktopError::Unsupported(roles::FRONT_UNSURE.into())),
+    let aiming = crate::reread::reread(crate::reread::REREAD_WAIT, || {
+        Some(press_aiming(pid)).filter(|a| *a != roles::Aiming::Refuse)
+    });
+    match aiming {
+        Some(roles::Aiming::Addressed) => Ok(true),
+        Some(roles::Aiming::Unaddressed) => Ok(false),
+        Some(roles::Aiming::Refuse) | None => {
+            Err(DesktopError::Unsupported(roles::FRONT_UNSURE.into()))
+        }
     }
 }
 
@@ -482,6 +520,21 @@ impl MacDesktop {
         }
         out
     }
+
+    /// A Chromium window covered by windows of its own background app,
+    /// raised inside that app (the front app unchanged) until its page
+    /// painted and shows to accessibility; the window order comes back when
+    /// the guard drops ([`uncover`]).
+    fn uncover_web(&self, t: &Target) -> Option<uncover::Uncovered> {
+        if !actions::chromium(t) {
+            return None;
+        }
+        let (_, window) = self.ax_window(t).ok()?;
+        let raised = uncover::uncover(t, &window, uncover::Why::Covered)?;
+        actions::show_web_content(t, &window);
+        actions::wait_web_content(&window);
+        Some(raised)
+    }
 }
 
 impl Desktop for MacDesktop {
@@ -498,6 +551,14 @@ impl Desktop for MacDesktop {
 
     fn screen_locked(&self) -> bool {
         crate::locked::session_screen_locked()
+    }
+
+    fn raise_window(&self, window_id: &str) -> DResult<u32> {
+        let t = self.target(window_id)?;
+        let (_, win) = self.ax_window(&t)?;
+        win.perform("AXRaise").map_err(|e| ax::ax_error(e, "raising the window"))?;
+        u32::try_from(t.window.pid)
+            .map_err(|_| DesktopError::TargetNotFound(format!("window {window_id}")))
     }
 
     fn permissions(&self) -> Permissions {
@@ -547,23 +608,12 @@ impl Desktop for MacDesktop {
     /// of normal windows through menus (0..=101: sheets, panels, popovers, a
     /// Save panel served by another process), in one window server query.
     fn window_ids_over(&self, frame: &Rect) -> DResult<Vec<String>> {
-        let mut ids: Vec<String> = cgwindows::on_screen()
-            .into_iter()
-            .filter(|w| {
-                (0..=101).contains(&w.layer)
-                    && w.frame.width >= 2.0
-                    && w.alpha > 0.0
-                    && w.frame.intersects(frame)
-            })
-            .map(|w| w.id.to_string())
-            .collect();
-        ids.sort();
-        Ok(ids)
+        cgwindows::outcome_window_ids(None, Some(frame))
+            .ok_or_else(|| DesktopError::Failed("the window list could not be read".into()))
     }
 
     fn peek_back(&self, expect: &Expect) -> Option<bool> {
-        let checks = self.checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        checks.get(expect.token)?.holds()
+        readback::Checks::peek_with(&self.checks, expect.token, readback::Check::holds)
     }
 
     fn read_back(&self, expect: &Expect) -> Option<bool> {
@@ -596,17 +646,7 @@ impl Desktop for MacDesktop {
     /// pasteboard's change count and the front app.
     fn world(&self) -> Option<World> {
         let own = std::process::id() as i32;
-        let mut windows: Vec<String> = cgwindows::on_screen()
-            .into_iter()
-            .filter(|w| {
-                w.pid != own
-                    && (0..=101).contains(&w.layer)
-                    && w.frame.width >= 2.0
-                    && w.alpha > 0.0
-            })
-            .map(|w| w.id.to_string())
-            .collect();
-        windows.sort();
+        let windows = cgwindows::outcome_window_ids(Some(own), None)?;
         // The window server's front app, as everywhere else here; unread
         // pieces make the whole unknown.
         Some(World {
@@ -644,11 +684,24 @@ impl Desktop for MacDesktop {
     }
 
     fn pointer(&self) -> Option<Point> {
-        // SAFETY: a null source makes a plain event at the pointer; released by Cf.
-        let event = sys::Cf::created(unsafe { sys::CGEventCreate(std::ptr::null()) })?;
-        // SAFETY: event is a live CGEvent.
-        let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
-        Some(Point { x: at.x, y: at.y })
+        idle::pointer_location()
+    }
+
+    /// The window server's on-screen windows front to back at the pointer:
+    /// the first of the target's app says over, the first normal window of
+    /// another app says covered. Windows above normal ones (the menu bar,
+    /// the Dock, this process's agent cursor, click-through overlays) are
+    /// passed over: most let the pointer through or sit outside the frame.
+    fn pointer_over(&self, window: &Window) -> bool {
+        let Some(p) = self.pointer() else { return false };
+        if !window.frame.contains(p) {
+            return false;
+        }
+        cgwindows::on_screen()
+            .into_iter()
+            .filter(|w| w.alpha > 0.0 && w.frame.contains(p))
+            .find(|w| w.pid == window.pid as i32 || w.is_app_window())
+            .is_none_or(|w| w.pid == window.pid as i32)
     }
 
     fn app_name(&self, window: &Window) -> Option<String> {
@@ -703,6 +756,9 @@ impl Desktop for MacDesktop {
         match target {
             CaptureTarget::Window(id) => {
                 let t = self.target(id)?;
+                // Chromium paints no window its app's other windows cover:
+                // raised inside its app for the capture (uncover).
+                let _uncovered = self.uncover_web(&t);
                 capture::window(t.window.id, &t.window.frame)
             }
             CaptureTarget::Display(id) => capture::display(id.as_deref()),
@@ -711,6 +767,9 @@ impl Desktop for MacDesktop {
 
     fn ui_tree(&self, window_id: &str, options: TreeOptions) -> DResult<UiTree> {
         let t = self.target(window_id)?;
+        // Chromium builds no page tree for a window its app's other windows
+        // cover: raised inside its app for the read (uncover).
+        let _uncovered = self.uncover_web(&t);
         let (_, window) = self.ax_window(&t)?;
         // A Chromium window shows its page only once asked.
         actions::show_web_content(&t, &window);
@@ -728,7 +787,7 @@ impl Desktop for MacDesktop {
             needs_siblings: &|depth| self.opened_needs_siblings(depth),
             launch_list: &|titles| roles::launch_by_items(titles, denies, &|n| names.resolve(n)),
         };
-        self.elements.tree(&t.id(), window, extra, options, &blocked, &filter)
+        self.elements.tree(&t.id(), window, extra, options, denies, &blocked, &filter)
     }
 
     fn set_menu_guard(&self, guard: Arc<dyn MenuGuard>) {
@@ -750,7 +809,7 @@ impl Desktop for MacDesktop {
         text: &str,
         delivery: Delivery,
     ) -> DResult<ActionOutcome> {
-        actions::type_text(self, window_id, element_id, text, delivery)
+        secure_field::type_text(self, window_id, element_id, text, delivery)
     }
 
     fn press_keys(
@@ -837,9 +896,8 @@ impl Desktop for MacDesktop {
         })
     }
 
-    // The person's focus is the active app (NSWorkspace): a non-activating
-    // panel (Spotlight, Raycast) holding the keyboard does not change it,
-    // and restoring "focus" to the panel's app would activate it.
+    // The person's focus is the active app (NSWorkspace): a non-activating panel (Spotlight,
+    // Raycast) holding the keyboard does not change it; restoring it would activate that app.
     fn focus_snapshot(&self) -> Option<FocusSnapshot> {
         let pid = active_pid()?;
         let app_id =

@@ -37,6 +37,14 @@ use crate::server::RenderService;
 #[path = "agent_session_share_relay.rs"]
 mod relay;
 
+#[path = "agent_session_share_fork.rs"]
+mod fork;
+
+#[path = "agent_session_share_room_start.rs"]
+mod start;
+pub(in crate::server) use start::name_app_in_invites;
+pub use start::{set_link_share_app_scheme, start_link_share_bridge};
+
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -211,7 +219,7 @@ impl Bridge {
 }
 
 fn shares(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 /// Runs `change` on one share; a `true` answer is written.
@@ -259,8 +267,11 @@ fn view(mux: &Mux, share_id: &str) -> Option<View> {
     change(mux, share_id, |s| {
         let room = |field: &str| s.room_str(field).map(str::to_owned);
         let active = s.guests.iter().filter(|g| g.state == GuestState::Active && s.live().is_ok());
-        let body = json!({"provision_key": s.provision_key, "secret_sha256": s.secret_sha256,
+        let mut body = json!({"provision_key": s.provision_key, "secret_sha256": s.secret_sha256,
             "expires_at": s.expires_at, "uses": s.uses_left});
+        if let Some(team) = &s.team_id {
+            body.set("team_id", json!(team));
+        }
         let view = View {
             url: room("url"),
             host_token: room("host_token"),
@@ -340,6 +351,7 @@ enum Put {
     Done {
         host_token: String,
         url_base: String,
+        team_acknowledged: bool,
     },
     /// The room answered no: the code create answers.
     Refused(&'static str),
@@ -387,12 +399,15 @@ async fn put(room: &Room, share_id: &str, token: &str, body: &Value) -> Put {
     let url = format!("{}/v1/chat-shares/{share_id}", room.url);
     let reply = call(reqwest::Method::PUT, &url, token, Some(body), room.timing.request).await;
     match reply {
-        Some((200..=299, body)) => match (
-            body.get("host_token").and_then(Value::as_str),
-            body.get("url_base").and_then(Value::as_str),
+        Some((200..=299, reply)) => match (
+            reply.get("host_token").and_then(Value::as_str),
+            reply.get("url_base").and_then(Value::as_str),
         ) {
             (Some(token), Some(base)) if valid_host_token(token) && valid_url_base(room, base) => {
-                Put::Done { host_token: token.into(), url_base: base.into() }
+                // Older rooms may accept the PUT while ignoring an unknown team_id.
+                let team_acknowledged =
+                    body.get("team_id").is_none_or(|team| reply.get("team_id") == Some(team));
+                Put::Done { host_token: token.into(), url_base: base.into(), team_acknowledged }
             }
             _ => Put::Unreachable,
         },
@@ -450,15 +465,23 @@ pub(super) fn provision(
         return Err("share.room_unreachable");
     };
     match runtime.block_on(put(&room, &share_id, &token, &body)) {
-        Put::Done { host_token, url_base } => {
-            if let Err(code) = adopt(mux, &share_id, &room.url, &host_token) {
+        Put::Done { host_token, url_base, team_acknowledged } => {
+            let opened = if team_acknowledged {
+                adopt(mux, &share_id, &room.url, &host_token)
+            } else {
+                abandon(mux, &share_id, true);
+                Err("share.room_refused")
+            };
+            if let Err(code) = opened {
                 delete(mux, &share_id, Some(Held::Host(room.url, Zeroizing::new(host_token))));
                 return Err(code);
             }
-            let secret =
-                created.get("secret").and_then(Value::as_str).unwrap_or_default().to_owned();
             let app = shares(mux).bridge.app_query();
-            created.set("url", json!(format!("{url_base}{app}#{secret}")));
+            let url = match created.get("secret").and_then(Value::as_str) {
+                Some(secret) => format!("{url_base}{app}#{secret}"),
+                None => format!("{}/i/{share_id}{app}", room.url),
+            };
+            created.set("url", json!(url));
             created.set("room", json!(room.url));
             host(mux, &share_id);
             Ok(created)
@@ -529,10 +552,12 @@ impl Drop for DeleteGuard {
         let shares = shares(&mux);
         shares.release_room_delete(&self.share_id);
         shares.rearm();
-        // A late PUT that found this worker in flight wrote its host token after the worker's
-        // last read: the queued `DELETE` runs now with it, not at the share's expiry.
+        // A late PUT or the expiry timer may have tried to start cleanup while this worker
+        // still held the claim. Check both after releasing it.
         if self.tokenless
-            && view(&mux, &self.share_id).is_some_and(|v| v.delete && v.host_token.is_some())
+            && view(&mux, &self.share_id).is_some_and(|v| {
+                v.delete && (v.host_token.is_some() || shares.now() >= v.expires_at)
+            })
         {
             delete(&mux, &self.share_id, None);
         }
@@ -680,7 +705,7 @@ fn delete_after(
 }
 
 /// Starts the share's host socket, or has the running one reconcile.
-fn host(mux: &Arc<Mux>, share_id: &str) {
+pub(super) fn host(mux: &Arc<Mux>, share_id: &str) {
     let bridge = &shares(mux).bridge;
     let mut hosts = bridge.hosts.lock().unwrap_or_else(|e| e.into_inner());
     if hosts.get(share_id).is_some_and(|(_, host)| host.send(Cmd::Reconcile).is_ok()) {
@@ -958,6 +983,7 @@ async fn session(
                     guests.retry(&mux, share_id, &guest);
                     continue;
                 }
+                Some(relay::Out::Room(frame)) => vec![frame],
                 None => continue,
             },
         };
@@ -1072,6 +1098,9 @@ impl Guests {
                 }
                 ask
             }
+            // A fork is decided here and built off this task (`agent_session_share_fork.rs`).
+            "guest_fork" => return fork::guest_fork(mux, share_id, frame, &self.out),
+            "guest_cancel" => relay::Ask::Cancel,
             "guest_typing" => relay::Ask::Typing(frame.get("on") == Some(&Value::Bool(true))),
             "older" => match frame.get("before_seq").and_then(Value::as_u64) {
                 Some(before) => relay::Ask::Older(before),
@@ -1109,7 +1138,8 @@ impl Guests {
         tries: u32,
     ) {
         self.waiting.remove(guest);
-        if !view(mux, share_id).is_some_and(|v| v.active.iter().any(|g| g == guest)) {
+        let Some(view) = view(mux, share_id) else { return };
+        if !view.active.iter().any(|g| g == guest) {
             return;
         }
         let bridge = &shares(mux).bridge;
@@ -1212,12 +1242,14 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
                 |name: &str| frame.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
             let redeem = Redeem {
                 share_id: share_id.to_owned(),
-                secret: field("secret"),
+                // A null secret is no secret (an account-only accept), never an empty one to check.
+                secret: frame.get("secret").filter(|v| !v.is_null()).map(|_| field("secret")),
                 name: field("name"),
                 attempt_id: field("attempt_id"),
                 // The account the room signed in: an invitee's (no secret then), or a signed-in
                 // guest's who joins by the link (with the secret).
                 account: frame.get("account").and_then(Value::as_str).map(str::to_owned),
+                team_id: frame.get("team_id").and_then(Value::as_str).map(str::to_owned),
                 // That account's profile picture (`https://`, else dropped by the redeem).
                 avatar_url: frame.get("avatar_url").and_then(Value::as_str).map(str::to_owned),
             };
@@ -1258,7 +1290,13 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
                 avatar_url: frame.get("avatar_url").and_then(Value::as_str).map(str::to_owned),
             };
             let directory = mux.session_state_directory();
-            let asked = shares(mux).request_access(directory.as_deref(), ask);
+            let name = ask.name.clone();
+            let asked = shares(mux).ask_access(directory.as_deref(), ask);
+            if let Ok((answer, Some((session, surface)))) = &asked {
+                // The account as recorded (trimmed, lowercased), as the Share dialog lists it.
+                let account = answer["account"].as_str().unwrap_or_default();
+                tell_owner_of_request(mux, session, *surface, &name, account);
+            }
             let request_id = frame.get("request_id").unwrap_or(&Value::Null);
             let attempt_id = frame.get("attempt_id").unwrap_or(&Value::Null);
             match asked {
@@ -1282,6 +1320,30 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
     }
 }
 
+/// Tells the owner a new access request waits on their chat, the way Google Docs mails an
+/// owner "X is requesting access": a notification (banner, sidebar mark, the ledger) on the
+/// surface showing the chat, which opens it; the Share dialog approves or declines.
+fn tell_owner_of_request(mux: &Mux, session: &str, surface: u64, name: &str, account: &str) {
+    let shown = super::chat_surface(mux, session, surface);
+    let who = if name.trim().is_empty() { account } else { name.trim() };
+    let title = format!("{who} asks to join this chat");
+    let body = if who == account {
+        "Open Share to approve or decline.".to_owned()
+    } else {
+        format!("{account} · Open Share to approve or decline.")
+    };
+    if let Err(error) = mux.post_notification_as(
+        &crate::workspace_registry::Actor::Daemon,
+        title,
+        body,
+        crate::mux::NotificationLevel::Info,
+        shown,
+        crate::mux::NotificationSource::Daemon,
+    ) {
+        eprintln!("cmux-tui: share access request notification failed: {error:#}");
+    }
+}
+
 /// Configures the room new links are provisioned in (`CMUX_SHARE_ROOM_URL`, else the build's
 /// default) and resumes every share bridged before a restart: an active share's host socket, a
 /// queued `DELETE`. A share a restart left provisioning never answered its create: it is revoked
@@ -1297,61 +1359,10 @@ impl Bridge {
     }
 }
 
-/// Names the build in every `invite_url` of an answer (an invite's, and each listed share's), the way a link's
-/// `url` does, so an invite made by a DEV, tagged or RC build opens in that build.
-pub(super) fn name_app_in_invites(answer: &mut Value, app_query: &str) {
-    if app_query.is_empty() {
-        return;
-    }
-    let name = |value: &mut Value| {
-        if let Some(Value::String(url)) = value.get_mut("invite_url") {
-            url.push_str(app_query);
-        }
-    };
-    name(answer);
-    if let Some(Value::Array(shares)) = answer.get_mut("shares") {
-        shares.iter_mut().for_each(name);
-    }
-}
-
-pub fn set_link_share_app_scheme(mux: &Arc<Mux>, scheme: Option<&str>) {
-    let scheme = scheme.filter(|s| *s != DEFAULT_APP_SCHEME && super::link::is_cmux_scheme(s));
-    *shares(mux).bridge.app_scheme.lock().unwrap_or_else(|e| e.into_inner()) =
-        scheme.map(str::to_owned);
-}
-
-pub fn start_link_share_bridge(mux: &Arc<Mux>, room: Option<&str>) {
-    let shares = shares(mux);
-    if !shares.bridge.configure(room, Timing::default()) {
-        eprintln!("cmux-tui: the link share room is invalid; link creation is disabled");
-    }
-    shares.serve(mux);
-    let Some(directory) = mux.session_state_directory() else { return };
-    let bridged = shares.with(Some(directory.as_path()), |all, _| {
-        let mut changed = false;
-        for share in all.iter_mut().filter(|s| s.state == ShareState::Provisioning) {
-            let bridged = share.room.is_some();
-            abandon_share(share, bridged);
-            changed = true;
-        }
-        let ids = all
-            .iter()
-            // Each active share gets its host socket again, each queued DELETE resumes.
-            .filter(|s| (s.state == ShareState::Active && s.room.is_some()) || s.delete_queued())
-            .map(|s| s.share_id.clone());
-        Ok((ids.collect::<Vec<_>>(), changed))
-    });
-    for id in bridged.unwrap_or_default() {
-        match view(mux, &id) {
-            Some(v) if v.delete => delete(mux, &id, None),
-            Some(v) if v.state == ShareState::Active => host(mux, &id),
-            _ => {}
-        }
-    }
-    expired(shares);
-    shares.settle(mux);
-}
-
 #[cfg(test)]
 #[path = "agent_session_share_room_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "agent_session_share_room_seeded_tests.rs"]
+mod seeded_tests;

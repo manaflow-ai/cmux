@@ -6,10 +6,10 @@
 // branch, harness and prompt with a preview against a sample event; limits); a run log; and the
 // template gallery. Nothing changes without a click. A new webhook's secret shows once and is
 // dropped from the page when the person says they saved it.
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { useCardMemory, useRowState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type {
   AutocloudAction,
@@ -64,7 +64,6 @@ function blankSpec(): AutocloudSpec {
 function Status({ run }: { run: Pick<AutocloudRun, "tone" | "statusLabel"> }) {
   return (
     <span className="accounts-status devices-status" data-tone={TONE[run.tone]}>
-      <span className="accounts-dot" aria-hidden="true" />
       {run.statusLabel}
     </span>
   );
@@ -367,7 +366,6 @@ function PreviewBlock({ preview }: { preview: AutocloudPreview | null }) {
       ))}
       <div className="row-title">
         <span className="accounts-status devices-status" data-tone={preview.matches ? "success" : "neutral"}>
-          <span className="accounts-dot" aria-hidden="true" />
           {preview.matchText}
         </span>
       </div>
@@ -397,16 +395,15 @@ function AutomationForm({
   const [spec, setSpec] = useState<AutocloudSpec>(start);
   const [sample, setSample] = useState<string | undefined>(undefined);
   const [preview, setPreview] = useState<AutocloudPreview | null>(null);
-  const actRef = useRef(act);
-  actRef.current = act;
+  const runPreview = useEffectEvent((isLive: () => boolean) => {
+    void act({ action: "preview", spec, sample }).then((answer) => {
+      if (isLive() && answer.ok && typeof answer.prompt === "string") setPreview(answer as AutocloudPreview);
+    });
+  });
   // The preview follows the form, a moment after the last keystroke (the CLI renders it, offline).
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => {
-      void actRef.current({ action: "preview", spec, sample }).then((answer) => {
-        if (live && answer.ok && typeof answer.prompt === "string") setPreview(answer as AutocloudPreview);
-      });
-    }, 250);
+    const timer = setTimeout(() => runPreview(() => live), 250);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -752,7 +749,8 @@ type Created = { url: string | null; secret: string; text?: string };
 
 export function AutomationsCard() {
   const store = useStore();
-  const [state, setState] = useState<AutocloudState | null>(null);
+  const enabled = useRowState("labs.automations").value === true;
+  const [state, setState] = useCardMemory<AutocloudState>("automations");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<FormOpen | null>(null);
   const [runLog, setRunLog] = useState<{
@@ -763,23 +761,26 @@ export function AutomationsCard() {
   const [created, setCreated] = useState<Created | null>(null);
   const refresh = useCallback(async () => {
     setState((await store.runAutocloud({ action: "refresh" })).state);
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
+    if (!enabled) return;
     void refresh();
-  }, [refresh]);
+  }, [enabled, refresh]);
   const act = useCallback<Act>(
-    async (action) => {
+    (action) => {
       const quiet = action.action === "preview" || action.action === "runs";
       if (!quiet) setBusy(true);
-      try {
-        const { answer, state: next } = await store.runAutocloud(action);
-        if (next) setState(next);
-        return answer;
-      } finally {
-        if (!quiet) setBusy(false);
-      }
+      return store
+        .runAutocloud(action)
+        .then(({ answer, state: next }) => {
+          if (next) setState(next);
+          return answer;
+        })
+        .finally(() => {
+          if (!quiet) setBusy(false);
+        });
     },
-    [store],
+    [store, setState],
   );
   const overview = state?.overview ?? null;
   const ready = overview?.ok === true && overview.available ? overview : null;
@@ -800,6 +801,7 @@ export function AutomationsCard() {
   };
   const listError =
     state?.error && state.error.action !== "create" && state.error.action !== "update" ? state.error : null;
+  if (!enabled) return null;
   return (
     <div className="hub-card" data-card="automationsCloud">
       <section className="group" data-autocloud-group="header">

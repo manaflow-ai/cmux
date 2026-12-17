@@ -17,8 +17,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cmux_next_step_text import step_run  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next.yml"
@@ -51,6 +55,29 @@ class HeavySuites(unittest.TestCase):
         self.assertIn(("SomeTests", "FooTests"), found)
         self.assertNotIn(("SomeTests", "PlainTests"), found)
         self.assertNotIn(("SomeTests", "FooBench"), found)
+
+    def test_frame_helpers_do_not_leak_between_test_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ("AppTests", "BrowserTests", "TestSupport"):
+                (root / directory).mkdir()
+            unrelated = root / "AppTests" / "Bench.swift"
+            unrelated.write_text("private final class FlippedView { func drawFrame() {} }\n")
+            (root / "TestSupport" / "Shared.swift").write_text("class SharedBench { func drawFrame() {} }\n")
+            (root / "BrowserTests" / "Views.swift").write_text(
+                "struct PlainTests { private class FlippedView {}\n    @Test func view() { FlippedView() } }\n")
+            (root / "BrowserTests" / "Bench.swift").write_text(
+                "struct SharedTests { @Test func bench() { SharedBench() } }\n")
+            expected = [("BrowserTests", "SharedTests")]
+            self.assertEqual([suite for suite in heavy.heavy_suites(root) if suite[0] == "BrowserTests"], expected)
+            read_text = Path.read_text
+
+            def check_read(path, *args, **kwargs):
+                self.assertNotEqual(path, unrelated)
+                return read_text(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", check_read):
+                self.assertEqual(heavy.heavy_suites(root, "BrowserTests"), expected)
 
     def test_a_nested_helper_type_is_not_read_as_a_suite(self) -> None:
         # run 40705037968 filtered on CmuxNextAppTests.Harness, a class nested in a suite: 0 tests ran.
@@ -122,6 +149,42 @@ class Limits(unittest.TestCase):
         self.assertEqual(heavy.limits(TESTS, "CmuxNextAppTests", "SidebarLagTests"),
                          (heavy.HANG_SECONDS, heavy.STUCK_SECONDS))
 
+    def test_timeout_lookup_reads_each_selected_target_file_at_most_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "SomeTests"
+            target.mkdir()
+            a = target / "A.swift"
+            b = target / "B.swift"
+            a.write_text("struct LaterTests {}\n"
+                         "@Suite(.timeLimit(.minutes(15)))\nstruct LongTests {}\n"
+                         "@Suite(.timeLimit(.minutes(0)))\nstruct ZeroTests {}\n")
+            b.write_text("@Suite(.timeLimit(.minutes(12)))\nstruct LaterTests {}\n"
+                         "@Suite(.timeLimit(.minutes(20)))\nstruct LongTests {}\n"
+                         "@Suite(.timeLimit(.minutes(15)))\nstruct ZeroTests {}\n"
+                         "struct PlainTests {}\n")
+            other = root / "OtherTests"
+            other.mkdir()
+            (other / "A.swift").write_text("@Suite(.timeLimit(.minutes(99)))\nstruct LongTests {}\n")
+            suites = [("SomeTests", name) for name in
+                      ("LaterTests", "LongTests", "ZeroTests", "PlainTests", "MissingTests", "LongTests")]
+            calls = []
+            read_text = Path.read_text
+
+            def count_read(path, *args, **kwargs):
+                calls.append(path)
+                return read_text(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", count_read):
+                declared = heavy.suite_time_limits(root, suites)
+            self.assertEqual(calls, [a, b])
+            self.assertEqual(declared, {("SomeTests", "LaterTests"): 720,
+                                        ("SomeTests", "LongTests"): 900,
+                                        ("SomeTests", "ZeroTests"): 0})
+            self.assertEqual(heavy.watchdog_limits(declared["SomeTests", "LongTests"]), (1200, 1020))
+            self.assertEqual(heavy.watchdog_limits(declared.get(("SomeTests", "PlainTests"), 0)),
+                             (heavy.HANG_SECONDS, heavy.STUCK_SECONDS))
+
     def test_runs_lists_every_heavy_suite_with_its_limits(self) -> None:
         out = subprocess.run([sys.executable, "-I", str(SCRIPT), str(TESTS), "--runs"], capture_output=True, text=True,
                              check=True).stdout.splitlines()
@@ -133,6 +196,9 @@ class Limits(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def setUp(self) -> None:
         self.steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
+        for s in self.steps:  # a moved step's commands, read from its script
+            if "run" in s:
+                s["run"] = step_run(s)
         self.names = [s.get("name", "") for s in self.steps]
 
     def step(self, prefix: str) -> dict:

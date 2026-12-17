@@ -8,7 +8,9 @@ import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
-import { MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
+import { importWithDom } from "./support/importWithDom";
+
+const { MODEL_PICKER } = await importWithDom(() => import("../src/agent-session/acpmux/composerSelectors"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -117,7 +119,7 @@ async function mount(chat: Chat) {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const acpmux = [
     ...BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({

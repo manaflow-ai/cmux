@@ -51,6 +51,9 @@ public final class AppLaunchRecord {
         self.snapshot = snapshot
     }
 
+    /// The saves of this launch (`LaunchRecordWriter.saves`); none with no file to save to.
+    public var saves: LaunchRecordSaves { writer?.saves ?? LaunchRecordSaves() }
+
     public func setImage(_ image: LaunchRecordImage?, forWindow id: String) {
         images[id] = image
         schedule()
@@ -72,38 +75,54 @@ public final class AppLaunchRecord {
 /// thing to say "ok this loads faster and settles without jostling" and it's another to say "ok
 /// it's already loaded""). When to write is Rust's coalescer (250 ms after the last change, at
 /// most 2 s after the first): Swift notes changes, arms one DemandTimer at its next due time (no
-/// polling), takes the snapshot on the main actor and writes it on BackgroundWork's files lane.
-/// The quit and the update's relaunch flush it (`flush`, `flushNow`).
+/// polling), gathers the windows' values on the main actor, and encodes, compares and writes the
+/// JSON on BackgroundWork's files lane (the main thread neither encodes nor parses it).
+/// The quit and the update's relaunch flush it (`flush`, `flushNow`); only `writeBeforeExit`, the last
+/// chance in `applicationWillTerminate`, writes on the main thread.
 @MainActor
 public final class LayoutCacheWriter {
     private let path: String?
     private let work: BackgroundWork
     private let restored: @MainActor () -> Bool
-    /// The cache's JSON (cmux-layout-cache `LayoutCache`) for every window now; nil writes nothing.
-    private let snapshot: @MainActor () -> String?
+    /// Every window's values now, gathered on the main actor, as the encode of the cache's JSON
+    /// (cmux-layout-cache `LayoutCache`) that runs off it; nil writes nothing.
+    public typealias Snapshot = @MainActor () -> (@Sendable () -> String?)?
+    private let snapshot: Snapshot
     /// The coalescer's address (0: none), a plain value, so the nonisolated deinit can free it; it
     /// is used on the main actor only (the coalescer is single-threaded).
     private let coalescerAddress: UInt
     private var coalescer: OpaquePointer? { OpaquePointer(bitPattern: coalescerAddress) }
     private let timer = DemandTimer(owner: "layout-cache.write")
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "layout-cache")
-    /// The JSON last on disk: an unchanged snapshot writes nothing. (Rust's coalescer has the same
-    /// check, `needs_write`, but its C ABI joins it to the write; TODO: call it once it is exported.)
-    private var lastWritten: String?
+    /// The JSON last on disk and its coalescer key (`cmux_layout_cache_write_keyed`): an unchanged
+    /// snapshot writes nothing, compared off the main actor. (Rust's coalescer has the same check,
+    /// `needs_write`, but its C ABI joins it to the write.)
+    private var lastWritten: (json: String, key: UInt64)?
     /// Counts notes, so one that lands during a write is noted again after `wrote` clears it.
     private var generation: UInt64 = 0
     private var requested = false
     private var drain: Task<Void, Never>?
+    /// The windows' values `flushNow` gathered, for the drain's next write in place of a fresh gather
+    /// (the windows may leave the screen before it runs), and the `generation` they were gathered at.
+    private var pinned: (@Sendable () -> String?)?
+    private var pinnedGeneration: UInt64?
 
-    public init(bundleID: String?, work: BackgroundWork,
-                restored: @escaping @MainActor () -> Bool,
-                snapshot: @escaping @MainActor () -> String?) {
-        path = bundleID.flatMap { bundleID in
+    public convenience init(bundleID: String?, work: BackgroundWork,
+                            restored: @escaping @MainActor () -> Bool,
+                            snapshot: @escaping Snapshot) {
+        self.init(path: bundleID.flatMap { bundleID in
             let support = LaunchTimesFile.supportDirectory(bundleID: bundleID).path
             guard let raw = cmux_layout_cache_path(support) else { return nil }
             defer { cmux_layout_cache_string_free(raw) }
             return String(cString: raw)
-        }
+        }, work: work, restored: restored, snapshot: snapshot)
+    }
+
+    /// The cache at `path` (nil writes nothing); tests give a temporary one.
+    init(path: String?, work: BackgroundWork,
+         restored: @escaping @MainActor () -> Bool,
+         snapshot: @escaping Snapshot) {
+        self.path = path
         self.work = work
         self.restored = restored
         self.snapshot = snapshot
@@ -145,24 +164,56 @@ public final class LayoutCacheWriter {
     public func flush() async {
         timer.cancel()
         guard restored(), let coalescer else { return }
-        if cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil { request() }
+        // What `flushNow` gathered, with no change noted since, is what this would write: await it
+        // rather than gather again (the update relaunch's windows have left the screen by now).
+        let covered = drain != nil && pinnedGeneration == generation
+        if !covered, cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil { request() }
         await drain?.value
     }
 
-    /// Where the caller cannot await (quit requested, update relaunch decided, `applicationWillTerminate`):
-    /// a pending change is written now on the main thread (one ≤512 KiB file). With a write in
-    /// flight it only asks the drain for one more, which the quit's awaited `flush` waits for (a
-    /// write here could land before the older one in flight).
-    public func flushNow() {
+    /// Where the caller cannot await (quit requested, update relaunch decided): the windows' values
+    /// are gathered now, on the main actor, and the drain encodes, compares and writes them on
+    /// BackgroundWork's files lane, after any write in flight (so an older one cannot land after
+    /// it); the quit's awaited `flush` waits for that write. The main thread never touches the disk
+    /// here: the write's rename held it 2.4 s at an update relaunch (hang b47f440629). When `force`
+    /// is true (an update relaunch about to hide windows), the values are gathered even if the
+    /// coalescer was not marked dirty (the drain still skips a JSON equal to `lastWritten`).
+    public func flushNow(force: Bool = false) {
+        timer.cancel()
+        guard restored(), let coalescer, path != nil,
+              force || cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil,
+              let encode = snapshot() else { return }
+        pinned = encode
+        pinnedGeneration = generation
+        request()
+    }
+
+    /// The last chance, in `applicationWillTerminate` (nothing after it can await, and the process
+    /// ends after it returns): what the quit's awaited `flush` missed is written on this thread. After
+    /// that flush nothing is pending and this writes nothing. With a write in flight it only asks the
+    /// drain for one more (a write here could land before the older one in flight).
+    public func writeBeforeExit() {
         timer.cancel()
         guard restored(), let coalescer, let path,
               cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil else { return }
         guard drain == nil else { requested = true; return }
-        guard let json = snapshot() else { return }
-        switch cmux_layout_cache_coalescer_write(coalescer, path, json) {
-        case 1, 0: lastWritten = json
-        default: logger.error("layout cache write failed at quit")
+        guard let json = snapshot()?() else { return }
+        if let last = lastWritten, json == last.json { return }
+        var key: UInt64 = 0
+        if cmux_layout_cache_write_keyed(path, json, &key) == 0 {
+            lastWritten = (json, key)
+            _ = cmux_layout_cache_coalescer_wrote_key(coalescer, key)
+        } else {
+            logger.error("layout cache write failed at exit")
         }
+    }
+
+    /// What one off-main write did (`request`).
+    private enum Write: Sendable {
+        case nothing
+        case unchanged(key: UInt64)
+        case wrote(json: String, key: UInt64)
+        case failed(Int32)
     }
 
     private func request() {
@@ -172,23 +223,28 @@ public final class LayoutCacheWriter {
         drain = Task { [self] in
             while requested {
                 requested = false
-                guard let path, let coalescer, let json = snapshot() else { continue }
-                if json == lastWritten {
-                    _ = cmux_layout_cache_coalescer_wrote(coalescer, json)
-                    continue
-                }
-                let noted = generation
+                let gathered = pinned
+                pinned = nil
+                guard let path, let coalescer, let encode = gathered ?? snapshot() else { continue }
+                let last = lastWritten, noted = generation
                 do {
-                    let result = try await work.run(.bestEffort, mayBlock: .files, shutdown: .blockShutdown) {
-                        cmux_layout_cache_write(path, json)
+                    let outcome = try await work.run(.bestEffort, mayBlock: .files, shutdown: .blockShutdown) { () -> Write in
+                        guard let json = encode() else { return .nothing }
+                        if let last, json == last.json { return .unchanged(key: last.key) }
+                        var key: UInt64 = 0
+                        let result = cmux_layout_cache_write_keyed(path, json, &key)
+                        return result == 0 ? .wrote(json: json, key: key) : .failed(result)
                     }
-                    if result == 0 {
-                        lastWritten = json
-                        _ = cmux_layout_cache_coalescer_wrote(coalescer, json)
+                    switch outcome {
+                    case .nothing: continue
+                    case .unchanged(let key): _ = cmux_layout_cache_coalescer_wrote_key(coalescer, key)
+                    case .wrote(let json, let key):
+                        lastWritten = (json, key)
+                        _ = cmux_layout_cache_coalescer_wrote_key(coalescer, key)
                         // A change noted while the file was written is not in it: note it again.
                         if generation != noted { cmux_layout_cache_coalescer_note(coalescer, Self.nowMs()) }
                         arm()
-                    } else {
+                    case .failed(let result):
                         // Still pending: the next change's note writes it again (no retry timer on a disk that refuses).
                         logger.error("layout cache write failed: \(result, privacy: .public)")
                     }

@@ -4,7 +4,6 @@
 // create popover, the inline editor, the keyboard's current message and a short notice.
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Strings } from "../shared/i18n";
-import { useLasting } from "../../ui/lasting";
 import { AttachmentContext } from "./AttachmentViews";
 import { AvatarContext } from "./avatars";
 import { Avatar, ChannelMark, PicturesContext } from "./Avatar";
@@ -21,6 +20,7 @@ import { HomeIcon } from "./icons";
 import {
   activityAt,
   channelIds,
+  chiefNamer,
   chiefState,
   chronological,
   conversationName,
@@ -34,7 +34,6 @@ import {
   threadSummaries,
   threadOf,
   timelineRows,
-  withChiefNames,
   withDraft,
 } from "./model";
 import type { PaletteItem } from "./Palette";
@@ -57,6 +56,7 @@ import { useWebSwapHold } from "../shared/useWebSwapHold";
 import { DetailToggle, useDetail } from "./presentation";
 import { sliceWhole } from "../../ui/wholeChars";
 import { KeyHint } from "../../ui/KeyHint";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 const NOTICE_MS = 1600;
 
@@ -141,11 +141,13 @@ export function HomeChannelsPage({
   const column = useRef<HTMLDivElement | null>(null);
   const me = snap.me?.id;
   const channels = useMemo(() => channelIds(snap.conversations.values(), me), [snap.conversations, me]);
+  // The renamed conversations of the last pass, kept while their input and name hold (model.ts).
+  const [renameChiefs] = useState(chiefNamer);
   // A Chief's direct message shows the Chief's current name (its record), not the name its
   // conversation was made with ("Chief" for every brain's own DM).
   const conversations = useMemo(
-    () => withChiefNames(snap.conversations, channels, me, sheetState.chiefs),
-    [snap.conversations, channels, me, sheetState.chiefs],
+    () => renameChiefs(snap.conversations, channels, me, sheetState.chiefs),
+    [renameChiefs, snap.conversations, channels, me, sheetState.chiefs],
   );
   const open = snap.selected ? conversations.get(snap.selected) : undefined;
   const pendingByKey = useMemo(() => new Map(snap.pending.map((entry) => [entry.key, entry])), [snap.pending]);
@@ -182,9 +184,6 @@ export function HomeChannelsPage({
   );
   const mentionable = useMemo(() => others(open, me), [open, me]);
   const online = snap.connection === "online";
-  // The header says the page is offline or connecting only once that has lasted past the grace
-  // (ui/lasting.ts): a daemon restart or a dropped link that comes back shows nothing.
-  const offlineLasting = useLasting(!online);
   const name = open ? conversationName(open, me) : "";
   const channel = open ? channels.has(open.id) : false;
   const place = channel ? `#${name}` : name;
@@ -232,18 +231,21 @@ export function HomeChannelsPage({
   };
   // New Cloud Machine runs the app's own action, which shows its sheet; only the app host has it.
   const host = store.host;
-  const newCloudMachine = host
-    ? () =>
-        void host.call<{ ran?: boolean }>(APP_ACTION_RUN, { action: NEW_CLOUD_MACHINE }).then(
-          // An action the app did not run (turned off, unavailable) answers `ran: false`; one that
-          // ran and then stopped (sign-in declined) says so in the app.
-          (reply) => {
-            if (reply?.ran === false) say(t("notice.cloudNotRun"));
-          },
-          // A refusal shows as the page's own short notice; the host's words stay in its log.
-          () => say(t("notice.cloudNotRun")),
-        )
-    : undefined;
+  // No New Cloud Machine, nor word of the Cloud inbox, while cmux Cloud is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const newCloudMachine =
+    host && cloudOn
+      ? () =>
+          void host.call<{ ran?: boolean }>(APP_ACTION_RUN, { action: NEW_CLOUD_MACHINE }).then(
+            // An action the app did not run (turned off, unavailable) answers `ran: false`; one that
+            // ran and then stopped (sign-in declined) says so in the app.
+            (reply) => {
+              if (reply?.ran === false) say(t("notice.cloudNotRun"));
+            },
+            // A refusal shows as the page's own short notice; the host's words stay in its log.
+            () => say(t("notice.cloudNotRun")),
+          )
+      : undefined;
   const copyLink = (message?: HomeMessage, conversation = snap.selected) => {
     if (!conversation || !navigator.clipboard) return;
     // The notice only when the copy happened.
@@ -332,12 +334,17 @@ export function HomeChannelsPage({
     [measured, listShown, snap.selected, selectionMessage],
   );
   useHostSelection(store.host, selection);
-  const moveList = (delta: 1 | -1, unreadOnly: boolean): boolean => {
-    // The order the list shows: my pins first, then newest activity.
+  // The order the list shows (my pins first, then newest activity) and each conversation's place in
+  // it, once per change of the conversations: a move finds the selection without a pass over them.
+  const listed = useMemo(() => {
     const { pinned, rest } = listOrder(snap.conversations.values());
     const order = [...pinned, ...rest];
+    return { order, place: new Map(order.map((c, index) => [c.id, index])) };
+  }, [snap.conversations]);
+  const moveList = (delta: 1 | -1, unreadOnly: boolean): boolean => {
+    const { order } = listed;
     const n = order.length;
-    const start = order.findIndex((c) => c.id === snap.selected);
+    const start = snap.selected === undefined ? -1 : (listed.place.get(snap.selected) ?? -1);
     const base = start < 0 ? (delta > 0 ? -1 : n) : start;
     for (let step = 1; step <= n; step += 1) {
       const next = order[(((base + delta * step) % n) + n) % n];
@@ -452,7 +459,7 @@ export function HomeChannelsPage({
         mark: <HomeIcon name="compose" size={16} />,
         run: () => store.sheets.open({ kind: "newMessage" }),
       });
-    if (online && caps.chiefs)
+    if (online && caps.chiefs && sheetState.canCreateChief)
       items.push({
         id: "a:new-chief",
         group: "actions",
@@ -576,12 +583,16 @@ export function HomeChannelsPage({
                 onSelect={select}
                 onOpenPalette={() => setPalette(true)}
                 onCompose={online && caps.start ? () => store.sheets.open({ kind: "newMessage" }) : undefined}
-                onNewChief={online && caps.chiefs ? () => store.sheets.open({ kind: "newChief" }) : undefined}
+                onNewChief={
+                  online && caps.chiefs && sheetState.canCreateChief
+                    ? () => store.sheets.open({ kind: "newChief" })
+                    : undefined
+                }
                 onNewCloudMachine={newCloudMachine}
                 cloudEntry={cloudEntry}
                 actions={rowActions}
                 chiefs={sheetState.chiefs}
-                cloudError={snap.cloudError}
+                cloudError={cloudOn ? snap.cloudError : undefined}
               />
               <section
                 className={`lg-main${snap.thread && !chiefPage ? " with-sheet" : ""}`}
@@ -653,11 +664,6 @@ export function HomeChannelsPage({
                         >
                           <HomeIcon name="bulletList" size={16} />
                         </button>
-                      )}
-                      {offlineLasting && (
-                        <output className="lg-connection">
-                          {t(snap.connection === "connecting" ? "connection.connecting" : "connection.offline")}
-                        </output>
                       )}
                       {notice && <output className="lg-notice">{notice}</output>}
                       {/* Who else has the chat open: the agent chat's faces (multiplayer/Faces.tsx). */}

@@ -30,19 +30,32 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
         }
     }
 
-    /// One agent chat in the Unread or Running list: the sidebar's name and harness.
+    /// One agent chat in the Unread or Running list (Leo, 2026-12-01: "we need to be able to
+    /// actually surface the names of the chats and/or workspaces"). The app fills the chat's own
+    /// fields; Rust (cmux-action-catalog `chat_rows`) words the row from them: its name and
+    /// workspace (``title`` on a row) and the full name (``name``, the row's tooltip).
     public struct Chat: Sendable, Hashable {
         /// The acpmux session id; a click opens the chat in its workspace.
         public var id: String
-        /// The chat's title, as the sidebar names it.
+        /// The chat's title, as the sidebar names it; on a row, its name and workspace.
         public var title: String
         /// The harness id (`claude-code`, `codex`), whose mark the row shows; nil draws the fallback.
         public var harness: String?
+        /// The workspace the chat is in, by its sidebar name; nil when it is in none.
+        public var workspace: String?
+        /// The chat's folder name, what the row names when the chat has no name and no workspace.
+        public var project: String?
+        /// A row's full chat name, for its tooltip (from Rust).
+        public var name: String?
 
-        public init(id: String, title: String, harness: String? = nil) {
+        public init(id: String, title: String, harness: String? = nil, workspace: String? = nil, project: String? = nil,
+                    name: String? = nil) {
             self.id = id
             self.title = title
             self.harness = harness
+            self.workspace = workspace
+            self.project = project
+            self.name = name
         }
     }
 
@@ -141,6 +154,8 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
     public var updateReady: Bool
     /// Show/Hide All Windows' system-wide key is on (`app.globalHotKey`): Open cmux shows it.
     public var showsGlobalKey: Bool
+    /// What Sign In signs in to ("Signs in to cmux.com"), the line under it while signed out; nil hides it.
+    public var signInBackend: String?
 
     /// - Parameters:
     ///   - account: The signed-in account, nil when signed out.
@@ -152,9 +167,12 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
     ///   - unread: The Unread list; empty hides the section.
     ///   - running: The Running list; empty hides the section.
     ///   - keepingAwake: cmux keeps the Mac awake; nil hides the line.
+    ///   - signInBackend: What Sign In signs in to, shown under it while signed out; nil hides it.
     public init(account: Account? = nil, agentsWorking: Int = 0, agentsNeedingInput: Int = 0,
                 updateReady: Bool = false, showsGlobalKey: Bool = false, computerUse: ComputerUse? = nil,
-                unread: Chats = Chats(), running: Chats = Chats(), keepingAwake: KeepingAwake? = nil) {
+                unread: Chats = Chats(), running: Chats = Chats(), keepingAwake: KeepingAwake? = nil,
+                signInBackend: String? = nil) {
+        self.signInBackend = signInBackend
         self.computerUse = computerUse
         self.keepingAwake = keepingAwake
         self.unread = unread

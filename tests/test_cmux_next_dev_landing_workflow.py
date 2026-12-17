@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cmux-next.yml's landing compile: every feat-cmux-next landing compiles the DEV Release app at once.
+"""The landing compile (cmux-next-dev-landing.yml, split out of cmux-next.yml for its size): every feat-cmux-next landing compiles the DEV Release app at once.
 
 dev-landing-place (scripts/ci/dev_landing_place.py) picks the owned Mac whose cache is nearest,
 dev-landing-compile compiles there and records the app under the reuse key the DEV run reads,
@@ -8,6 +8,7 @@ landings only, never cancelled, one producer of a landing's DEV app, never Black
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,7 @@ import dev_release_product_reuse as reuse  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import inline_steps, step_run  # noqa: E402
 
 
 def runner(job) -> str:
@@ -35,7 +37,10 @@ def runner(job) -> str:
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.jobs = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        # The landing jobs live in cmux-next-dev-landing.yml; the DEV run's jobs they pair with stay in cmux-next.yml.
+        def jobs(name):
+            return yaml.load(inline_steps((ROOT / ".github/workflows" / name).read_text()), Loader=yaml.BaseLoader)["jobs"]
+        cls.jobs = {**jobs("cmux-next-dev-landing.yml"), **jobs("cmux-next.yml")}
 
     def test_only_feat_cmux_next_landings_run_it(self):
         condition = self.jobs["dev-landing-place"]["if"]
@@ -65,7 +70,7 @@ class WorkflowTests(unittest.TestCase):
         job = self.jobs["dev-landing-compile"]
         self.assertIn(job["name"], reuse.PRODUCER_JOBS, "the DEV run's lookup refuses a record of an unknown job")
         steps = {step.get("name"): step for step in job["steps"]}
-        self.assertIn("job_input_fingerprint.py dev-release-product", steps["Look up the DEV Release app compiled on the same inputs"]["run"])
+        self.assertIn("job_input_fingerprint.py dev-release-product", step_run(steps["Look up the DEV Release app compiled on the same inputs"]))
         self.assertEqual(steps["Upload the cmux NEXT DEV Release app"]["with"]["name"],
                          reuse.PRODUCT_PREFIX + "${{ github.sha }}")
         self.assertEqual(steps["Upload the DEV Release app record"]["with"]["name"],
@@ -85,7 +90,7 @@ class WorkflowTests(unittest.TestCase):
         upload = steps["Record this host's cache for the next landing's placement"]
         self.assertEqual(upload["with"]["name"], place.HOLDER_PREFIX + "${{ steps.report.outputs.holder }}")
         self.assertEqual(upload["with"]["overwrite"], "true")
-        self.assertIn("scripts/cmux-next/dev-cas-holder.sh", steps["Report the landing compile"]["run"])
+        self.assertIn("scripts/cmux-next/dev-cas-holder.sh", step_run(steps["Report the landing compile"]))
         # The DEV run's host build moves a host's cache too.
         dev = {step.get("name"): step for step in self.jobs["cmux-scheme-compile"]["steps"]}
         self.assertIn("scripts/cmux-next/dev-cas-holder.sh", dev["Record this host's cache for the next landing's placement"]["run"])
@@ -106,7 +111,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("run_attempt", job["if"])
         place_env = {s.get("id"): s for s in job["steps"]}["place"]["env"]
         self.assertEqual(place_env["NIGHTLY_LABEL"],
-                         "${{ vars.CI_DEV_COMPILE_NIGHTLY_RUNNER || 'glaeda-nightly-std-xcode-26.6' }}")
+                         "${{ vars.CI_DEV_COMPILE_NIGHTLY_RUNNER || 'mac-nightly' }}")
         runs_on = self.jobs["cmux-scheme-compile"]["runs-on"]
         self.assertIn("needs.dev-daily-place.outputs.runs_on != '' && fromJSON(needs.dev-daily-place.outputs.runs_on)", runs_on)
         self.assertNotIn("github.run_attempt == 1 && needs.dev-daily-place", runs_on)
@@ -115,7 +120,7 @@ class WorkflowTests(unittest.TestCase):
         # Only when the compile runs: its own tree condition, word for word.
         compile_if = self.jobs["cmux-scheme-compile"]["if"]
         # The label guard (tests/test_ci_label_events_skip_full_ci.py) ends every if; the tree comes before it.
-        compile_if = compile_if[:compile_if.rindex(") && !(github.event_name == 'pull_request'")] + " }}"
+        compile_if = compile_if[:compile_if.rindex(") && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request'")] + " }}"
         tree = compile_if[compile_if.index("((inputs.same_tree_sha == ''"):].rstrip(" }")[:-2]
         self.assertIn(tree, job["if"])
         # Only a run whose DEV Release app gets built: the Release step's dispatch condition, word for word
@@ -127,6 +132,11 @@ class WorkflowTests(unittest.TestCase):
         for clause in ("github.ref == 'refs/heads/feat-cmux-next'", "inputs.dev_daily_sha == github.sha",
                        "inputs.dev_daily_sha == inputs.same_tree_sha"):
             self.assertIn(clause, dispatch)
+        # A job that needs push-head-preflight reads its output only in the job-level form, which a pull request also
+        # passes (tests/test_cmux_next_checks_workflow.py); the Release step (push-only since #64544) reads it bare.
+        # In a workflow_dispatch run the two are the same condition.
+        current = "needs.push-head-preflight.outputs.current == 'true'"
+        dispatch = dispatch.replace(current, "(github.event_name == 'pull_request' || " + current + ")")
         self.assertIn(" && " + dispatch + " && " + tree, job["if"])
         require = {s.get("name"): s for s in self.jobs["cmux-scheme-compile"]["steps"]}[
             "Require the requested DEV daily commit"]
@@ -169,6 +179,77 @@ class WorkflowTests(unittest.TestCase):
         landing = self.jobs["dev-landing-place"]["if"]
         self.assertIn("github.repository == 'manaflow-ai/cmux'", landing)
         self.assertIn("format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) != '0'", landing)
+
+
+# The split (cmux-next-dev-landing.yml out of cmux-next.yml). cmux-next-dev-landing.yml is a part of cmux-next.yml, split out so cmux-next.yml stays under GitHub's workflow size
+# limit (tests/test_ci_workflow_file_size.py). It is a second top-level workflow, not a reusable one: a called
+# workflow's check runs are named "caller / callee", and the gates match the bare job names.
+#
+# These keep the split a split: the landing file starts on the same feat-cmux-next pushes with the same env, its jobs
+# keep their check names, and no job in either file needs or reads a job of the other, so each file's run graph is
+# whole on its own. A job moves to the landing file only with its whole needs component.
+WORKFLOWS = ROOT / ".github" / "workflows"
+NEXT = WORKFLOWS / "cmux-next.yml"
+LANDING = WORKFLOWS / "cmux-next-dev-landing.yml"
+# The check-run names the gates and scripts read (scripts/ci/base_red_excuse.py, dev_landing_place.py).
+LANDING_NAMES = {
+    "dev-landing-place": "cmux NEXT DEV landing placement",
+    "dev-landing-compile": "cmux NEXT DEV Release compile (landing)",
+}
+NEEDS_READ = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)\.")
+
+
+def load_workflow(path: Path) -> dict:
+    # BaseLoader: `on` stays the key "on", and every scalar stays the text written.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def needs_of(job: dict) -> set[str]:
+    value = job.get("needs") or []
+    named = {value} if isinstance(value, str) else set(value)
+    return named | set(NEEDS_READ.findall(yaml.safe_dump(job)))
+
+
+class DevLandingSplit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.next = load_workflow(NEXT)
+        cls.landing = load_workflow(LANDING)
+
+    def test_the_landing_jobs_keep_their_check_names(self) -> None:
+        jobs = self.landing["jobs"]
+        self.assertEqual(set(jobs), set(LANDING_NAMES))
+        for job_id, name in LANDING_NAMES.items():
+            self.assertEqual(jobs[job_id]["name"], name)
+
+    def test_no_job_is_in_both_files(self) -> None:
+        both = set(self.next["jobs"]) & set(self.landing["jobs"])
+        self.assertEqual(both, set())
+
+    def test_no_job_needs_or_reads_a_job_of_the_other_file(self) -> None:
+        for mine, other in ((self.landing, self.next), (self.next, self.landing)):
+            foreign = set(other["jobs"]) - set(mine["jobs"])
+            for job_id, job in mine["jobs"].items():
+                with self.subTest(job=job_id):
+                    self.assertEqual(needs_of(job) & foreign, set())
+
+    def test_it_starts_on_the_same_feat_cmux_next_pushes(self) -> None:
+        mine, theirs = self.landing["on"], self.next["on"]
+        self.assertEqual(set(mine), {"push"}, "the landing jobs only ever run on a push")
+        self.assertEqual(mine["push"]["branches"], ["feat-cmux-next"])
+        self.assertIn("feat-cmux-next", theirs["push"]["branches"])
+        self.assertEqual(mine["push"].get("paths"), theirs["push"].get("paths"))
+        self.assertEqual(mine["push"].get("paths-ignore"), theirs["push"].get("paths-ignore"))
+
+    def test_it_runs_with_the_same_env_and_permissions(self) -> None:
+        self.assertEqual(self.landing["env"], self.next["env"])
+        self.assertEqual(self.landing["permissions"], self.next["permissions"])
+
+    def test_its_placement_runs_only_on_a_push(self) -> None:
+        # Each landing job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay (RFD 0284).
+        jobs = self.landing["jobs"]
+        self.assertIn("github.event_name == 'push'", jobs["dev-landing-place"]["if"])
+
 
 
 if __name__ == "__main__":

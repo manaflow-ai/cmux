@@ -1,16 +1,14 @@
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 import CmuxNextDesign
-import CoreGraphics
 import Foundation
 @testable import CmuxNextApp
-import CmuxNextChiefPetWiring
 @testable import CmuxNextSidebar
 import Testing
 
 /// Leo 2026-10-20: an optional Chief item in the sidebar (off by default, placed like any item)
 /// that tells the truth about the Chief (needs you while a turn waits on a permission, working
-/// while one runs, else idle), with its subagents under it. Folded, the list hides only idle
+/// while one runs, else idle), with its subagents under it. Folded, the list hides idle
 /// subagents, never an active one.
 @MainActor
 struct ChiefSidebarItemTests {
@@ -47,12 +45,80 @@ struct ChiefSidebarItemTests {
         #expect(Self.status([Self.lane("optchat-6b68ac4a-9", .idle), Self.lane("optchat-6b68ac4a-10", .failed)]) == .error)
     }
 
+    // Count the actual lane reads, independent of machine speed and compiler timings.
+    private nonisolated final class LaneReads { var count = 0 }
+    private nonisolated struct CountedLanes: Collection {
+        let lanes: [AgentActivityLane]
+        let reads: LaneReads
+        var startIndex: Int { lanes.startIndex }
+        var endIndex: Int { lanes.endIndex }
+        func index(after i: Int) -> Int { lanes.index(after: i) }
+        subscript(i: Int) -> AgentActivityLane {
+            reads.count += 1
+            return lanes[i]
+        }
+    }
+
+    @Test func chiefStatusVisitsEachLaneOnce() {
+        let lanes = (0..<10_000).map { i in
+            Self.lane(i % 100 == 0 ? "optchat-home-\(i)" : "ordinary-agent-\(i)", i % 29 == 0 ? .failed : .idle)
+        }
+        let reads = LaneReads()
+        let status = SidebarTransientItem.chiefStatus(lanes: CountedLanes(lanes: lanes, reads: reads))
+        #expect(status.activity == .idle)
+        #expect(status.badge == nil)
+        #expect(reads.count == lanes.count)
+    }
+
+    @Test func chiefStatusMatchesPriorAggregation() {
+        // Include equal turn numbers, a deduped name, a missing turn number, non-Chief
+        // sessions, and both active and ended subagents. The old two-pass expression is the oracle.
+        let names = ["optchat-home-0", "optchat-home-9", "optchat-home-9-2", "optchat--2",
+                     "optchat-sub-home-a1", "optchat-compact-home-3", "ordinary-agent"]
+        let states: [AgentActivityLane.State] = [.working, .input, .failed, .lost, .idle]
+        let pool = names.flatMap { name in states.map { Self.lane(name, $0) } }
+        for first in pool {
+            for second in pool {
+                let lanes = [first, second]
+                let turns = lanes.filter { ChiefSessionRole(name: $0.name) == .turn }
+                let attention = lanes.count(where: { ChiefSessionRole(name: $0.name) == .subagent && $0.state == .input })
+                let actual = SidebarTransientItem.chiefStatus(lanes: lanes)
+                #expect(actual.activity == SidebarTransientItem.chiefActivity(turns: turns))
+                #expect(actual.badge == (attention > 0 ? attention : nil))
+            }
+        }
+    }
+
     @Test func compactorsAndSubagentsAreNotTheChiefsTurns() {
         let status = SidebarTransientItem.chiefStatus(lanes: [Self.lane("optchat-compact-6b68ac4a-3", .working),
                                                               Self.lane("optchat-sub-6b68ac4a-a2", .input)])
         #expect(status.activity == .idle)
         // The waiting subagent counts on the item instead.
         #expect(status.badge == 1)
+    }
+
+    /// cmux#65795: an October subagent whose resumed turn failed, and a fork of it made later, sat under the Chief with
+    /// red marks and a "2" badge. A dead subagent (failed or lost, however new) never draws under the Chief, folded or
+    /// not, and counts on no badge; the Chief pane's Subagents menu still lists it with its error.
+    @Test func deadSubagentsNeverDrawUnderTheChiefAndCountOnNoBadge() {
+        func sub(_ name: String, _ state: AgentActivityLane.State, _ title: String) -> AgentActivityLane {
+            AgentActivityLane(id: "id-" + name, name: name, title: title, peer: nil, parent: "optchat-chief:b902d10e",
+                              state: state, since: Date(), error: state == .failed ? "Failed to authenticate" : nil, harness: "claude",
+                              createdAt: Date())
+        }
+        let lanes = [sub("optchat-sub-b902d10e-a18", .failed, "Fix agent split layouts"),
+                     sub("optchat-sub-b902d10e-a18-fork", .failed, "Fix agent split layouts (fork)"),
+                     sub("optchat-sub-b902d10e-a19", .lost, "Lost one"),
+                     sub("optchat-sub-b902d10e-a20", .working, "Working one"),
+                     sub("optchat-sub-b902d10e-a21", .input, "Waiting one")]
+        #expect(Self.rows(lanes).map(\.info.title) == ["Working one", "Waiting one"])
+        #expect(Self.rows(lanes, showsIdle: true).map(\.info.title) == ["Working one", "Waiting one"])
+        // Only the waiting subagent asks for the person.
+        #expect(SidebarTransientItem.chiefStatus(lanes: lanes).badge == 1)
+        #expect(SidebarTransientItem.chiefStatus(lanes: Array(lanes.prefix(3))).badge == nil)
+        let menu = SidebarTransientItem.chiefSubagents(lanes: lanes, showsIdle: true, showsDead: true)
+        #expect(menu.count == 5)
+        #expect(menu.first?.info.activity == .error)
     }
 
     /// acpmux appends `-<m>` to a name already taken (optchat-chief's `is_turn_name`).
@@ -71,7 +137,7 @@ struct ChiefSidebarItemTests {
         ChiefSidebar.shared.status = ChiefSidebar.Status(activity: .waiting, badge: 2)
         let info = SidebarBridge.itemInfo(for: layout, registered: { _ in true })[Self.chiefItem.id]
         #expect(info?.activity == .waiting)
-        #expect(info?.badge == 2)
+        #expect(info?.badge == nil, "the Chief row counts no badge (cmux#65795)")
         #expect(info?.title == SidebarBuiltIn.chief.title)
         #expect(SidebarBridge.builtInActions[.chief] == "home.openChief")
         #expect(SidebarLayoutDocument.defaults.firstItem(with: .builtIn(.chief)) == nil)
@@ -79,17 +145,16 @@ struct ChiefSidebarItemTests {
         #expect(ChiefSidebar.menuRemovals(isApp: true, isChief: false) == [ChiefSidebar.toggleIdleAction])
     }
 
-    /// The Chief item wears no pet character by default (Lawrence 2026-10-31: "no more default profile
-    /// pic thing"): with no upload it keeps its plain glyph whatever character is picked.
+    /// The Chief item wears no picture (Lawrence 2026-10-31: "no more default profile pic thing"): it
+    /// keeps its plain glyph.
     @Test func theChiefItemWearsNoDefaultPicture() {
         let layout = SidebarLayoutDocument(sections: [LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: [Self.chiefItem])])
         #expect(SidebarBridge.itemInfo(for: layout, registered: { _ in true })[Self.chiefItem.id]?.favicon == nil)
-        #expect(ChiefSidebarPictures().favicon(still: nil, image: nil) == nil, "no upload: no picture")
     }
 
     /// Leo 2026-10-21: the Chief dragged into a group or a machine list is still the Chief there: the list
-    /// draws its picture, status and badge (no band holds it).
-    @Test func aChiefListedInAGroupKeepsItsLook() throws {
+    /// draws its status and badge (no band holds it).
+    @Test func aChiefListedInAGroupKeepsItsLook() {
         let shown = ChiefSidebar.shared.status
         defer { ChiefSidebar.shared.status = shown }
         ChiefSidebar.shared.status = ChiefSidebar.Status(activity: .waiting, badge: 2)
@@ -98,18 +163,14 @@ struct ChiefSidebarItemTests {
         let link = SidebarListItem(id: "itm_link", ref: .url("https://cmux.dev"), title: "cmux")
         model.sections = [SidebarSection(kind: .custom(SidebarCustomSection(id: "sec_pinned")), nodes: [.item(listed), .item(link)])]
         #expect(model.listedBuiltIns.map(\.id) == [Self.chiefItem.id])
-        // The Chief's worn picture, as the App hands it over (`ChiefSidebarPictures`).
-        let picture = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let info = SidebarBridge.itemInfo(for: SidebarLayoutDocument(sections: []), registered: { _ in true },
-                                          chiefFavicon: SidebarFavicon(picture), listed: model.listedBuiltIns)[Self.chiefItem.id]
+                                          listed: model.listedBuiltIns)[Self.chiefItem.id]
         #expect(info?.activity == .waiting)
-        #expect(info?.badge == 2)
-        #expect(info?.favicon != nil)
+        #expect(info?.badge == nil, "the Chief row counts no badge (cmux#65795)")
     }
 
-    /// An unread Chief conversation shows a dot on the item, unless a badge already counts subagents that need you.
-    @Test func anUnreadChiefConversationShowsADotWhereNoBadgeCounts() {
+    /// An unread Chief conversation shows a dot on the item; subagents that need you count no badge on it (cmux#65795).
+    @Test func anUnreadChiefConversationShowsADotAndNoBadge() {
         var info = SidebarBuiltIn.chief.defaultInfo
         ChiefSidebar(lanes: AgentLaneStore()).decorate(&info)
         #expect(!info.unreadDot)
@@ -119,20 +180,19 @@ struct ChiefSidebarItemTests {
         #expect(info.unreadDot)
         chief.status = ChiefSidebar.Status(activity: .waiting, badge: 1, unread: true)
         chief.decorate(&info)
-        #expect(!info.unreadDot)
-        #expect(info.badge == 1)
+        #expect(info.unreadDot)
+        #expect(info.badge == nil)
     }
 
-    @Test func foldedHidesOnlyIdleSubagentsInNumberOrder() {
+    @Test func foldedHidesIdleSubagentsInNumberOrder() {
         let lanes = [Self.lane("optchat-sub-6b68ac4a-a10", .working, title: "Inspector"),
                      Self.lane("optchat-sub-6b68ac4a-a2", .idle),
                      Self.lane("optchat-sub-6b68ac4a-a3", .failed)]
         let folded = Self.rows(lanes)
-        #expect(folded.map(\.info.title) == ["", "Inspector"], "the a3 id never shows")
+        #expect(folded.map(\.info.title) == ["Inspector"], "the idle a2 and the failed a3 fold away")
         #expect(folded.allSatisfy { $0.info.indent == 1 && $0.anchoredOnly })
-        #expect(folded[0].info.activity == .error)
         let open = Self.rows(lanes, showsIdle: true)
-        #expect(open.map(\.info.title) == ["", "", "Inspector"])
+        #expect(open.map(\.info.title) == ["", "Inspector"], "the a2 id never shows")
         #expect(SidebarTransientItem.chiefSubagentSession(open[0].item.id) == "id-optchat-sub-6b68ac4a-a2")
         #expect(SidebarTransientItem.chiefSubagentSession(LayoutItemID("itm_chief")) == nil)
     }

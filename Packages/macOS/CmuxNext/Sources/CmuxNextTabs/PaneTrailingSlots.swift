@@ -10,7 +10,8 @@ public import CoreGraphics
 public struct PaneTrailingSlots {
     public init() {}
 
-    /// One tab's need: its toolbar beside it alone (`intrinsic`), its toolbar beside its page's tools in the row
+    /// One tab's need: its toolbar beside it alone, as it fits the pane (`intrinsic`, ``PaneToolbarView/fittedWidth(cap:)``:
+    /// never the room of buttons that fold), its toolbar beside its page's tools in the row
     /// (`shared`, nil: the page shares no row), and those tools' need (`tools`), what decides whether they fit. Never
     /// the row's accessories (header/tabRow.ts TAB_ROW_ACCESSORY): they take only the room the tabs leave free
     /// (``TabRowAccessoryFit``), so an accessory kept for a tab not selected left an empty gap the tabs were squeezed
@@ -73,5 +74,29 @@ public struct TabRowAccessoryFit {
     public static func fit(base: CGFloat, accessory: CGFloat, width: CGFloat, tabs: CGFloat) -> (slot: CGFloat, room: CGFloat) {
         let room = max(0, width - base - tabs)
         return (base + min(max(0, accessory), room), room)
+    }
+}
+
+/// Whether a pane's strip keeps room for another tab's trailing need (``PaneTrailingSlots``): only while its tabs still have
+/// their full width beside it. A crowded row gives the room back to the tabs (Lawrence and Leo 2026-11-28: blank space past the +
+/// beside tabs that faded and scrolled).
+public struct TabRowSlotFit {
+    public init() {}
+    /// `kept`: the slot with other tabs' needs; `own`: the selected tab's own need; `tabs`: the tabs' full width.
+    public static func base(kept: CGFloat, own: CGFloat, width: CGFloat, tabs: CGFloat) -> CGFloat {
+        kept > own && tabs > width - kept ? own : kept
+    }
+
+    /// The toolbar's width beside a strip that gives up `slot`: `tools` (with the room it keeps for pins another tab
+    /// shows) while the slot holds it and the page's tools (`rowNeed`), else `shown`, only the buttons it shows. Crowded
+    /// tabs run up to the visible buttons, as in Chromium, and the bar's empty leading room never covers the + button.
+    public static func toolbar(slot: CGFloat, tools: CGFloat, shown: CGFloat, rowNeed: CGFloat) -> CGFloat {
+        slot < tools + rowNeed ? min(tools, shown.rounded(.up)) : tools // whole points: a fractional gap must not hide a button
+    }
+
+    /// The toolbar's frame at the trailing end of a pane `width` wide, beside the strip (see ``toolbar(slot:tools:shown:rowNeed:)``).
+    public static func toolbarFrame(width: CGFloat, minY: CGFloat, height: CGFloat, slot: CGFloat, tools: CGFloat, shown: CGFloat, rowNeed: CGFloat) -> CGRect {
+        let bar = toolbar(slot: slot, tools: tools, shown: shown, rowNeed: rowNeed)
+        return CGRect(x: width - bar, y: minY, width: bar, height: height)
     }
 }
