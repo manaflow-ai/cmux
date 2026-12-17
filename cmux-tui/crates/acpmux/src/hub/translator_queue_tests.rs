@@ -10,11 +10,13 @@ use acpmux_book::translate::{self as book, Harness, prompt_hash};
 use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(20);
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn durable(dir: &std::path::Path) -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake"
     }))
     .unwrap();

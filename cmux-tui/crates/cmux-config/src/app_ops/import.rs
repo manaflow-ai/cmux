@@ -162,7 +162,7 @@ fn classic_preferences(request: &Value) -> Result<Value, OpError> {
 fn classic_preferences_pending(request: &Value) -> Result<Value, OpError> {
     Ok(json!({
         "pending": classic::preferences_pending(&strings(request, "done")?),
-        "keys": classic::PREFERENCE_KEYS,
+        "keys": classic::preference_keys(),
         "marker": classic::IMPORTED_KEY,
     }))
 }

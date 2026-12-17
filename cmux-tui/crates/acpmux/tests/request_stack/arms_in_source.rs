@@ -17,7 +17,6 @@ const AGENT_LOGIN: &str = include_str!("../../src/server/agent_login.rs");
 const HARNESS_ADMIN: &str = include_str!("../../src/server/harness_admin.rs");
 const CONNECTIONS: &str = include_str!("../../src/server/connections.rs");
 const ACCOUNT_SIGN_IN: &str = include_str!("../../src/server/account_sign_in.rs");
-const AUTO_ENROLL: &str = include_str!("../../src/server/autocloud_enroll.rs");
 const WIREGUARD: &str = include_str!("../../src/peer_wg_learn.rs");
 const CONTROLS: &str = include_str!("../../src/server/controls.rs");
 const BROWSER_WORKSPACES: &str = include_str!("../../src/server/browser_workspaces.rs");
@@ -43,10 +42,7 @@ pub fn methods() -> BTreeSet<String> {
                 found.extend(constant_values(&block(source, start), &constants));
             }
         }
-        for (token, source, name) in [
-            ("super::autocloud_enroll::METHOD", AUTO_ENROLL, "METHOD"),
-            ("crate::peer::wg_learn::ADMIT", WIREGUARD, "ADMIT"),
-        ] {
+        for (token, source, name) in [("crate::peer::wg_learn::ADMIT", WIREGUARD, "ADMIT")] {
             if has_alternative(token) {
                 let declaration = format!("const {name}: &str = ");
                 let line = source.lines().find(|line| line.contains(&declaration)).expect(token);
@@ -144,7 +140,8 @@ fn method_heads(function: &str) -> Vec<String> {
         {
             continue;
         }
-        let known = ["method::", "| ", "\"", "super::", "crate::", "m if ", "name if ", "other"];
+        let known =
+            ["method::", "| ", "\"", "super::", "crate::", "m @ (", "m if ", "name if ", "other"];
         assert!(
             known.iter().any(|p| code.starts_with(p)),
             "an arm head this test cannot read (teach arms_in_source.rs): {code:?}"

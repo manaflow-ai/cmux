@@ -104,6 +104,10 @@ enum HomeStrings {
     static var firstRunStartAgent: String {
         String(localized: "home.firstRun.startAgent", defaultValue: "Start an agent", bundle: .localizedModule)
     }
+    /// The first-run row shown while classic cmux left workspaces that are not here yet.
+    static var firstRunImportClassic: String {
+        String(localized: "home.firstRun.importClassic", defaultValue: "Import workspaces from cmux Classic", bundle: .localizedModule)
+    }
     /// The first-run panel's title under the Chief's character (`HomeFirstRunHero`).
     static var firstRunHeroTitle: String {
         String(localized: "home.firstRun.hero.title", defaultValue: "Your Chief", bundle: .localizedModule)
@@ -133,14 +137,6 @@ enum HomeStrings {
         case .welcome: firstRunIntro
         case .askFocus: chiefIntroFocus
         }
-    }
-    /// The first-run row that shows the floating Chief pet (`home.toggleChiefPet`).
-    static var firstRunShowPet: String {
-        String(localized: "home.firstRun.showPet", defaultValue: "Show Chief Pet", bundle: .localizedModule)
-    }
-    /// The same row while the pet shows.
-    static var firstRunHidePet: String {
-        String(localized: "home.firstRun.hidePet", defaultValue: "Hide Chief Pet", bundle: .localizedModule)
     }
     /// The heading of the first-run "Switching" card (`HomeFirstRunSwitchCard`).
     static var switchKeysHeader: String {

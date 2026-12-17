@@ -210,8 +210,8 @@ const gapUsage: CloudUsage = {
 };
 
 // The plan's machine minutes as `cloud.usage.current` `plan` answers them (cmux-platform UsageCurrent.ts): Plus's
-// 90,000 minutes, a quarter released a week, $0.02 a vCPU-hour past them.
-const PLUS_MINUTES = 90_000;
+// 9,000 minutes, a quarter released a week, $0.02 a vCPU-hour past them.
+const PLUS_MINUTES = 9_000;
 function allowanceAt(used: number, released = PLUS_MINUTES): NonNullable<CloudUsage["plan"]> {
   const overage = Math.max(0, used - PLUS_MINUTES);
   return {
@@ -244,10 +244,11 @@ const passAllowance: NonNullable<CloudUsage["plan"]> = {
   ends_at: Date.UTC(2026, 11, 13),
 };
 
-// The plan's pool (RFD 0081; cmux-platform PoolLimit.ts poolStanding): Plus's 375 hours of a 4 vCPU machine and
+// The plan's pool (RFD 0081; cmux-platform PoolLimit.ts poolStanding): Plus's 37.5 hours of a 4 vCPU machine and
 // $0.02 a vCPU-hour past them, the standing for `hours` used and a `limit` in USD, computed like the platform does.
-const POOL_MINUTES = 375 * 4 * 60;
-function poolAt(hours: number, limit = 0): PoolStanding {
+const POOL_MINUTES = 37.5 * 4 * 60;
+function poolAt(hours: number, limit = 0, poolMinutes = POOL_MINUTES): PoolStanding {
+  const POOL_MINUTES = poolMinutes;
   const used = hours * 4 * 60;
   const past = Math.max(0, used - POOL_MINUTES);
   const overage = Math.floor((past / 60) * 0.02 * 1e6) / 1e6;
@@ -386,30 +387,30 @@ export default cloudPageEntry({
       snapshots,
     },
     "pool-under": {
-      note: "RFD 0081 spend limit (switch on): 41 of 375 hours used on Plus, limit $0, no warning.",
+      note: "RFD 0081 (switch on): 4.1 of 37.5 hours used on Plus, no warning. Plus sets no spend limit: it offers a larger plan.",
       planId: "next_plus",
-      pool: poolAt(41),
+      pool: poolAt(4.1),
       machines,
       snapshots,
     },
     "pool-near": {
       note: "RFD 0081: past 80% of the pool, the warning says machines pause at the end and offers the limit.",
       planId: "next_plus",
-      pool: poolAt(310),
+      pool: poolAt(31),
       machines,
       snapshots,
     },
     "pool-overage": {
-      note: "RFD 0081: the pool is used up and machines run on the person's $10 limit: $3.20 spent, 125 hours bought.",
-      planId: "next_plus",
-      pool: poolAt(415, 10),
+      note: "RFD 0081: Max's pool is used up and machines run on the person's $10 limit: $3.20 spent, 125 hours bought.",
+      planId: "next_max",
+      pool: poolAt(3_790, 10, 3_750 * 4 * 60),
       machines,
       snapshots,
     },
     "pool-paused": {
-      note: "RFD 0081: the pool is used up at the default $0 limit: machines paused with memory kept, nothing deleted.",
+      note: "RFD 0081: Plus's pool is used up: machines paused with memory kept, nothing deleted; See plans offers a larger plan.",
       planId: "next_plus",
-      pool: poolAt(375),
+      pool: poolAt(37.5),
       machines: capPausedMachines,
       snapshots,
     },
@@ -619,10 +620,10 @@ export default cloudPageEntry({
       snapshots,
     },
     "usage-allowance": {
-      note: "Spend-limit switch on: Plus's machine minutes under This month: 24,756 of 90,000 used, 67,500 released so far.",
+      note: "Spend-limit switch on: Plus's machine minutes under This month: 2,475 of 9,000 used, 6,750 released so far.",
       planId: "next_plus",
       spendLimitSwitch: true,
-      usage: { ...monthUsage, plan: allowanceAt(24_756, 67_500) },
+      usage: { ...monthUsage, plan: allowanceAt(2_475, 6_750) },
       machines,
       snapshots,
     },
@@ -630,7 +631,7 @@ export default cloudPageEntry({
       note: "Past the plan: 0 left, and the minutes past it with what the graduated overage price bills ($1.20 for 60 vCPU-hours).",
       planId: "next_plus",
       spendLimitSwitch: true,
-      usage: { ...monthUsage, plan: allowanceAt(93_600) },
+      usage: { ...monthUsage, plan: allowanceAt(12_600) },
       machines,
       snapshots,
     },

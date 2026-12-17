@@ -1,4 +1,4 @@
-import { isModelRouterKind } from "../routerKinds";
+import { isPickerHarness } from "../routerKinds";
 import type { AcpmuxSnapshot, StartSource } from "../model";
 import { agentName } from "../agents";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../shared/harnessIcons";
@@ -138,9 +138,7 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // Terminals and model routers are not chat harness choices. A real launcher can still have
     // a cmux-prefixed ID: only the declared kind determines whether it belongs in the picker.
     // acpmux's `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
-    ...(harness.kind === "terminal" || isModelRouterKind(harness.kind) || harness.pickerHidden === true
-      ? { pickable: false }
-      : {}),
+    ...(isPickerHarness(harness) ? {} : { pickable: false }),
     ...(harnessStart(harness.start) ? { start: harnessStart(harness.start) } : {}),
     // Its chats report no permission modes (`reported`): a new chat on it draws no Mode chip.
     ...(reportsNoModes(harness.reported) ? { modeless: true as const } : {}),
@@ -154,6 +152,13 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // failed model probe (`probeError`).
     ...(harnessRefusal(harness) ? { unavailable: harnessRefusal(harness) } : {}),
     ...(!harness.unavailable && harnessRefusal(harness) ? { probeFailed: true } : {}),
+    ...(harness.probeChecking === true && !harnessRefusal(harness) && harness.probeSignIn !== true
+      ? { checking: true as const }
+      : {}),
+    ...(harness.probeErrorConfirmed === true && harnessRefusal(harness) ? { refusalConfirmed: true as const } : {}),
+    // acpmux read its probe's refusal as the agent's own sign-in (`probeSignIn`); a launcher's
+    // refusal (`unavailable`) is never one.
+    ...(!harness.unavailable && harness.probeSignIn === true ? { signInRefusal: true as const } : {}),
   };
 }
 

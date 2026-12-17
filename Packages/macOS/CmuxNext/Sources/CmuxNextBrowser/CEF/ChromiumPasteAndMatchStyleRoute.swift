@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextPages
 
 /// Paste and Match Style (Cmd-Shift-V, `pasteAsPlainText:`) for a Chromium page.
 ///
@@ -19,9 +20,57 @@ public struct ChromiumPasteAndMatchStyleRoute {
     /// A forwarder to the key window's first responder when it answers only
     /// Chrome's selector, or nil to keep AppKit's target `found`.
     public func target(for action: Selector, found: AnyObject?, in window: NSWindow?) -> AnyObject? {
-        guard action == Self.action, found == nil, let responder = window?.firstResponder,
-              responder.responds(to: Self.chromiumAction) else { return nil }
+        guard action == Self.action, found == nil, let responder = window?.firstResponder else { return nil }
+        if let page = Self.cmuxPage(holding: responder) { return CmuxPagePasteAndMatchStyle(page: page) }
+        guard responder.responds(to: Self.chromiumAction) else { return nil }
         return ChromiumPasteAndMatchStyleForwarder(responder: responder)
+    }
+
+    /// ⇧⌘V or ⌥⇧⌘V that Chromium is about to give a cmux page and no app shortcut took: the page takes it here,
+    /// before Chromium (`CEFRuntime.routeKey`). Given to Chromium, the key reached the page but never the Edit item with the
+    /// keyboard on the agent chat's transcript (measured on macOS 27), so it pasted nothing there.
+    public func takesKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard Self.isKey(event), let responder = window?.firstResponder, let page = Self.cmuxPage(holding: responder) else { return false }
+        page.chromiumPasteAndMatchStyle()
+        return true
+    }
+
+    /// ⇧⌘V and ⌥⇧⌘V: the V letter, else the V key's position where the layout types no Latin letter there (a
+    /// non-Latin layout). On Dvorak that position types K: ⇧⌘K is not a paste.
+    static func isKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.modifierFlags.intersection([.command, .shift, .control]) == [.command, .shift] else { return false }
+        let letter = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        return letter == "v" || (event.keyCode == 9 && !(letter.count == 1 && letter.allSatisfy { ("a"..."z").contains($0) }))
+    }
+
+    /// The cmux page (the agent chat, Home, New Tab) whose Chromium view holds `responder`: it takes the paste with the
+    /// keyboard anywhere in it, as it takes Cmd-V (paste-anywhere), where Chromium's own command is off.
+    static func cmuxPage(holding responder: NSResponder) -> PageWebView? {
+        guard let held = responder as? NSView else { return nil }
+        var view: NSView? = held
+        while let current = view {
+            if let page = current as? PageWebView { return page.showsChromium && held.isDescendant(of: page.focusView) ? page : nil }
+            view = current.superview
+        }
+        return nil
+    }
+}
+
+/// Paste and Match Style in a cmux page's Chromium view: Chromium's command with its key (``PageWebView/chromiumPasteAndMatchStyle()``).
+@MainActor
+final class CmuxPagePasteAndMatchStyle: NSObject, NSMenuItemValidation {
+    private weak var page: PageWebView?
+
+    init(page: PageWebView) {
+        self.page = page
+    }
+
+    @objc func pasteAsPlainText(_ sender: Any?) {
+        page?.chromiumPasteAndMatchStyle()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        page?.window != nil
     }
 }
 

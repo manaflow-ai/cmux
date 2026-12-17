@@ -4,8 +4,8 @@
 //!
 //! The pick is the chat's pin, kept in its metadata so it moves with it
 //! (`SessionMeta::place_mode`). A chat with no pin reads as `place_pin::effective` says: pinned
-//! to the machine it is on until this machine's one-time migration pinned every older chat
-//! there, Auto after it (a chat created since), so nothing moves unasked when this ships.
+//! to the machine it is on, an older chat by the one-time migration and a new one because a
+//! new chat starts Local (Auto is only a pick), so nothing moves unasked.
 //! `Auto` is only stored here: its later move to Cloud (lid closed, offline, overloaded) is not
 //! built yet and never goes back on its own. `Cloud` moves the chat to a fresh Cloud machine,
 //! started for it through the `cmux` CLI's own machine start ([`cloud_new_words`]).

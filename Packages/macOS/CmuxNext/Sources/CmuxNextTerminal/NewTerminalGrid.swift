@@ -53,4 +53,10 @@ public struct NewTerminalGrid {
         )
         return estimate.grid(width: Double(surfaceWidth(hostSize.width)), height: Double(hostSize.height), scale: Double(scale))
     }
+
+    /// Estimates a terminal grid from a target content-host size and backing scale without a shown terminal.
+    public static func estimate(hostSize: CGSize, scale: CGFloat, cellPixels: CGSize?, padding: TerminalPadding) -> TerminalGridSize? {
+        guard hostSize.width >= 1, hostSize.height >= 1 else { return nil }
+        return NewTerminalGrid(shownTerminalGrid: nil, hostSize: hostSize, scale: scale, cellPixels: cellPixels, padding: padding).grid
+    }
 }

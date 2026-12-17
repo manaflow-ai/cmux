@@ -90,6 +90,7 @@ fn a_dropped_merge_tree_claim_is_free_while_a_forked_child_keeps_its_descriptor(
 
 fn git_in(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(root)
@@ -143,4 +144,177 @@ fn a_fetch_keeps_memoized_facts_and_rereads_what_it_moved() {
     assert_eq!((cost.facts_read, cost.facts_reused), (0, 1), "a fetch voided the memo");
     assert_eq!(second.unpushed, 0, "what the fetch moved was not read again");
     crate::walk_memo::reset_for_test();
+}
+
+/// A scan read each candidate folder's common git folder with a run of git, and a fork of the
+/// daemon takes every allocator lock in it. The folders here hold no real repository, so a git
+/// run would find none: a folder answered at all was answered from its files.
+#[test]
+fn the_common_git_folder_is_read_from_files_with_no_git_run() {
+    let root = crate::store::care_tests::scratch("common-dir-files");
+    let main = root.join("main");
+    std::fs::create_dir_all(main.join(".git/objects")).unwrap();
+    std::fs::create_dir_all(main.join(".git/worktrees/w")).unwrap();
+    std::fs::write(main.join(".git/worktrees/w/commondir"), "../..\n").unwrap();
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", main.join(".git/worktrees/w").display()),
+    )
+    .unwrap();
+    let want = std::fs::canonicalize(main.join(".git")).unwrap();
+    assert_eq!(common_dir(&main), Some(want.clone()));
+    assert_eq!(common_dir(&linked), Some(want));
+    // Neither a folder with no `.git` nor a `.git` folder with no object store is guessed at:
+    // those go to git, which finds no repository here.
+    let bare = root.join("bare");
+    std::fs::create_dir_all(bare.join(".git")).unwrap();
+    assert_eq!(common_dir_from_files(&bare), None);
+    assert_eq!(common_dir_from_files(&root.join("nothing")), None);
+}
+
+/// The cost the scan paid per candidate: the files, against a process. Printed, never asserted
+/// as a time (`cargo test -- --nocapture`).
+#[test]
+fn the_common_git_folder_read_costs_microseconds_not_a_fork() {
+    let root = crate::store::care_tests::scratch("common-dir-cost");
+    let main = root.join("main");
+    std::fs::create_dir_all(main.join(".git/objects")).unwrap();
+    let started = Instant::now();
+    for _ in 0..1000 {
+        assert!(common_dir_from_files(&main).is_some());
+    }
+    eprintln!("common_dir_from_files: {:?} per folder", started.elapsed() / 1000);
+}
+
+#[test]
+fn parallel_scan_preserves_order_dedups_shared_heads_and_reuses_walk_memo() {
+    use std::process::Command;
+
+    let run = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git must run");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let root = crate::store::care_tests::scratch("parallel-scan");
+    let remote = root.join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    run(&remote, &["init", "--bare", "--initial-branch=main"]);
+
+    let main = root.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    run(&main, &["init", "--initial-branch=main"]);
+    run(&main, &["config", "user.email", "care@test"]);
+    run(&main, &["config", "user.name", "Care Test"]);
+    run(&main, &["remote", "add", "origin", &remote.display().to_string()]);
+    std::fs::write(main.join("base.txt"), "hello\n").unwrap();
+    run(&main, &["add", "base.txt"]);
+    run(&main, &["commit", "-m", "init"]);
+    run(&main, &["push", "-u", "origin", "main"]);
+
+    // Four linked worktrees: 3 sharing origin/main HEAD, 1 with an unpushed commit + dirty file.
+    let mut wt_paths = Vec::new();
+    for i in 0..4 {
+        let wt = root.join(format!("wt-{i}"));
+        run(&main, &["worktree", "add", "-b", &format!("b-{i}"), &wt.display().to_string()]);
+        wt_paths.push(wt);
+    }
+    std::fs::write(wt_paths[2].join("local.txt"), "unpushed\n").unwrap();
+    run(&wt_paths[2], &["add", "local.txt"]);
+    run(&wt_paths[2], &["commit", "-m", "local work"]);
+    std::fs::write(wt_paths[2].join("dirty.txt"), "dirty\n").unwrap();
+
+    let common = common_dir(&main).expect("common dir");
+    let finished = Arc::new(FinishedMemo::memory());
+
+    // Pass 1: fresh parallel scan via `scan_repos` with `walk_memo` open.
+    crate::walk_memo::reset_for_test();
+    let memo_dir = root.join("memo-store");
+    std::fs::create_dir_all(&memo_dir).unwrap();
+    crate::walk_memo::open(&memo_dir);
+    let repos_in = vec![(common, Vec::new())];
+    let out1 =
+        scan_repos(&repos_in, &finished, &|_| false, Instant::now() + Duration::from_secs(60));
+    assert_eq!(out1.len(), 1);
+    let RepoScanOutcome::Ready(repo1) = &out1[0] else {
+        panic!("expected Ready repo outcome");
+    };
+    assert_eq!(repo1.worktrees.len(), 4);
+    for (idx, wt) in repo1.worktrees.iter().enumerate() {
+        let expected_branch = format!("b-{idx}");
+        assert_eq!(wt.branch.as_deref(), Some(expected_branch.as_str()));
+        let f = wt.facts.as_ref().expect("facts ok");
+        assert!(f.has_remotes);
+        if idx == 2 {
+            assert_eq!(f.unpushed, 1);
+            assert_eq!(f.untracked, vec!["dirty.txt".to_string()]);
+        } else {
+            assert_eq!(f.unpushed, 0);
+            assert!(f.untracked.is_empty());
+        }
+    }
+    let cost1 = crate::walk_memo::take_cost();
+    assert_eq!(cost1.facts_read, 4);
+    assert_eq!(cost1.facts_reused, 0);
+
+    // Pass 2: unchanged worktrees reuse `walk_memo` facts while refreshing `remote_facts` in parallel.
+    let out2 =
+        scan_repos(&repos_in, &finished, &|_| false, Instant::now() + Duration::from_secs(60));
+    let RepoScanOutcome::Ready(repo2) = &out2[0] else {
+        panic!("expected Ready repo outcome on pass 2");
+    };
+    assert_eq!(repo2.worktrees.len(), 4);
+    for (a, b) in repo1.worktrees.iter().zip(repo2.worktrees.iter()) {
+        assert_eq!(a.path, b.path);
+        assert_eq!(a.branch, b.branch);
+        let fa = a.facts.as_ref().expect("fa");
+        let fb = b.facts.as_ref().expect("fb");
+        assert_eq!(fa.unpushed, fb.unpushed);
+        assert_eq!(fa.untracked, fb.untracked);
+        assert_eq!(fa.has_remotes, fb.has_remotes);
+    }
+    let cost2 = crate::walk_memo::take_cost();
+    assert_eq!(cost2.facts_read, 0);
+    assert_eq!(cost2.facts_reused, 4);
+    crate::walk_memo::reset_for_test();
+}
+
+#[test]
+fn ignored_output_keeps_a_nested_checkout_and_archives_a_regular_build_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("main");
+    let outer = temp.path().join("outer");
+    std::fs::create_dir(&root).unwrap();
+    git_in(&root, &["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "/target/\n/.build\n").unwrap();
+    for name in ["Cargo.toml", "Package.swift", "lib.rs"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-qm", "base"]);
+    git_in(&root, &["worktree", "add", "--detach", outer.to_str().unwrap()]);
+    std::fs::write(outer.join(".build"), "local configuration").unwrap();
+    let repo = scan(&root.join(".git"), &[]).unwrap();
+    let before = rescan(&repo, &outer).unwrap().facts.unwrap();
+    assert_eq!(before.ignored_data, vec![".build".to_string()]);
+    assert!(before.build_output.is_empty());
+    assert!(before.unarchivable.is_none());
+
+    let inner = outer.join("target/inner");
+    git_in(&root, &["worktree", "add", "--detach", inner.to_str().unwrap()]);
+    std::fs::write(inner.join("lib.rs"), "only here").unwrap();
+    let after = rescan(&repo, &outer).unwrap().facts.unwrap();
+    assert!(after.unarchivable.is_some());
+    assert!(after.build_output.is_empty(), "trim must leave the child alone");
 }

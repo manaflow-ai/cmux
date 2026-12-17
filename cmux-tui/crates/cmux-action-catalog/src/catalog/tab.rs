@@ -174,7 +174,9 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.openBrowser", "New Browser Tab"),
         keywords: &["tab", "web", "create"],
-        default_shortcut: Some(Shortcut { key: "l", modifiers: SHIFT | CMD }),
+        // Shift-Cmd-L is New Tab's second key (bindings::SCOPED_DEFAULTS): both open the New Tab
+        // page with its omnibar (Lawrence 2026-11-23).
+        default_shortcut: None,
         category: "tab",
         symbol: "globe.badge.chevron.backward",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
@@ -184,6 +186,24 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "tab new-browser",
         waits_for_keyed_create: true,
         opens_workspace_content: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "appPane.open",
+        group: GROUP,
+        title: t("ActionCatalog", "action.appPane.open", "Open App in Pane…"),
+        keywords: &["app", "app pane", "window", "embed", "embed app", "show app", "this mac", "application", "doom", "textedit"],
+        category: "tab",
+        symbol: "macwindow",
+        surfaces: PALETTE,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), ..SurfacePlan::DEFAULT },
+        // `app` (a name, bundle id or window title) or `window` (a CGWindowID from `cmux app-pane list`) names
+        // the window, `window` first; neither, from the palette, shows This Mac's windows to pick one.
+        // `device`: another of your Macs (Screen Sharing), named with `window`; none is this Mac.
+        arguments: &[args::APP.optional(), args::APP_PANE_WINDOW.optional(), args::DEVICE.optional()],
+        targets: &["pane"],
+        cli_name: "app-pane open",
+        description: Some("Shows one app window live in a new pane tab: its picture at the display's rate, and your keyboard and mouse go to that window's app in the background, so your pointer and front app stay yours. --app takes an app's name or bundle id (its frontmost window) or a window title; --window takes an id from `cmux app-pane list`. Without --device the window is this Mac's; --device names another of your Macs as `tab new-mac-screen` does, with --window."),
         ..Action::DEFAULT
     },
     Action {
@@ -270,7 +290,8 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "globe",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "create", 2).folder("new"), Placement::at("newTab", "create", 1)], ..SurfacePlan::DEFAULT },
+        // The tab menu lost its New ▸ folder in the Menu Redesign (#76346, `more: []`); the + menu keeps it.
+        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 1)], ..SurfacePlan::DEFAULT },
         arguments: &[args::URL.optional()],
         targets: &["tab"],
         cli_name: "tab new-chromium",
@@ -528,7 +549,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.backward.to.line",
         surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 411).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-previous-pane",
         main_menu: Some("file"),
@@ -543,7 +564,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.forward.to.line",
         surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 412).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-next-pane",
         main_menu: Some("file"),
@@ -558,7 +579,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.left.square",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 400).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-pane-left",
         main_menu: Some("file"),
@@ -573,7 +594,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.right.square",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 401).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-pane-right",
         main_menu: Some("file"),
@@ -588,7 +609,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.up.square",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 402).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-pane-above",
         main_menu: Some("file"),
@@ -603,7 +624,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "arrow.down.square",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 403).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-pane-below",
         main_menu: Some("file"),
@@ -650,7 +671,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "rectangle.portrait.and.arrow.right",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "move", 406).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab move-to-new-workspace",
         ..Action::DEFAULT
@@ -792,7 +813,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "number.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("tab", "inspect", 504).folder("copy"), Placement::at("terminalSelection", "inspect", 500).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-identifiers",
         ..Action::DEFAULT
@@ -818,7 +839,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "number.square",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("pane", "inspect", 501).folder("copy"), Placement::at("tab", "inspect", 503).folder("copy")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-pane-id",
         ..Action::DEFAULT
@@ -831,7 +852,9 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "link.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("pane", "inspect", 500).folder("copy"), Placement::at("tab", "inspect", 502).folder("copy")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), // The tab bar's empty area is the pane's own right-click (its target is the pane), so Copy Pane Link
+        // shows there too (Leo 2026-12-06: "PANE COPY PANE LINK"; `copy_links`).
+        context_menus: &[Placement::at("pane", "inspect", 500).folder("copy"), Placement::at("tabStrip", "inspect", 0)], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-pane-link",
         ..Action::DEFAULT
@@ -844,7 +867,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "number",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("tab", "inspect", 501).folder("copy")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-id",
         ..Action::DEFAULT
@@ -857,7 +880,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "link",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("tab", "inspect", 500).folder("copy"), Placement::at("terminalSelection", "inspect", 501).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("tab", "inspect", 500).folder("copy")], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab copy-link",
         ..Action::DEFAULT

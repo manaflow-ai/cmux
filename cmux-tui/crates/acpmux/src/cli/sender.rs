@@ -19,7 +19,7 @@
 //! shows that agent's mark; both are claims.
 
 /// Names the sender of every `acpmux send` run with it set and no `--from`.
-pub const FROM_ENV: &str = "ACPMUX_FROM";
+pub use crate::sender_env::FROM_ENV;
 
 pub(crate) use crate::sender_env::japanese;
 pub use crate::sender_env::{SUBAGENT_ENV, subagent_word};
@@ -69,6 +69,10 @@ pub struct SendingAs {
     /// The subagent: the Bash hook's mark (Claude Code), else a Codex thread that is not the
     /// session's own ([`codex_thread_in`]).
     pub subagent: Option<Subagent>,
+    /// What `CODEX_THREAD_ID` tells: [`CodexThread::Lead`] only when the session's own thread id
+    /// was read and matches; [`CodexThread::Unknown`] when it could not be read (no proven
+    /// session, or the info call did not answer in time).
+    pub codex: CodexThread,
 }
 
 /// Who an agent's send on `client` goes out as: the session its caller token proved at
@@ -82,10 +86,15 @@ pub async fn sending_as_on(client: &crate::client::Client, named: Option<&str>) 
         return SendingAs {
             shown: sending_as(env, named, None, &CodexThread::None),
             subagent: None,
+            codex: CodexThread::None,
         };
     }
     let Some(id) = client.proven_caller_session() else {
-        return SendingAs { shown: Some(UNPROVEN.to_owned()), subagent: subagent_in(env) };
+        return SendingAs {
+            shown: Some(UNPROVEN.to_owned()),
+            subagent: subagent_in(env),
+            codex: codex_thread_in(env, None),
+        };
     };
     // Only the session list's fields (its name, its harness's own session id): no log wait.
     let params = serde_json::json!({"sessionId": id, "waitLogs": false});
@@ -104,7 +113,7 @@ pub async fn sending_as_on(client: &crate::client::Client, named: Option<&str>) 
         CodexThread::Subagent(sub) => Some(sub.clone()),
         _ => None,
     });
-    SendingAs { shown: sending_as(env, named, field("name"), &codex), subagent }
+    SendingAs { shown: sending_as(env, named, field("name"), &codex), subagent, codex }
 }
 
 /// `sending as` for a session whose caller token the daemon did not prove.
@@ -119,9 +128,10 @@ const UNPROVEN: &str = "no proven session: this daemon does not know this sessio
 /// lead's command printed 9862c5b9-…, its subagent's 81ef6aa6-…). acpmux knows the lead's thread
 /// as the session's own id in its harness (`agentSessionId`), so another thread is a subagent. A
 /// label within the session its caller token proves, as the hook's mark is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum CodexThread {
     /// No Codex thread runs this command (or the hook marked a Claude Code subagent).
+    #[default]
     None,
     /// The session's own thread: its lead.
     Lead,
@@ -183,7 +193,7 @@ fn sending_as(
 /// (`hub/lane_report_subagents.rs`); a Codex one has no hook to take them, so only a reply its
 /// send waits for reaches it.
 fn subagent_line(name: &str, sub: &Subagent, hooked: bool, japanese: bool) -> String {
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let (label, kind) = (sub.label(), &sub.kind);
     let id = sub.id.chars().take(8).collect::<String>();
     match (hooked, japanese) {
@@ -215,9 +225,31 @@ pub fn harness_of_this_process() -> Option<&'static str> {
 }
 
 /// The machine a send naming no sender ran on (`_meta.acpmux.cliHost`), a claimed label the
-/// daemon keeps on the recorded client (and on an `unverified` provenance). None for an agent's send, named or in a session.
+/// daemon keeps on the recorded client (and on an `unverified` provenance). None for an agent's send, named or in a session,
+/// and for a send under PR capture ([`under_capture`]).
 pub fn person_host(named: bool) -> Option<String> {
-    (!from_an_agent(named)).then(crate::host_pressure::host_name)
+    person_host_in(named, |key| std::env::var(key).ok(), crate::host_pressure::host_name)
+}
+
+fn person_host_in(
+    named: bool,
+    env: impl Fn(&str) -> Option<String>,
+    host: impl FnOnce() -> String,
+) -> Option<String> {
+    (!agent_in(named, &env) && !under_capture(&env, |path| std::path::Path::new(path).is_dir()))
+        .then(host)
+}
+
+/// The folder a PR capture or UI look names for its app's neutral shell (CmuxNext `MacName.captureShellHome`,
+/// side-instance.sh `--neutral-shell`, cmuxterm-hq capture-host).
+pub const CAPTURE_SHELL_HOME_ENV: &str = "CMUX_CAPTURE_SHELL_HOME";
+
+/// This send runs under a PR capture or UI look: [`CAPTURE_SHELL_HOME_ENV`] names an existing absolute folder, the
+/// app's own check (`MacName.captureShellHome`). Its prompt names no machine, so the transcript's "via CLI on
+/// <host>" line never puts the capture worker's name in a before/after shot. Leo, 2026-12-16: "i need you guys to
+/// all be able to do renderings".
+fn under_capture(env: impl Fn(&str) -> Option<String>, is_folder: impl Fn(&str) -> bool) -> bool {
+    env(CAPTURE_SHELL_HOME_ENV).is_some_and(|path| path.starts_with('/') && is_folder(&path))
 }
 
 /// An agent sends it: one that names itself (`named`: `--from`, `ACPMUX_FROM`) or one running in

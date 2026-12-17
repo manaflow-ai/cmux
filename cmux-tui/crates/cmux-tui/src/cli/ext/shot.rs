@@ -32,6 +32,8 @@ pub(in crate::cli) struct ShotOptions {
     pub out: Option<PathBuf>,
     /// `--record`: write the scene into `preview/scenes.json`.
     pub record: bool,
+    /// `--no-reload`: the running instance with its live state, no reload first.
+    pub no_reload: bool,
 }
 
 /// Where `--record` writes, inside the extension folder.
@@ -277,7 +279,11 @@ pub(super) fn run(
     json_out: bool,
 ) -> i32 {
     let dir = options.dev.dir.clone();
-    let outcome = dev::once(global, &options.dev, true);
+    let outcome = if options.no_reload {
+        dev::running(global, &options.dev)
+    } else {
+        dev::once(global, &options.dev, true)
+    };
     let picture = (outcome.ok() && shown(&outcome)).then(|| take(globals, options.out.as_deref()));
     let recorded = (options.record && outcome.ok()).then(|| record(&dir, &outcome));
     let (text, code) = report(&outcome, &dir, picture.as_ref(), recorded.as_ref(), json_out);

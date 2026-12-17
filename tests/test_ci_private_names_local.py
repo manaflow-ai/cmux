@@ -7,6 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env",
+                                                           Path(__file__).resolve().parent / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/ci/private_names_local.py"
 spec = importlib.util.spec_from_file_location("private_names_local", SCRIPT)
 local = importlib.util.module_from_spec(spec)
@@ -66,7 +72,7 @@ class PrivateNamesLocal(unittest.TestCase):
         # without --depth or --filter); the batched blob fetch has to ask that remote, not origin.
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "h.git"
-            subprocess.run(["git", "init", "-q", "--bare", str(repo)], check=True)
+            git_fixture_env.init_repo(repo, "--bare")
             self.assertEqual(local.promisor_remote(str(repo)), "origin")
             subprocess.run(["git", "-C", str(repo), "remote", "add", "pr-head", "https://example.invalid/r.git"], check=True)
             subprocess.run(["git", "-C", str(repo), "config", "remote.pr-head.promisor", "true"], check=True)

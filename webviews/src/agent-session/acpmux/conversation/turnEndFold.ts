@@ -275,9 +275,13 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
 /// watches (Leo, 2026-11-22: "the crazy [very] stupid folding animations somehow replay even though
 /// these messages had already been seen by me"). The transcript draws that end in place, like a turn
 /// that ended while the page was away (VirtualTranscript.tsx `turnEnds`).
-export function drawsCopy(snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection">): boolean {
+export function drawsCopy(
+  snapshot: Pick<AcpmuxSnapshot, "chatAttached" | "drewKeptTail" | "connection" | "peerCopy">,
+): boolean {
   if (snapshot.chatAttached === true) return false;
-  return snapshot.drewKeptTail === true || snapshot.connection.startsWith("connecting");
+  return (
+    snapshot.drewKeptTail === true || snapshot.peerCopy !== undefined || snapshot.connection.startsWith("connecting")
+  );
 }
 
 /// A row drawn at the swap: its top in the view, and its copy when the swap removes it.
@@ -400,7 +404,7 @@ export function captureTurnEnd(
   // The fold plays only where the reader sees it (cmuxterm-hq docs/design/transcript-animation-rules.md,
   // rules 1 and 6): the running line, or a removed row, in view. Mounted is not seen: overscan holds
   // viewports of rows around it. Out of sight the swap draws at once and the anchor keeps the view (Leo,
-  // 2026-11-22: "i scroll down, some bullshit ABOVE folds...? and plays an animation!?"). A held Worked
+  // 2026-11-22: "i scroll down, some nonsense ABOVE folds...? and plays an animation!?"). A held Worked
   // for (`held`) has no running line: its work in view folds.
   const view = scroller.getBoundingClientRect();
   /// A view of no height is not laid out yet (a pane measured before first layout). Judging rows against
@@ -455,11 +459,19 @@ export function captureTurnEnd(
 /// is drawn whole where it lands, never slid across the bubble. O(rows mounted).
 function landsAcrossPerson(nodes: readonly HTMLElement[], after: readonly AcpmuxRow[], kept: ReadonlySet<string>) {
   const crosses = new Set<string>();
-  const person = new Set(nodes.filter(isPersonMessage).map((node) => node.dataset.rowId!));
+  const person = new Set<string>();
+  for (const node of nodes) if (isPersonMessage(node)) person.add(node.dataset.rowId!);
   if (person.size === 0) return crosses;
-  const placeAfter = new Map(after.map((row, index) => [row.id, index]));
   // Each kept row's count of the person's kept messages above it, before and after the swap.
-  const personAt = after.flatMap((row, index) => (person.has(row.id) ? [index] : []));
+  const placeAfter = new Map<string, number>();
+  const personAboveAfter = new Int32Array(after.length);
+  let seenPerson = 0;
+  for (let index = 0; index < after.length; index += 1) {
+    const id = after[index]!.id;
+    placeAfter.set(id, index);
+    personAboveAfter[index] = seenPerson;
+    if (person.has(id)) seenPerson += 1;
+  }
   let above = 0;
   for (const node of nodes) {
     const id = node.dataset.rowId!;
@@ -469,7 +481,7 @@ function landsAcrossPerson(nodes: readonly HTMLElement[], after: readonly Acpmux
     }
     const at = placeAfter.get(id);
     if (at === undefined || !kept.has(id)) continue;
-    if (personAt.filter((index) => index < at).length !== above) crosses.add(id);
+    if (personAboveAfter[at]! !== above) crosses.add(id);
   }
   return crosses;
 }
@@ -671,7 +683,7 @@ export function clearTurnEndFoldMemo(): void {
 /// move needs, never its length. The settle runs 180 ms since #39380 ("the animations end to
 /// end need to just resolve faster"). #40350 and #40627 lengthened long folds to keep each 120 Hz frame
 /// under ARRIVAL_FRAME_LINES of a line (100 px: 372 ms, 274 px: 720 ms, 2000 px: 1222 ms), and a long
-/// reply crept up its whole move (Leo, 2026-11-11: "It looks like the f***ing Star Wars
+/// reply crept up its whole move (Leo, 2026-11-11: "It looks like the Star Wars
 /// scroll-up animation ... It should just be there, because it already was there. Now all you're
 /// doing is just moving s*** around. So, like, it should not be slow."). Now:
 /// - under about 45 px: the settle as is;
@@ -726,23 +738,48 @@ function searchFoldTiming(
 /// `text-tool`, end step, 208 ms in).
 const GROW_WINDOW_MS = 3 * FRAME_MS;
 
-/// Ends `fold` at once, drawn where it lands: animations finish, copies go.
+/// Ends `fold` at once, drawn where it lands: copies go, animations finish.
 export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | undefined): void {
   if (!fold) return;
   fold.done = true;
   clearTimeout(fold.timer);
   fold.stop?.();
   fold.stop = undefined;
-  for (const animation of fold.animations) animation.finish();
-  fold.animations.clear();
+  // Remove copies and the fold attribute before finishing animations so a throwing `finish()`
+  // (e.g. InvalidStateError on a detached/suspended animation) can never leave copies behind
+  // over the transcript or skip `release` / `ended`.
   for (const copy of fold.copies) copy.remove();
   fold.copies.clear();
+  thread?.removeAttribute(TURN_END_ATTR);
+  for (const animation of fold.animations) {
+    try {
+      animation.finish();
+    } catch {
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore already-detached animations.
+      }
+    }
+  }
+  fold.animations.clear();
   fold.release?.();
   fold.release = undefined;
-  thread?.removeAttribute(TURN_END_ATTR);
   const ended = fold.ended;
   fold.ended = undefined;
   ended?.();
+}
+
+/// Settles `fold` immediately if its document becomes hidden (e.g. switching away from a Cloud chat
+/// whose page stays alive/frozen rather than being released by hibernation): copies are removed before
+/// the renderer freezes, never paused mid-fold over the final reply.
+function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
+  const doc = thread.ownerDocument;
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
+  };
+  doc.addEventListener("visibilitychange", onVisibility);
+  return () => doc.removeEventListener("visibilitychange", onVisibility);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
@@ -1160,12 +1197,14 @@ function playReplace(
   });
   // A reader scroll ends the swap at once, as it ends `playTurnEnd`'s fold (rule 4): rows drawn where they land, copies gone. Otherwise the `scroll` pass below would read it as a new place for every row (key is a top in the view) and restart wipes (motion gate `offscreen-start` residual). Registered first so the swap settles before that pass: `settleTurnEnd` removes the pass's listener, and a listener removed during dispatch isn't called. The view's own scroll (bottom pinned) still reaches the pass and plays on from the same clock.
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   scroller?.addEventListener("scroll", pass, { passive: true });
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", pass);
     unscroll();
+    unhide();
     for (const name of READER_GESTURES) page.removeEventListener(name, gesture, true);
   };
   arm();
@@ -1201,6 +1240,7 @@ export function playTurnEnd(
   const retainedPaths = new Map<HTMLElement, RetainedFoldPath>();
   // What the fold moves, declared while it plays (contract `turn-end`, motionContract.ts): every box it animates, filled in as passes find them, with `strict`, so a box the fold doesn't play is a shift even if pushed -- "No row above it moves, no row below it is pushed or pulled". The judge reads boxes after transforms, so these moves need declaring; a box moved by layout change is not here and is flagged.
   const played: Element[] = [];
+  const playedSet = new Set<Element>();
   // Except rows above everything changed that the fold carries *up* (`risen`). Declaring every animated box declared the jump too: a turn appending a row lifted every row above it (judged scenario, base: 208 px, every frame marked targeted), so the gate read 0. Coming *down* is the fold's own doing ("everything above it comes down to meet the folded line") and stays declared; rising means the end added height under drawn rows, which the contract forbids ("No row above it moves"), however gracefully the fold slid it. `strict` and scope are unchanged.
   const risen = new Set<Element>();
   fold.release = declareMove({
@@ -1236,6 +1276,8 @@ export function playTurnEnd(
   const firstFrame = View?.requestAnimationFrame(() => {
     startedAt = now();
     movesAt = startedAt + lead;
+    // Release moves, clips and fades together, from the origin later rows use for clearance.
+    for (const animation of fold.animations) animation.startTime = startedAt;
     // The fold's clock starts here, so its backstop does too: armed only at the swap, a late first frame
     // (busy main thread, 130 ms+: entranceClock.ts) let the timer finish the fold part way in one jump
     // (Leo, 2026-11-21: "sometimes animations sprint for no reason"). A hidden page paints no frame
@@ -1258,22 +1300,29 @@ export function playTurnEnd(
     clearTimeout(fold.timer);
     fold.timer = setTimeout(() => settleTurnEnd(thread, fold), Math.max(0, wait + ms + tail + 50));
   };
+  const track = (animation: Animation) => {
+    // animate() schedules playback. Clear that pending start so WebKit cannot advance one row
+    // before the first frame. Later additions already include elapsed time in their delay.
+    animation.startTime = startedAt === undefined ? null : now();
+    fold.animations.add(animation);
+  };
   const play = (node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions = {}) => {
     // On the fold's clock: a pass after its first frame starts each animation part way, in step.
     const delay = (timing.delay ?? 0) + toMove();
     const fill: FillMode | undefined =
       lead > 0 ? (timing.fill === "forwards" || timing.fill === "both" ? "both" : "backwards") : timing.fill;
     const animation = node.animate(keyframes, { duration: ms, easing, ...timing, delay, ...(fill && { fill }) });
-    // A pass after RAF can create a pending animation whose start resolves next frame. Pin its clock
-    // now so retained moves already running share this clip's time. Before the first painted frame,
-    // leave initial animations pending together.
-    if (startedAt !== undefined) animation.startTime = now();
-    fold.animations.add(animation);
+    track(animation);
     // A row the fold carries up from above everything the swap changed is played, never declared.
     if (risen.has(node)) {
-      const at = played.indexOf(node);
-      if (at >= 0) played.splice(at, 1);
-    } else if (!played.includes(node)) played.push(node);
+      if (playedSet.delete(node)) {
+        const at = played.indexOf(node);
+        if (at >= 0) played.splice(at, 1);
+      }
+    } else if (!playedSet.has(node)) {
+      playedSet.add(node);
+      played.push(node);
+    }
     return animation;
   };
   /// A copy's ink going to 0 on the exit's clock, `offset` ms into it (a stagger's step). A copy whose
@@ -1299,8 +1348,11 @@ export function playTurnEnd(
       easing: EXIT_EASING,
       fill: "both",
     });
-    fold.animations.add(animation);
-    if (!played.includes(copy)) played.push(copy);
+    track(animation);
+    if (!playedSet.has(copy)) {
+      playedSet.add(copy);
+      played.push(copy);
+    }
     return animation;
   };
   // Rows the swap kept, by id; a row it took away left its copy, and its id may return as a new row
@@ -1402,21 +1454,27 @@ export function playTurnEnd(
     const tops = layoutTops(nodes);
     // Read with the places, for `bandSeen`: what the reader can see this pass.
     viewNow = scroller?.getBoundingClientRect();
-    const snapshotTops = layoutTops([...snapshots.values()]);
+    const snapshotList = [...snapshots.values()];
+    const snapshotTops = layoutTops(snapshotList);
+    const snapshotTopByNode = new Map<HTMLElement, number>();
+    for (let i = 0; i < snapshotList.length; i += 1) snapshotTopByNode.set(snapshotList[i]!, snapshotTops[i]!);
     /// Where each row is DRAWN this pass (its rect, so a running translate counts), against `tops`, where
     /// it is laid out. Read in the pass's read phase so it costs no layout; `restart` says why.
     const drawnTop = new Map<HTMLElement, number>();
     const preciseHeights = new Map<HTMLElement, number>();
-    for (const node of nodes) {
+    nodes.forEach((node, index) => {
       const box = node.getBoundingClientRect();
       drawnTop.set(node, box.top);
       preciseHeights.set(node, box.height);
-    }
+      // RowFrame places the new live line with translateY and top: 0. It only fades, so its
+      // drawn top is also its landing position. offsetTop would test clearance at the thread's top.
+      if (node.dataset.rowId === LIVE_LINE && !was.has(LIVE_LINE) && node.style.transform) tops[index] = box.top;
+    });
     for (const snapshot of snapshots.values()) drawnTop.set(snapshot, snapshot.getBoundingClientRect().top);
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
     // once, it sat over the kept row still sliding in, by as much as that row's move (Leo, 2026-11-18:
-    // "not sure if we've fixed this doubled up looking ass text fixed yet"; agent-pane-stream-row-overlap,
+    // "not sure if we've fixed this doubled up looking bad text fixed yet"; agent-pane-stream-row-overlap,
     // replayed coordinator chat: reply 242 px from place over the next turn's first tool row, 158 px).
     let lowest = -Infinity;
     let lowestWas = -Infinity;
@@ -1577,10 +1635,34 @@ export function playTurnEnd(
       ms = timing!.ms;
       if (fold.timer !== undefined) arm();
     }
-    const startsInView = (node: HTMLElement, from: number, height: number) => {
+    const startsAndDrawnInView = (node: HTMLElement, from: number, height: number) => {
       const drawn = drawnTop.get(node);
       return (drawn === undefined || bandSeen(drawn, height)) && startSeen(from, height);
     };
+    // A row that starts in the view but is laid out this pass above or below it (a send's rows moving the thread
+    // up) still plays when the row under it plays: that row plays from its captured place, so the captured places
+    // hold, and the two start joined. Gated out, it jumped to its place while the row under it played from where it
+    // was drawn: a band as tall as the move stood bare at the view's top for the fold's first frame (52 px over a
+    // row straddling the top, agent-pane-send-keeps-history-browser; https://github.com/manaflow-ai/cmux/issues/73317).
+    // A captured place gone stale by a scroll (turn-end-fold-row-out-of-view) leaves no row under it playing.
+    const joined = new Set<HTMLElement>();
+    for (let index = nodes.length - 2; index >= 0; index -= 1) {
+      const node = nodes[index]!;
+      const under = nodes[index + 1]!;
+      const before = was.get(node.dataset.rowId!);
+      const underBefore = was.get(under.dataset.rowId!);
+      if (!before || !underBefore) continue;
+      const height = preciseHeights.get(node) ?? 0;
+      const underHeight = preciseHeights.get(under) ?? 0;
+      if (
+        !startsAndDrawnInView(node, startTop(node, before.top), height) &&
+        startSeen(startTop(node, before.top), height) &&
+        (joined.has(under) || startsAndDrawnInView(under, startTop(under, underBefore.top), underHeight))
+      )
+        joined.add(node);
+    }
+    const startsInView = (node: HTMLElement, from: number, height: number) =>
+      joined.has(node) ? startSeen(from, height) : startsAndDrawnInView(node, from, height);
     // Rows excluded from motion are already at their final places. Moving rows must stay outside those
     // boxes, as ghosts do; captured positions no longer bound them.
     const atRest = nodes.flatMap((node, index) => {
@@ -1652,7 +1734,7 @@ export function playTurnEnd(
     ) => {
       /// Nothing plays on a row drawn outside the view when it would start: the row is laid out at its
       /// place, so not animating IS its final state, full ink (Leo, 2026-11-22: "i scroll down, some
-      /// bullshit ABOVE folds...? and plays an animation!? so there's some bullshit animation where i dont
+      /// nonsense ABOVE folds...? and plays an animation!? so there's some nonsense animation where i dont
       /// expect it to be, which is horrendous").
       ///
       /// The gate is here, not in `play`, because it must precede the cancel below: by `play`, `restart` has
@@ -1738,7 +1820,14 @@ export function playTurnEnd(
       }
       if (retainedPath) retainedPaths.set(node, retainedPath);
       restarted.add(node);
-      next.animations = frames.map((sequence) => play(node, sequence, timing));
+      next.animations = frames.map((sequence) => {
+        // WebKit can sample replacement translations at different instants in one frame, even
+        // with identical animation clocks. Add just the slide to the row's layout position.
+        // A pinned line already has an inline offset that the move must replace.
+        const slide =
+          sequence[0]?.translate !== undefined && sequence[0].opacity === undefined && !node.style.translate;
+        return play(node, sequence, slide ? { ...timing, composite: "add" } : timing);
+      });
       store.set(node, next);
     };
     /// Rows that start clipped this pass: start, drawn bottom, bottom at rest.
@@ -1758,7 +1847,7 @@ export function playTurnEnd(
     // turn-end-fold-restyle.browser.test.ts).
     // Moving kept rows and the curve's 201 samples are read once per pass, not per arriving row:
     // at 6000 rows this cost ~32 ms of the turn end's long task (composer-typing.bench busy-run;
-    // Leo, c-1105ee4cc6: "especially the f***ing typing-related speed ones"). Steps scan from the
+    // Leo, c-1105ee4cc6: "especially the typing-related speed ones"). Steps scan from the
     // last, so the first overlap is the answer.
     const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
     const samples =
@@ -1803,7 +1892,7 @@ export function playTurnEnd(
       if (arrives(node, index)) {
         // A row first mounted in the settle snapshot has its final layout top, so it is placed there
         // at once. The kept rows above it still slide into their places, and drawn over them it
-        // doubled its text (Leo, 2026-11-18: "doubled up looking ass text"; agent-pane-stream-row-
+        // doubled its text (Leo, 2026-11-18: "doubled up looking bad text"; agent-pane-stream-row-
         // overlap). Carrying it with them flew it in from hundreds of pixels away. So it holds at no
         // ink until the move has landed (the move's delay, then its length), and fades in there. This
         // covers a renamed streaming reply, a reply outside the warm window, and rows that arrive with
@@ -1914,9 +2003,8 @@ export function playTurnEnd(
       // `swap`: the subagent block is drawn at its landing at once, fading in over the move while its
       // snapshot, held where it was drawn, fades out.
       if (subagent === "swap" && snapshot && Math.abs(delta) >= 0.5 && clip < 0.5) {
-        const order = [...snapshots.values()].indexOf(snapshot);
         // Where the slide starts the row (`from`): its drawn top, carried with rows mounted above since.
-        snapshotPlaces.push([snapshot, from - snapshotTops[order]!]);
+        snapshotPlaces.push([snapshot, from - snapshotTopByNode.get(snapshot)!]);
         restart(
           node,
           moving,
@@ -1958,6 +2046,10 @@ export function playTurnEnd(
         return;
       }
       const lag = viscousDelay.get(node) ?? 0;
+      // A held reply may still be fading after the slide landed. Replaying the slide with
+      // a negative delay longer than its duration can show an earlier position in WebKit
+      // when it samples just before the assigned start. Leave the row at its layout top.
+      if (elapsed >= lag + ms) return;
       restart(
         node,
         moving,
@@ -1997,9 +2089,10 @@ export function playTurnEnd(
       retainedCovers.set(node, { key, animation });
     }
     for (const [snapshot, offset] of snapshotPlaces) snapshot.style.translate = `0 ${offset}px`;
+    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
     // A snapshot whose row did not move (or is not drawn) pictures nothing that changes: drop it.
     for (const [id, snapshot] of snapshots) {
-      const row = nodes.find((node) => node.dataset.rowId === id);
+      const row = placedById.get(id)?.node;
       if (row && moving.has(row)) continue;
       for (const animation of moving.get(snapshot)?.animations ?? []) {
         animation.cancel();
@@ -2014,7 +2107,6 @@ export function playTurnEnd(
       tail = holds;
       if (fold.timer !== undefined) arm();
     }
-    const placedById = new Map(nodes.map((node, index) => [node.dataset.rowId!, { node, index }]));
     type Boundary = { row: Drawn; node: HTMLElement; index: number };
     const boundaries = new Map<HTMLElement, { above?: Boundary; below?: Boundary }>();
     for (const step of [1, -1]) {
@@ -2182,7 +2274,7 @@ export function playTurnEnd(
           easing: EXIT_EASING,
           fill: "both",
         });
-        fold.animations.add(comesIn);
+        track(comesIn);
       }
       for (const animation of card.animations) {
         animation.cancel();
@@ -2257,11 +2349,13 @@ export function playTurnEnd(
   };
   scroller?.addEventListener("scroll", onScroll, { passive: true });
   const unscroll = endOnReaderScroll(thread, scroller, fold);
+  const unhide = endOnHidden(thread, fold);
   fold.stop = () => {
     if (firstFrame !== undefined) View?.cancelAnimationFrame(firstFrame);
     observer?.disconnect();
     scroller?.removeEventListener("scroll", onScroll);
     unscroll();
+    unhide();
   };
   // A hidden page suspends animations: nothing of the fold outlasts its length.
   arm(lead);

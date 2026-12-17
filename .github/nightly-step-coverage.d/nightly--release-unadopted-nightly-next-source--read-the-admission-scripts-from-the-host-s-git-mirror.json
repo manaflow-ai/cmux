@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "release-unadopted-nightly-next-source",
+  "step": "Read the admission scripts from the host's git mirror",
+  "plumbing": true,
+  "note": "archives scripts/ci from the self-hosted runner's git mirror; continue-on-error"
+}

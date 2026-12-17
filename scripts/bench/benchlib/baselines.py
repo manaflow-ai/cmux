@@ -49,11 +49,31 @@ DEFAULT_BASE = "https://ci-cache-next.cmux.com"
 THRESHOLD = 0.15
 REPEATS = 3
 FETCH_TIMEOUT_S = 3.0
+# A baseline older than this is no baseline. The nightly writes one class per due run (RECORD_HOURS, 20): the class of
+# the host it got, so a pool with several CPU models refreshes a rarely drawn class less often, and the detached
+# fleet-light Mac record can be late. Such a class then reads as missing and the verdict falls to the same-runner
+# base compare (BASE_UNMEASURED/RUNNER_SLOW never block), which is the safe side: a frozen value is not. From 2026-12-07 (cmux#76467) the Linux
+# recorder ran on cmux-need-secret (linux-x86_64-128cpu-amd-epyc-7543) while the pull request job ran on cmux-linux
+# (linux-x86_64-4cpu-amd-epyc-a4207c), so that class kept its 2026-11-29 self-bench value 0.124 s while the code grew
+# to ~0.16 s on one host, and cmux#83625 and cmux#79628 were red against it (job 153724622133).
+MAX_AGE_H = 72.0
 
 REGRESSED, PASSED, NO_BASELINE, NO_MEASURE = "regressed", "within-baseline", "no-baseline", "not-measured"
 # Every repeat more than THRESHOLD over the base's median on this same runner (no nightly baseline for this
 # machine class): a notice, never a red.
 BASE_REGRESSED = "slower-than-base"
+# Every repeat more than THRESHOLD over the nightly baseline, but the base on this same runner is as slow (the head
+# is within THRESHOLD of the base's median): the runner is slow, not the change. A notice, never a red.
+RUNNER_SLOW = "over-nightly-base-too"
+# Every repeat more than THRESHOLD over the nightly baseline, but the base could not be measured on this runner (no
+# --base-ref, the base commit is not in this checkout, or the base run failed). The nightly value comes from another
+# host, so it alone never makes a red: a warning that names why the base is missing.
+BASE_UNMEASURED = "base-not-measured"
+# The same-runner rule (`slower_than_base`): the head regresses against its base only when every head repeat is over
+# the base's median plus its noise band, the larger of NOISE_K standard deviations of the repeats (head and base
+# pooled) and RATIO_FLOOR times the median (with 3 repeats a standard deviation alone is too unsure).
+NOISE_K = 3.0
+RATIO_FLOOR = 1.25
 
 
 def base() -> str:
@@ -134,7 +154,24 @@ def fetch_one(area: str, mclass: str, where: str | None = None, timeout: float =
         return None, "baseline object is not JSON"
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not isinstance(doc.get("benches"), dict):
         return None, f"baseline object is not {SCHEMA}"
+    age = age_hours(doc.get("recorded_at"))
+    if age is None:
+        return None, "baseline object has no readable recorded_at"
+    if age > MAX_AGE_H:
+        return None, (f"baseline recorded {age / 24:.1f} days ago ({doc.get('recorded_at')} at "
+                      f"{str(doc.get('sha') or '?')[:10]}), older than {MAX_AGE_H:g} h: the nightly no longer records "
+                      f"this machine class")
     return doc, ""
+
+
+def age_hours(recorded_at, now: float | None = None) -> float | None:
+    """Hours since a recorded_at stamp ("2026-11-28T03:00:00Z"), or None when it does not parse."""
+    import calendar
+    try:
+        at = calendar.timegm(time.strptime(str(recorded_at), "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+    return ((time.time() if now is None else now) - at) / 3600
 
 
 def fetch(areas: list[str], mclass: str | None = None, where: str | None = None,
@@ -178,6 +215,22 @@ def judge(repeats: list[float], baseline: float | None, threshold: float = THRES
         return NO_MEASURE
     limit = baseline * (1 + threshold)
     return REGRESSED if all(r > limit for r in repeats) else PASSED
+
+
+def noise_limit(head: list[float], base: list[float]) -> float:
+    """The base's median plus its noise band: max(NOISE_K * pooled sigma, (RATIO_FLOOR - 1) * median)."""
+    median = statistics.median(base)
+    spreads = [statistics.pvariance(x) for x in (head, base) if len(x) >= 2]
+    sigma = (sum(spreads) / len(spreads)) ** 0.5 if spreads else 0.0
+    return median + max(NOISE_K * sigma, (RATIO_FLOOR - 1) * median)
+
+
+def slower_than_base(head: list[float], base: list[float]) -> bool:
+    """True only when there are REPEATS of each and every head repeat is over the base's noise limit."""
+    if len(head) < REPEATS or len(base) < REPEATS:
+        return False
+    limit = noise_limit(head, base)
+    return all(r > limit for r in head)
 
 
 def documents(results: list[dict], mclass: str, sha: str, now: str | None = None) -> dict[str, dict]:

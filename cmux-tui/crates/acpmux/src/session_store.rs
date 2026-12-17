@@ -13,22 +13,32 @@
 //! The budget, `ACPMUX_SESSION_STORE_MB` in the daemon's env (0 turns it off), defaults to an
 //! eighth of the session's disk budget (`session_budget::disk_default`) between [`FLOOR`] and
 //! [`CEILING`]: 1 GiB on an 8 GiB-per-lane host, 9x the largest chat measured. Every [`TICK`]
-//! `hub/session_budget_watch.rs` measures each loaded chat's store, bounded ([`MAX_SESSIONS`],
+//! `hub/session_budget_watch.rs` measures each loaded chat's store on macOS and Linux,
+//! bounded ([`MAX_SESSIONS`],
 //! [`MAX_FILES`]); a chat past its budget
-//! - is told once in its chat, and again each time it doubles from there ([`Watch::apply`]);
 //! - has its sealed log segments compressed, losslessly, through the cold segment move
 //!   (`store/cold_segments.rs`: every byte kept, checked before the segment goes, read back in
 //!   place), whatever `agents.chats.coldSegments` says (`ACPMUX_SESSION_STORE_COMPRESS=0` turns
 //!   that part off). Nothing a person reads is deleted: the transcript stays whole.
 //!
+//! The chat is never told. The compression is automatic and lossless, so there is nothing for
+//! its agent or its person to do: a notice in the chat went into the agent's context and drew a
+//! warning card each time the store doubled (Leo, 2026-12-15: "i dont know if we want to put this
+//! into an agent transcript... and it feels pointless to keep warning too......."). The size is a
+//! quiet status instead: `session_detail`'s `store` ([`session_json`], the Session Info card) and
+//! `daemon status`'s `sessionBudgets.store`.
+//!
 //! `daemon.log` is capped already (`daemon/log_cap.rs`), and so is a background task's output.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+/// Platforms where the daemon runs the store watchdog.
+pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// How often the store is measured: a chat's log grows megabytes an hour, not a second.
 pub(crate) const TICK: Duration = Duration::from_secs(300);
@@ -96,11 +106,9 @@ pub(crate) fn measure(session_dir: Option<&Path>, bg_dir: &Path) -> (u64, bool) 
     (log.saturating_add(bg), a || b)
 }
 
-/// What the watcher does for one chat.
+/// What the watcher does for one chat. Only housekeeping: nothing here reaches the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Tell the chat it passed its budget, at `bytes`.
-    Warn { bytes: u64 },
     /// Compress its sealed segments (lossless).
     Compress,
 }
@@ -110,8 +118,6 @@ pub(crate) enum Action {
 pub(crate) struct Entry {
     pub bytes: u64,
     pub partial: bool,
-    /// The reading it was last told at (0: not told, or back under the budget since).
-    pub warned: u64,
     /// Bytes the compression saved it so far (raw minus compressed).
     pub saved: u64,
 }
@@ -128,26 +134,16 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
-    /// Takes one pass's `readings` (`(chat, bytes, partial)`) and answers what to do. A chat is
-    /// compressed each pass it is over, told when it first passes the budget and each time it
-    /// doubles from the reading it was told at, and told again only after it fell under nine
-    /// tenths of the budget. Chats not in `readings` are forgotten.
+    /// Takes one pass's `readings` (`(chat, bytes, partial)`) and answers what to do: a chat is
+    /// compressed each pass it is over, and never told. Chats not in `readings` are forgotten.
     pub(crate) fn apply(&mut self, readings: Vec<(String, u64, bool)>) -> Vec<(String, Action)> {
         let mut kept = BTreeMap::new();
         let mut out = Vec::new();
         for (id, bytes, partial) in readings {
             let mut entry = self.sessions.remove(&id).unwrap_or_default();
             (entry.bytes, entry.partial) = (bytes, partial);
-            if self.budget > 0 && bytes >= self.budget {
-                if self.compress {
-                    out.push((id.clone(), Action::Compress));
-                }
-                if entry.warned == 0 || bytes >= entry.warned.saturating_mul(2) {
-                    entry.warned = bytes;
-                    out.push((id.clone(), Action::Warn { bytes }));
-                }
-            } else if bytes < self.budget / 10 * 9 {
-                entry.warned = 0;
+            if self.compress && self.budget > 0 && bytes >= self.budget {
+                out.push((id.clone(), Action::Compress));
             }
             kept.insert(id, entry);
         }
@@ -188,6 +184,23 @@ impl Watch {
             "over": self.sessions.values().filter(|e| over(e)).count(),
             "use": listed,
         })
+    }
+}
+
+/// Chat `id`'s store as of the last pass, for its Session Info (`session_detail`'s `store`):
+/// `{bytes, partial, savedBytes, budgetBytes, over}`, or null before a pass measured it or with
+/// the watch off. A status to read, never a notice.
+pub(crate) fn session_json(id: &str) -> Value {
+    let watch = shared().lock().unwrap_or_else(|e| e.into_inner());
+    match watch.sessions.get(id) {
+        Some(e) if watch.budget > 0 => json!({
+            "bytes": e.bytes,
+            "partial": e.partial,
+            "savedBytes": e.saved,
+            "budgetBytes": watch.budget,
+            "over": e.bytes >= watch.budget,
+        }),
+        _ => Value::Null,
     }
 }
 

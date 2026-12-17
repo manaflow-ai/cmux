@@ -7,6 +7,7 @@ import {
   signsInRemotely,
   terminalSignIn,
   harnessLoginAgent,
+  loginFailure,
 } from "./cloudAgentLogin";
 import { peerAgentLoginFromStatus } from "./environments";
 
@@ -233,4 +234,13 @@ test("an older Cloud machine offers Sign in again only for a login that finishes
       onCloud: false,
     });
   }
+});
+
+// Leo 2026-12-01: "eg do we have this kidn of path for codex? i think we mostly kinda do. but what
+// about the device thing?" Codex's device flow names why it stopped; the card words each.
+test("device flow refusals keep their own reason", () => {
+  expect(loginFailure({ reason: "device_auth_off" })).toBe("device_auth_off");
+  expect(loginFailure({ reason: "denied" })).toBe("denied");
+  expect(loginFailure({ reason: "expired" })).toBe("expired");
+  expect(loginFailure({ reason: "no_url" })).toBe("failed");
 });

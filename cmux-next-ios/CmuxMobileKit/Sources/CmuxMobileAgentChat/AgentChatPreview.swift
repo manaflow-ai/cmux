@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
-import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -16,22 +15,13 @@ public struct AgentChatPreview: View {
     var turns: [AgentTurn]?
     var topInset: CGFloat
     var bottomInset: CGFloat
-    /// The height of this page a tab card shows, from its top (the card's slice); nil draws the
-    /// whole page as it rests. The page sits a chat shorter than its space on the composer
-    /// (`ChatTranscriptController.updateInsets`), which is below a card's slice: such a card was
-    /// one flat colour, and was never kept as the tab's picture (Leo, 2026-11-24: "there are too
-    /// many empty previews in the safari grid thing"). With a slice, rows that would rest below
-    /// it sit on the slice's bottom edge instead (`AgentChatPreviewPlacement`).
-    var cardSlice: CGFloat?
     @State private var model = AgentChatPreviewModel()
 
-    public init(store: AgentChatStore, turns: [AgentTurn]? = nil, topInset: CGFloat, bottomInset: CGFloat,
-                cardSlice: CGFloat? = nil) {
+    public init(store: AgentChatStore, turns: [AgentTurn]? = nil, topInset: CGFloat, bottomInset: CGFloat) {
         self.store = store
         self.turns = turns
         self.topInset = topInset
         self.bottomInset = bottomInset
-        self.cardSlice = cardSlice
     }
 
     /// Whether a still of these turns (a tab card's picture, drawn with no `.task`) can show
@@ -67,6 +57,18 @@ public struct AgentChatPreview: View {
         SentAttachmentThumbnails.shared.drawing(hold.thumbnails, draw)
     }
 
+    /// Whether a still of these turns can draw every row the preview shows of them. Math is drawn
+    /// by a web view (`WebMarkdownView`), whose page is drawn out of process: a still cannot draw
+    /// it (`ImageRenderer` drew a yellow box with a prohibited sign, a layer's drawing leaves it
+    /// empty), so a card that shows math stays live.
+    @MainActor
+    public static func drawsAsStill(store: AgentChatStore, turns: [AgentTurn]) -> Bool {
+        !AgentChatPreviewModel().tail(of: store, turns: turns).contains { row in
+            guard case .block(_, let block) = row.kind else { return false }
+            return MarkdownDocument(blocks: [block]).needsWebRenderer
+        }
+    }
+
     public var body: some View {
         // Laid out as the live page at rest (`ChatTranscriptController`), so a card opens into
         // its page without a jump: the rows bottom aligned on the composer's gap
@@ -83,62 +85,25 @@ public struct AgentChatPreview: View {
                         .padding(.top, topInset)
                         .padding(.bottom, max(0, bottomInset - ChatTranscriptController.contentGap))
                 } else {
-                    AgentChatPreviewPlacement(topInset: topInset, bottomInset: bottomInset, cardSlice: cardSlice) {
-                        rows
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 20)
-                            // The column's cap (Text and Width's standard width), as the transcript's.
-                            .frame(maxWidth: display.fullWidth ? .infinity : ChatDisplaySettings.standardColumn + 40)
-                    }
+                    rows
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 20)
+                        // The column's cap (Text and Width's standard width), as the transcript's.
+                        .frame(maxWidth: display.fullWidth ? .infinity : ChatDisplaySettings.standardColumn + 40)
+                        .padding(.bottom, bottomInset)
                 }
             }
             .modifier(ChatTextSize(display: display))
             .clipped()
             .allowsHitTesting(false)
-            // Its rows draw their UIKit controls' stand-ins (`chatStill`): a tab card's picture
-            // is an `ImageRenderer` still of this view.
-            .drawnAsStillPicture()
     }
 
     private var isEmpty: Bool { turns.map(\.isEmpty) ?? !store.hasTurns }
 
     private var rows: some View {
         let rows = model.tail(of: store, turns: turns)
-        return PreviewRows(rows: rows, context: model.context(store))
+        return PreviewRows(rows: rows, context: model.context(store), store: ObjectIdentifier(store))
             .padding(.bottom, ChatTranscriptBuilder.trailingGap(after: rows.last))
-    }
-}
-
-/// Where the preview's rows rest in its page. As the live page at rest: bottom aligned on the
-/// composer's gap (`bottomInset`), the overflow past the top. For a tab card, which shows the
-/// page's top `cardSlice` points, rows that would rest lower sit on the slice's bottom edge, and
-/// rows taller than the slice start under the header (`topInset`).
-struct AgentChatPreviewPlacement: Layout {
-    var topInset: CGFloat
-    var bottomInset: CGFloat
-    var cardSlice: CGFloat?
-
-    /// The rows' top in a page `pageHeight` tall, for rows `rowsHeight` tall.
-    static func rowsTop(pageHeight: CGFloat, rowsHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat,
-                        cardSlice: CGFloat?) -> CGFloat {
-        let resting = pageHeight - bottomInset - rowsHeight
-        guard let cardSlice, cardSlice < pageHeight else { return resting }
-        let inSlice = max(topInset, cardSlice - ChatTranscriptController.contentGap - rowsHeight)
-        return min(resting, inSlice)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            let top = Self.rowsTop(pageHeight: bounds.height, rowsHeight: size.height, topInset: topInset,
-                                   bottomInset: bottomInset, cardSlice: cardSlice)
-            subview.place(at: CGPoint(x: bounds.midX, y: bounds.minY + top), anchor: .top,
-                          proposal: ProposedViewSize(width: bounds.width, height: size.height))
-        }
     }
 }
 
@@ -149,13 +114,15 @@ struct AgentChatPreviewPlacement: Layout {
 private struct PreviewRows: View {
     let rows: [ChatRow]
     let context: ChatRowContext
+    /// The chat the rows are of: what `PreviewRowProbe` reports them under.
+    let store: ObjectIdentifier
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         PreviewColumn(rows: rows, category: UIContentSizeCategory(textSize), wrapCode: CmuxMobilePreferences.wrapCode()) {
             ForEach(rows) { row in
                 ChatRowView(row: row, context: context)
-                    .modifier(PreviewRowProbe(id: row.id))
+                    .modifier(PreviewRowProbe(id: row.id, store: store))
             }
         }
     }
@@ -227,16 +194,21 @@ struct ChatTextSize: ViewModifier {
 
 /// Tests: each preview row's frame in window space (`AgentCardOpenGeometryTests` compares it with
 /// the live transcript's row at the same page size). Nothing is attached while no probe is set.
+/// A row is reported under its chat (the store's identity): the hook is one for the process, and
+/// suites that run beside each other lay out previews whose row ids are the same (`u-t1`,
+/// `session-start`); a reader that took every preview's rows read another suite's card (CI run
+/// 49511984880: the live card's prompt 43 pt, then 504 pt tall, where the card drew it 139.67 pt).
 struct PreviewRowProbe: ViewModifier {
     let id: String
+    let store: ObjectIdentifier
     #if DEBUG
-    @MainActor static var report: (@MainActor (String, CGRect) -> Void)?
+    @MainActor static var report: (@MainActor (_ store: ObjectIdentifier, _ id: String, _ frame: CGRect) -> Void)?
     #endif
 
     func body(content: Content) -> some View {
         #if DEBUG
         if let report = Self.report {
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(id, $0) }
+            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [store, id] in report(store, id, $0) }
         } else {
             content
         }
@@ -245,7 +217,6 @@ struct PreviewRowProbe: ViewModifier {
         #endif
     }
 }
-
 
 /// The card's rows: the transcript's rows (memoized per turn, an answer parsed by its
 /// tail), cut to what a bottom-aligned card can show. The card stays alive beside the
@@ -279,7 +250,8 @@ final class AgentChatPreviewModel {
             let shown = Array(turns.suffix(count))
             let built = builder.build(turns: shown, pendingPermission: store.pendingPermission,
                                       askOpen: store.pendingPermission != nil || store.pendingQuestion != nil, permissionBarHidden: false,
-                                      earlierHistory: count >= turns.count && store.hasEarlierHistory)
+                                      earlierHistory: count >= turns.count && store.hasEarlierHistory,
+                                      startLabels: store.startLabels)
             var out: [ChatRow] = []
             var height: CGFloat = 0
             var filled = false
@@ -293,15 +265,6 @@ final class AgentChatPreviewModel {
             if filled || count >= turns.count { return out.reversed() }
             count = min(turns.count, count * 2)
         }
-    }
-}
-extension View {
-    /// Marks this view as drawn once into a still picture (`ImageRenderer`): every row that
-    /// would use a UIKit-backed view draws in SwiftUI instead (`chatStill`, and `drawsStillPicture`
-    /// for markdown's math, `cmuxSpinnerDrawsStill` for a running tool's spinner), so the
-    /// picture never holds the system's yellow "cannot draw" mark.
-    public func drawnAsStillPicture() -> some View {
-        environment(\.chatStill, true).environment(\.drawsStillPicture, true).environment(\.cmuxSpinnerDrawsStill, true)
     }
 }
 #endif

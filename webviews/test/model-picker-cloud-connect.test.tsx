@@ -99,8 +99,18 @@ const catalog = [
   { id: "opencode", name: "OpenCode", models: [] },
   { id: "pi", name: "Pi", models: [] },
 ];
+/// The column rail names the Gemini tab Antigravity (#63013, Lawrence 2026-11-27: "let's call it
+/// antigravity"); the full picker keeps each family's own name.
 const allFamilies = (full: boolean) =>
-  catalog.map((entry) => (full || entry.id !== "grok-build" ? entry.name : "Grok Build (build)"));
+  catalog.map((entry) =>
+    full
+      ? entry.name
+      : entry.id === "grok-build"
+        ? "Grok Build (build)"
+        : entry.id === "gemini"
+          ? "Antigravity"
+          : entry.name,
+  );
 
 async function mount({
   brands = [],
@@ -335,9 +345,9 @@ for (const full of [false, true]) {
 test("a late Cloud answer retains the selected tab without offering its models", async () => {
   const picker = await mount({ cloud: {}, selected: catalog[2]! });
   await picker.open();
-  expect(tab("Gemini")?.getAttribute("aria-selected")).toBe("true");
+  expect(tab("Antigravity")?.getAttribute("aria-selected")).toBe("true");
   await picker.render(cloudState({ claude: true, codex: false }));
-  expect(tab("Gemini")?.getAttribute("aria-selected")).toBe("true");
+  expect(tab("Antigravity")?.getAttribute("aria-selected")).toBe("true");
   expect(popup().textContent).not.toContain("Local model");
   expect(picker.landed).toEqual([]);
   expect(host.querySelector('[data-menu="Model"]')?.textContent).toContain("Local model");
@@ -350,8 +360,7 @@ test("the Cloud rail selects a served model even if its harness is not installed
   });
   await picker.open();
   await key(field(), "ArrowLeft");
-  await key(field(), "ArrowDown");
-  expect(tab("Gemini")?.getAttribute("aria-selected")).toBe("true");
+  // The rail puts Gemini (Antigravity) under Codex (#57130), so Codex is the next tab down from Claude.
   await key(field(), "ArrowDown");
   expect(tab("Codex")?.getAttribute("aria-selected")).toBe("true");
   await key(field(), "ArrowRight");

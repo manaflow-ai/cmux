@@ -11,7 +11,7 @@ import Testing
 /// Stills of a runaway session's rows (`SidebarUsageWarningTests`), light and dark: the real sidebar list mapped from
 /// four agent chats (working, waiting, failed, idle) through the real lane status, before (no acpmux `usageWarnings`)
 /// and after (the working chat breaks both rules). The two match: no row draws a warning triangle (Leo 2026-11-22:
-/// "i literally said to remove this bullshit over 24 hours ago."). Written under `usage-warning-gallery/` in the
+/// "i literally said to remove this nonsense over 24 hours ago."). Written under `usage-warning-gallery/` in the
 /// package and bundled to `usage-warning-gallery.tar` for `cmux-ci run --artifact`; each still is also printed base64
 /// between `USAGE-WARNING-PNG` lines, so a run's log carries it.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AAUsageWarningGalleryTests {

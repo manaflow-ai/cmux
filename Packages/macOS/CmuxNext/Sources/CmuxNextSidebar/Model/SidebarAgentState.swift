@@ -37,7 +37,7 @@ public nonisolated enum SidebarAgentState: Int, Hashable, Sendable, Comparable {
 /// A folded parent's descendants, counted by state: the chips on its row
 /// ("1 failed, 2 blocked, 5 running, 3 unread"). Idle descendants are not counted by state;
 /// `total` counts every descendant, idle ones too (the row's count chip).
-public nonisolated struct SidebarTreeRollUp: Hashable, Sendable {
+public nonisolated struct SidebarTreeRollUp: Hashable, Sendable, Codable {
     public var blocked = 0
     public var failed = 0
     public var running = 0
@@ -65,7 +65,7 @@ public nonisolated struct SidebarTreeRollUp: Hashable, Sendable {
 }
 
 /// A tree parent's chevron: its children draw under it, or fold into its roll-up.
-public nonisolated enum SidebarTreeFold: Hashable, Sendable {
+public nonisolated enum SidebarTreeFold: String, Hashable, Sendable, Codable {
     case expanded
     case collapsed
 }

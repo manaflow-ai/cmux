@@ -15,7 +15,7 @@ import Foundation
 import Testing
 
 /// RFD 0022 item 3, the native pop-in guard. Leo, 2026-11-21, after a film of Claude Code desktop's pane drag, whose
-/// third drop left three blank frames (250 to 325 ms of unpainted panes): "we need to be able to do our shit at least as
+/// third drop left three blank frames (250 to 325 ms of unpainted panes): "we need to be able to do our stuff at least as
 /// good as them on speed and reliability". A drop here is one state transition: in the frame of the drop's own turn and in
 /// every display frame after it, each pane that shows paints its content. No pane shows its ground where its content
 /// should be, and no pane's frame moves after its motion rests.

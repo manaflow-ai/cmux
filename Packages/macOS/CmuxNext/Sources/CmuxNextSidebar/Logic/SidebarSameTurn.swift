@@ -50,7 +50,7 @@ public final class SidebarSameTurn {
 
     /// When a pass's observation hop may run it again: at most once a frame, and never more than half the main thread.
     /// A run that cost `cost` runs again `max(frame, cost)` after it ended (a `DemandTimer`, no polling), so a pass that walks every machine's workspaces
-    /// (176 machines: the rows pass, Leo's NIGHTLY 2026-11-29, "everything is lagging to absolute fucking bits") can no
+    /// (176 machines: the rows pass, Leo's NIGHTLY 2026-11-29, "everything is lagging to absolute bits") can no
     /// longer run back to back on every turn a watch drains its lines; the changes of that wait land in one run. A run
     /// under `cheap` waits for nothing (each change still draws in its own hop), and `syncNow` (a switch's own turn)
     /// never waits: it is the same-turn path.

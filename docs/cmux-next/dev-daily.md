@@ -23,7 +23,8 @@ Run it as often as you like:
   (kept in `~/Applications/.cmux NEXT DEV.app.installed`), it says the app is
   up to date and doesn't touch it. If GitHub's API doesn't answer, an
   unchanged SHA-256 asset means the same. `--force` reinstalls anyway.
-- **An update:** it verifies the SHA-256 asset and the bundle identifier, quits
+- **An update:** it verifies the SHA-256 asset, the bundle identifier, and
+  that the bundle is signed by cmux's Developer ID team (`7WLXT3NR37`), quits
   a running app with **Quit and Keep Sessions** (through the app's bundled
   `cmux app quit-keep-sessions`; a plain Quit may ask), atomically replaces the
   app and opens it again. Terminals keep running in their session daemons, and

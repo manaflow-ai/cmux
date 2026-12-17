@@ -91,13 +91,6 @@ extension DaemonError {
         }
     }
 
-    /// cmux-tui refused the connection at its connection limit (`server.busy`): it is
-    /// alive and frees a slot when one of its connections ends, so a retry soon can work.
-    public var isBusyRefusal: Bool {
-        if case .connectionClosed(let reason) = self { return reason == LineTransport.busyRefusal }
-        return false
-    }
-
     /// The daemon has no workspace by the id a request named (`selector.not_found` for a workspace): it ended, or its
     /// create was undone, after the caller read it.
     public var isWorkspaceNotFound: Bool {
@@ -114,6 +107,27 @@ extension DaemonError {
     /// Whether the daemon refused this request as one its link never admits (``remoteDeniedCode``).
     public var isRemoteDenied: Bool {
         if case .command(_, _, let code, _, _) = self { return code == Self.remoteDeniedCode }
+        return false
+    }
+
+    /// The daemon refused a layout size write because `expected_layout_revision` no longer matched
+    /// the screen's `layout_revision` (`layout-revision-fence-v1`).
+    public static let staleLayoutRevisionCode = "stale-layout-revision"
+
+    /// The daemon refused a `set-row-heights` write because the column's row set changed (`rows-v1`).
+    public static let rowSetStaleCode = "row-set-stale"
+
+    /// Whether the daemon refused this layout size write because its `expected_layout_revision` was stale.
+    public var isStaleLayoutRevision: Bool {
+        if case .command(_, _, let code, _, _) = self { return code == Self.staleLayoutRevisionCode }
+        return false
+    }
+
+    /// Whether the daemon refused a `set-row-heights` write because the row set changed or layout revision moved.
+    public var isStaleRowLayout: Bool {
+        if case .command(_, _, let code, _, _) = self {
+            return code == Self.staleLayoutRevisionCode || code == Self.rowSetStaleCode
+        }
         return false
     }
 }

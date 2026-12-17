@@ -134,6 +134,8 @@ if (!["all", "main", "grown-many", "running", "long", "long-many"].includes(CASE
 const GROW_OPEN = process.env.GROW_OPEN === "1";
 const HEAP_SNAPSHOT = process.env.HEAP_SNAPSHOT;
 const HEAP_RETAINERS = process.env.HEAP_RETAINERS === "1";
+// Past this many MB of renderer PSS the HEAP_RETAINERS snapshot is skipped: it crashes the renderers it measures.
+const HEAP_RETAINERS_MAX_PSS_MB = Number(process.env.HEAP_RETAINERS_MAX_PSS_MB ?? 1000);
 const retainerBase = new Map<number, Retainers>();
 const WAKES = process.env.WAKES === "1";
 const TRACE = process.env.TRACE;
@@ -546,13 +548,35 @@ try {
       const pages: { page: Page; cdp: CDPSession }[] = [];
       // Hidden pages that rebuilt their document (hiddenRebuild.ts), printed with the launch's numbers.
       let rebuilds = 0;
+      // Main-frame reloads of a launch's pages (only the rebuild reloads them).
+      let reloads = 0;
       // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
       const held = new Map<string, number>();
+      // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
+      // crashed", an out-of-memory kill) is reported with it, not as a bare wait failure.
+      let lastPss = 0;
+      let doing = "loading";
+      const crashed: string[] = [];
+      const rendererPss = () =>
+        renderers(root).reduce((sum, pid) => {
+          try {
+            return sum + pssMB(pid);
+          } catch {
+            return sum;
+          }
+        }, 0);
+      const crashReason = () =>
+        crashed.length
+          ? `renderer crashed (pages ${crashed.join(", ")}) while ${doing}; renderers' PSS last read ${lastPss.toFixed(0)} MB; ` +
+            `${rebuilds} hidden rebuilds; ${dropped} records dropped on backpressure`
+          : "";
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
         const said: string[] = [];
         page.on("console", (message) => {
           const text = message.text();
+          if (text.startsWith("cmux.hiddenRebuild"))
+            console.log(`PAGELOG ${Date.now()} page ${index}: ${text.slice(0, 200)}`);
           if (text.startsWith("cmux.hiddenRebuild ")) rebuilds++;
           if (text.startsWith("cmux.hiddenRebuildHeld ")) {
             const reason = text.split(" ")[1]!;
@@ -564,6 +588,28 @@ try {
           if (said.length > 40) said.shift();
         });
         page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        // A rebuild's own console line can go with the document it reloads (grown x5 at 46a3c364 read 0 rebuilds and
+        // no hold while its settle heap fell 1698 -> 222 MB): count each main-frame load past the first instead.
+        let loads = 0;
+        page.on("load", () => {
+          loads += 1;
+          if (loads > 1) reloads++;
+          if (loads > 1 || process.env.BENCH_LOG_ASKS)
+            console.log(`PAGELOAD ${Date.now()} page ${index} load ${loads} while ${doing}`);
+        });
+        page.on("crash", () => {
+          crashed.push(String(index));
+          console.log(
+            `  ${name}: page ${index} crashed while ${doing} (renderers' PSS last read ${lastPss.toFixed(0)} MB)`,
+          );
+          // A CDP call to a crashed page never returns: fixed-wait 60 s for the launch to report it, then fail the
+          // bench (fleet job 95404bc33cb864bbb461b10a hung 50 min in HEAP_SNAPSHOT after its renderer died).
+          if (crashed.length === 1)
+            setTimeout(() => {
+              console.error(`${name}: ${crashReason()}; the launch hung after it`);
+              process.exit(1);
+            }, 60_000).unref();
+        });
         // A resource or socket that failed names its URL (a console 404 line does not).
         page.on("response", (response) => {
           if (response.status() >= 400) said.push(`http ${response.status()}: ${response.url().slice(0, 200)}`);
@@ -575,10 +621,25 @@ try {
         });
         await page.goto(urlFor(index));
         try {
-          await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
-            timeout: 180_000,
-            polling: "raf",
-          });
+          try {
+            await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
+              timeout: 180_000,
+              polling: "raf",
+            });
+          } catch (error) {
+            // The machine's network changed under the page (an interface came or went): Chromium fails the in-flight
+            // loads with ERR_NETWORK_CHANGED and the chat never loads, which failed a whole hour-long run and every
+            // ratio row with it. Load it again once; that load is not counted as the chat's own reload.
+            if (!said.some((line) => line.includes("ERR_NETWORK_CHANGED"))) throw error;
+            console.log(`  ${name}: chat ${index} saw ERR_NETWORK_CHANGED before it loaded; loading it again`);
+            said.length = 0;
+            loads = 0;
+            await page.goto(urlFor(index));
+            await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
+              timeout: 180_000,
+              polling: "raf",
+            });
+          }
         } catch (error) {
           // A chat never showed its newest answer: report what the page saw before failing.
           const seen = await page
@@ -711,7 +772,18 @@ try {
           await growProfiler.send("Profiler.enable");
           await growProfiler.send("Profiler.start");
         }
+        // Each 30 s of the grow: how far it got and what the renderers hold, so a grow that dies shows its curve.
+        let grownTurns = 0;
+        const growTrace = setInterval(() => {
+          lastPss = rendererPss();
+          console.log(
+            `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
+              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds (${reloads} reloads), ${dropped} dropped`,
+          );
+        }, 30_000);
+        doing = "growing";
         for (let turn = 1, batch = 0; turn <= grow; turn++) {
+          grownTurns = turn;
           for (let index = 0; index < count && GROW_OPEN; index++) {
             const id = sessionId(index);
             const said = (sessionUpdate: string, fields: Record<string, unknown>) =>
@@ -787,17 +859,25 @@ try {
           }
         }
         const lastText = `Grown answer ${grow}:`;
+        doing = "waiting for the grown turns to show";
         try {
           for (const { page } of pages)
-            await page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-              timeout: GROW_WAIT_MS,
-              polling: 1000,
-            });
+            await page
+              .waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
+                timeout: GROW_WAIT_MS,
+                polling: 1000,
+              })
+              .catch((error) => {
+                // One line: the suite keeps only a failure's last few lines.
+                throw crashed.length ? new Error(`${name}: ${crashReason()} (${String(error).split("\n")[0]})`) : error;
+              });
           console.log(
             `  ${name}: grew ${grow} turns a chat live in ${((performance.now() - began) / 1000).toFixed(1)} s` +
               (dropped ? `; ${dropped} records dropped on backpressure` : ""),
           );
         } finally {
+          clearInterval(growTrace);
+          doing = "measuring";
           if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the grow`);
           // A grow that never shows its last turn still writes its profile: what the page was busy with instead.
           if (growProfiler) {
@@ -1501,10 +1581,31 @@ try {
         console.log(`heap-retainers ${name}: row lists ${rowLists.join(" ")}`);
         const domCounters = (await shownPage.cdp.send("Memory.getDOMCounters")) as Record<string, number>;
         console.log(`heap-retainers ${name}: shown page DOM counters ${JSON.stringify(domCounters)}`);
-        const snapshot = await takeSnapshot(shownPage.cdp);
-        const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
-        const summary = printRetainers(name, snapshot, base);
-        if (name.startsWith("empty")) retainerBase.set(count, summary);
+        // Snapshot-free per-page counters (every page, hidden ones too): JS heap in use and DOM nodes, so a grown
+        // launch past the snapshot bound still says which pages hold the memory.
+        const perPage: string[] = [];
+        for (const [index, { cdp }] of pages.entries()) {
+          try {
+            const usage = (await cdp.send("Runtime.getHeapUsage")) as { usedSize: number };
+            const dom = (await cdp.send("Memory.getDOMCounters")) as { nodes: number; documents: number };
+            perPage.push(`${index}:${(usage.usedSize / 1048576).toFixed(0)}MB/${dom.nodes}n`);
+          } catch {
+            perPage.push(`${index}:gone`);
+          }
+        }
+        console.log(`heap-retainers ${name}: per page JS heap and DOM nodes ${perPage.join(" ")}`);
+        // A heap snapshot of a heap this big crashes the renderers it measures (grown x5 at 1.8 GB PSS, grown x20 at
+        // 3.9 GB): past the bound, skip it and keep the run's other numbers.
+        if (mb > HEAP_RETAINERS_MAX_PSS_MB) {
+          console.log(
+            `heap-retainers ${name}: snapshot skipped, renderers' PSS ${mb.toFixed(0)} MB is over HEAP_RETAINERS_MAX_PSS_MB=${HEAP_RETAINERS_MAX_PSS_MB}`,
+          );
+        } else {
+          const snapshot = await takeSnapshot(shownPage.cdp);
+          const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
+          const summary = printRetainers(name, snapshot, base);
+          if (name.startsWith("empty")) retainerBase.set(count, summary);
+        }
       }
       if (count === 1 && RESIZE) {
         const { page, cdp } = pages[0]!;
@@ -1537,7 +1638,8 @@ try {
             `resize cpu ms ${resizeCpuMs.map((v) => v.toFixed(0)).join(", ")} (median ${median(resizeCpuMs).toFixed(0)})`,
         );
       }
-      if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      if (rebuilds || reloads)
+        console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document; ${reloads} page reload(s)`);
       if (held.size)
         console.log(
           `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,

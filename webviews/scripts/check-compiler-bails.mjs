@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transformSync } from "@babel/core";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
+import { compilerSkips } from "./reactCompilerSkips.mjs";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * React Compiler bail ratchet for the agent chat (src/agent-session/acpmux). The compiler skips a
@@ -32,13 +34,14 @@ const HEADER =
   "# Functions the React Compiler skips, per file, from before the rule (scripts/check-compiler-bails.mjs). Only moves down.\n";
 
 /**
- * Each skipped function in `source` as `file:line reason`, one per function.
+ * Each skipped function in `source` as `file:line reason`, one per function (reactCompilerSkips.mjs: a
+ * compile error, a pipeline error or a `"use no memo"` opt-out).
  * @param {string} file
  * @param {string} source
  * @returns {string[]}
  */
 export function findBails(file, source) {
-  /** @type {{ kind: string; fnLoc?: { start?: { line?: number } } | null; detail?: any }[]} */
+  /** @type {import("./reactCompilerSkips.mjs").CompilerEvent[]} */
   const events = [];
   transformSync(source, {
     filename: file,
@@ -52,16 +55,7 @@ export function findBails(file, source) {
       ],
     ],
   });
-  /** @type {Map<number, string>} */
-  const skipped = new Map();
-  for (const event of events) {
-    if (event.kind !== "CompileError" && event.kind !== "PipelineError") continue;
-    const at = event.fnLoc?.start?.line ?? 0;
-    if (skipped.has(at)) continue;
-    const reason = event.detail?.reason ?? event.detail?.options?.reason ?? "";
-    skipped.set(at, String(reason).split("\n")[0].slice(0, 120));
-  }
-  return [...skipped].sort(([a], [b]) => a - b).map(([at, reason]) => `${path.relative(root, file)}:${at} ${reason}`);
+  return compilerSkips(events).map((skip) => `${path.relative(root, file)}:${skip.line} ${skip.reason.slice(0, 120)}`);
 }
 
 /** @returns {Map<string, number>} */
@@ -117,6 +111,7 @@ function isSource(name) {
 /** The files (relative to webviews/) every file's count depends on: a change to one checks every file. */
 const GLOBAL_INPUTS = [
   "scripts/check-compiler-bails.mjs",
+  "scripts/reactCompilerSkips.mjs",
   "scripts/compiler-bails-baseline.tsv",
   "reactCompiler.mjs",
   "package.json",
@@ -192,6 +187,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-compiler-bails", shrank)) process.exitCode = 1;
   else console.log(`Compiler bails checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

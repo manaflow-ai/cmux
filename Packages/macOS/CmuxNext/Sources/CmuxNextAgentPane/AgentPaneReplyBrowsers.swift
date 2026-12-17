@@ -1,19 +1,36 @@
 public import AppKit
+import CmuxNextCompat
 public import Foundation
 
 /// The installed web browsers for a preview card's "Open in" menu (decision D6). The page gets
 /// only an opaque id, a name and an icon for each; it sends back `{url, browserId}`, and the host
 /// opens only an app from the list it made, only for a validated http(s) URL
-/// (``AgentPaneReplyRequest/webURL(_:)``), with `NSWorkspace.open(_:withApplicationAt:)`: no
+/// (``AgentPaneReplyRequest/webURL(_:)``), with `NSWorkspace.openInBackground(_:withApplicationAt:)`: no
 /// shell, no `open(1)`, never an app path or name from the page (unlike
 /// `LinkMenu.application(named:)`, which takes any name).
 @MainActor public protocol AgentPaneBrowserApps: AnyObject {
     /// The apps that open `https` URLs, the default first.
     func applications() -> [URL]
+    /// The user's default app for `url`, queried directly from LaunchServices.
+    func defaultApplication(for url: URL) -> URL?
     func displayName(of app: URL) -> String
     /// The app's icon as PNG, about 32 px.
     func iconPNG(of app: URL) -> Data?
     func open(_ url: URL, withApplicationAt app: URL)
+    @discardableResult
+    func openInForeground(_ url: URL, withApplicationAt app: URL) -> Bool
+}
+
+public extension AgentPaneBrowserApps {
+    func defaultApplication(for url: URL) -> URL? {
+        applications().first
+    }
+
+    @discardableResult
+    func openInForeground(_ url: URL, withApplicationAt app: URL) -> Bool {
+        open(url, withApplicationAt: app)
+        return true
+    }
 }
 
 @MainActor public final class AgentPaneWorkspaceBrowsers: AgentPaneBrowserApps {
@@ -30,6 +47,10 @@ public import Foundation
             apps.insert(apps.remove(at: index), at: 0)
         }
         return apps
+    }
+
+    public func defaultApplication(for url: URL) -> URL? {
+        workspace.urlForApplication(toOpen: url)
     }
 
     public func displayName(of app: URL) -> String {
@@ -61,7 +82,17 @@ public import Foundation
     }
 
     public func open(_ url: URL, withApplicationAt app: URL) {
-        workspace.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        workspace.openInBackground([url], withApplicationAt: app)
+    }
+
+    @discardableResult
+    public func openInForeground(_ url: URL, withApplicationAt app: URL) -> Bool {
+        if let bundleID = Bundle(url: app)?.bundleIdentifier {
+            NSApp?.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        return workspace.openInBackground([url], withApplicationAt: app, configuration: configuration)
     }
 }
 

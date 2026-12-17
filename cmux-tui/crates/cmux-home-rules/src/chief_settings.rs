@@ -8,114 +8,130 @@
 //!   (`HomeChiefEngineError.swift`), the hosted brain's route (`HomeChiefHostedEngine.swift`), each Chief's
 //!   harness (`HomeChiefHarnesses.swift`), recent picks (`HomeChiefModelRecents.swift`) and the snapshot's
 //!   files (`HomeChiefFiles.swift`: engine.json, the offered report, the CodeRouter route).
+//! - [`files`]: what the Chief's files' texts say in one read (`HomeChiefFiles.swift`).
 //! - [`chief_names`]: renames being saved (`HomeChiefNames.swift`), rename failures
 //!   (`HomeChiefRenameFailure.swift`) and the chief conversation's name (`HomeChiefName.swift`).
 //! - [`connections`]: the Connections section's rows and visibility (`HomeChiefConnectionsSection.swift`).
 //! - [`picture`]: the picture crop (`HomeChiefPictureCrop.swift`), the registry's media types
 //!   (`HomeChiefAvatars.swift`, `ChiefAvatarPicture.swift`) and the picture file rules (`HomeChiefFiles.swift`).
+//! - [`avatar_uploads`]: the person's own avatar uploads' keys, limits, newest file and race order
+//!   (`ChiefAvatarUploads.swift`).
 //! - [`computer`]: the computer section's and control bar's decisions (`HomeChiefComputerSection.swift`,
 //!   `HomeChiefComputerControlBar.swift`).
 //!
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
+pub mod avatar_uploads;
 pub mod card;
 pub mod chief_names;
 pub mod computer;
 pub mod computer_lease;
 pub mod connections;
 pub mod engine;
+pub mod files;
 pub mod model_menu;
 pub mod names;
 pub mod picture;
 
+use crate::ops::Cost::{Constant, Derived};
 use crate::ops::OpError;
+use crate::ops::{Op, op};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// This area's op names (without the `chief_settings.` prefix).
-pub const OPS: &[&str] = &[
+pub const OPS: &[Op] = &[
     // names
-    "harnessName",
-    "modelName",
-    "backends",
-    "backendTitle",
-    "backendBadge",
-    "harnessItems",
+    op("harnessName", Derived),
+    op("modelName", Derived),
+    op("backends", Derived),
+    op("backendTitle", Derived),
+    op("backendBadge", Constant),
+    op("harnessItems", Derived),
     // model menu
-    "modelMenu",
-    "modelRelease",
-    "modelDisplayName",
+    op("modelMenu", Derived),
+    op("modelRelease", Derived),
+    op("modelDisplayName", Derived),
     // engine
-    "engineTitles",
-    "defaultTitled",
-    "engineError",
-    "hostedOffer",
-    "hostedPatch",
-    "hostedConfig",
-    "hostedSnapshot",
-    "harnesses",
-    "recentsRemember",
-    "engineChoice",
-    "snapshotOffering",
-    "routeConfigured",
+    op("engineTitles", Derived),
+    op("defaultTitled", Constant),
+    op("engineError", Constant),
+    op("hostedOffer", Constant),
+    op("hostedPatch", Derived),
+    op("hostedConfig", Derived),
+    op("hostedSnapshot", Derived),
+    op("harnesses", Derived),
+    op("recentsRemember", Derived),
+    op("engineChoice", Derived),
+    op("snapshotOffering", Derived),
+    op("routeConfigured", Derived),
+    // files
+    op("filesRead", Derived),
     // chief names
-    "namesStep",
-    "namesOf",
-    "namesAll",
-    "localRecords",
-    "localRename",
-    "renameFailure",
-    "conversationRenameFailure",
-    "nextName",
-    "titleMigration",
-    "selectChief",
+    op("namesStep", Derived),
+    op("namesOf", Derived),
+    op("namesAll", Derived),
+    op("localRecords", Derived),
+    op("localRename", Constant),
+    op("renameFailure", Derived),
+    op("conversationRenameFailure", Derived),
+    op("nextName", Derived),
+    op("titleMigration", Derived),
+    op("selectChief", Derived),
     // picture
-    "cropStep",
-    "cropRender",
-    "registryMediaType",
-    "pictureExtension",
-    "pictureFileName",
-    "namesPicture",
-    "avatarShown",
-    "pathKey",
-    "squareCrop",
-    "squaredCacheName",
+    op("cropStep", Derived),
+    op("cropRender", Constant),
+    op("registryMediaType", Derived),
+    op("pictureExtension", Constant),
+    op("pictureFileName", Constant),
+    op("namesPicture", Constant),
+    op("avatarShown", Derived),
+    op("pathKey", Constant),
+    op("squareCrop", Constant),
+    op("squaredCacheName", Constant),
+    // avatar uploads
+    op("uploadKey", Derived),
+    op("uploadIsKey", Derived),
+    op("uploadLimits", Derived),
+    op("uploadNewest", Derived),
+    op("uploadStamp", Derived),
+    op("uploadPublish", Derived),
     // computer
-    "controlLine",
-    "computerSection",
-    "computerNote",
-    "computerPoll",
+    op("controlLine", Constant),
+    op("computerSection", Derived),
+    op("computerNote", Derived),
+    op("computerPoll", Constant),
     // computer lease
-    "computerLeaseCurrent",
-    "computerLeasePerform",
-    "computerLeaseRun",
-    "computerLeaseNotHeld",
-    "computerLeaseInUse",
-    "computerLeaseInput",
-    "computerLeaseApply",
-    "computerMachineKey",
-    "computerTrimmedReason",
-    "computerMachineName",
-    "computerMachineGone",
-    "computerAttached",
-    "computerMachineStatus",
-    "computerAgentActs",
+    op("computerLeaseCurrent", Derived),
+    op("computerLeasePerform", Derived),
+    op("computerLeaseRun", Constant),
+    op("computerLeaseNotHeld", Derived),
+    op("computerLeaseInUse", Constant),
+    op("computerLeaseInput", Derived),
+    op("computerLeaseApply", Derived),
+    op("computerMachineKey", Constant),
+    op("computerTrimmedReason", Constant),
+    op("computerMachineName", Derived),
+    op("computerMachineGone", Derived),
+    op("computerAttached", Derived),
+    op("computerMachineStatus", Constant),
+    op("computerAgentActs", Constant),
     // connections
-    "connectionsView",
+    op("connectionsView", Derived),
     // card and profile
-    "keepsHarness",
-    "harnessPick",
-    "modelPick",
-    "popupItems",
-    "modelMenuSelected",
-    "computerItems",
-    "nameCommit",
-    "primaryRow",
-    "profileGate",
-    "gateNote",
-    "profileControl",
+    op("keepsHarness", Derived),
+    op("harnessPick", Derived),
+    op("modelPick", Derived),
+    op("popupItems", Derived),
+    op("modelMenuSelected", Derived),
+    op("computerItems", Derived),
+    op("nameCommit", Constant),
+    op("primaryRow", Constant),
+    op("profileGate", Constant),
+    op("gateNote", Derived),
+    op("profileControl", Derived),
 ];
 
 /// Runs `chief_settings.NAME`.
@@ -127,6 +143,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "engineTitles" | "defaultTitled" | "engineError" | "hostedOffer" | "hostedPatch"
         | "hostedConfig" | "hostedSnapshot" | "harnesses" | "recentsRemember" | "engineChoice"
         | "snapshotOffering" | "routeConfigured" => engine::call(name, request),
+        "filesRead" => files::call(name, request),
         "namesStep"
         | "namesOf"
         | "namesAll"
@@ -140,11 +157,13 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
         | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
         | "squaredCacheName" => picture::call(name, request),
+        "uploadKey" | "uploadIsKey" | "uploadLimits" | "uploadNewest" | "uploadStamp"
+        | "uploadPublish" => avatar_uploads::call(name, request),
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
         "connectionsView" => connections::call(name, request),
-        name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
+        name if crate::ops::has(computer_lease::OPS, name) => computer_lease::call(name, request),
         "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
         | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
         | "profileControl" => card::call(name, request),
@@ -282,21 +301,5 @@ pub(crate) fn trim(text: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn format_fills_positional_and_sequential_arguments() {
-        assert_eq!(format("%1$@ · %2$@ context", &["Opus 5.5", "1M"]), "Opus 5.5 · 1M context");
-        assert_eq!(format("%2$@ / %1$@", &["a", "b"]), "b / a");
-        assert_eq!(format("Default (%@)", &["Claude"]), "Default (Claude)");
-        assert_eq!(format("100%% %@", &["x"]), "100% x");
-    }
-
-    #[test]
-    fn every_op_routes() {
-        for op in OPS {
-            assert_ne!(call(op, &Value::Null), Err(OpError::Unknown), "{op}");
-        }
-    }
-}
+#[path = "chief_settings_tests.rs"]
+mod tests;

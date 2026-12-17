@@ -15,6 +15,7 @@ import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWind
 import { keepUnchangedLinks, shareDate, sharedLinkRows, startOfDay, type SharedLinkRow } from "../sharedLinks";
 import { locale, t } from "../strings";
 import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { EmptyCallout } from "./EmptyCallout";
 
 export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();
@@ -46,15 +47,18 @@ export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   useLayoutEffect(() => {
     if (drawn && reveal && ready) card.current?.scrollIntoView?.({ block: "start" });
   }, [drawn, reveal, ready]);
-  const revoke = async (ids: string[]) => {
+  const revoke = (ids: string[]) => {
     setBusy(true);
-    try {
-      setError(await store.revokeShares(ids));
-      await queryClient.invalidateQueries({ queryKey: SHARES_KEY });
-    } finally {
-      setBusy(false);
-      setConfirming(false);
-    }
+    return store
+      .revokeShares(ids)
+      .then((nextError) => {
+        setError(nextError);
+        return queryClient.invalidateQueries({ queryKey: SHARES_KEY });
+      })
+      .finally(() => {
+        setBusy(false);
+        setConfirming(false);
+      });
   };
   const { onRevoke } = useStableHandlers({ onRevoke: (id: string) => void revoke([id]) });
   const unavailable = drawn && (state === null || !state.available);
@@ -72,12 +76,12 @@ export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
         onBlur={rowWindow.onBlur}
       >
         {unavailable ? (
-          <div className="row" data-shared-links-unavailable="">
-            <span className="row-help">{t("settingsPage.sharedLinks.unavailable")}</span>
+          <div className="row row-callout" data-shared-links-unavailable="">
+            <EmptyCallout icon="link" body={t("settingsPage.sharedLinks.unavailable")} />
           </div>
         ) : drawn && rows.length === 0 ? (
-          <div className="row" data-shared-links-empty="">
-            <span className="row-help">{t("settingsPage.sharedLinks.empty")}</span>
+          <div className="row row-callout" data-shared-links-empty="">
+            <EmptyCallout icon="link" body={t("settingsPage.sharedLinks.empty")} />
           </div>
         ) : (
           <SharedLinksList rows={rows} now={now} busy={busy} onRevoke={onRevoke} rowWindow={rowWindow} />

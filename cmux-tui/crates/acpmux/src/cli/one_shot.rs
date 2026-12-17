@@ -18,7 +18,7 @@ pub(crate) fn one_shot(command: &Command) -> bool {
         command,
         Command::Ls(_)
             | Command::Send { .. }
-            | Command::Register { .. }
+            | Command::Register(_)
             | Command::Status { .. }
             | Command::Info { .. }
             | Command::Last { .. }
@@ -29,17 +29,95 @@ pub(crate) fn one_shot(command: &Command) -> bool {
 
 /// The bound kind of a one-shot call (`client_deadline.rs`): its replies are bounded only
 /// when it is a read.
+///
+/// The GitHub calls (`gh`, `gh-read`, `gh-write`, `gh-merged`, `pr-wait`, `ci`) are bounded the
+/// same way as a write: their wait on a lock holder that does not answer ends in the error naming
+/// it, and their caller reads its own way (`gh-read --strict`). Their replies stay unbounded (a
+/// `pr-wait` waits on purpose). Before, such a call stood as the waiter and replaced a daemon
+/// that a loaded host had stalled past the serving bound: a `gh-read` a quota script ran SIGTERMed the serving
+/// daemon, and every GUI chat lost its connection (2026-12-06). Replacing a hung holder stays the
+/// work of a start (`daemon start`, `daemon restart`, the app's own start).
 pub(crate) fn one_shot_kind(command: &Command) -> Option<crate::client_deadline::Kind> {
     use crate::client_deadline::Kind;
     match command {
-        Command::Send { .. } | Command::Register { .. } => Some(Kind::Write),
+        Command::Send { .. } | Command::Register(_) => Some(Kind::Write),
+        Command::Gh { .. }
+        | Command::GhRead(_)
+        | Command::GhWrite(_)
+        | Command::GhMerged(_)
+        | Command::PrWait(_)
+        | Command::Ci(_) => Some(Kind::Write),
         c if one_shot(c) => Some(Kind::Read),
         _ => None,
     }
 }
 
+/// Whether `command` needs tokio's full multi-worker thread pool (long-lived servers, interactive
+/// TUIs, multi-harness orchestration, background supervisors, or multi-stream watchers). Every
+/// other parsed command is a short-lived client/IPC/metadata call that runs on `ONE_SHOT_WORKERS`
+/// (1 worker instead of 1 per CPU core × 8 MiB stack, avoiding thread-spawn/exit overhead under
+/// host load).
+pub(crate) fn needs_multi_worker_runtime(command: &Command) -> bool {
+    use crate::cli::command::DaemonCmd;
+    matches!(
+        command,
+        Command::DaemonRun { .. }
+            | Command::Daemon(DaemonCmd::Run(_))
+            | Command::Web { .. }
+            | Command::SpecServe { .. }
+            | Command::CiLogCache { .. }
+            | Command::Race(_)
+            | Command::ForkRun(_)
+            | Command::ForkMerge(_)
+            | Command::SubForkJob
+            | Command::RunVm { .. }
+            | Command::RunElsewhereCarrier(_)
+            | Command::RunAsk { .. }
+            | Command::Dispatch(_)
+            | Command::New(_)
+            | Command::Ensure { .. }
+            | Command::Exec(_)
+            | Command::Attach { .. }
+            | Command::ResumeHere { .. }
+            | Command::Stdio { .. }
+            | Command::CliAgent { .. }
+            | Command::UniichatAgent { .. }
+            | Command::Board
+            | Command::Listen { .. }
+            | Command::Watch(_)
+            | Command::Trigger(_)
+            | Command::Wait { .. }
+            | Command::PrWait(_)
+            | Command::Ci(_)
+            | Command::Bridge(_)
+            | Command::Bg(_)
+            | Command::Care(_)
+            | Command::Hand(_)
+            | Command::ShareHost(_)
+            | Command::InboxRelay
+            | Command::ToolsMcp
+            | Command::ComputerUseMcp
+            | Command::SecretMcp
+            | Command::OfferMcp
+            | Command::SubsessionMcp
+            | Command::ForumMcp
+            | Command::RepoMcp
+            | Command::HostedMcp
+            | Command::GithubMcp
+            | Command::AcpmuxMcp
+            | Command::MoveSessions(_)
+            | Command::Rebalance(_)
+            | Command::Transfer { .. }
+            | Command::Export { .. }
+            | Command::Import { .. }
+            | Command::AuditExport(_)
+    )
+}
+
 /// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
-/// worker for a one-shot call, else None (tokio's default, one per core).
+/// worker for any short-lived client/IPC command, else None (tokio's default, one per core).
 pub(crate) fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
-    word_rule.or_else(|| command.filter(|c| one_shot(c)).map(|_| ONE_SHOT_WORKERS))
+    word_rule.or_else(|| {
+        command.filter(|c| one_shot(c) || !needs_multi_worker_runtime(c)).map(|_| ONE_SHOT_WORKERS)
+    })
 }

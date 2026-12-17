@@ -25,7 +25,26 @@ fn a_plain_pipe_to_a_port_is_held_here() {
     // Early bytes would have to go out before the hold's handshake.
     assert_eq!(pipe_service(&json!({"early": 3}), 22, b"abc"), (plain, false));
     let broker = json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE});
-    assert_eq!(pipe_service(&broker, 0, b""), (CircuitService::LaneGhBroker, false));
+    assert_eq!(
+        pipe_service(&broker, 0, b""),
+        (CircuitService::LaneGhBrokerResume { bulk: false }, true)
+    );
+    let plain_broker =
+        json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE, "resume": false});
+    assert_eq!(pipe_service(&plain_broker, 0, b"x"), (CircuitService::LaneGhBroker, false));
+}
+
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds: the held service, and no
+/// hold here (a second hold would answer the host's own resume handshake).
+#[test]
+fn a_circuit_is_the_held_service_unheld() {
+    let pipe = json!({"circuit": true, "daemonId": "far", "port": 22});
+    assert_eq!(pipe_service(&pipe, 22, b""), (CircuitService::CmuxTuiResume { port: 22 }, false));
+    let broker = json!({"circuit": true, "service": crate::hub_carrier::LANE_GH_BROKER_SERVICE, "bulk": true});
+    assert_eq!(
+        pipe_service(&broker, 0, b""),
+        (CircuitService::LaneGhBrokerResume { bulk: true }, false)
+    );
 }
 
 #[test]
@@ -165,6 +184,25 @@ async fn a_plain_pipe_lives_through_its_far_daemon_swapping() {
     serving.abort();
 }
 
+/// A broker call in flight lives through the broker host's acpmux updating: this daemon holds
+/// it, as it holds a plain pipe. Before, a broker pipe was plain and every update of the broker
+/// host (a carrier owner every Mac dials) cut every call in flight.
+#[test]
+fn a_broker_pipe_is_held_here() {
+    let broker = json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE});
+    let ping = b"{\"op\":\"ping\"}\n";
+    let (_, held) = pipe_service(&broker, 0, ping);
+    assert!(held, "a broker call is not held across the broker host's update");
+    let push = b"{\"op\":\"call\",\"tool\":\"push\"}\n";
+    let (service, held) = pipe_service(&broker, 0, push);
+    assert!(held, "a bulk broker call is not held across the broker host's update");
+    assert_eq!(
+        crate::hub_carrier::CircuitLane::of(service),
+        crate::hub_carrier::CircuitLane::Bulk,
+        "a held bulk broker call rides the cheap circuit"
+    );
+}
+
 fn consent(required: bool, control: &str) -> Value {
     json!({"consentRequired": required, "consent": {"screen": "none", "control": control}})
 }
@@ -193,10 +231,10 @@ fn no_configured_daemon_admits_nothing() {
 #[test]
 fn a_joined_machine_needs_control_consent() {
     let refused = admit(Some("127.0.0.1:7781"), &consent(true, "none"), 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     // An unreadable consent status counts as required and not granted.
     let refused = admit(Some("127.0.0.1:7781"), &json!({}), 7781).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     let address = admit(Some("127.0.0.1:7781"), &consent(true, "granted"), 7781).unwrap();
     assert_eq!(address, "127.0.0.1:7781".parse().unwrap());
 }
@@ -231,7 +269,7 @@ fn ssh_is_reached_only_when_its_owner_turned_it_on() {
     assert!(admit_with(None, true, &consent(false, "none"), 22).is_ok());
     // A joined machine still needs control consent for ssh.
     let refused = admit_with(None, true, &consent(true, "none"), 22).unwrap_err();
-    assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED);
+    assert_eq!(refused.reason, crate::machine_record::CONSENT_REQUIRED);
     assert!(admit_with(None, true, &consent(true, "granted"), 22).is_ok());
 }
 

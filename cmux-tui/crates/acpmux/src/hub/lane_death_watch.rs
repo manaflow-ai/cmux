@@ -58,6 +58,24 @@ fn local_idents(sessions: &[Arc<Session>], hosts: &[String]) -> HashMap<String, 
     out
 }
 
+impl Session {
+    pub(crate) fn turn_progress_at(&self, now: u64) -> Option<u64> {
+        if self.has_pending_permissions() || self.waits_below() {
+            return None;
+        }
+        let guard = self.turn.lock().unwrap_or_else(|error| error.into_inner());
+        let turn = guard.as_ref().filter(|turn| turn.started_at > 0)?;
+        let mut latest = turn
+            .started_at
+            .max(self.last_model_at.load(Ordering::Relaxed))
+            .max(self.last_progress_at.load(Ordering::SeqCst));
+        if turn.doing.tool_in_flight() {
+            latest = latest.max(turn.doing.past_bound_since(now)?);
+        }
+        Some(latest)
+    }
+}
+
 impl Hub {
     /// Starts the watch once per daemon (module docs).
     pub(crate) fn start_lane_death_watch(self: &Arc<Self>) {
@@ -67,6 +85,7 @@ impl Hub {
         }
         let weak = Arc::downgrade(self);
         let changes = self.remote_sessions.changes();
+        let health_changes = crate::peer_health::changes();
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
             // A machine is down for this daemon from its start, not from a cached `lastSeen`.
             let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
@@ -84,9 +103,13 @@ impl Hub {
                     match wait {
                         Some(at) => tokio::select! {
                             () = changes.notified() => {}
+                            () = health_changes.notified() => {}
                             () = tokio::time::sleep_until(at) => {}
                         },
-                        None => changes.notified().await,
+                        None => tokio::select! {
+                            () = changes.notified() => {}
+                            () = health_changes.notified() => {}
+                        },
                     }
                     // A burst of peer writes is one pass a `TICK`, as the timer's passes were;
                     // the wait is only after a change, so an idle daemon has no deadline.
@@ -122,6 +145,7 @@ impl Hub {
         let rows = self.remote_sessions.snapshot();
         let values: Vec<(String, String, Value)> =
             rows.iter().map(|(key, r)| (key.clone(), r.peer.clone(), r.summary.value())).collect();
+        let values = self.annotate_no_progress(values, now_ms);
         let notices = watch.pass(
             values.iter().map(|(k, h, v)| (k.as_str(), h.as_str(), v)),
             now_ms,
@@ -139,7 +163,8 @@ impl Hub {
                  fewer are"
             );
         }
-        let notices = self.without_link_only_deaths(notices).await;
+        let mut notices = self.without_link_only_deaths(notices).await;
+        self.overloaded_not_dead(&mut notices);
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
@@ -153,7 +178,7 @@ impl Hub {
             match self.lane_death_to_parent(parent, &n, now_ms).await {
                 Ok(()) => {
                     tracing::info!(lane = %n.key, host = %n.host, parent = %n.parent,
-                        why = n.dead.why, "lane death told to its starter");
+                        why = n.why(), "lane death told to its starter");
                     watch.told(&n);
                 }
                 Err(e) => {
@@ -165,6 +190,46 @@ impl Hub {
         }
         let retry = left.then(|| now_ms + TICK.as_millis() as u64);
         due.into_iter().chain(retry).min()
+    }
+
+    pub(super) fn annotate_no_progress(
+        &self,
+        values: Vec<(String, String, Value)>,
+        now_ms: u64,
+    ) -> Vec<(String, String, Value)> {
+        values
+            .into_iter()
+            .map(|(key, host, mut row)| {
+                if let Some(stalled) = crate::lane_death_watch::stalled_turn_since(&row)
+                    && let Some((at, health)) = self.latest_health(&host)
+                    && at.saturating_sub(stalled) >= GRACE_MS
+                    && let Some(since) = crate::lane_death_watch::no_progress_since(
+                        &health,
+                        at,
+                        now_ms,
+                        crate::peer_health::HEALTH_FRESH_MS,
+                        GRACE_MS,
+                    )
+                {
+                    row["stuckReason"] = json!("host_no_progress");
+                    row["stuckSince"] = json!(since.max(stalled));
+                }
+                (key, host, row)
+            })
+            .collect()
+    }
+
+    fn latest_health(&self, host: &str) -> Option<(u64, Value)> {
+        let direct = self.peer_by_name(host).map(|p| p.summary()).and_then(|r| {
+            let at = r.get("healthAt").and_then(Value::as_u64)?;
+            let health = r.get("health").filter(|h| !h.is_null())?;
+            Some((at, health.clone()))
+        });
+        let hub = self.mesh_book_last_health(host);
+        match (direct, hub) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
     }
 
     /// `notices` without the deaths of lanes whose machine answers a second route.
@@ -211,6 +276,17 @@ impl Hub {
             .collect()
     }
 
+    /// Each notice whose machine does not answer, told overloaded instead when that machine's last
+    /// health reading, through its direct link or the mesh hub, was at or past its cores
+    /// (`lane_death_watch::overloaded_why`).
+    fn overloaded_not_dead(&self, notices: &mut [Notice]) {
+        for n in notices.iter_mut().filter(|n| n.dead.host_down) {
+            n.overloaded = self.latest_health(&n.host).and_then(|(at, health)| {
+                crate::lane_death_watch::overloaded_why(&health, Some(at))
+            });
+        }
+    }
+
     /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
     /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
     /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
@@ -231,7 +307,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let provenance = json!({
             "kind": KIND, "from": n.key, "fromName": n.name, "to": p.id, "host": n.host,
-            "why": n.dead.why, "since": n.dead.since_ms, "route": n.route,
+            "why": n.why(), "since": n.dead.since_ms, "route": n.route,
         });
         let blocks = vec![json!({"type": "text", "text": n.text(now_ms)})];
         let (tx, rx) = oneshot::channel();

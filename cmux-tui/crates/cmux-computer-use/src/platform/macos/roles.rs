@@ -949,6 +949,57 @@ pub fn press_error_falls_back(code: i32) -> bool {
     matches!(code, -25201 | -25205 | -25206)
 }
 
+/// `PROC_FLAG_PA_SUSP` (<sys/proc_info.h>): the kernel suspended the process
+/// for resource starvation.
+pub const PROC_FLAG_PA_SUSP: u32 = 0x1000;
+
+/// Whether a process's `pbi_flags` say the kernel suspended it (pure).
+pub fn paused_by_kernel(pbi_flags: u32) -> bool {
+    pbi_flags & PROC_FLAG_PA_SUSP != 0
+}
+
+/// Why a paused app answers no accessibility call (pure). On swap
+/// exhaustion macOS suspends the biggest app whose pcontrol is suspend (every
+/// AppKit app) and logs "memorystatus: suspending NAME [PID] due to swap
+/// exhaustion"; the task stays suspended until something resumes it, so
+/// every AX message times out with cannot complete (-25204) while `sample`
+/// shows an idle main thread (2026-12-12: NIGHTLY and NEXT DEV both).
+pub fn paused_app_message(pid: i32) -> String {
+    format!(
+        "the app (pid {pid}) is paused by macOS for swap exhaustion (memorystatus), so it answers no accessibility call; free memory, then resume it with Resume in the \"out of application memory\" dialog or, as root, proc_clear_vmpressure({pid})"
+    )
+}
+
+/// Why a window of `pid` was not found when the app did not answer
+/// accessibility within `seconds` (pure): a slow app, not a missing window.
+/// `priority` is its scheduler priority; at or below
+/// [`BACKGROUND_PRIORITY_MAX`] macOS runs it in the background band (App Nap:
+/// launched with `open -g` and never activated), which a busy Mac starves.
+pub fn unanswered_windows_message(
+    pid: i32,
+    id: u32,
+    seconds: f32,
+    priority: Option<i32>,
+) -> String {
+    let why = match priority {
+        // retry-prompt-ok: bringing the app to the front takes focus from what the person is doing, so the
+        // caller chooses it; the call does not activate apps on its own
+        Some(p) if p <= BACKGROUND_PRIORITY_MAX => format!(
+            "macOS runs it at background priority {p} (App Nap: it was launched in the background and never activated) and this Mac is too busy to schedule it; bring it to the front once (launch_app, or click it), then retry"
+        ),
+        // retry-prompt-ok: the call already waited `seconds` for it; waiting longer or moving on is the caller's
+        // call, and a hung app may never answer
+        _ => "it is busy or hung; retry when it answers".to_string(),
+    };
+    format!(
+        "the app (pid {pid}) did not answer accessibility within {seconds} s, so window {id} could not be read: {why}"
+    )
+}
+
+/// The highest scheduler priority of macOS's background band (darwinbg, App
+/// Nap): such a thread runs only when nothing else wants the CPU.
+pub const BACKGROUND_PRIORITY_MAX: i32 = 4;
+
 /// Why a disabled background menu item must not be made available (pure):
 /// in a launch list (Services, Open With, Share, Recent Items, Quick
 /// Actions) or unplaced; under an open command (Open Recent); titled open

@@ -319,4 +319,30 @@ struct AgentPaneGitHubRequestTests {
                 == .gitHub(.cloneURL(url: url, key: "k1")))
         #expect(AgentPaneRequest(body: ["method": "repo.clone", "params": ["url": url]]) == .unsupported("repo.clone"))
     }
+
+    @Test func setAuthModeRequiresGestureAndStatusReportsAuthMode() async {
+        #expect(AgentPaneRequest(body: ["method": "cloud.github.setAuthMode", "params": ["mode": "local", "use_my_github_login": true]])
+                == .gitHub(.setAuthMode(mode: "local", useMyGitHubLogin: true)))
+        #expect(AgentPaneRequest(body: ["method": "cloud.github.setAuthMode", "params": ["mode": "invalid"]])
+                == .unsupported("cloud.github.setAuthMode"))
+
+        var saved: (String, Bool?)?
+        var gitHub = Self.gitHub(status: .notConnected)
+        gitHub.authModeState = { ("unset", false) }
+        gitHub.setAuthMode = { mode, flag in saved = (mode, flag); return true }
+
+        let status = await AgentPaneGitHubRequest.status.reply(gitHub) { false }
+        let value = status["value"] as? [String: Any]
+        #expect(value?["github_auth_mode"] as? String == "unset")
+        #expect(value?["use_my_github_login"] as? Bool == false)
+
+        let noClick = await AgentPaneGitHubRequest.setAuthMode(mode: "local", useMyGitHubLogin: true).reply(gitHub) { false }
+        #expect(noClick["ok"] as? Bool == false)
+        #expect(saved == nil)
+
+        let ok = await AgentPaneGitHubRequest.setAuthMode(mode: "local", useMyGitHubLogin: true).reply(gitHub) { true }
+        #expect(ok["ok"] as? Bool == true)
+        #expect(saved?.0 == "local")
+        #expect(saved?.1 == true)
+    }
 }

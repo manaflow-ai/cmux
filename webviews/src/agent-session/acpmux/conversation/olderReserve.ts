@@ -25,6 +25,27 @@ import type { AcpmuxRow } from "../model";
 /// Tallest room held, under WebKit's largest scrollable height.
 export const OLDER_RESERVE_MAX = 1_000_000;
 
+/// The tallest content a browser lays out: Chromium and WebKit place boxes in 1/64 px int32 units, so a scroller's
+/// content clamps at 2^25 px (33,554,432; the 1M-row bench's scroller read exactly that, its newest rows past it).
+export const LAYOUT_HEIGHT_LIMIT = 2 ** 25;
+
+/// The most the room above and the held rows lay out to, under `LAYOUT_HEIGHT_LIMIT` by 1M px for the room under the
+/// rows (the dock's, a collapse's, the newer history's) and the view.
+export const ROOM_AND_ROWS_MAX = LAYOUT_HEIGHT_LIMIT - 2 ** 20;
+
+/// The room after rows `leftAbove` px tall left the top of the held rows (a live chat's oldest records shed, direct.ts
+/// `shedOlderHeld`, or a window the reader scrolls down, `shedWindowTop`): their height goes into the room, so the
+/// rows in view and the thumb stay, up to what keeps the room and the rows (`rowsHeight`, without the room) under
+/// `ROOM_AND_ROWS_MAX`. Without that bound a chat grown live gave every shed's rows to the room, so its content grew
+/// with the whole chat: past 2^25 px (about 180k turns) the newest rows laid out past the scroller's clamped end and
+/// never drew, Jump to latest included (bench/chat-felt-scroll.bench.ts at 400k and 1M rows: ~175 turns short).
+/// Below the bound the room is what it was. `end` (the room plus the pin's top) moves with it. O(1).
+export function roomWithLeftAbove(state: OlderReserve, leftAbove: number, rowsHeight: number): OlderReserve {
+  const room = Math.min(state.room + leftAbove, Math.max(0, ROOM_AND_ROWS_MAX - rowsHeight));
+  const by = room - state.room;
+  return { ...state, room, end: state.end + by, unseeded: undefined };
+}
+
 /// Minimum move in px before a refined estimate changes the room.
 export const OLDER_RESERVE_REFINE_PX = 64;
 
@@ -81,6 +102,15 @@ export type OlderReserveInput = {
   rose?: number;
   /// Keep the thumb's range while the pointer owns it, consuming only the space pages fill.
   dragging?: boolean;
+  /// Reader is actively scrolling: hold pin position identically across prepends and defer
+  /// downward reserve refinement until the scroll rests so mid-fling scrollTop writes stay zero.
+  scrolling?: boolean;
+  /// The bounded history window (composerSettings.ts `boundedChatWindow`): room for at most this many
+  /// unloaded prompts, the next older window, so the scrollbar covers the loaded rows and that window
+  /// rather than the whole chat (Leo: "size it per the loaded chat, and simply load "enough" and have
+  /// that sliding window and favour recency"). Pages past it land above the loaded rows, which keep
+  /// their place on screen.
+  windowPrompts?: number;
 };
 
 /// The pin's current index, tracked through prepended pages or a search; -1 if it left the rows.
@@ -105,11 +135,13 @@ function loadedPrompts(rows: readonly AcpmuxRow[]): number {
 
 /// Prompts older than the rows, per this pass's counts.
 function unloadedPrompts(input: OlderReserveInput, loaded: number): number {
-  return input.earlier !== undefined && input.earlier > 0
-    ? input.earlier
-    : input.promptCount !== undefined
-      ? input.promptCount - loaded
-      : 0;
+  const unloaded =
+    input.earlier !== undefined && input.earlier > 0
+      ? input.earlier
+      : input.promptCount !== undefined
+        ? input.promptCount - loaded
+        : 0;
+  return input.windowPrompts !== undefined ? Math.min(unloaded, input.windowPrompts) : unloaded;
 }
 
 /// Estimated height of unloaded history: loaded height per prompt times unloaded prompts.
@@ -176,21 +208,28 @@ export function olderReserve(
     // Room over the estimate goes at once (thumb moves up with the reader); room under it is owed and
     // paid via `payOlderRoom`. If landed turns run longer than the tail's, owed room uses the larger of
     // the whole sample's average and the landed rows' own.
-    const refined =
-      (landed || previous.deferred) && held > 0 ? refine(estimate(), input, pin, top, prompts, known) : undefined;
-    if (refined !== undefined && held - refined > OLDER_RESERVE_REFINE_PX) {
-      reserve = refined;
-      owed = 0;
-    } else {
+    if (input.scrolling && held > 0) {
+      // Preserve reserve + top === previous.end identically while actively scrolling; refine at rest.
       reserve = held;
-      owed =
-        refined !== undefined
-          ? refined - held > OLDER_RESERVE_REFINE_PX
-            ? refined - held
-            : 0
-          : held > 0
-            ? (previous.owed ?? 0)
-            : 0;
+      owed = previous.owed ?? 0;
+      if (landed || previous.deferred) deferred = true;
+    } else {
+      const refined =
+        (landed || previous.deferred) && held > 0 ? refine(estimate(), input, pin, top, prompts, known) : undefined;
+      if (refined !== undefined && held - refined > OLDER_RESERVE_REFINE_PX) {
+        reserve = refined;
+        owed = 0;
+      } else {
+        reserve = held;
+        owed =
+          refined !== undefined
+            ? refined - held > OLDER_RESERVE_REFINE_PX
+              ? refined - held
+              : 0
+            : held > 0
+              ? (previous.owed ?? 0)
+              : 0;
+      }
     }
   }
   return {
