@@ -24,12 +24,6 @@
 # the pull request's code, and read the event from the environment the calling workflow step sets (BODY,
 # TITLE, LABELS, PATHS_LISTED, ...).
 
-# `workflow = ".github/workflows/X.yml"` marks a step that workflow still runs in a job of its own: the table declares
-# its inputs so the one result key (scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2) covers it, and `ci/run`
-# never routes, shards or runs it. It moves into `ci/run` by dropping the line.
-# `size = "8c32g"` is the machine the step asks for (cores, GB of RAM; RFD 0217 part 4, filled from the autocloud
-# step-sizing path). Empty: the job's default. It is not in the result key.
-
 # A new step is its own file, ci/steps.d/NAME.toml, holding only `[step.NAME]` (RFD 0212: two pull requests that
 # each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to
 # one routes that step alone. This file takes no new step (tests/test_ci_step_table.py STEPS_TOML_MAX_STEPS).
@@ -137,6 +131,24 @@ ar rcs "$CI_TOOLS/zlib/lib/libz.a" "${objs[@]}"
 # manifest). A runner with no rustup gets it the way setup-cmux-tui-rust does, from a checksummed rustup-init.
 rust = '''
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+# Every runner user's jobs on one host share one rustup home, and rustup empties its downloads/ after each install:
+# two jobs installing at once removed each other's .partial ("could not rename 'downloaded' file ... No such file or
+# directory", pr pipeline / ios, run 49901504095). Each install here holds the lock setup-cmux-tui-rust's install holds
+# (RUSTUP_HOME/cmux-toolchain.lock, fcntl flock: macOS has no flock(1)), so one host installs one toolchain at a time.
+rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+rustup_locked() {
+  mkdir -p "$rustup_home"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o666)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.execvp(sys.argv[2], sys.argv[2:])' "$rustup_home/cmux-toolchain.lock" "$@"
+  else
+    echo "::warning::no python3 to lock $rustup_home; installing without the lock" >&2
+    "$@"
+  fi
+}
 if [ ! -x "$cargo_bin/rustup" ]; then
   # The ios job runs on a Mac: rustup-init for its triple, checked with the shasum macOS ships.
   case "$(uname -s)" in
@@ -149,7 +161,7 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   echo "$sum  $CI_TOOLS/rustup-init" | sha256 -c -
   chmod +x "$CI_TOOLS/rustup-init"
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
-  RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
+  RUSTUP_INIT_SKIP_PATH_CHECK=yes rustup_locked "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
@@ -157,8 +169,22 @@ rust_version=1.94.0
 if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
 fi
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
+# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
+# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
+# each here, one at a time. A warm runner only probes (no install, no channel sync).
+git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u | while IFS= read -r ch; do
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+    || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
+    || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
+    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+  fi
+done
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -1124,8 +1150,8 @@ exit "$rc"
 job = "linux"
 timeout = 120
 pr_scope = false
-title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build on Windows (unix-only uses)"
-about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
+title = "acpmux, cmux-tui and Computer Use build on Windows (unix-only uses)"
+about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host, cmux-browser-host or cmux-computer-use outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/acpmux/**",
@@ -1135,6 +1161,7 @@ inputs = [
   "cmux-tui/crates/cmux-host/**",
   "cmux-tui/crates/cmux-browser-host/**",
   "cmux-tui/crates/cmux-tui-lib/**",
+  "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
@@ -1144,6 +1171,8 @@ run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
 python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# Cover Computer Use before adding it to the shared Windows-check crate list.
+python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -1787,6 +1816,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-main-actor-work.py",
   "scripts/cmux-next/main-actor-work-baseline.json",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
@@ -2878,14 +2908,17 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+feed_link=""
+if [ -n "${FEED_URL:-}" ]; then
+  feed_link="[HQ feed card](${FEED_URL}?pr=${PR}&view=all) · "
+fi
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.
 build_ref=$HEAD_SHA
 if [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then build_ref=$HEAD_REF; fi
 cat > "$RUNNER_TEMP/review-link.md" <<EOF
-Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): [HQ feed card](${feed_url}?pr=${PR}&view=all) · [gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
+Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): ${feed_link}[gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
 <details><summary>App of this head (app.zip, kept 1 day)</summary>
 
 \`gh workflow run reload-build.yml -R $REPOSITORY --ref feat-cmux-next -f tag=pr$PR -f ref=$build_ref -f platform=macos -f backend_mode=local\`
@@ -4339,7 +4372,6 @@ inputs = [
   "scripts/ci/r2-cache.sh",
   "scripts/blacksmith-testbox-source-mtimes.py",
   "scripts/ci/crate_results.py",
-  "scripts/ci/result_key.py",
   "ghostty-next",
 ]
 run = '''
@@ -4513,6 +4545,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-concurrency.sh",
   "scripts/cmux-next/check-main-actor-work.py",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/cmux-next/swift_scope.py",
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",

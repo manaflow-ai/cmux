@@ -94,6 +94,9 @@ pub(crate) struct CircuitAttachment {
     pub idle_deadline_ms: u64,
     #[serde(default, skip_serializing_if = "OutboundQueue::is_empty")]
     pub outbound: OutboundQueue,
+    /// The home of the slot object that minted the socket's Join ticket (`crate::placement`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +122,7 @@ impl CircuitAttachment {
             expires_at: 0,
             idle_deadline_ms,
             outbound: OutboundQueue::default(),
+            home: None,
         }
     }
 }

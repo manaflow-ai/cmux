@@ -115,6 +115,26 @@ cmux-browser starts its bundled TUI with the upstream Vercel `agent-browser` pro
 
 ## Development
 
+### Source and test ownership
+
+The Rust package name and the source directory differ. Start from the
+package manifests rather than guessing a test target from the file path.
+
+| Change | Start here | Focused test (from `cmux-tui/`) |
+|---|---|---|
+| CLI grammar and commands | [`cli.rs`](crates/cmux-tui/src/cli.rs), [`cli/command.rs`](crates/cmux-tui/src/cli/command.rs) in the [`cmux-tui-lib` package](crates/cmux-tui-lib/Cargo.toml) | `cargo test -p cmux-tui-lib --lib -- <filter>` |
+| Executable and CLI integration | [`src/bin/cmux-tui.rs`](crates/cmux-tui/src/bin/cmux-tui.rs), [`tests/it/main.rs`](crates/cmux-tui/tests/it/main.rs) in the [`cmux-tui` package](crates/cmux-tui/Cargo.toml) | `cargo test -p cmux-tui --test it -- cli::` |
+| Terminal tree, PTYs and daemon | [`cmux-tui-core`](crates/cmux-tui-core/src/lib.rs) | `cargo test -p cmux-tui-core -- <filter>` |
+| Agent session runtime | [`acpmux`](crates/acpmux/src/lib.rs) | `cargo test -p acpmux -- <filter>` |
+
+The program's library root is [`crates/cmux-tui/src/main.rs`](crates/cmux-tui/src/main.rs),
+even though its Cargo package is `cmux-tui-lib`. Most files in
+`crates/cmux-tui/tests/` are modules of the single integration target `it`;
+filter by the module name (for example `cli::`). Tests explicitly declared
+as separate `[[test]]` targets in the binary package's manifest keep their
+own target names. For a particular change, use the matching package and test
+filter before running the wider suite.
+
 ```bash
 cd cmux-tui
 cargo test
@@ -131,14 +151,8 @@ python3 scripts/smoke-attach.py
 
 ### Try a CLI change without an app build
 
-A cmux-tui change needs no new app, DEV build or nightly. Run the binary you built straight from your
-checkout (`./target/debug/cmux-tui link sync push ...`, or `cargo run -p cmux-tui -- ...`). To make the
-installed cmux NEXT use it too, for its own CLI calls (Start Chat in Cloud, Move to Cloud, Bring Back Local,
-machine IO, Automations) and as its daemon, point `CMUX_NEXT_TUI_BIN` at it and restart the app:
-
-```bash
-cargo build -p cmux-tui
-launchctl setenv CMUX_NEXT_TUI_BIN "$PWD/target/debug/cmux-tui"
-# Quit cmux NEXT and open it again. To go back to the bundled binary:
-# launchctl unsetenv CMUX_NEXT_TUI_BIN, then restart the app.
-```
+Run the binary you built straight from your checkout (`./target/debug/cmux-tui`,
+or `cargo run -p cmux-tui --bin cmux-tui -- <args>`). To try the CLI or daemon
+change in the app, run `cmux app try .` from your checkout: it uses an isolated
+copy of NEXT rather than replacing or restarting the person's installed app.
+See the [root verification rules](../AGENTS.md#the-loop-use-it-first-then-test).

@@ -210,16 +210,13 @@ fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
 }
 
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
-    for part in relative.split(|b| *b == b'/') {
-        if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
+    for part in relative.split(|b| *b == b'/').chain([relative]) {
+        if matches!(part, b".git" | b".ssh" | b".aws" | b".gnupg" | b".docker" | b".codex") {
             bail!("lane-data contains repository metadata or a credential directory");
         }
         if let Some(why) = secret_reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
-    }
-    if let Some(why) = secret_reason(top, relative) {
-        bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())
 }

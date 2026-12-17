@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
-import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -146,7 +146,7 @@ export function failureOf(e: unknown): MoveFailure {
   if (e instanceof MoveError) return { code: e.code, message: e.message, ...(e.files.length ? { files: e.files } : {}) };
   if (e instanceof CloudError) {
     // The server's details go along (a Cloud setup refusal's route facts): words alone hid why (matrix run 48778368226).
-    const code = e.status === 409 ? "busy" : `http_${e.status}`;
+    const code = e.status === 409 ? "busy" : e.status === 404 && e.refusal?.code ? e.refusal.code : `http_${e.status}`;
     return { code, message: e.message, ...(e.refusal?.details ? { details: e.refusal.details } : {}) };
   }
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
@@ -160,13 +160,14 @@ export function failureOf(e: unknown): MoveFailure {
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
+  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
   try {
     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
+      { size: d.size, machineId: ready.machineId, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
     let policy = r.chat.policy;

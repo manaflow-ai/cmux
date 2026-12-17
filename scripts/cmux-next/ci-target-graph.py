@@ -120,17 +120,40 @@ def dump_package(dump: Path | None) -> dict:
     return json.loads(output)
 
 
+def dumped_elsewhere(path: Path) -> str | None:
+    """Map a dump-package path from another checkout to this checkout's package directory.
+
+    SwiftPM reports absolute package paths. The graph dump and graph generation jobs can use
+    different checkout roots, so the absolute path may be outside ROOT even though its package
+    directory is present here. The longest matching package-directory tail identifies that package.
+    """
+    parts = Path(os.path.normpath(path)).parts[1:]
+    for start in range(len(parts)):
+        candidate = ROOT.joinpath(*parts[start:])
+        if (candidate / "Package.swift").is_file() and in_disk_case(candidate):
+            return Path(*parts[start:]).as_posix()
+    return None
+
+
 def local_packages(manifest: dict) -> dict[str, str]:
-    """Local package name and identity (lowercased) -> repository directory."""
+    """Local package name and identity (lowercased) -> repository directory.
+
+    A dump package path outside this checkout is accepted when its package-directory tail is
+    present here. A path that cannot be placed refuses the dump instead of silently dropping the
+    package and routing its changes to no target.
+    """
     found: dict[str, str] = {}
     for dependency in manifest.get("dependencies", []):
         for spec in dependency.get("fileSystem", []):
             path = Path(spec["path"])
             if not path.is_absolute():
                 path = PACKAGE / path
-            relative = repo_relative(path)
+            relative = repo_relative(path) or dumped_elsewhere(path)
             if relative is None:
-                continue
+                raise SystemExit(
+                    f"refused: local package {spec['path']} is no package directory of this checkout: "
+                    "the dump read another tree. Nothing written; dump this checkout's own Package.swift."
+                )
             found[path.name] = relative
     return found
 
@@ -300,6 +323,18 @@ def missing_declared(graph: dict, manifest: str) -> list[str]:
     code = SWIFT_COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", manifest)
     declared = set(DECLARED_TARGET.findall(code))
     return sorted(declared - set(graph["targets"]) - LINUX_ONLY_TARGETS)
+
+
+# A local package the manifest declares by a literal path, matched after SWIFT_COMMENT_OR_STRING blanks the comments.
+DECLARED_PACKAGE = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
+
+
+def missing_packages(graph: dict, manifest: str) -> list[str]:
+    """Local packages the manifest declares by path but the graph lost: a dump whose fileSystem paths are
+    outside this checkout (local_packages drops them) would route no package change to its users."""
+    code = SWIFT_COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", manifest)
+    declared = {Path(path).name for path in DECLARED_PACKAGE.findall(code)}
+    return sorted(declared - set(graph["packages"]))
 
 
 def render(graph: dict) -> str:
@@ -638,6 +673,15 @@ def main(argv: list[str]) -> int:
             f"refused: the package dump has no {', '.join(missing)}, which "
             f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares: the dump is incomplete or read another manifest. "
             "Nothing written; dump this checkout's own Package.swift.",
+            file=sys.stderr,
+        )
+        return REFUSED
+    lost = missing_packages(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
+    if lost:
+        print(
+            f"refused: the package dump resolves no local package {', '.join(lost)} inside {ROOT}, though "
+            f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares it by path: the dump read another checkout's "
+            "packages. Nothing written; dump this checkout's own Package.swift.",
             file=sys.stderr,
         )
         return REFUSED
