@@ -50,7 +50,7 @@ extension HomeChiefSettingsView {
                 let models = await listModels()
                 guard engineReadID == readID else { return }
                 listedAnswer = harnesses
-                catalog = models.map(Self.daemonJSON) ?? catalog
+                catalog = models.map(HomeChiefEngineTitles.daemonJSON) ?? catalog
             }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
@@ -262,33 +262,7 @@ extension HomeChiefSettingsView {
     /// The rows' items for `snapshot`. A brain that has not listed its models yet (it is starting) shows
     /// this Mac's catalog for its harness, so the rows name a model, not "Default".
     func titles(_ snapshot: HomeChiefSnapshot) -> HomeChiefEngineTitles {
-        HomeChiefEngineTitles(Self.listing(snapshot, catalog: source.isLocal ? catalog : nil), listed: listedHarnesses)
-    }
-
-    /// `snapshot`, with this Mac's catalog models and efforts for its harness while the brain lists none.
-    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextDaemon.JSONValue?) -> HomeChiefSnapshot {
-        guard snapshot.models.isEmpty, let catalog else { return snapshot }
-        let harness = snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id
-        let models = HomeChiefOnboardingChief.catalogModels(harness, catalog: catalog, keepDefault: true)
-        guard !models.isEmpty else { return snapshot }
-        var listed = snapshot
-        listed.models = models
-        if listed.efforts.isEmpty {
-            listed.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
-        }
-        return listed
-    }
-
-    /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
-    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
-        switch value {
-        case .null: .null
-        case .bool(let bool): .bool(bool)
-        case .number(let number): .number(number)
-        case .string(let string): .string(string)
-        case .array(let array): .array(array.map(daemonJSON))
-        case .object(let object): .object(object.mapValues(daemonJSON))
-        }
+        HomeChiefEngineTitles(HomeChiefEngineTitles.listing(snapshot, catalog: source.isLocal ? catalog : nil), listed: listedHarnesses)
     }
 
     @objc func picked(_ sender: NSPopUpButton) {
@@ -301,24 +275,14 @@ extension HomeChiefSettingsView {
         }
         // The row that stands for what runs, picked while nothing is chosen, writes nothing: the
         // field keeps following the harness's default when that default changes.
-        if engineWrite == nil, let shownEngine, Self.isStanding(value, of: sender == model ? "model" : sender == effort ? "effort" : nil,
-                                            shown: shownEngine, titles: titles(shownEngine)) { return }
+        if engineWrite == nil, let shownEngine,
+           titles(shownEngine).isStanding(value, of: sender == model ? "model" : sender == effort ? "effort" : nil,
+                                          shown: shownEngine) { return }
         switch sender {
         case harness: pickHarness(value)
         case model: pickModel(value)
         case speed: pick("speed", value)
         default: pick("effort", value)
-        }
-    }
-
-    /// Whether `value` is the standing row of `field` ("model", "effort") while `shown` has none chosen.
-    nonisolated static func isStanding(_ value: String?, of field: String?, shown: HomeChiefSnapshot,
-                                       titles: HomeChiefEngineTitles) -> Bool {
-        guard let value else { return field == "model" && shown.model == nil && titles.standingModel == nil }
-        switch field {
-        case "model": return shown.model == nil && value == titles.standingModel
-        case "effort": return shown.effort == nil && value == titles.standingEffort
-        default: return false
         }
     }
 

@@ -48,6 +48,10 @@ import Testing
         snapshot.effective?.model = "claude-sonnet-5-5"
         view.show(snapshot)
         #expect(view.model.selectedItem?.title == "Sonnet 5.5")
+        snapshot.effective?.model = "default"
+        snapshot.models[0].resolvedModel = "claude-sonnet-5-5"
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == "Sonnet 5.5")
         snapshot.effective?.model = nil
         snapshot.models.removeAll { $0.id == "default" }
         view.show(snapshot)
@@ -113,17 +117,17 @@ import Testing
         var shown = UnsetChief.start
         let titles = HomeChiefEngineTitles(shown)
         guard let model = titles.standingModel, let effort = titles.standingEffort else { return }
-        #expect(HomeChiefSettingsView.isStanding(model, of: "model", shown: shown, titles: titles))
-        #expect(HomeChiefSettingsView.isStanding(effort, of: "effort", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding("claude-sonnet-5-5", of: "model", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding(nil, of: "model", shown: shown, titles: titles))
-        #expect(!HomeChiefSettingsView.isStanding(model, of: nil, shown: shown, titles: titles), "the harness has no standing row")
+        #expect(titles.isStanding(model, of: "model", shown: shown))
+        #expect(titles.isStanding(effort, of: "effort", shown: shown))
+        #expect(!titles.isStanding("claude-sonnet-5-5", of: "model", shown: shown))
+        #expect(!titles.isStanding(nil, of: "model", shown: shown))
+        #expect(!titles.isStanding(model, of: nil, shown: shown), "the harness has no standing row")
         // A chosen field has none: picking Opus 5.5 over a chosen Sonnet writes Opus 5.5.
         shown.model = "claude-sonnet-5-5"
         shown.effort = "high"
         let chosen = HomeChiefEngineTitles(shown)
         #expect(chosen.standingModel == nil && chosen.standingEffort == nil)
-        #expect(!HomeChiefSettingsView.isStanding("claude-opus-5-5", of: "model", shown: shown, titles: chosen))
+        #expect(!chosen.isStanding("claude-opus-5-5", of: "model", shown: shown))
     }
 
     /// A chosen model shows as chosen, and the list still has no Default item to go back with: the
@@ -151,15 +155,15 @@ import Testing
         ]}]}
         """#.utf8))
         let starting = HomeChiefSnapshot(harness: "claude", model: nil, effort: nil, avatar: nil, turns: [])
-        let listed = HomeChiefSettingsView.listing(starting, catalog: catalog)
+        let listed = HomeChiefEngineTitles.listing(starting, catalog: catalog)
         #expect(listed.models.map(\.id) == ["default", "claude-fable-5-2", "claude-opus-5-5"])
         #expect(listed.efforts == ["low", "medium", "high"])
         // The brain's own lists win once it answers.
-        #expect(HomeChiefSettingsView.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
-        #expect(HomeChiefSettingsView.listing(starting, catalog: nil).models.isEmpty)
+        #expect(HomeChiefEngineTitles.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
+        #expect(HomeChiefEngineTitles.listing(starting, catalog: nil).models.isEmpty)
         // The app's catalog comes as the settings JSON type: the same value, case by case.
         let settings: CmuxNextSettings.JSONValue = ["a": [1, "b", true, nil]]
-        #expect(HomeChiefSettingsView.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
+        #expect(HomeChiefEngineTitles.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
         let titles = HomeChiefEngineTitles(listed)
         guard titles.standingModel != nil else { return }
         #expect(titles.standingModel == "claude-opus-5-5", "the default's resolved model, not the first row")

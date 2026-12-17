@@ -1,5 +1,6 @@
 import CmuxNextDaemon
 import CmuxNextHomeModel
+import CmuxNextSettings
 import Foundation
 
 /// The pickers' items for one snapshot, and the rows that stand for what runs while a field is not
@@ -40,6 +41,63 @@ nonisolated struct HomeChiefEngineTitles {
         standingModel = reply?.standingModel
         standingEffort = reply?.standingEffort
         offersFast = reply?.offersFast ?? false
+        if reply != nil, snapshot.model == nil, standingModel == models.first?.value {
+            checkFirstRow(snapshot)
+        }
+    }
+
+    /// Older engineTitles replies select the first row for both an unknown and an unlisted model.
+    /// Keep the library's release and alias matching, including context variants.
+    private mutating func checkFirstRow(_ snapshot: HomeChiefSnapshot) {
+        let reported = snapshot.effective?.model
+        let resolved = snapshot.models.first { $0.id == "default" }?.resolvedModel
+        let id = [reported, resolved].compactMap { $0 }.first { !$0.isEmpty && $0 != "default" }
+        guard let id else {
+            standingModel = nil
+            return
+        }
+        guard id != standingModel else { return }
+        if !models.contains(where: { $0.value == id }) {
+            guard HomeChiefModelMenu.release(of: id, in: snapshot.models) == nil else { return }
+            models.append((id, HomeChiefModelMenu.name(of: id, in: snapshot.models)))
+        }
+        standingModel = id
+    }
+
+    /// Whether `value` is the standing row of `field` ("model", "effort") while `shown` has none chosen.
+    func isStanding(_ value: String?, of field: String?, shown: HomeChiefSnapshot) -> Bool {
+        guard let value else { return field == "model" && shown.model == nil && standingModel == nil }
+        switch field {
+        case "model": return shown.model == nil && value == standingModel
+        case "effort": return shown.effort == nil && value == standingEffort
+        default: return false
+        }
+    }
+
+    /// `snapshot`, with this Mac's catalog models and efforts for its harness while the brain lists none.
+    static func listing(_ snapshot: HomeChiefSnapshot, catalog: CmuxNextDaemon.JSONValue?) -> HomeChiefSnapshot {
+        guard snapshot.models.isEmpty, let catalog else { return snapshot }
+        let harness = snapshot.harness ?? snapshot.effective?.harness ?? ChiefBackend.claude.id
+        let models = HomeChiefOnboardingChief.catalogModels(harness, catalog: catalog, keepDefault: true)
+        guard !models.isEmpty else { return snapshot }
+        var listed = snapshot
+        listed.models = models
+        if listed.efforts.isEmpty {
+            listed.efforts = models.first(where: { $0.id != "default" && $0.efforts?.isEmpty == false })?.efforts ?? []
+        }
+        return listed
+    }
+
+    /// `value` as the daemon's JSON type: the same cases, so no encode and decode.
+    nonisolated static func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let bool): .bool(bool)
+        case .number(let number): .number(number)
+        case .string(let string): .string(string)
+        case .array(let array): .array(array.map(daemonJSON))
+        case .object(let object): .object(object.mapValues(daemonJSON))
+        }
     }
 
     /// ``efforts`` without a level the app has no name for (``named(_:)``): what the Effort rows offer.
