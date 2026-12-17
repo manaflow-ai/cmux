@@ -168,7 +168,7 @@ struct ChatCopyChoicesSheet: View {
                 copied = row
                 UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied", bundle: .module))
             } catch {
-                failure = UserFacingError.message(error, fallback: "Couldn't copy that. Try again.")
+                failure = UserFacingError.message(error, fallback: String(localized: "mobile.error.copy", defaultValue: "Couldn't copy that. Try again.", bundle: .module))
             }
             copying = nil
         }

@@ -11,17 +11,20 @@ import FoundationNetworking
 /// its own says it (`LocalizedError`, or an Apple error's own description);
 /// anything else says `fallback`. Logs and telemetry keep the raw error.
 public enum UserFacingError {
+    /// The catalog its sentences come from (tests read its German table).
+    static var catalogBundle: Bundle { .module }
+
     /// Said when an error has no sentence of its own.
-    public static let generic = "Something went wrong. Try again."
+    public static var generic: String { String(localized: "mobile.error.generic", defaultValue: "Something went wrong. Try again.", bundle: .module) }
 
     public static func message(_ error: any Error, fallback: String = generic) -> String {
         if error is CancellationError { return fallback }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
-                return "You're offline. Connect to the internet and try again."
+                return String(localized: "mobile.error.offline", defaultValue: "You're offline. Connect to the internet and try again.", bundle: .module)
             case .timedOut:
-                return "The connection is slow right now. Try again."
+                return String(localized: "mobile.error.slow", defaultValue: "The connection is slow right now. Try again.", bundle: .module)
             case .cancelled:
                 return fallback
             default:

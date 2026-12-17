@@ -405,6 +405,9 @@ public struct LinkError: Error, Equatable, Sendable {
 
 /// What a person reads for a link error: never the code or the type.
 extension LinkError: LocalizedError {
+    /// The catalog its sentences come from (tests read its German table).
+    static var catalogBundle: Bundle { .module }
+
     /// The codes with fixed copy: a fragment for status lines ("WebRTC failed: …")
     /// and a sentence for alerts and failure states.
     private var known: (reason: String, sentence: String)? {
@@ -413,29 +416,29 @@ extension LinkError: LocalizedError {
             return (reason: LinkError.timeoutReason, sentence: LinkError.timeoutSentence)
         case "not_admitted":
             return (reason: "the Mac refused this phone",
-                    sentence: "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again.")
+                    sentence: String(localized: "mobile.link.notAdmitted", defaultValue: "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again.", bundle: .module))
         case "offline":
-            return (reason: "the Mac is offline", sentence: "Your Mac isn't connected. Open cmux on your Mac, then try again.")
+            return (reason: "the Mac is offline", sentence: String(localized: "mobile.link.offline", defaultValue: "Your Mac isn't connected. Open cmux on your Mac, then try again.", bundle: .module))
         case LinkError.unauthorized:
-            return (reason: "the cmux service refused the request", sentence: "Your session expired. Sign in again.")
+            return (reason: "the cmux service refused the request", sentence: String(localized: "mobile.link.unauthorized", defaultValue: "Your session expired. Sign in again.", bundle: .module))
         case LinkError.networkBlocked:
             let block = NetworkBlock(json: message)
             return (reason: block.reason, sentence: block.sentence)
         case LinkError.tailscaleOffPhone:
             return (reason: "Tailscale is off on this iPhone",
-                    sentence: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.")
+                    sentence: String(localized: "mobile.link.tailscaleOffPhone", defaultValue: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.", bundle: .module))
         case LinkError.tailscaleOffMac:
             return (reason: "Tailscale is off on the Mac",
-                    sentence: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.")
+                    sentence: String(localized: "mobile.link.tailscaleOffMac", defaultValue: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.", bundle: .module))
         case LinkError.tailscaleUnreachable:
             return (reason: "the Mac isn't reachable on your tailnet",
-                    sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+                    sentence: String(localized: "mobile.link.tailscaleUnreachable", defaultValue: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.", bundle: .module))
         case LinkError.tailscaleNoAnswer:
             return (reason: "the Mac's cmux can't take Tailscale Only yet",
-                    sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake.")
+                    sentence: String(localized: "mobile.link.tailscaleNoAnswer", defaultValue: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake.", bundle: .module))
         case LinkError.tailscaleUnsupported:
             return (reason: "Tailscale Only isn't available yet",
-                    sentence: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.")
+                    sentence: String(localized: "mobile.link.tailscaleUnsupported", defaultValue: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.", bundle: .module))
         default:
             return nil
         }
@@ -449,7 +452,9 @@ extension LinkError: LocalizedError {
     /// its own it is ``reconnectingLine(macName:)``.
     public static let timeoutReason = "reconnecting to the Mac"
     /// A failure state's sentence for a timeout that outlasted the quiet retries.
-    public static let timeoutSentence = "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
+    public static var timeoutSentence: String {
+        String(localized: "mobile.link.timeout", defaultValue: "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again.", bundle: .module)
+    }
 
     /// The Mac's or the link's own message, when it reads as a sentence for a person (never
     /// for a timeout: that message is a diagnostic).
@@ -527,7 +532,7 @@ extension LinkError: LocalizedError {
     /// A sentence: the Mac's own message when it is prose, else the code's copy.
     public var errorDescription: String? {
         if code == LinkError.unauthorized { return known?.sentence }
-        return proseMessage ?? known?.sentence ?? "Something went wrong talking to your Mac. Try again."
+        return proseMessage ?? known?.sentence ?? String(localized: "mobile.link.generic", defaultValue: "Something went wrong talking to your Mac. Try again.", bundle: .module)
     }
 }
 

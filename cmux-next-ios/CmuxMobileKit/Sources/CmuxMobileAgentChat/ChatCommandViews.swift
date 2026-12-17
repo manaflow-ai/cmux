@@ -201,7 +201,7 @@ struct SessionStatusSheet: View {
         do {
             load = .loaded(try await store.source.sessionStatus())
         } catch {
-            load = .failed(UserFacingError.message(error, fallback: "Couldn't read the session status. Try again."))
+            load = .failed(UserFacingError.message(error, fallback: String(localized: "mobile.error.sessionStatus", defaultValue: "Couldn't read the session status. Try again.", bundle: .module)))
         }
     }
 }

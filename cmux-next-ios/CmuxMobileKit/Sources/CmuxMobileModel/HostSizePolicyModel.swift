@@ -132,6 +132,6 @@ public final class HostSizePolicyModel {
     }
 
     private static func message(_ error: any Error) -> String {
-        UserFacingError.message(error, fallback: "Can't reach your Mac right now. Try again in a moment.")
+        UserFacingError.message(error, fallback: String(localized: "mobile.error.cantReachMacMoment", defaultValue: "Can't reach your Mac right now. Try again in a moment.", bundle: .module))
     }
 }

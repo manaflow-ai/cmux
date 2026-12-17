@@ -38,6 +38,9 @@ BARE = (
     # A toast's line (`show("Moved \(tab.title) to \(name).")`): a String shown as it is, so every
     # Workspaces toast read English on a German phone. Pass `String(localized: "…", bundle: .module)`.
     re.compile(r'(?<![A-Za-z.])show\("(?:[^"\\]|\\.)*"'),
+    # An error's fallback sentence (`UserFacingError.message(error, fallback: "Couldn't send. Try again.")`): a
+    # String shown as it is, so every failure without a sentence of its own read English.
+    re.compile(r'\bfallback: "[A-Z](?:[^"\\]|\\.)*"'),
 )
 
 # Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
@@ -147,6 +150,8 @@ def test_patterns() -> None:
     assert bare_lookups('show("Connect to \\(macName) first.")') == ['show("Connect to \\(macName) first."']
     assert bare_lookups('show(String(localized: "a", defaultValue: "A", bundle: .module))') == []
     assert bare_lookups('screen.show("x")') == []
+    assert bare_lookups('UserFacingError.message(error, fallback: "Couldn\'t send. Try again.")') != []
+    assert bare_lookups('UserFacingError.message(error, fallback: String(localized: "a", defaultValue: "A", bundle: .module))') == []
     assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
     assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
     assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []
