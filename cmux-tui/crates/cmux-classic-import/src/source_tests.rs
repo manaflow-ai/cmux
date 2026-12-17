@@ -255,3 +255,34 @@ fn classic_runs_while_its_sentinel_is_there_and_it_saved_lately() {
     assert_eq!(RunningProbe::default_state_root(home, Some(" ~/st ")), home.join("st/cmux"));
     assert_eq!(RunningProbe::default_state_root(home, Some("/x")), PathBuf::from("/x/cmux"));
 }
+
+/// cmux 2.0 replaced classic stable under its bundle id (and NIGHTLY classic
+/// nightly under its own): that classic's save is this app's own data, from
+/// before the update. A cmux NEXT installed beside classic, a build whose
+/// newest save is another channel's, a DEV build and a Mac without classic
+/// are not in place.
+#[test]
+fn in_place_is_this_apps_own_classic_channel_saved_last() {
+    let root = tempfile::tempdir().unwrap();
+    let support = root.path().join("support");
+    assert!(!Finder::new(&support, Some("com.cmuxterm.app")).in_place());
+    write(root.path(), "support/cmux/session-com.cmuxterm.app.json", Some(5));
+    assert!(Finder::new(&support, Some("com.cmuxterm.app")).in_place());
+    for beside in
+        ["com.cmuxterm.app.nightly.cmux-next", "com.cmuxterm.app.debug", "com.cmuxterm.app.nightly"]
+    {
+        assert!(!Finder::new(&support, Some(beside)).in_place(), "{beside}");
+    }
+    assert!(!Finder::new(&support, None).in_place());
+    // Only the `-previous` copy left (classic rotated it at its last launch): still in place.
+    std::fs::rename(
+        support.join("cmux/session-com.cmuxterm.app.json"),
+        support.join("cmux/session-com.cmuxterm.app-previous.json"),
+    )
+    .unwrap();
+    assert!(Finder::new(&support, Some("com.cmuxterm.app")).in_place());
+    // Classic nightly saved later: stable 2.0 reading it is not its own save.
+    write(root.path(), "support/cmux/session-com.cmuxterm.app.nightly.json", Some(9));
+    assert!(!Finder::new(&support, Some("com.cmuxterm.app")).in_place());
+    assert!(Finder::new(&support, Some("com.cmuxterm.app.nightly")).in_place());
+}

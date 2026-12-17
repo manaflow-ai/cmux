@@ -527,7 +527,12 @@ impl Mux {
         };
         let Some(places) = places else { return Ok(Value::Object(reply)) };
         let load = places.folder(bundle_id)?.load();
-        let files = places.finder(bundle_id).session_metadata();
+        let finder = places.finder(bundle_id);
+        let files = finder.session_metadata();
+        // This app is the classic app that saved, updated in place: its save
+        // migrates with no question (cmux 2.0.0 asked, and a Not Now left the
+        // person's workspaces and settings behind).
+        let in_place = finder.in_place();
         let settings = places.classic_settings_present(bundle_id);
         let available = !files.is_empty() || settings;
         // Include only settings presence. Changing a Classic preference after a
@@ -545,19 +550,24 @@ impl Mux {
         reply.insert("ledger".to_owned(), json!(load.name()));
         reply.insert("available".to_owned(), json!(available));
         reply.insert("observed".to_owned(), json!(&observed));
+        reply.insert("in_place".to_owned(), json!(in_place));
         if mode == Mode::Automatic {
             let decision = match &load {
                 Load::Newer(_) | Load::Unreadable | Load::Failed(_) => {
                     Decision::Skip(SkipReason::LedgerNotUsable)
                 }
                 Load::Ledger(ledger) if ledger.state == State::InProgress => Decision::Resume,
-                Load::Ledger(ledger) if ledger.declined_at.is_some() => {
+                // In place, a No 2.0.0 recorded does not stand (`plan::decision_for`).
+                Load::Ledger(ledger) if ledger.declined_at.is_some() && !in_place => {
                     Decision::Skip(SkipReason::Declined)
                 }
                 _ if !available => Decision::Skip(SkipReason::NoClassicSession),
+                // A baseline (cmux NEXT held workspaces at first contact) records classic as seen,
+                // not brought; in place that save is the person's own and still comes over.
                 Load::Ledger(ledger)
                     if ledger.observed_classic_files.as_ref() == Some(&observed)
-                        || ledger.baseline_classic_files.as_ref() == Some(&observed) =>
+                        || (ledger.baseline_classic_files.as_ref() == Some(&observed)
+                            && !in_place) =>
                 {
                     Decision::Skip(SkipReason::Unchanged)
                 }
@@ -659,12 +669,14 @@ impl Mux {
         reply.insert("error".into(), json!(error));
         let source = save.as_ref().map(|save| &save.source);
         let running = source.is_some_and(|source| places.classic_running(source));
+        let in_place = finder.in_place();
         reply.insert("classic_running".into(), json!(running));
+        reply.insert("in_place".into(), json!(in_place));
         reply.insert("plan".into(), Value::Null);
         reply.insert("preview".into(), Value::Null);
         match mode {
             Mode::Automatic => {
-                let decision = plan::decision(&load, source, running);
+                let decision = plan::decision_for(&load, source, running, in_place);
                 reply.insert("decision".into(), json!(decision));
                 if matches!(decision, plan::Decision::Skip(_)) {
                     return Ok(Value::Object(reply));

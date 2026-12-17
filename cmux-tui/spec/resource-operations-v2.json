@@ -15657,6 +15657,14 @@
           },
           "description": "Whether the classic app that saved source is open now (its socket lock, or its launch sentinel and a recent save); false when nothing is read."
         },
+        "in_place": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          },
+          "description": "This app is the classic app whose save is read, updated in place (its bundle id is that classic channel, which saved last): the automatic run migrates without asking, and a No an earlier build recorded does not stand. File metadata only."
+        },
         "plan": {
           "required": true,
           "type": {

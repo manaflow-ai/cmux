@@ -89,10 +89,10 @@ extension AppOnboardingServices {
         let client = try classicImportClient()
         let probe = try await client.probe(mode)
         let firstContact = mode == .automatic && probe.ledger == "none"
+        let inPlace = mode == .automatic && probe.inPlace // classic updated in place: no question, no baseline (`plan::decision_for`)
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
-        if firstContact, firstWorkspace == nil {
-            // Record only the identity of the save beside an existing NEXT workspace tree.
+        if firstContact, firstWorkspace == nil, !inPlace { // beside an existing NEXT tree, record only the save's identity
             try await client.record(.baseline, observed: probe.observed)
             outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "in_use_before")
             if probe.available {
@@ -108,7 +108,7 @@ extension AppOnboardingServices {
             return outcome
         }
 
-        switch await confirmation(ClassicImportPreview(reply: probe)) {
+        switch inPlace ? ClassicImportAnswer.accepted : (await confirmation(ClassicImportPreview(reply: probe))) {
         case .accepted:
             break
         case .declined:
