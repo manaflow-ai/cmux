@@ -237,6 +237,7 @@ const EXCEPTIONS: Record<string, { breaks: string[]; reason: string }> = {
   "status.inprogress alt1.solid": { breaks: ["w2.5"], reason: ALTERNATE },
   "agent.handoff alt0.solid": { breaks: ["w1.75"], reason: ALTERNATE },
   "agent.handoff alt1.solid": { breaks: ["w2.5"], reason: ALTERNATE },
+  "agent.switch solid": { breaks: ["w2.5"], reason: "switch arrows weighted against the filled heads (#75574)" },
 };
 
 // Solid masks not named cmxs-<icon>, with why.

@@ -254,6 +254,10 @@ pub struct Session {
     /// onto another harness says it was forked from the chat (`fork.rs` `Retarget`). Taken with
     /// `rehydrate`.
     pub(super) rehydrate_note: StdMutex<Option<String>>,
+    /// The Claude store (CLAUDE_CONFIG_DIR) its running Claude keeps the
+    /// conversation in, from its start: each turn's end keeps the transcript
+    /// from there (`claude_keep.rs`). None while no Claude runs it.
+    pub(super) claude_store: StdMutex<Option<std::path::PathBuf>>,
     /// The agent's context was emptied (`/clear`, `/compact`): its next
     /// prompt is told every forum rule again (`hub/forum.rs`).
     pub(super) forum_retell: AtomicBool,
@@ -410,11 +414,11 @@ pub struct Session {
     /// separate from `cancel_forced_turn`: several prompt waiters can observe
     /// the same forced answer, but only one may append the result.
     pub(super) cancel_forced_result_turn: StdMutex<Option<String>>,
-    /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
-    /// `stopping` until it ends, never ended while its agent still works on it.
+    /// The turn a Stop is stopping (`cancel.rs`): reads `stopping` until it ends.
     pub(super) stopping: StdMutex<Option<String>>,
-    /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
-    /// that turn's prompt, failing as its process ends, answers as the forced cancel.
+    /// What the first Stop delivered for the stopping turn (`cancel.rs`).
+    pub(super) cancel_delivered: StdMutex<Option<super::cancel::CancelDelivered>>,
+    /// Turn whose agent acpmux restarted after Stop (`cancel.rs`): answers as forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
     /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
     /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.

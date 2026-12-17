@@ -24,6 +24,11 @@ on:
         required: false
         default: ''
         type: string
+      target_build:
+        description: The exact build both update paths must relaunch into (digits). Empty follows the live feed.
+        required: false
+        default: ''
+        type: string
   pull_request:
     paths:
       - .github/workflows/nightly-next-update-e2e.yml
@@ -56,6 +61,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ env.TOOLING_REF }}
           persist-credentials: false
@@ -72,14 +78,16 @@ jobs:
         timeout-minutes: 40
         env:
           FROM_BUILD: ${{ inputs.from_build }}
+          TARGET_BUILD: ${{ inputs.target_build }}
         run: |
           set -euo pipefail
           source scripts/ci/lib/signing-runtime-guard.sh
           cmux_signing_runtime_guard
-          from=()
-          [ -z "${FROM_BUILD:-}" ] || from=(--from "$FROM_BUILD")
+          args=(--click)
+          [ -z "${FROM_BUILD:-}" ] || args+=(--from "$FROM_BUILD")
+          [ -z "${TARGET_BUILD:-}" ] || args+=(--exact-to "$TARGET_BUILD")
           scripts/ci/frame-pacing/console-session.sh python3 -I "$GITHUB_WORKSPACE/scripts/cmux-next/update-e2e.py" \
-            --click ${from[@]+"${from[@]}"} 2>&1 | tee "$RUNNER_TEMP/update-e2e.log"
+            "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/update-e2e.log"
 
       - name: Summary
         if: always()

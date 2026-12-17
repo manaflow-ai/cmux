@@ -1,0 +1,366 @@
+# cmux-doctor baseline: one line per finding (rule, file, code). Only shrinks.
+# Rewrite with: python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline
+json-stringify-equality	webviews/src/agent-session/acpmux/App.tsx	setRules((held) => (JSON.stringify(held) === JSON.stringify(next) ? held : next));
+json-stringify-equality	webviews/src/agent-session/acpmux/ComposerQueue.tsx	(now.images === entry.images || JSON.stringify(now.images) === JSON.stringify(entry.images)) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/ComposerQueue.tsx	(now.inlineParts === entry.inlineParts || JSON.stringify(now.inlineParts) === JSON.stringify(entry.inlineParts));
+json-stringify-equality	webviews/src/agent-session/acpmux/chatDisplay.ts	const same = JSON.stringify(next) === JSON.stringify(current);
+json-stringify-equality	webviews/src/agent-session/acpmux/chatLayout.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudChatRecovery.ts	JSON.stringify(value.account) !== JSON.stringify(identity.account)
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudMachines.ts	if (JSON.stringify(next) === JSON.stringify(accountTeams)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudMachines.ts	if (JSON.stringify(next) === JSON.stringify(machines)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudOptions/envQuick.ts	const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudOptions/envQuick.ts	if (JSON.stringify(nextEnvVars) !== JSON.stringify(storedVars)) patch.env_vars = nextEnvVars;
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudOptions/envQuick.ts	return JSON.stringify(stored) !== JSON.stringify(draft.map(({ name, value }) => ({ name, value })));
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudV2Inference.ts	if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/cloudV2Inference.ts	if (JSON.stringify(fresh) === JSON.stringify(shown.tiers)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/composer/extensionCommands.ts	if (!this.active || reading !== this.reading || JSON.stringify(next) === JSON.stringify(this.reply)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/orderedRows.ts	return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.author) === JSON.stringify(b.author) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.images) === JSON.stringify(b.images) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.inbox) === JSON.stringify(b.inbox) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.inlineParts) === JSON.stringify(b.inlineParts) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.message) === JSON.stringify(b.message) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/direct/queue.ts	JSON.stringify(a.retry) === JSON.stringify(b.retry) &&
+json-stringify-equality	webviews/src/agent-session/acpmux/forkTail.ts	if (JSON.stringify(kept.msg) !== JSON.stringify(event.msg)) return false;
+json-stringify-equality	webviews/src/agent-session/acpmux/handoff/mock.ts	JSON.stringify(refs) !== JSON.stringify(record.capsule.memoryRefs) ||
+json-stringify-equality	webviews/src/agent-session/acpmux/header/ChatHeaderTools.tsx	disabled: JSON.stringify(list) === JSON.stringify(QUICK_ACTION_DEFAULTS),
+json-stringify-equality	webviews/src/agent-session/acpmux/header/HeaderIcons.gallery.tsx	if (JSON.stringify(got) !== JSON.stringify(ids))
+json-stringify-equality	webviews/src/agent-session/acpmux/header/headerState.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/header/quickActions.ts	if (JSON.stringify(next) === JSON.stringify(current)) return;
+json-stringify-equality	webviews/src/agent-session/acpmux/newtab/steadyRows.ts	return left === right || JSON.stringify(left) === JSON.stringify(right);
+json-stringify-equality	webviews/src/agent-session/acpmux/sessionAuth.ts	previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
+json-stringify-equality	webviews/src/agent-session/acpmux/sessionList.ts	JSON.stringify(this.fields(before)) !== JSON.stringify(this.fields(entry))
+json-stringify-equality	webviews/src/agent-session/acpmux/sessionPages.ts	JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+json-stringify-equality	webviews/src/agent-session/acpmux/subagents/subsessions.ts	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+json-stringify-equality	webviews/src/agent-session/shared/harnessIcons.ts	a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
+json-stringify-equality	webviews/src/annotations/ViewerSendDock.tsx	setList((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+json-stringify-equality	webviews/src/pages/artifacts/store.ts	return old && JSON.stringify(old) === JSON.stringify(commit) ? old : commit;
+json-stringify-equality	webviews/src/pages/chief-views/model.ts	if (previous === next || JSON.stringify(previous) === JSON.stringify(next)) return previous;
+json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	JSON.stringify(secretDelivery(row)) !==
+json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(network) !== JSON.stringify(original.network)) patch.network = network;
+json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(nextFiles) !== JSON.stringify(prevFiles)) patch.files = nextFiles;
+json-stringify-equality	webviews/src/pages/cloud/environmentModel.ts	if (JSON.stringify(variables) !== JSON.stringify(original.env_vars)) patch.env_vars = variables;
+json-stringify-equality	webviews/src/pages/cloud/mockProvider.ts	if (index >= 0 && JSON.stringify(this.machines[index]) === JSON.stringify(machine)) return;
+json-stringify-equality	webviews/src/pages/cloud/model.ts	return old && JSON.stringify(old) === JSON.stringify(machine) ? old : machine;
+json-stringify-equality	webviews/src/pages/debug-settings/mockProvider.ts	const same = (a: TunableValue, b: TunableValue) => JSON.stringify(a) === JSON.stringify(b);
+json-stringify-equality	webviews/src/pages/editor/view.ts	const languagesChanged = JSON.stringify(look.languages ?? null) !== JSON.stringify(this.look.languages ?? null);
+json-stringify-equality	webviews/src/pages/feed/store.ts	if (JSON.stringify(route) === JSON.stringify(before)) {
+json-stringify-equality	webviews/src/pages/home-channels/home-channels.gallery.tsx	if (JSON.stringify(host.actions) !== JSON.stringify([{ action: NEW_CLOUD_MACHINE }]))
+json-stringify-equality	webviews/src/pages/home-channels/home-channels.gallery.tsx	if (envelope.t !== "ok" || JSON.stringify(actual) !== JSON.stringify(expected))
+json-stringify-equality	webviews/src/pages/keybindings/model.ts	return typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y);
+json-stringify-equality	webviews/src/pages/markdown/sourceMap.ts	if (JSON.stringify(a.attrs[key]) !== JSON.stringify(b.attrs[key])) return false;
+json-stringify-equality	webviews/src/pages/settings/appearanceHistory.ts	return a.customized === b.customized && JSON.stringify(a.value) === JSON.stringify(b.value);
+json-stringify-equality	webviews/src/pages/settings/components/CustomizeLibraryCard.tsx	return old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry;
+json-stringify-equality	webviews/src/pages/settings/components/ExtensionsCard.tsx	const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+json-stringify-equality	webviews/src/pages/settings/components/WorktreeSetupCard.tsx	JSON.stringify(left) === JSON.stringify(right);
+json-stringify-equality	webviews/src/pages/settings/editors/JsonEditor.tsx	if (JSON.stringify(parsed) !== JSON.stringify(value)) void store.set(row.key, parsed);
+json-stringify-equality	webviews/src/pages/settings/keptItems.ts	const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+json-stringify-equality	webviews/src/pages/settings/mockProvider.ts	for (const [key, value] of a) if (!b.has(key) || JSON.stringify(b.get(key)) !== JSON.stringify(value)) return false;
+json-stringify-equality	webviews/src/pages/settings/queries.ts	customized: JSON.stringify(value) !== JSON.stringify(row.default),
+json-stringify-equality	webviews/src/pages/settings/queries.ts	return a === b || JSON.stringify(a) === JSON.stringify(b);
+json-stringify-equality	webviews/src/pages/settings/store.ts	if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
+json-stringify-equality	webviews/src/pages/stash/model.ts	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+json-stringify-equality	webviews/src/slots/registry.ts	if (JSON.stringify(next) === JSON.stringify(themeSlots)) return;
+json-stringify-equality	webviews/src/ui/highlightContrast.ts	if (stops.length && stops.every((stop) => stop && JSON.stringify(stop) === JSON.stringify(stops[0])))
+per-item-resize-observer	webviews/src/App.tsx	const observer = new ResizeObserver(([entry]) =>
+per-item-resize-observer	webviews/src/agent-session/acpmux/ComposerQueue.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/ComposerQueue.tsx	const rows = new ResizeObserver(() => fit(current));
+per-item-resize-observer	webviews/src/agent-session/acpmux/ModelPicker.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
+per-item-resize-observer	webviews/src/agent-session/acpmux/ModelRowWindow.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelColumns.tsx	const observer = new ResizeObserver(() => markStarRooms(list));
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelColumns.tsx	const observer = new ResizeObserver(() => widthOf(popupNode));
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelColumns.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelColumns.tsx	const observer = new ResizeObserver(syncVerticalAnchor);
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelColumns.tsx	const sized = new ResizeObserver(all);
+per-item-resize-observer	webviews/src/agent-session/acpmux/QuickModelMenu.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/SlashMenu.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/TaskGoalStrip.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/VirtualTranscript.tsx	: new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/VirtualTranscript.tsx	const observer = new ResizeObserver(() => flushSync(measure));
+per-item-resize-observer	webviews/src/agent-session/acpmux/VirtualTranscript.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/VirtualTranscript.tsx	const observer = new ResizeObserver(resized);
+per-item-resize-observer	webviews/src/agent-session/acpmux/VirtualTranscript.tsx	observer: (callback) => (typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined),
+per-item-resize-observer	webviews/src/agent-session/acpmux/backdropLayer.tsx	const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+per-item-resize-observer	webviews/src/agent-session/acpmux/chips/ReplyMedia.tsx	const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+per-item-resize-observer	webviews/src/agent-session/acpmux/cloudOptions/EnvQuickSection.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/composer/SourceBadge.gallery.tsx	const sizes = new ResizeObserver(fit);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/AgentMessageRow.tsx	const observer = new ResizeObserver(fit);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/ChatFindBar.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/ChatFindBar.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/ClampedText.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/NextStepCard.gallery.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/PromptText.tsx	const observer = new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/RunScroll.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/SelectionReply.tsx	const sizes = new view.ResizeObserver(place);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/ShellBlock.tsx	const resize = new view.ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/ShellBlock.tsx	const sized = new view.ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/SubsessionCallCard.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/conversation/Thinking.tsx	const observer = new ResizeObserver((entries) => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/list/TanStackTranscript.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/liveFrames/FramesDock.tsx	const observer = new ResizeObserver(() => dispatch({ type: "fit", pane: bounds() }));
+per-item-resize-observer	webviews/src/agent-session/acpmux/nativeTranscript/NativeTranscript.tsx	const resize = new ResizeObserver(place);
+per-item-resize-observer	webviews/src/agent-session/acpmux/permissions/AskCard.tsx	const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/question/HatQuestions.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/question/HatQuestions.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/question/HtmlPreview.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/question/QuestionCard.tsx	? new view.ResizeObserver(() => {
+per-item-resize-observer	webviews/src/agent-session/acpmux/session-info/SessionInfoPresence.tsx	const observer = new ResizeObserver(() => flushSync(measure));
+per-item-resize-observer	webviews/src/agent-session/acpmux/session-info/SessionInfoPresence.tsx	const resize = new ResizeObserver(read);
+per-item-resize-observer	webviews/src/agent-session/acpmux/session-info/WindowedRows.tsx	const resized = scrollers[0] && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+per-item-resize-observer	webviews/src/agent-session/acpmux/session-info/WorkflowTasks.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/session-info/useSessionInfo.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/statusIsland/StatusIsland.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/statusIsland/StatusIsland.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/subagents/HeadSummary.tsx	const observer = new ResizeObserver(fit);
+per-item-resize-observer	webviews/src/agent-session/acpmux/subagents/SubagentDoneLine.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/agent-session/acpmux/subagents/SubagentTray.tsx	const observer = new ResizeObserver(([entry]) =>
+per-item-resize-observer	webviews/src/agent-session/acpmux/subagents/SubagentTray.tsx	const observer = new ResizeObserver(update);
+per-item-resize-observer	webviews/src/agent-session/acpmux/threadMinimap/PreviewCard.tsx	const observer = new ResizeObserver((entries) => {
+per-item-resize-observer	webviews/src/annotations/AnnotationOverlay.tsx	const sizes = view.ResizeObserver ? new view.ResizeObserver(schedule) : undefined;
+per-item-resize-observer	webviews/src/apps/scene/SceneParticles.tsx	const resizer = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(resize) : undefined;
+per-item-resize-observer	webviews/src/apps/scene/SceneRenderer.tsx	const observer = new ResizeObserver(() => {
+per-item-resize-observer	webviews/src/apps/scene/panels.tsx	const observer = new ResizeObserver((entries) => {
+per-item-resize-observer	webviews/src/gallery/app/main.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/gallery/parity/Overview.tsx	const observer = new ResizeObserver(([entry]) => {
+per-item-resize-observer	webviews/src/gallery/parity/main.tsx	const observer = new ResizeObserver(([entry]) => {
+per-item-resize-observer	webviews/src/gallery/shell/BrowseView.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/gallery/shell/Stage.tsx	const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/icon-picker/VirtualGrid.tsx	this.observer = new ResizeObserver(() => this.measure());
+per-item-resize-observer	webviews/src/pages/add-device/AddDeviceSheetPage.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
+per-item-resize-observer	webviews/src/pages/apps/AppsPage.tsx	const observer = new ResizeObserver(() => place(true));
+per-item-resize-observer	webviews/src/pages/apps/AppsPage.tsx	own.observer ??= new ResizeObserver((entries) => {
+per-item-resize-observer	webviews/src/pages/artifacts/DiffLines.tsx	const observer = new ResizeObserver(measureMargin);
+per-item-resize-observer	webviews/src/pages/changelog/UpdatedNotes.tsx	const resize = typeof ResizeObserver === "function" ? new ResizeObserver(read) : undefined;
+per-item-resize-observer	webviews/src/pages/changelog/UpdatedNotes.tsx	const resize = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
+per-item-resize-observer	webviews/src/pages/changelog/surface.tsx	const sizer = new ResizeObserver(report);
+per-item-resize-observer	webviews/src/pages/cloud-pricing/CloudPricingSheetPage.tsx	const observer = typeof ResizeObserver === "function" ? new ResizeObserver(reportSize) : null;
+per-item-resize-observer	webviews/src/pages/cloud/FilesSection.tsx	const observer = new ResizeObserver(measureMargin);
+per-item-resize-observer	webviews/src/pages/feed/DiffLines.tsx	const observer = new ResizeObserver(measureMargin);
+per-item-resize-observer	webviews/src/pages/github/ChecksDashboard.tsx	const resize = typeof ResizeObserver === "function" ? new ResizeObserver(place) : undefined;
+per-item-resize-observer	webviews/src/pages/github/ChecksDashboard.tsx	const resize = typeof ResizeObserver === "function" ? new ResizeObserver(read) : undefined;
+per-item-resize-observer	webviews/src/pages/keybindings/KeybindingsPage.tsx	const observer = new ResizeObserver(read);
+per-item-resize-observer	webviews/src/pages/markdown/MarkdownPage.tsx	const observer = new ResizeObserver(([entry]) => entry && write(entry.contentRect.width));
+per-item-resize-observer	webviews/src/pages/mission-control/MissionControl.tsx	const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+per-item-resize-observer	webviews/src/pages/passwords/PasswordsPage.tsx	const observer = new ResizeObserver(update);
+per-item-resize-observer	webviews/src/pages/setup-card/SetupCardPage.tsx	const observer = new ResizeObserver(report);
+per-item-resize-observer	webviews/src/ui/DrillList.tsx	const observer = new ResizeObserver(readView);
+per-item-resize-observer	webviews/src/ui/Listbox.tsx	const observer = new ResizeObserver(readView);
+per-item-resize-observer	webviews/src/ui/Listbox.tsx	const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+per-item-resize-observer	webviews/src/ui/MenuWindowRows.tsx	const observer = new ResizeObserver(measure);
+per-item-resize-observer	webviews/src/ui/NoticeDeck.tsx	const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
+per-item-resize-observer	webviews/src/ui/Tree.tsx	const observer = new ResizeObserver(measureMargin);
+per-item-resize-observer	webviews/src/ui/VirtualList.tsx	const observer = new ResizeObserver(measureMargin);
+per-item-resize-observer	webviews/src/ui/motion/SlidingIndicator.tsx	const observer = new ResizeObserver(() => {
+rust-build-rs-unconditional-write	cmux-tui/crates/cmux-tailnet/build.rs	std::fs::write(tmp.join(DONE), PINNED).expect("pristine marker");
+rust-build-rs-unconditional-write	cmux-tui/crates/cmux-wallpaper/build.rs	if let Err(e) = std::fs::write(path, text) {
+rust-vec-remove-zero	cmux-tui/crates/acpmux-book/src/translate/fold.rs	self.steers.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux-book/src/translate/mod.rs	let old = self.forced_order.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux-tui/src/editor.rs	self.history.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux-tui/src/editor.rs	self.undo.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent/command.rs	let codex = words.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent_host/scope.rs	let first = argv.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/claude_stdio/dedupe.rs	seen.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/claude_stdio/dedupe.rs	seen.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/cli/ssh_join.rs	ran.stderr.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/cli/uniichat_agent.rs	self.open_tools.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/github_owner.rs	list.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/handoff.rs	self.drafts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/inbox_restore.rs	senders.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/pull_requests.rs	m.closed_pull_requests.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/recent_creates.rs	list.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/restore_writer.rs	kept.remove(0)
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/session_budget_watch.rs	held.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/subagent_resume.rs	subs.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/watch.rs	watching.unshown.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/mcp_pool.rs	(p.client, p.id) = w.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/rows/serve.rs	tables.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/server/conn_capture.rs	line.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/server/conn_capture.rs	line.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/store/session_meta.rs	self.retired_agent_session_ids.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/stress/god_chat.rs	let (stalled_tx, mut stalled_rx) = watchers.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/todo_tools.rs	ids.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-agent-customize/src/hooks_cli.rs	Ok(self.positionals.remove(0))
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	lca.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	parent.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-braid-path/src/standby.rs	held.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-browser-host/src/gate.rs	log.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-browser-host/src/gate.rs	log.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-browser-rules/src/load_waits.rs	self.started_navigations.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-chat-index/src/adapters/amp.rs	path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-chief/src/core/outbox.rs	self.state.outbox.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-chief/src/core/outbox.rs	self.state.outbox.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-codecs/src/bench/scene.rs	self.grid.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-codecs/src/bench/scene.rs	self.grid.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-config/src/app_ops/effective.rs	let part = parts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-config/src/app_ops/effective.rs	let part = parts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let host = pieces.remove(0).to_ascii_lowercase();
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let owner = pieces.remove(0).to_owned();
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let repo = pieces.remove(0).trim_end_matches(".git").to_owned();
+rust-vec-remove-zero	cmux-tui/crates/cmux-design-core/src/toast/undo_step.rs	self.queue.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-focus-core/src/omnibar_memory.rs	self.tabs.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-focus-core/src/ui/no_activate.rs	self.give_backs.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-holder-v3/src/holder.rs	self.pending.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-home-rules/src/cloud/link.rs	list.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-home-rules/src/cloud/subscriptions.rs	let oldest = state.recent.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-host/src/linux/mod.rs	let program = argv.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-layout-reducer/src/sidebar_doc/doc.rs	out.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-message-preview/src/parse.rs	cells.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-palette-ranker/src/rank.rs	self.0.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-phone-core/src/log_tail.rs	kept.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-rd-host/src/inject.rs	None => bound.remove(0).0,
+rust-vec-remove-zero	cmux-tui/crates/cmux-session-pack/src/pack.rs	kept.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tasks/src/cli/mod.rs	words.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tasks/src/engine.rs	Ok(outcomes.remove(0))
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/engine.rs	self.known_prompts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/engine.rs	self.rewound.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/engine.rs	self.untracked_bytes.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/full_screen.rs	self.pending.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/full_screen.rs	self.pending.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-prediction/src/scanner.rs	self.pushed_concealed.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-projection/src/terminal.rs	let row = self.primary.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-terminal-projection/src/terminal.rs	self.kitty_flags.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-transport/src/hop/rx.rs	self.parities.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-core/src/git_ops/diff_pages.rs	self.0.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-core/src/program_resume/mod.rs	self.bodies.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-core/src/program_status.rs	self.alerts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-core/src/request_origin.rs	self.confirmations.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-util/src/debug_spans.rs	owed.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/app/config_status.rs	let handle = self.retiring_status_workers.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/app/window_docks.rs	self.recent_stage.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/bin/cmux-tui-host.rs	args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/link/sync_cli/history.rs	let old = all.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra.rs	self.trusted.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra_auto.rs	self.off_path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-window-rules/src/subagent_panes.rs	let mut next = self.queue.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/coord-sim/src/surfaces/records.rs	self.open_calls.remove(0);
+scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx	atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	flushSync(() => {
+scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/worktreeSetup.tsx	pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
+scroll-hot-layout-or-flush	webviews/src/pages/files/MarkdownFilePane.tsx	bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDownloadsPopup.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside],...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarkBarItemView.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFDevToolsDivider.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/ChromiumHost/ChromiumHostPageView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRec...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/PageInfo/UI/PageInfoIconButton.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuHoverButton.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuItemView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/SuggestionRowView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], o...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonView.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogFieldBox.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogNeutralChrome.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/SignInButton.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/FeedbackChromeControls.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/FeedbackChromeControls.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/FeedbackChromeControls.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/ChiefOnboarding/HomeChiefOnboardingAvatar.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owne...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/ChiefOnboarding/HomeChiefOnboardingButton.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/ChiefOnboarding/HomeChiefOnboardingHarnessTile.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owne...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeFirstRunRow.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsControls.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/DividerMouseCatchers.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/DockEmptyView.swift	addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], own...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/LayoutRootView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInf...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenButtons.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenViewerLook+AControls.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextPages/CustomizeExperimentsMarkView.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Input/RemoteInputCaptureView.swift	addTrackingArea(NSTrackingArea(
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteDesktopPaneView.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owne...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceCardRows.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceComponents.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatformPicker.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/ProfileBarView.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRec...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarCardTextButton.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarPullRequestCard.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarRailView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], o...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarSurfaceIsland.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SpaceComposerControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SpaceComposerControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundNewTabControl.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabStripView.swift	let area = NSTrackingArea(
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Vertical/VerticalTabListView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRec...
+unbounded-module-map	webviews/src/agent-session/acpmux/chatUiFont.ts	const loadedFaces = new Set<BundledChatFont>();
+unbounded-module-map	webviews/src/agent-session/acpmux/chips/replyMediaModel.ts	export const webGranted = new Map<string, string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/composerDraft.ts	const chatDrafts = new Map<string, { read: boolean; edited: boolean; sent: boolean; generation: number }>();
+unbounded-module-map	webviews/src/agent-session/acpmux/composerDraft.ts	const draftSettles = new Map<string, number>();
+unbounded-module-map	webviews/src/agent-session/acpmux/conversation/GitHubConnectCard.tsx	const shownAsks = new Set<string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/conversation/disclosureStore.ts	const spaces = new Map<string, PageSpace>();
+unbounded-module-map	webviews/src/agent-session/acpmux/conversation/offscreenMotion.ts	const paintsByName = new Map<string, boolean>();
+unbounded-module-map	webviews/src/agent-session/acpmux/conversation/relativeTime.ts	const agesWidest = new Map<string, string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/direct.ts	const notAllowlisted = new Set<string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/i18n.ts	const pluralRules = new Map<PaneLanguage, Intl.PluralRules>();
+unbounded-module-map	webviews/src/agent-session/acpmux/icons/CommandGlyph.tsx	const aliases = new Map<string, string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/icons/Icon.tsx	const warned = new Set<string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/icons/iconMask.ts	const cache = new Map<string, string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/mockGit.ts	const replies = new Map<string, unknown>();
+unbounded-module-map	webviews/src/agent-session/acpmux/mockGit.ts	const repos = new Map<string, { head: string; ahead: number; made: number }>();
+unbounded-module-map	webviews/src/agent-session/acpmux/model.ts	const monoAdvanceRead = new Map<string, number>();
+unbounded-module-map	webviews/src/agent-session/acpmux/multiplayer/Faces.tsx	const inlined = new Map<string, string | null>();
+unbounded-module-map	webviews/src/agent-session/acpmux/offer/offerWorktree.ts	const made = new Map<string, string>();
+unbounded-module-map	webviews/src/agent-session/acpmux/pane/scrollAnchorHost.ts	const anchorWrites = new Map<string, AnchorWrite>();
+unbounded-module-map	webviews/src/agent-session/acpmux/planScopeDriftStore.ts	const states = new Map<string, ScopeState>();
+unbounded-module-map	webviews/src/agent-session/acpmux/sessionPages.ts	const sharedShapes = new Map<string, unknown>();
+unbounded-module-map	webviews/src/agent-session/acpmux/turnChanges/undoStore.ts	const states = new Map<string, UndoState>();
+unbounded-module-map	webviews/src/agent-session/shared/agentBrandMask.ts	const cache = new Map<string, string | undefined>();
+unbounded-module-map	webviews/src/diff-language.ts	const fencedLanguageByName = new Map<string, string>([
+unbounded-module-map	webviews/src/diff-viewer/diffAnnotationStore.ts	const kept = new Map<string, DiffAnnotation[]>();
+unbounded-module-map	webviews/src/diff-viewer/useRenderDiff.ts	const registeredCustomThemeNames = new Set<string>();
+unbounded-module-map	webviews/src/pages/editor/devBridge.ts	const seqs = new Map<number, number>();
+unbounded-module-map	webviews/src/pages/editor/devBridge.ts	const streams = new Map<string, number>();
+unbounded-module-map	webviews/src/pages/editor/view.ts	const canonicalId = new Map<string, string>();
+unbounded-module-map	webviews/src/pages/feed/model.ts	const relativeFormats = new Map<string, Intl.NumberFormat>();
+unbounded-module-map	webviews/src/pages/markdown/devBridge.ts	const seqs = new Map<number, number>();
+unbounded-module-map	webviews/src/pages/markdown/devBridge.ts	const streams = new Map<string, number>();
+unbounded-module-map	webviews/src/pages/onboarding/browserImportModel.ts	const darkTemplateCache = new Map<string, boolean>();
+unbounded-module-map	webviews/src/pages/passwords/PasswordsPage.tsx	const dateFormats = new Map<string, Intl.DateTimeFormat>();
+unbounded-module-map	webviews/src/pages/settings/search.ts	const rowGroupByKey = new Map<string, CategoryGroup>();
+unbounded-module-map	webviews/src/pages/settings/search.ts	const visibleSectionByKey = new Map<string, string>();
+unbounded-module-map	webviews/src/ui/PopupResize.tsx	const stores = new Map<string, Sizes>();
+unbounded-module-map	webviews/src/ui/keyStyle.ts	const strokes = new Map<string, Stroke | null>();
+whole-store-subscribe	webviews/src/pages/settings/components/AccountSignInSection.tsx	const settingsAccounts = useSettingsState().accounts;
+whole-store-subscribe	webviews/src/pages/settings/components/AllConnections.tsx	const accounts = useSettingsState().accounts;
+whole-store-subscribe	webviews/src/pages/settings/components/AppUpdateCard.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/AppearanceBar.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/BackgroundShelf.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ComputerUseCard.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ConnectionsPanel.tsx	const teams = useSettingsState().accounts?.teams ?? null;
+whole-store-subscribe	webviews/src/pages/settings/components/ContextMenusCard.tsx	const state = useSettingsState().host?.context_menus;
+whole-store-subscribe	webviews/src/pages/settings/components/CustomizeChecklist.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/CustomizeProgressCard.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/DensityCard.tsx	const { rows, readable } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/DevicesCard.tsx	const { devices, host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ExtensionsCard.tsx	const devBuild = useSettingsState().host?.dev_build === true;
+whole-store-subscribe	webviews/src/pages/settings/components/GhosttyDiagnostics.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HarnessesCard.tsx	const { harnesses } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HarnessesCard.tsx	const { harnesses } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const { host, problems } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ImportSuggestionsCard.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/LanguageRelaunchRow.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/MobileCard.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionDialog.tsx	const harnesses = useSettingsState().harnesses;
+whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionDialog.tsx	useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
+whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionRow.tsx	const listed = useSettingsState().accounts?.signInAccounts;
+whole-store-subscribe	webviews/src/pages/settings/components/ModelProviderStack.tsx	const harnessRows = useSettingsState().harnesses?.harnesses;
+whole-store-subscribe	webviews/src/pages/settings/components/ModelsCard.tsx	const { models, modelsSettled, harnesses } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/Phase1Rows.tsx	const { connected, host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/PlaceholderSection.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ScopeOverrides.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ServerCard.tsx	const state = useSettingsState().host?.server;
+whole-store-subscribe	webviews/src/pages/settings/components/TailnetCard.tsx	const settings = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/TextSizeCard.tsx	const { rows, connected, readable } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ThemeOverrides.tsx	const { host } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/ThemeStudio.tsx	const state = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/TryOnBar.tsx	const { connected } = useSettingsState();
+whole-store-subscribe	webviews/src/pages/settings/components/WebUpdatesCard.tsx	const { host } = useSettingsState();

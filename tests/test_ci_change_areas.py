@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import fnmatch
 import functools
+import copy
 import json
 import os
 import re
@@ -44,10 +45,30 @@ WEB_WORKFLOW = ROOT / ".github" / "workflows" / "ci-web.yml"
 MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "ci-macos.yml"
 
 
+@functools.lru_cache(maxsize=16)
+def _parsed_workflow(text: str) -> dict:
+    return yaml.safe_load(text)
+
+
+def _prime_workflow_cache() -> None:
+    # Each fork runs one test. Only parses done in the parent reach later workers.
+    # Preload the most frequently read workflow. Leave the rest off the serial path.
+    try:
+        _parsed_workflow(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        # Let the tests that read this file report their own failures.
+        return
+
+
+def read_workflow(path: Path) -> dict:
+    """Reuse parsing of identical file contents; each test owns its own graph."""
+    return copy.deepcopy(_parsed_workflow(path.read_text(encoding="utf-8")))
+
+
 @functools.lru_cache(maxsize=None)
 def router_helper_files() -> tuple[tuple[str, str], ...]:
     """The detector and every scripts/ci module it imports, as (path, text). CI and the fleet lay cmux-infra's
-    scripts/ci over the checkout (.github/workflows/ci-infra-overlay.yml), and that detector imports
+    scripts/ci over the checkout (.github/actions/ci-infra-lay), and that detector imports
     ci_process_tree; a fixture repository holding the detector alone failed every detect step on import."""
     files: dict[str, str] = {}
     todo = [HELPER]
@@ -268,7 +289,7 @@ def test_resources_bin_release_neutral_inputs_are_text_scripts() -> None:
 def test_linux_guard_only_scripts_reach_no_other_runner() -> None:
     references = module.load_macos_job_test_references(ROOT)
     assert references is not None
-    guard_jobs = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    guard_jobs = read_workflow(GUARD_WORKFLOW)["jobs"]
     for path in sorted(module.LINUX_GUARD_ONLY_SCRIPTS):
         assert (ROOT / path).is_file(), path
         # The stem, so a name built as stem + ".py" is found too.
@@ -466,7 +487,7 @@ HANG_WORKFLOW = ROOT / ".github" / "workflows" / "terminal-hang-diagnostics.yml"
 
 
 def hang_diagnostics_paths() -> list[str]:
-    workflow = yaml.safe_load(HANG_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = read_workflow(HANG_WORKFLOW)
     return list(workflow[True]["pull_request"]["paths"])
 
 
@@ -934,7 +955,7 @@ def test_diff_failure_does_not_look_like_a_known_empty_standalone_diff() -> None
 
 
 def test_remote_daemon_rejects_stale_heads_before_allocating_macos() -> None:
-    jobs = yaml.safe_load(REMOTE_DAEMON_WORKFLOW.read_text())["jobs"]
+    jobs = read_workflow(REMOTE_DAEMON_WORKFLOW)["jobs"]
     admission = jobs["remote-daemon-admission"]
     # Own-branch Linux jobs take the one cmux-linux label (#48644).
     cells = workflow_jobs.runs_on_cells(admission)
@@ -1993,11 +2014,11 @@ def test_macos_test_references_fail_open_without_ci_workflow() -> None:
 
 
 def ci_router_trigger_problems(workflow: str) -> list[str]:
-    """Why ci.yml would not run its router on every pull request event and every merge group.
+    """Why ci.yml would not run its router on every pull request event.
 
     The only path filter allowed is the docs-only block scripts/ci/docs_only_paths.py writes under pull_request
-    (#47195): docs-only-fallback.yml calls ci.yml when that block could have skipped it wrongly. merge_group takes
-    no filter at all, since a merge group must always get its required checks."""
+    (#47195): docs-only-fallback.yml calls ci.yml when that block could have skipped it wrongly. There is no merge
+    queue, so no merge_group trigger (RFD 0217 cut row R27)."""
     spec = importlib.util.spec_from_file_location("docs_only_paths_for_router", ROOT / "scripts" / "ci" / "docs_only_paths.py")
     assert spec and spec.loader
     docs = importlib.util.module_from_spec(spec)
@@ -2014,10 +2035,8 @@ def ci_router_trigger_problems(workflow: str) -> list[str]:
     block = "\n".join(docs.block("    "))
     if "paths" in pull_request and block not in workflow:
         problems.append("the docs-only block drifted from scripts/ci/docs_only_paths.py")
-    if "merge_group" not in on:
-        problems.append("no merge_group trigger")
-    elif on["merge_group"] not in (None, "", {}):
-        problems.append(f"merge_group has a filter: {on['merge_group']!r}")
+    if "merge_group" in on:
+        problems.append("a merge_group trigger (RFD 0217 cut it: there is no merge queue)")
     if len(re.findall(r"(?m)^\s*paths:", workflow)) != workflow.count(docs.BEGIN):
         problems.append("a paths: filter outside the docs-only block")
     if re.search(r"(?m)^\s*paths-ignore:", workflow):
@@ -2025,14 +2044,13 @@ def ci_router_trigger_problems(workflow: str) -> list[str]:
     return problems
 
 
-def test_ci_router_runs_on_every_pr_and_merge_group() -> None:
+def test_ci_router_runs_on_every_pr() -> None:
     assert ci_router_trigger_problems(CI_WORKFLOW.read_text(encoding="utf-8")) == []
 
 
-def test_ci_router_trigger_check_catches_a_filtered_merge_group_or_extra_paths() -> None:
+def test_ci_router_trigger_check_catches_a_merge_group_or_extra_paths() -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "  merge_group:\n    types: [checks_requested]\n", 1))
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "", 1))
+    assert ci_router_trigger_problems(workflow.replace("  workflow_call:\n", "  merge_group:\n  workflow_call:\n", 1))
     assert ci_router_trigger_problems(workflow.replace("  workflow_call:\n", "  push:\n    paths: [\"x/**\"]\n  workflow_call:\n", 1))
     assert ci_router_trigger_problems(workflow.replace(", labeled, ready_for_review]", ", labeled, unlabeled, ready_for_review]", 1))
     assert ci_router_trigger_problems(workflow.replace(", ready_for_review]", "]", 1))
@@ -4083,7 +4101,39 @@ def test_macos_workflow_call_starts_after_cheap_static_gate() -> None:
 
 
 def _ci_jobs() -> dict:
-    return yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return read_workflow(CI_WORKFLOW)["jobs"]
+
+
+def test_workflow_reads_reuse_parse_but_not_mutable_results() -> None:
+    _parsed_workflow.cache_clear()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ci.yml"
+            path.write_text("jobs:\n  a: &job\n    steps: [{run: echo first}]\n  b: *job\n")
+            macos = Path(directory) / "ci-macos.yml"
+            macos.write_text("jobs: {macos: {runs-on: macos}}")
+            with patch.object(sys.modules[__name__], "CI_WORKFLOW", path), \
+                    patch.object(sys.modules[__name__], "MACOS_WORKFLOW", macos), \
+                    patch.object(yaml, "safe_load", wraps=yaml.safe_load) as load:
+                _prime_workflow_cache()
+                assert load.call_count == 1
+                load.reset_mock()
+                assert "macos" in read_workflow(macos)["jobs"]
+                assert load.call_count == 0
+                first = _ci_jobs()
+                second = _ci_jobs()
+                assert load.call_count == 1
+                assert first == second
+                assert first["a"] is first["b"]
+                first["a"]["steps"][0]["run"] = "changed"
+                assert second["a"]["steps"][0]["run"] == "echo first"
+                assert _ci_jobs()["a"]["steps"][0]["run"] == "echo first"
+                assert load.call_count == 1
+                path.write_text(path.read_text().replace("echo first", "echo second"))
+                assert _ci_jobs()["a"]["steps"][0]["run"] == "echo second"
+                assert load.call_count == 2
+    finally:
+        _parsed_workflow.cache_clear()
 
 
 def _job_needs(jobs: dict, key: str) -> list[str]:
@@ -4094,7 +4144,7 @@ def _job_needs(jobs: dict, key: str) -> list[str]:
 def _job_runs_only_on_linux(job: dict) -> bool:
     uses = job.get("uses")
     if uses:
-        called = yaml.safe_load((ROOT / uses.removeprefix("./")).read_text(encoding="utf-8"))
+        called = read_workflow((ROOT / uses.removeprefix("./")))
         return all(_job_runs_only_on_linux(inner) for inner in called["jobs"].values())
     cells = workflow_jobs.runs_on_cells(job)
     if not cells:  # a matrix nothing resolves, or no runs-on: not shown to be Linux-only
@@ -4113,9 +4163,7 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
-    # ci-infra-overlay only lays scripts/ci for the jobs after it (#78543): a
-    # job behind it still starts right after the entry jobs.
-    setup = {"ci-infra-overlay"}
+    setup: set[str] = set()
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
@@ -4221,7 +4269,7 @@ def test_compile_admission_holds_every_product_consumer_behind_the_gate() -> Non
     assert "always()" not in step and "failure()" not in step
     # Every Mac job that runs the product needs admission, so a decline
     # skips it.
-    jobs = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    jobs = read_workflow(MACOS_WORKFLOW)["jobs"]
     for key in ("cli-product-tests", "release-admission", "release-build"):
         assert "macos-compile-admission" in _job_needs(jobs, key), key
         assert "needs.macos-compile-admission.result == 'success'" in jobs[key]["if"], key
@@ -4301,7 +4349,7 @@ def run_consumer_gate(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        steps = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["macos-compile-admission"]["steps"]
+        steps = read_workflow(MACOS_WORKFLOW)["jobs"]["macos-compile-admission"]["steps"]
         script = next(step["run"] for step in steps if step.get("name") == step_name)
         result = subprocess.run(
             ["bash", "-c", script],
@@ -5117,7 +5165,7 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     # dlopen ("Symbol not found ... Expected in: Xcode_26.3.app/.../Testing")
     # before running one test (run 35958884147, job 107508090815). Compile
     # admission is the single source of the pool and Xcode.
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = read_workflow(MACOS_WORKFLOW)
     consumers = app_host_product_consumers(workflow)
     assert set(consumers) == {"cli-product-tests"}, sorted(consumers)
     assert product_consumer_route_violations(workflow) == []
@@ -5134,7 +5182,7 @@ def test_a_consumer_must_keep_the_admissions_xcode() -> None:
     # A consumer that stops reading the admission's xcode_app output could run under another Xcode than the one
     # that linked its product, and is reported. (This guarded late-placement's label until #75170 deleted that
     # picker; the consumer's own Xcode is what the guard holds now.)
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = read_workflow(MACOS_WORKFLOW)
     assert product_consumer_route_violations(workflow) == []
     assert "late-placement" not in workflow["jobs"] and "admission-placement" not in workflow["jobs"]
     workflow["jobs"]["cli-product-tests"].setdefault("env", {})["CMUX_CI_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
@@ -5146,7 +5194,7 @@ def test_product_consumer_guard_follows_a_new_admission_route() -> None:
     # Give the admission a new route, as sending merge groups to the
     # pull-request pool and Xcode would. Consumers that read the outputs stay
     # compliant; a consumer that restates the old expression is reported.
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = read_workflow(MACOS_WORKFLOW)
     producer = workflow["jobs"]["macos-compile-admission"]
     pull_request = "github.event_name == 'pull_request'"
     new_route = "(github.event_name == 'pull_request' || github.event_name == 'merge_group')"
@@ -5215,12 +5263,12 @@ def test_ci_holds_no_actions_write() -> None:
     jobs = _ci_jobs()
     writers = sorted(key for key, job in jobs.items() if (job.get("permissions") or {}).get("actions") == "write")
     assert writers == [], writers
-    assert (yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8")).get("permissions") or {}).get("actions") != "write"
+    assert (read_workflow(CI_WORKFLOW).get("permissions") or {}).get("actions") != "write"
 
 
 def test_compile_admission_retry_executes_safely() -> None:
     """Execute the admission shell with deterministic compiler and worker fixtures."""
-    jobs = yaml.safe_load(MACOS_WORKFLOW.read_text())["jobs"]
+    jobs = read_workflow(MACOS_WORKFLOW)["jobs"]
     script = next(step["run"] for step in jobs["macos-compile-admission"]["steps"]
                   if step.get("name") == "Compile app-host test product")
     for scenario, expected_status, expected_calls, expected_env in (
@@ -5339,7 +5387,7 @@ def test_macos_compile_admission_builds_the_product_once() -> None:
 
 
 def test_static_preflight_rejects_stale_generated_output_before_native_work() -> None:
-    steps = yaml.safe_load(CI_WORKFLOW.read_text())["jobs"]["static-preflight"]["steps"]
+    steps = read_workflow(CI_WORKFLOW)["jobs"]["static-preflight"]["steps"]
     # The line step routes (it writes GITHUB_OUTPUT); the validators are the rest.
     scripts = [step["run"] for step in steps if "run" in step and step.get("id") != "line"]
     with tempfile.TemporaryDirectory(prefix="cmux-generated-preflight-") as tmp:
@@ -5437,6 +5485,14 @@ def test_linux_aggregate_preserves_all_routed_results() -> None:
     assert 'bad[name] = f"{result} (route {route}=true)"' in block
 
 
+def test_linux_preflight_skips_ghosttykit_only_dispatch() -> None:
+    preflight_condition = workflow_jobs.jobs(CI_WORKFLOW)["linux-preflight"]["if"]
+    assert (
+        "&& !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}"
+        in preflight_condition
+    )
+
+
 def test_linux_preflight_requires_guard_aggregate_when_any_guard_is_routed() -> None:
     assert run_linux_preflight(linux_preflight_needs()).returncode == 0
 
@@ -5465,7 +5521,7 @@ def test_history_guard_uses_shallow_synthetic_merge_parent() -> None:
     assert "github.event_name == 'workflow_dispatch'" in block
     assert "Bind package policy to synthetic merge base" in block
     assert "github.event_name == 'pull_request'" in block
-    assert "github.event_name == 'merge_group'" in block
+    assert "merge_group" not in block
     for guard_job in GUARD_JOBS:
         assert "fetch-depth: 0" not in workflow_job_block(guard_job, GUARD_WORKFLOW)
 
@@ -5917,7 +5973,7 @@ def test_package_lane_runs_on_a_routed_pull_request_without_the_full_suite() -> 
     assert "needs.changes.outputs.swift_packages == 'true'" in call_condition, call_condition
 
     # And the reusable workflow has to accept it.
-    macos_workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    macos_workflow = read_workflow(MACOS_WORKFLOW)
     assert "swift_packages" in macos_workflow[True]["workflow_call"]["inputs"]
 
 
@@ -5936,10 +5992,9 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         assert "inputs.full_suite == 'true'" in condition, (job, condition)
         assert "swift_packages" not in condition, (job, condition)
 
-    workflow = MACOS_WORKFLOW.read_text(encoding="utf-8")
     gated_jobs = {
         job
-        for job in yaml.safe_load(workflow)["jobs"]
+        for job in read_workflow(MACOS_WORKFLOW)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
     assert gated_jobs == full_suite_only | {
@@ -5971,7 +6026,7 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
     # path they are on from PACKAGE_TESTS_VIA_STEP, so it must name exactly
     # the runs-on branch, and every runner-side step must stay off the gateway.
     block = workflow_job_block("swift-package-tests", MACOS_WORKFLOW)
-    job = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["swift-package-tests"]
+    job = read_workflow(MACOS_WORKFLOW)["jobs"]["swift-package-tests"]
     via_step = (
         "github.event_name == 'pull_request' && "
         "!(inputs.full_suite == 'true' && inputs.release_build == 'true')"
@@ -6355,9 +6410,7 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
     failing test and no CI signal. Derive the composed name from the workflows
     themselves so a future move breaks this test instead of reuse.
     """
-    import yaml
-
-    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    ci = read_workflow(CI_WORKFLOW)
     caller = next(
         (key for key, job in ci["jobs"].items()
          if str(job.get("uses", "")).endswith("/ci-macos.yml")),
@@ -6365,7 +6418,7 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
     )
     assert caller, "no ci.yml job calls ci-macos.yml"
 
-    macos = yaml.safe_load((ROOT / ".github/workflows/ci-macos.yml").read_text(encoding="utf-8"))
+    macos = read_workflow(MACOS_WORKFLOW)
     inner = macos["jobs"]["macos-compile-admission"]["name"]
     composed = f"{caller} / {inner}"
 
@@ -6406,7 +6459,7 @@ def test_reuse_lookups_match_the_job_name_github_actually_reports() -> None:
         # branch does not carry (ci-v2 step 3, R12).
         if path == reuse_app_host_products.TRUSTED_WORKFLOWS["push"]:
             continue
-        workflow = yaml.safe_load((ROOT / definitions[path]).read_text(encoding="utf-8"))
+        workflow = read_workflow((ROOT / definitions[path]))
         producer = next(
             (job for job in workflow["jobs"].values()
              if job.get("name", "") == job_name), None,
@@ -6543,6 +6596,7 @@ def _main() -> int:
         return 0
     import multiprocessing
 
+    _prime_workflow_cache()
     failures = []
     with multiprocessing.get_context("fork").Pool(workers, maxtasksperchild=1) as pool:
         results = pool.imap_unordered(_run_named_test, names)

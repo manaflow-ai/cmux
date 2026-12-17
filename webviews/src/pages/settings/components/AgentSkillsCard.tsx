@@ -15,6 +15,7 @@ import { useCardMemory, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { AgentSkillRow, AgentSkillsRun, AgentSkillsState } from "../ops";
 import { t } from "../strings";
+import { useHeldValue } from "../heldValue";
 
 /** The agents in the card's order; their names are the products' own, never translated. */
 const AGENTS = [
@@ -174,9 +175,10 @@ function SkillRow({
   sigil: string;
   busy: boolean;
   refusal: string | null;
-  onRun: (run: AgentSkillsRun) => void;
+  onRun: (run: AgentSkillsRun) => void | Promise<unknown>;
 }) {
   const labelId = useId();
+  const [enabled, holdEnabled] = useHeldValue(row.enabled);
   const tags = [
     row.kind === "command" ? t("settingsWindow.agentSkills.kind.command") : null,
     t(`settingsWindow.agentSkills.scope.${row.scope}`),
@@ -225,10 +227,12 @@ function SkillRow({
           </Button>
           {row.switchFile ? (
             <Switch
-              checked={row.enabled}
+              checked={enabled}
               disabled={busy}
               labelId={labelId}
-              onToggle={(next) => onRun({ action: next ? "on" : "off", path: row.path, agent: row.agent })}
+              onToggle={(next) =>
+                holdEnabled(next, async () => onRun({ action: next ? "on" : "off", path: row.path, agent: row.agent }))
+              }
             />
           ) : (
             <span className="row-help" data-agent-skill-no-switch="">
@@ -248,22 +252,22 @@ export function AgentSkillsCard() {
   const [filter, setFilter] = useState("");
   const refresh = useCallback(async () => {
     setState(await store.runAgentSkills({ action: "refresh" }));
-  }, [store]);
+  }, [store, setState]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   const write = useCallback(
-    async (gesture: AgentSkillsRun): Promise<Shown | null> => {
+    (gesture: AgentSkillsRun): Promise<Shown | null> => {
       setBusy(true);
-      try {
-        const next = await store.runAgentSkills(gesture);
-        if (next) setState(next);
-        return next && next.enabled ? next : null;
-      } finally {
-        setBusy(false);
-      }
+      return store
+        .runAgentSkills(gesture)
+        .then((next) => {
+          if (next) setState(next);
+          return next && next.enabled ? next : null;
+        })
+        .finally(() => setBusy(false));
     },
-    [store],
+    [store, setState],
   );
   const run = useCallback(
     (gesture: AgentSkillsRun) => {
@@ -271,7 +275,7 @@ export function AgentSkillsCard() {
         void store.runAgentSkills(gesture);
         return;
       }
-      void write(gesture);
+      return write(gesture);
     },
     [store, write],
   );

@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
-import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -160,13 +160,14 @@ export function failureOf(e: unknown): MoveFailure {
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
+  const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
   try {
     const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
+      { size: d.size, machineId: ready.machineId, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
     let policy = r.chat.policy;
@@ -237,6 +238,9 @@ export type PlaceResult = {
  * `cmux chat move --on local|cloud|auto` for Cloud v2. `target` is a local chat of the daemon,
  * or anything that names a moved chat (its id, its thread, the bridge chat that shows it).
  */
+/** How long `--on local` waits for another process's bring back that took its copy over (no_transfer) to land. */
+const HOME_RACE_WAIT_MS = 30_000;
+
 export async function place(d: MoveDeps, target: string, on: "local" | "cloud" | "auto", o: { force?: boolean; interrupt?: boolean } = {}): Promise<PlaceResult> {
   let entry = d.registry.find(target);
   // A Cloud chat named by the daemon's id: the bridge knows it by the id it gave the daemon.
@@ -275,9 +279,17 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       return out("moved", back.entry, { backupRef: back.result.backupRef });
     } catch (e) {
       // AutoCloud brought it home between the policy call and the bring back: it is where it was asked to be.
-      // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way.
-      if (!(e instanceof CloudError && e.refusal?.code === "not_in_cloud")) throw e;
-      const now = (await getChat(d.client, entry.chatId)).chat;
+      // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way (its bring back ended
+      // first). Run 49257583997 failed "no such copy to finish" (no_transfer): AutoCloud's bring back began after
+      // ours, so Cloud kept its copy and dropped ours, and our commit found none; that one may still be finishing.
+      const code = e instanceof CloudError ? e.refusal?.code : undefined;
+      if (code !== "not_in_cloud" && code !== "no_transfer") throw e;
+      const until = Date.now() + (code === "no_transfer" ? HOME_RACE_WAIT_MS : 0);
+      let now = (await getChat(d.client, entry.chatId)).chat;
+      while (now.place !== "local" && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 500));
+        now = (await getChat(d.client, entry.chatId)).chat;
+      }
       if (now.place !== "local") throw e;
       return out("already", d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), place: "local", policy: now.policy }));
     }

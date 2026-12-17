@@ -20,13 +20,35 @@ fn logs() -> PathBuf {
 
 /// A hub with one open chat on a stand-in agy, and the file its cancels are recorded in.
 async fn chat(reachable: bool) -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
+    chat_with_env(reachable, &[]).await
+}
+
+/// A chat on a stand-in agy that steers as `agy acp` does (`FAKE_AGY_STEER`).
+async fn chat_with_steer(
+    reachable: bool,
+    steer_mode: bool,
+) -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
+    chat_with_env(reachable, &[("FAKE_AGY_STEER", if steer_mode { "1" } else { "0" })]).await
+}
+
+async fn chat_with_env(
+    reachable: bool,
+    extra_env: &[(&str, &str)],
+) -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
     use crate::config::{Config, StoreMode};
     let dir = tempfile::tempdir().unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agy.py");
-    let record = format!("FAKE_AGY_RECORD={}", dir.path().join("record").display());
-    let logs = format!("FAKE_AGY_LOGS={}", logs().display());
-    let no_log = format!("FAKE_AGY_NO_LOG={}", if reachable { "0" } else { "1" });
-    let argv = ["/usr/bin/env", &record, &logs, &no_log, "python3", fake];
+    let mut argv = vec![
+        "/usr/bin/env".to_owned(),
+        format!("FAKE_AGY_RECORD={}", dir.path().join("record").display()),
+        format!("FAKE_AGY_LOGS={}", logs().display()),
+        format!("FAKE_AGY_NO_LOG={}", if reachable { "0" } else { "1" }),
+    ];
+    for (k, v) in extra_env {
+        argv.push(format!("{k}={v}"));
+    }
+    argv.push("python3".to_owned());
+    argv.push(fake.to_owned());
     let cfg = json!({"harnesses": {"fakeagy": {"argv": argv}}, "defaultHarness": "fakeagy"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -136,4 +158,222 @@ async fn an_unreachable_agy_gets_session_cancel_on_both_paths() {
     );
     assert_eq!(cancels(&dir), ["session/cancel", "session/cancel"]);
     assert!(s.respawn_when_quiet.load(Ordering::SeqCst));
+}
+
+/// Real `agy` refuses a second `CancelCascadeInvocation` with "executor is already canceling".
+/// Once the first Stop succeeded main-only, escalation must never fall back to `session/cancel`
+/// (`ForceStopCascadeTree`) or kill the process that runs its subagents.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_whose_first_main_only_cancel_succeeded_never_falls_back_or_restarts() {
+    let (hub, s, dir) = chat_with_env(true, &[("FAKE_AGY_REFUSE_SECOND_MAIN_ONLY", "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert_eq!(got.len(), 1, "should not resend main-only or fall back to session/cancel: {got:?}");
+    main_only_of_its_conversation(&got[0]);
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.contains(&json!(["spared", "main_only"])), "{steps:?}");
+    assert!(!steps.iter().any(|st| st[0] == "restart"), "{steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}
+
+/// Even when `CancelCascadeInvocation` directly replies "executor is already canceling" (e.g. a
+/// second Stop or race), acpmux recognizes it as main-only, spares subagents, and keeps the pid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn already_canceling_main_only_reply_spares_subagents_and_process() {
+    let (hub, s, dir) = chat_with_env(true, &[("FAKE_AGY_ALREADY_CANCELING", "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert!(!got.is_empty() && got.iter().all(|c| c.starts_with("main_only ")), "{got:?}");
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.contains(&json!(["spared", "main_only"])), "{steps:?}");
+    assert!(!steps.iter().any(|st| st[0] == "restart"), "{steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}
+
+/// When `escalate_stop` falls back from a refused main-only probe to `session/cancel` for the
+/// FIRST time on this turn, the fallback gets a full `CANCEL_GRACE` (10s) after the main-only
+/// probe finishes rather than a truncated `INTERRUPT_GRACE` (5s minus probe time), so an agent
+/// unwinding a tool call (~6.5s) finishes cleanly without being killed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn escalated_fallback_to_session_cancel_gets_full_grace_without_killing_process() {
+    let (hub, s, dir) = chat_with_env(
+        true,
+        &[
+            ("FAKE_AGY_REFUSE_MAIN_ONLY", "1"),
+            ("FAKE_AGY_MAIN_ONLY_DELAY_MS", "1500"),
+            ("FAKE_AGY_SESSION_CANCEL_DELAY_MS", "6500"),
+        ],
+    )
+    .await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    // Hold the first Stop right after `take_stop` so `escalate_stop` is the first path to try
+    // `cancel_main_only` and fall back to `session/cancel`.
+    let (arrived_tx, arrived_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *hub.cancel_write_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let cancel_call = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move { hub.cancel(&s).await })
+    };
+    tokio::time::timeout(WAIT, arrived_rx).await.expect("first cancel reached seam").unwrap();
+
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let _ = release_tx.send(());
+    let _ = tokio::time::timeout(WAIT, cancel_call).await;
+
+    let got = cancels(&dir);
+    assert!(got.iter().any(|c| c == "session/cancel"), "{got:?}");
+    let steps = escalation_steps(&hub, &s);
+    assert!(!steps.iter().any(|st| st[0] == "restart"), "killed during unwind: {steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}
+
+/// A genuinely hung Antigravity agent whose first main-only stop failed (so Stop #1 fell back to
+/// `session/cancel`) and that never answers `session/cancel`: escalation must NOT re-probe
+/// `cancel_main_only` (which could answer "executor is already canceling" and spare a wedged
+/// process forever), must send a second `session/cancel`, and must restart the process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hung_agy_after_session_cancel_is_still_restarted_without_reprobing_main_only() {
+    let (hub, s, dir) = chat_with_env(
+        true,
+        &[
+            ("FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING", "1"),
+            ("FAKE_AGY_IGNORE_SESSION_CANCEL", "1"),
+        ],
+    )
+    .await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    let main_only_count = got.iter().filter(|c| c.starts_with("main_only ")).count();
+    let session_cancel_count = got.iter().filter(|c| c.as_str() == "session/cancel").count();
+    assert_eq!(
+        main_only_count, 1,
+        "escalation must not re-probe main-only after session/cancel: {got:?}"
+    );
+    assert_eq!(session_cancel_count, 2, "must send first + second session/cancel: {got:?}");
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.iter().any(|st| st[0] == "restart"), "hung agy must be restarted: {steps:?}");
+    assert_ne!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "must restart hung pid");
+}
+
+/// A duplicate `hub.cancel()` arriving after the first Stop already succeeded main-only must
+/// short-circuit without re-probing `cancel_main_only` or falling back to `session/cancel`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_stop_after_main_only_never_falls_back_to_session_cancel() {
+    let (hub, s, dir) = chat_with_env(true, &[("FAKE_AGY_FAIL_SECOND_MAIN_ONLY", "1")]).await;
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert_eq!(got.len(), 1, "duplicate Stop must not re-probe or send session/cancel: {got:?}");
+    main_only_of_its_conversation(&got[0]);
+    let steps = escalation_steps(&hub, &s);
+    assert!(steps.contains(&json!(["spared", "main_only"])), "{steps:?}");
+    assert!(!steps.iter().any(|st| st[0] == "restart"), "{steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}
+
+/// `agy acp` ("Antigravity ACP Server") steers mid-turn by sending another `session/prompt`:
+/// `agy acp` immediately resolves the earlier prompt with `end_turn` and keeps the running turn
+/// open under the newest prompt. acpmux must advertise `steering: true`, keep the turn open across
+/// one or more handoffs, and settle every prompt together when the final steer completes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_steers_mid_turn_across_two_handoffs_without_closing_early() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+    assert!(s.steering.load(Ordering::SeqCst), "Antigravity ACP Server must advertise steering");
+    assert!(
+        !s.backgrounds_work.load(Ordering::SeqCst),
+        "Antigravity must not claim Claude-only backgrounds_work",
+    );
+
+    // First mid-turn steer: fake_agy resolves `base_task` immediately with end_turn and holds
+    // steer_1 open. Neither `base_task` nor `steer_1` may finish yet.
+    let steer1_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt(&s, vec![json!({"type": "text", "text": "steer-one"})], "test", true).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer steer-one") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("first steer reached fake_agy");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(!base_task.is_finished(), "base turn closed early on agy handoff");
+    assert!(!steer1_task.is_finished(), "first steer finished before turn ended");
+    assert!(s.turn().is_some(), "session turn must stay open across handoff");
+
+    // Second mid-turn steer with FINISH: fake_agy resolves steer_1 immediately, then completes
+    // the combined turn on steer_2. All three tasks must settle cleanly as end_turn.
+    let steer2 = tokio::time::timeout(
+        WAIT,
+        hub.prompt(&s, vec![json!({"type": "text", "text": "steer-two FINISH"})], "test", true),
+    )
+    .await
+    .expect("second steer finished")
+    .unwrap();
+    assert_eq!(steer2["stopReason"], "end_turn");
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    let steer1_res =
+        tokio::time::timeout(WAIT, steer1_task).await.expect("steer1 settled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(steer1_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&dir), ["steer steer-one", "steer steer-two FINISH"]);
+    assert!(s.turn().is_none(), "turn must close once final steer completes");
+}
+
+/// Stopping an Antigravity turn after a mid-turn steer handoff still settles both the original
+/// prompt and the active steer cleanly without hanging.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_stop_after_steer_handoff_settles_both_prompts() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt(&s, vec![json!({"type": "text", "text": "steer-open"})], "test", true).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer steer-open") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("steer reached fake_agy");
+    hub.cancel(&s).await.unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base cancelled").unwrap().unwrap();
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer cancelled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "cancelled");
+    assert_eq!(steer_res["stopReason"], "cancelled");
 }

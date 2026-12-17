@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::desktop::fake::FakeDesktop;
+use crate::policy::Mode;
 use crate::record::{mp4, synthetic};
 
 fn ctx_of(session: &str) -> CallContext {
@@ -226,14 +227,24 @@ fn denied_apps_are_out_of_every_frame_as_in_a_display_screenshot() {
 #[test]
 fn an_app_denied_during_a_recording_leaves_the_frames_after_it() {
     let d = Arc::new(FakeDesktop::standard());
-    let e = engine(d, PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() });
+    let e = engine(d.clone(), PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() });
+    // Waits on frames captured, not on the clock: under a loaded test host
+    // 400 ms held two frames, both before the denial (fleet Linux, 2026-12-16).
+    let captured = || *d.captures.lock().unwrap();
+    let frames_after = |from: u32, n: u32| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while captured() < from + n {
+            assert!(Instant::now() < deadline, "only {} frames captured", captured() - from);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
     let started = e.call(&ctx(), "record", &json!({"action": "start", "fps": 30}));
     assert!(!started.is_error, "{:?}", started.body);
-    std::thread::sleep(Duration::from_millis(150));
+    frames_after(0, 3);
     let mut config = e.config();
     config.denied_apps.push("com.1password.1password".into());
     e.set_config(config);
-    std::thread::sleep(Duration::from_millis(250));
+    frames_after(captured(), 4);
     let out = e.call(&ctx(), "record", &json!({"action": "stop"}));
     let blacks: Vec<u32> =
         track(&out).samples.iter().map(|s| synthetic::stats(&s.data).unwrap().painted).collect();
@@ -259,7 +270,7 @@ fn turning_computer_use_off_or_stopping_the_session_ends_the_recording() {
     assert!(!started.is_error, "{:?}", started.body);
     let id = started.body["recording_id"].as_str().unwrap().to_string();
     let mut config = e.config();
-    config.mode = policy::Mode::Off;
+    config.mode = Mode::Off;
     e.set_config(config);
     let summary = e.recorder.wait(&id).unwrap();
     assert_eq!(summary.ended, "computer_use_off");
@@ -321,4 +332,37 @@ fn bad_arguments_are_refused_and_hold_no_slot() {
     let action = e.call(&ctx(), "record", &json!({"action": "pause"}));
     assert_eq!(action.code.as_deref(), Some("invalid_arguments"));
     assert!(e.recorder.active().is_none());
+}
+
+#[test]
+fn recording_readback_respects_session_ownership_and_current_policy() {
+    let (_d, e) = rig();
+    let owner = ctx();
+    let peer = ctx_of("s2");
+    let finished = e.call(&owner, "record", &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}));
+    assert!(!finished.is_error, "{:?}", finished.body);
+    let id = finished.body["recording_id"].as_str().unwrap();
+    let read = json!({"action": "read", "recording_id": id});
+
+    let own = e.call(&owner, "record", &read);
+    assert!(!own.is_error, "{:?}", own.body);
+    assert!(own.body["data_base64"].is_string());
+
+    let other = e.call(&peer, "record", &read);
+    assert_eq!(other.code.as_deref(), Some("not_recording"));
+    assert!(other.body.get("data_base64").is_none());
+
+    let mut config = e.config();
+    config.mode = Mode::Off;
+    e.set_config(config);
+    let off = e.call(&owner, "record", &read);
+    assert_eq!(off.code.as_deref(), Some("computer_use_off"));
+    assert!(off.body.get("data_base64").is_none());
+
+    let mut config = e.config();
+    config.mode = Mode::FullAccess;
+    e.set_config(config);
+    let resumed = e.call(&owner, "record", &read);
+    assert!(!resumed.is_error, "{:?}", resumed.body);
+    assert_eq!(resumed.body["data_base64"], own.body["data_base64"]);
 }

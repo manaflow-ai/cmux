@@ -6378,6 +6378,38 @@ export function stalePlacementMachines(rows: any[], nowMs: number, maxAgeMs = ST
 }
 
 /**
+ * Every live placement-named machine (PLACEMENT_NAME) in the sweep's list, one line each, with what the platform says
+ * made it: its workspace (`cv2-*` is a Cloud v2 chat's or standby's machine, workspaceOf in cmux-platform's v2 driver;
+ * null is a placement spare or fill), its create's `origin`, kind, keep and automatic delete. The capacity preflight's
+ * holder list names only id, name, state, age and idle, so 2026-12-14's misses (quota_machines 19/20, most of it
+ * `cmux-<40 hex>` machines 1.7-4.8 h old reading "idle 0 min") could not say which path made them. Ids and fixed
+ * fields only: never a key or a token.
+ */
+export function placementCensus(rows: any[], nowMs: number): string[] {
+  const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
+  const mins = (ms: number) => (Number.isFinite(ms) ? `${Math.round(ms / 60_000)}m` : "?");
+  const out: string[] = [];
+  const by = new Map<string, number>();
+  for (const r of rows) {
+    if (!r || r.status === "deleted" || r.status === "deleting") continue;
+    const name = typeof r.name === "string" ? r.name : "";
+    if (!PLACEMENT_NAME.test(name)) continue;
+    const workspace = typeof r.workspace === "string" && r.workspace ? r.workspace : null;
+    const source = workspace ? (workspace.startsWith("cv2-") ? "v2" : "workspace") : r.origin ? "origin" : "spare";
+    by.set(source, (by.get(source) ?? 0) + 1);
+    const origin = r.origin == null ? "none" : JSON.stringify(r.origin).slice(0, 160);
+    out.push(
+      `placement: ${String(r.id ?? r.machine_id ?? "?")} ${name} ${String(r.status ?? "?")} age ${mins(nowMs - at(r.created_at))}` +
+        ` idle ${mins(nowMs - at(r.last_active_at))} source ${source} workspace ${workspace ?? "none"} origin ${origin}` +
+        ` kind ${String(r.kind ?? "?")} keep ${r.keep === true} evict ${r.evict_at == null ? "none" : new Date(at(r.evict_at)).toISOString()}` +
+        `${r.delete_reason ? ` reason ${String(r.delete_reason)}` : ""}${r.idle_kept?.why ? ` kept ${String(r.idle_kept.why)}` : ""}`,
+    );
+  }
+  if (out.length) out.push(`placement: ${out.length} live by source: ${[...by].sort((a, b) => b[1] - a[1]).map(([s, n]) => `${s} ${n}`).join(", ")}`);
+  return out;
+}
+
+/**
  * The installs earlier journey runs registered and never revoked: kind cli, named `cloud journey jr-<tag>` (the
  * name only the journey's install token step gives), not revoked, whose tag is more than `maxAgeMs` old. A run
  * revokes its own at cleanup; one killed first leaves it live, and a user's live installs are never pruned (only
@@ -8024,6 +8056,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         sweptRows = rows;
         // On the production probe account, the warms' leftover placement-named spares too (stalePlacementMachines).
         const now = Date.now();
+        // Which path made each placement-named machine, before any is taken (placementCensus).
+        if (backend.name === "prod") for (const line of placementCensus(rows, now)) console.log(line);
         const scope = { backend: backend.name, signIn, team: api.team, workflow: process.env.GITHUB_WORKFLOW_REF, user };
         const paused = stalePausedProbeMachines(rows, now, scope);
         // And its own "Environment setup" machines no running leg holds (staleProbeSetupMachines), in any state.

@@ -64,14 +64,27 @@ public nonisolated struct SpringParameters: Hashable, Sendable {
     }
 
     /// Seconds until a unit step stays within `fraction` of its target
-    /// (envelope bound; exact for critical damping up to rounding).
+    /// (an envelope bound for underdamping; a monotone crossing for critical and overdamped tuning).
     public func settlingTime(within fraction: Double = 0.01) -> Double {
-        let zeta = min(max(dampingFraction, 0.05), 1)
+        let zeta = max(dampingFraction, 0.05)
         if zeta >= 0.999 {
             // Critically damped: (1 + wt) e^{-wt} = fraction, solved by fixed point.
             var x = 1.0
             for _ in 0..<32 { x = log((1 + x) / fraction) }
-            return x / omega
+            guard zeta > 1 else { return x / omega }
+            // Overdamped: solve the monotone residual in dimensionless time.
+            // The slow decay rate a = zeta - sqrt(zeta*zeta - 1) is evaluated
+            // via its reciprocal to avoid cancellation. The residual is at
+            // most (1 + a*t) * exp(-a*t), so x/a brackets the crossing.
+            let root = sqrt((zeta - 1) * (zeta + 1))
+            let a = 1 / (zeta + root), gap = 2 * root
+            var lo = 0.0, hi = x / a
+            for _ in 0..<24 {
+                let mid = (lo + hi) / 2
+                let residual = exp(-a * mid) * (1 - a * expm1(-gap * mid) / gap)
+                if residual > fraction { lo = mid } else { hi = mid }
+            }
+            return hi / omega
         }
         return -log(fraction * sqrt(1 - zeta * zeta)) / (zeta * omega)
     }

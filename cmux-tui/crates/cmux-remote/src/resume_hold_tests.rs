@@ -269,3 +269,18 @@ async fn a_held_pipe_carries_a_many_round_trip_exchange() {
     near.await.unwrap();
     far.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_far_end_that_closes_before_its_first_byte_fails_the_pipe() {
+    // ssh through a held pipe whose far end closed before sshd's banner read only "Connection
+    // closed by remote host"; the pipe now says why.
+    let (near_app, near_local) = tokio::io::duplex(8 * 1024);
+    let (far_app, far_local) = tokio::io::duplex(8 * 1024);
+    drop(far_app);
+    drop(near_app);
+    let carrier = carrier(RESUME_GRACE, far_local, "peer");
+    let held = tokio::time::timeout(BOUND, hold(near_local, || carrier.connect(), RESUME_GRACE))
+        .await
+        .expect("the held pipe did not end");
+    assert_eq!(held, Held::Failed("the far end closed the pipe before its first byte".into()));
+}

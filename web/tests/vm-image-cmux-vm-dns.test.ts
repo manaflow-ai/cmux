@@ -294,6 +294,15 @@ describe("cmux-dns-scope", () => {
     expect(resolverBakeCommand()).toContain("systemctl enable --now cmux-dns-scope.path");
   });
 
+  test("resolved itself has no start limit: the provider's resume burst of try-restarts never leaves it failed", () => {
+    // machine-resume-intact 2026-12-14T09:56Z: on resume the provider's guest agent ran `systemctl try-restart
+    // systemd-resolved.service` 12 to 28 times in two seconds; systemd's default 5 starts in 10 s failed resolved
+    // with start-limit-hit, and the machine had no resolver (one clone for 25 s, the other until the probe read it).
+    const dropIn = dnsScopeUnits()["/etc/systemd/system/systemd-resolved.service.d/60-cmux-no-start-limit.conf"];
+    expect(dropIn).toMatch(/\[Unit\][^[]*\nStartLimitIntervalSec=0\n/);
+    expect(resolverBakeCommand()).toContain("systemctl daemon-reload");
+  });
+
   test("the image roll's edge-rule clone (runs 45779971043, 45774103440): the edge names stay on the edge resolver, resolv.conf is the stub", async () => {
     const g = scopeGuest();
     const r = await scope(g);

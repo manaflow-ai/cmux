@@ -336,7 +336,7 @@ test("a model with no speed option shows no Fast mode row and no bolt", async ()
 });
 
 test("a model whose catalog row has no fast mode shows the row only while fast mode is still on", async () => {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const claude = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "claude")!;
   const slow = claude.models.find((model) => !model.fast && (model.efforts?.length ?? 0) > 0)!;
   const run = {

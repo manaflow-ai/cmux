@@ -1,5 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { DAY_JOURNEY_MS, IDLE_JOURNEY_MS, LONG_JOURNEY_MS, STALE_JOURNEY_MS, stalePausedProbeMachines, stalePlacementMachines, staleProbeSetupMachines } from "./cloud-journey";
+import { DAY_JOURNEY_MS, IDLE_JOURNEY_MS, LONG_JOURNEY_MS, STALE_JOURNEY_MS, placementCensus, stalePausedProbeMachines, stalePlacementMachines, staleProbeSetupMachines } from "./cloud-journey";
+
+// Run 49206132995 (2026-12-14 03:35Z): quota_machines 19/20, held mostly by `cmux-<40 hex>` machines whose maker the
+// holder list could not name. The census line says it from the row's workspace and origin.
+describe("placementCensus", () => {
+  const now = Date.UTC(2026, 11, 14, 3, 35);
+  const hex = (c: string) => `cmux-${c.repeat(40)}`;
+
+  test("names each live placement machine's source: a v2 workspace, another workspace, an origin, else a spare", () => {
+    const lines = placementCensus([
+      { id: "vm_v2", name: hex("a"), status: "running", created_at: now - 102 * 60_000, last_active_at: now, workspace: "cv2-abc", kind: "user", keep: false },
+      { id: "vm_ws", name: hex("b"), status: "paused", created_at: now - 60_000, workspace: "ws_1", kind: "user" },
+      { id: "vm_origin", name: hex("c"), status: "running", created_at: now - 60_000, workspace: null, origin: { kind: "workflow", run: "1" } },
+      { id: "vm_spare", name: hex("d"), status: "running", created_at: now - 288 * 60_000, last_active_at: now, workspace: null, evict_at: now + 60_000, delete_reason: "idle" },
+      { id: "vm_gone", name: hex("e"), status: "deleting", workspace: "cv2-x" },
+      { id: "vm_other", name: "Environment setup", status: "running", workspace: "cv2-y" },
+    ], now);
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toBe(`placement: vm_v2 ${hex("a")} running age 102m idle 0m source v2 workspace cv2-abc origin none kind user keep false evict none`);
+    expect(lines[1]).toContain("vm_ws");
+    expect(lines[1]).toContain("source workspace workspace ws_1");
+    expect(lines[2]).toContain(`source origin workspace none origin {"kind":"workflow","run":"1"}`);
+    expect(lines[3]).toContain("age 288m idle 0m source spare");
+    expect(lines[3]).toContain(`evict ${new Date(now + 60_000).toISOString()} reason idle`);
+    expect(lines[4]).toBe("placement: 4 live by source: v2 1, workspace 1, origin 1, spare 1");
+  });
+
+  test("says nothing when no placement-named machine is live", () => {
+    expect(placementCensus([{ id: "vm_x", name: "my box", status: "running" }, null], now)).toEqual([]);
+  });
+});
 
 // Run 46569132736 (journey-production): quota_headroom used 8/5, held by 18 live `cmux-<40 hex>` machines aged
 // 3.4-3.7 h (running with no activity time, paused, failed) that no sweep took.

@@ -201,6 +201,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/remote.circuit",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/tailnet/join",
       "params": true,
       "result": true
@@ -1108,6 +1114,42 @@
     {
       "kind": "request",
       "name": "_acpmux/goal/get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/create",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/update",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/list",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/get",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/delete",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "artifact/export",
       "params": true,
       "result": true
     },
@@ -3711,6 +3753,7 @@
         "ifNameTaken": true,
         "inlineParts": true,
         "interrupt": true,
+        "linkWaitMs": true,
         "localAppToken": true,
         "machine": true,
         "mcpServers": true,
@@ -7565,8 +7608,11 @@
         "cursor": true,
         "endedWithin": true,
         "limit": true,
+        "order": true,
         "recent": true,
-        "sessionId": true
+        "sessionId": true,
+        "state": true,
+        "summary": true
       },
       "type": "object"
     },
@@ -10768,7 +10814,8 @@
         "before": true,
         "limit": true,
         "runId": true,
-        "sessionId": true
+        "sessionId": true,
+        "toolUseId": true
       },
       "type": "object"
     },
