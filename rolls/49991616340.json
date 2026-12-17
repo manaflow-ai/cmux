@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49991616340",
+  "recorded_at": "2026-12-17T07:06:26Z",
+  "reason": "cmux-tui c597528eea67 changes the image's cmux-tui (pinned 283d86d4c4d7)",
+  "dry_run": false,
+  "cmux_tui": "c597528eea677555fb7786362a72f5e194fd41a9",
+  "fixes": [
+    {
+      "sha": "3ac837425f0cdba88fb034368a9f76e3ee2daa03",
+      "mergedAt": "2026-12-16T18:50:00-08:00",
+      "subject": "fix(next): search agent chats and Home conversations in Cmd+Opt+F global search (#77251)"
+    },
+    {
+      "sha": "878c7317e8f5bfa51ef9fba588e9c5a99fe5c401",
+      "mergedAt": "2026-12-16T18:43:03-08:00",
+      "subject": "cmux NEXT upgrade: offer Classic import even when NEXT already had a workspace; Import row in Home's empty state (#86098)"
+    },
+    {
+      "sha": "b26cdbb2b0bf300c4ccfdf03dfa49fd1d3bc29e6",
+      "mergedAt": "2026-12-16T18:20:53-08:00",
+      "subject": "fix(wg): a transfer's repair is paid from half its bytes, however its groups are cut (#84464)"
+    },
+    {
+      "sha": "722e5b162e9355e48622da9e93bfb9528eb973e8",
+      "mergedAt": "2026-12-16T18:20:37-08:00",
+      "subject": "cmux-wg: a round trip that grew on the same route is learned again (uploads took 4x as long) (#85090)"
+    },
+    {
+      "sha": "d063a99e8742e4d669241c0e773d61ab79d23950",
+      "mergedAt": "2026-12-16T17:55:14-08:00",
+      "subject": "fix(acpmux): keep saved effort on new codex models (#86084)"
+    },
+    {
+      "sha": "bc4c475df7bf23c3c89a0c3f09b3a0990687e444",
+      "mergedAt": "2026-12-16T17:54:07-08:00",
+      "subject": "feat(settings): work style row drives cmd-t and cmd-n (#86080)"
+    },
+    {
+      "sha": "c9c36e266f72d30ed1f0b3e4041afd6a3325f63e",
+      "mergedAt": "2026-12-16T17:12:17-08:00",
+      "subject": "cmux-tui: OSC 7577 program resume for Neovim, one resume per agent, stale pids rejected (#84771)"
+    },
+    {
+      "sha": "33328af8adb4bea9220faf019af5890e1238f226",
+      "mergedAt": "2026-12-16T16:39:31-08:00",
+      "subject": "ios browser mirror: a lane sending keyframe-sized frames on a slow link is raised again (no 1 fps stall) (#85408)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T07:06:26Z",
+    "snapshot_id": "sh-2d0e41ce222548c8af4523cffeb5dc8f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49991616340): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b35667143b1b12908ff5285a86c1ca4232447204",
+    "image": "cloud-native-auto-c597528e-49991616340-1",
+    "revision": "ci-49991616340-1",
+    "at": "2026-12-17T07:06:26Z"
+  },
+  "rolled_back": false
+}
