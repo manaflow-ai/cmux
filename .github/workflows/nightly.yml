@@ -7107,12 +7107,12 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 60
           filter: blob:none
-          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
       - *ci-infra-scripts-local
-      - name: Pick release from git and manifest store, write shadow feed and comparison row
+      - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
           AWS_ACCESS_KEY_ID: *next-r2-access-key
           AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
