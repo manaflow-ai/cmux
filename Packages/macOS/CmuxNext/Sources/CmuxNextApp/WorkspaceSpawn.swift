@@ -23,16 +23,8 @@ extension WindowManager {
         WorkspaceSpawner(windows: self, spawn: terminalFirst(spawn), daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
     }
 
-    /// Terminal-First (`app.terminalFirst`): a workspace that would open on the New Tab page opens a terminal. Every
-    /// create passes here (Cmd-N, New Window, New Space, a space switched to with nothing in it, the Dock's and a
-    /// reopen's window, the launch's first workspace), so no entry point can bring the page back. An asked-for chat
-    /// (`firstChat`, `firstSession`: a chat link, Open in New Workspace) is the person's own pick and stays.
-    func terminalFirst(_ spawn: WorkspaceSpawn) -> WorkspaceSpawn {
-        guard spawn.opensNewTabPage, services.settings?.snapshot.terminalFirst == true else { return spawn }
-        var spawn = spawn
-        spawn.opensNewTabPage = false
-        return spawn
-    }
+    /// Every create passes here, so Terminal-First (`app.terminalFirst`) reaches each entry point (``WorkspaceSpawn/terminalFirst(_:)``).
+    func terminalFirst(_ spawn: WorkspaceSpawn) -> WorkspaceSpawn { spawn.terminalFirst(services.settings?.snapshot.terminalFirst == true) }
 }
 
 /// One workspace create: one terminal, or the New Tab page

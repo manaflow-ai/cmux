@@ -35,12 +35,13 @@ public enum WorkStyleAsk {
 
     /// Asks in `window` (the app when nil) when ``shouldAsk(_:launchAsks:defaults:)`` says so, saves the answer as the
     /// person's own `app.terminalFirst` write and records that this install answered. Returns the answer; nil when
-    /// it did not ask or nobody answered.
+    /// it did not ask or nobody answered. `present` stands in for the cmux dialog (tests); nil shows it.
     @discardableResult
     public static func askOnce(settings: SettingsController?, launchAsks: Bool, in window: NSWindow?, defaults: UserDefaults = .standard,
-                               present: (CmuxDialogSpec, CmuxDialogScope) async -> CmuxDialogAnswer = { await CmuxDialogCenter.shared.present($0, in: $1) }) async -> WorkStyle? {
+                               present: ((CmuxDialogSpec, CmuxDialogScope) async -> CmuxDialogAnswer)? = nil) async -> WorkStyle? {
         guard let settings, shouldAsk(settings.snapshot, launchAsks: launchAsks, defaults: defaults) else { return nil }
-        let answer = await present(spec, window.map(CmuxDialogScope.window) ?? .app)
+        let scope = window.map(CmuxDialogScope.window) ?? .app
+        let answer = if let present { await present(spec, scope) } else { await CmuxDialogCenter.shared.present(spec, in: scope) }
         guard !answer.isDismissal, let style = style(answer.button) else { return nil }
         // Answered, also when the write below fails: the person chose, and Settings says what is set.
         defaults.set(true, forKey: TerminalFirstSetting.askedKey)
