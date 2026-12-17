@@ -60,9 +60,8 @@ async function after(steps: Step[], count: number, working: boolean) {
   const { client, rows } = await connect(fakeDaemon(record(steps.slice(0, count))));
   try {
     // Each count reads the turn as a pane that watched it reach that step. The fake daemon hands the
-    // whole history to a fresh connect, which reads as a chat opened mid-turn: the work already there
-    // folds as read at open (`readAtOpen`, turns.ts `withoutReadWork`, #53933). A watched turn has
-    // none, so it is cleared here.
+    // whole history to a fresh connect, which reads as a chat opened mid-turn and marks the existing
+    // work with `readAtOpen`; active rows remain visible, so it is cleared here to model a watched turn.
     const watched = rows().map(({ readAtOpen: _read, ...row }) => row);
     const view = turnView(watched, new Set(), { working, now: Date.now() + 1e9 }).filter((row) => row.kind !== "date");
     const layout = layoutConversation(view, 720);

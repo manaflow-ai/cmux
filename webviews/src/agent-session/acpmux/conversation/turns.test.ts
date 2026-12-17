@@ -426,8 +426,8 @@ test("a streamed token keeps the running turn's unchanged rows as the same objec
 });
 
 // Leo: "i see this rush and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get
-// folded/hidden anyways". A v1 reload of a running turn draws what its fold will hold folded from the first frame.
-test("a reloaded running turn draws its read-at-open finished calls folded, and calls after it live", () => {
+// folded/hidden anyways". A v1 reload keeps the active turn's rows visible from the first frame.
+test("a reloaded running turn keeps read-at-open work visible", () => {
   const call = (id: string, status: "completed" | "in_progress") => ({
     kind: "tool" as const,
     text: id,
@@ -449,10 +449,10 @@ test("a reloaded running turn draws its read-at-open finished calls folded, and 
   ];
   const shown = turnView(reloaded, new Set(), { now: 5_000, working: true, turnStartedAtMs: 1_000 });
   const drawn = shown.flatMap((row) => tools(row));
-  expect(drawn).not.toContain("old-1");
+  expect(drawn).toContain("old-1");
   expect(drawn).toContain("new-1");
   expect(shown.some((row) => row.kind === WORKED && row.turnPhase === "running")).toBe(true);
-  // Without the mark (watched live) every finished call stays drawn.
+  // Without the mark (watched live) every finished call also stays drawn.
   const { readAtOpen: _read, ...watched } = reloaded[1]!;
   const live = turnView([reloaded[0]!, watched], new Set(), { now: 5_000, working: true, turnStartedAtMs: 1_000 });
   expect(live.flatMap((row) => tools(row))).toContain("old-1");
@@ -471,8 +471,8 @@ test("a running turn with a tool call and a streaming reply draws (no ReferenceE
 });
 
 // Leo: "i see this rush and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get
-// folded/hidden anyways". A v1 reload of a running turn draws what its fold will hold folded from the first frame.
-test("a reloaded running turn draws its read-at-open finished calls folded, and calls after it live", () => {
+// folded/hidden anyways". A v1 reload keeps the active turn's rows visible from the first frame.
+test("a reloaded running turn keeps read-at-open work visible", () => {
   const call = (id: string, status: "completed" | "in_progress") => ({
     kind: "tool" as const,
     text: id,
@@ -494,11 +494,11 @@ test("a reloaded running turn draws its read-at-open finished calls folded, and 
   ];
   const shown = turnView(reloaded, new Set(), { now: 5_000, working: true, turnStartedAtMs: 1_000 });
   const drawn = shown.flatMap((row) => tools(row));
-  expect(drawn).not.toContain("old-1");
+  expect(drawn).toContain("old-1");
   expect(drawn).toContain("new-1");
-  // The turn's running header ("Working for") stays over the work it folded.
+  // The turn's running header ("Working for") stays over the visible work.
   expect(shown.some((row) => row.kind === WORKED && row.turnPhase === "running")).toBe(true);
-  // Without the mark (watched live) every finished call stays drawn.
+  // Without the mark (watched live) every finished call also stays drawn.
   const { readAtOpen: _read, ...watched } = reloaded[1]!;
   const live = turnView([reloaded[0]!, watched], new Set(), { now: 5_000, working: true, turnStartedAtMs: 1_000 });
   expect(live.flatMap((row) => tools(row))).toContain("old-1");

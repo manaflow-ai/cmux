@@ -2093,14 +2093,11 @@ const LIVE_SLOT: Partial<AcpmuxRow> = { below: true };
 /// nothing (Leo, 2026-11-25: "when i send a message in gui, the space below should automatically start
 /// accomodating for the working and the thinking already"). Its line under it reads only "Thinking", as the
 /// headed live turn's does. None where the running turn would draw no header (`livesUnderHeader`).
-function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRow[] {
+function sentHeader(sent: AcpmuxRow, line: AcpmuxRow): AcpmuxRow[] {
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
   line.headed = true;
   const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
-  // No turn yet, so no work under it to open.
-  if (experimentArm(liveTurnWork) === "folded")
-    Object.assign(header, { foldOpen: expanded.has(turnHeaderId(sent.id)), foldEmpty: true });
   return [header];
 }
 
@@ -2686,13 +2683,7 @@ function shapeTurn(
       ? shapedLiveTurn(
           user,
           turn,
-          [
-            clockOffset,
-            trayAgents,
-            turnStartedAtMs,
-            turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user),
-            expanded.has(`${WORKED}-${user.id}`),
-          ],
+          [clockOffset, trayAgents, turnStartedAtMs, turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user)],
           drawnTurn(expanded, live),
         )
       : last
@@ -4001,11 +3992,7 @@ function liveTurn(
   turnStartedAtMs?: number,
   foldsPrompt = false,
 ): AcpmuxRow[] {
-  return withRetry(
-    turn,
-    shapeLiveTurn(user, turn, clockOffset, trayAgents, turnStartedAtMs, foldsPrompt),
-    clockOffset,
-  );
+  return withRetry(turn, shapeLiveTurn(user, turn, clockOffset, trayAgents, turnStartedAtMs, foldsPrompt), clockOffset);
 }
 
 /// What `liveTurn` shapes the running turn's rows from, besides the turn.
@@ -4143,43 +4130,6 @@ export function withRetry(turn: readonly AcpmuxRow[], shaped: AcpmuxRow[], clock
   return [...shaped.slice(0, at), next];
 }
 
-/// The running turn without the work the open read (`readAtOpen`, direct.ts `noteReadWork`) found,
-/// which its fold will hold: calls, thoughts and short narration, as `shapeTurn` folds them under
-/// "Worked for". A chat reloaded mid-turn draws that work folded from the first frame, as the row
-/// store sends an open turn's (acpmux-book `open_fold`), never drawn then folded away (Leo: "i see this
-/// rush and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get
-/// folded/hidden anyways"). Later work draws as a watched turn does (liveTurnWork). A call still
-/// running or awaiting permission stays, as the fold keeps it.
-export function withoutReadWork(rows: AcpmuxRow[]): AcpmuxRow[] {
-  if (!rows.some((row) => row.readAtOpen !== undefined)) return rows;
-  const replies = repliesIn(rows);
-  const out: AcpmuxRow[] = [];
-  for (const row of rows) {
-    const read = row.readAtOpen;
-    if (read === undefined || row.kind === "user" || staysOut(row) || isFinalAnswer(row) || replies.has(row.id)) {
-      out.push(row);
-    } else if (row.kind === "activity") {
-      const items = row.items ?? [];
-      const shown = items.filter((_, at) => !heldAsRead(row, at));
-      if (shown.length === items.length) out.push(row);
-      // Its own version: the memoized row and its measured height follow what it draws.
-      else if (shown.length) out.push({ ...row, items: shown, version: row.version * 2 + 1 });
-    } else if (!isReply(row)) out.push(row);
-  }
-  return out;
-}
-
-/// Whether `withoutReadWork` leaves item `at` of the running turn's activity `row` out: the open read
-/// found it (`readAtOpen`), so the fold holds it and nothing draws while the turn runs, however it
-/// grows (a thought still streaming at open). A call running or awaiting permission stays.
-/// liveThought.ts `thoughtOnly` reads the same rule.
-export function heldAsRead(row: AcpmuxRow, at: number): boolean {
-  const read = row.readAtOpen;
-  if (read === undefined || at >= read) return false;
-  const tool = row.items?.[at]?.tool;
-  return !(tool !== undefined && (isRunning(tool) || awaitsPermission(tool)));
-}
-
 function shapeLiveTurn(
   user: AcpmuxRow,
   turn: AcpmuxRow[],
@@ -4202,9 +4152,9 @@ function shapeLiveTurn(
     }
     all.push(row);
   }
-  // Cards are output, even when reopening hides the calls read at attach. Project them
-  // before that filter and the live work fold, using the same keys as the settled turn.
-  const kept = withoutReadWork(withRenderRows(all));
+  // Cards and every active work row stay visible while the turn runs, including rows present when a
+  // chat was reopened. Only the completed-turn path applies the normal Worked-for fold.
+  const kept = withRenderRows(all);
   // The agent's wrap-up call draws as its card the moment the call returns, not once the turn ends:
   // the turn ends only after one more model request (6 s and more), and the card waited that long
   // (Leo, 2026-11-19, on the Needs your input cards: "plus it's not instant yet"). Same id as the
@@ -4214,16 +4164,7 @@ function shapeLiveTurn(
   const wrapUp = liveWrapUp(all);
   const drawn = wrapUp ? withoutLiveWrapUp(kept, wrapUp) : kept;
   // The clock reads the whole turn: calls the open read hid still show the agent at work.
-  const shaped = shapeLiveRows(
-    user,
-    drawn,
-    clockOffset,
-    trayAgents,
-    turnStartedAtMs,
-    foldsPrompt,
-    worked,
-    all,
-  );
+  const shaped = shapeLiveRows(user, drawn, clockOffset, trayAgents, turnStartedAtMs, foldsPrompt, worked, all);
   if (!wrapUp) return shaped;
   const card: AcpmuxRow = {
     id: `${NEXT_STEP}-${user.id}`,
@@ -4502,7 +4443,7 @@ function steeredLiveTurn(
       user,
       [...before, provisional],
       expanded,
-      foldOpen,
+      true,
       true,
       last,
       false,
@@ -4522,12 +4463,7 @@ function steeredLiveTurn(
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
-    ...shapedLiveTurn(
-      steer,
-      rows.slice(resumes),
-      [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
-      drawnTurn(expanded, true),
-    ),
+    ...shapedLiveTurn(steer, rows.slice(resumes), [clockOffset, trayAgents, sentAt, false], drawnTurn(expanded, true)),
   ];
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.

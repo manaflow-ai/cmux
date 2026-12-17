@@ -26,7 +26,7 @@ export const liveTurnWork = defineExperiment({
   id: "live-turn-work",
   title: "Work in a running turn",
   description:
-    "What a running turn draws above its live status line: one live line under a closed Working for, every call on its own line, every finished run folded, or nothing but the replies.",
+    "What a running turn draws above its live status line: every active row, every call on its own line, every finished run folded, or nothing but the replies.",
   arms: {
     folded: {
       label: "Every active row under Working for",
