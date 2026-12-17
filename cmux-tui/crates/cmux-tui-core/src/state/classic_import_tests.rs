@@ -288,7 +288,7 @@ fn a_first_launch_plans_records_and_a_relaunch_makes_nothing() {
 }
 
 #[test]
-fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
+fn a_baseline_beside_a_classic_save_is_offered_again() {
     let mux = Mux::new_for_test("classic-import-baseline", SurfaceOptions::default());
     let home = home(true);
     let probe =
@@ -303,7 +303,9 @@ fn first_contact_while_cmux_next_was_in_use_records_classic_as_seen() {
     );
     assert_eq!(reply["value"]["state"], "completed");
     assert_eq!(reply["value"]["workspaces"], 0);
-    assert_eq!(probe()["decision"], json!({"decision": "skip", "reason": "unchanged"}));
+    // cmux NEXT 2.0.0 took this baseline beside a save that was there without asking: it reads
+    // `merge`, so the next launch asks once instead of reading it unchanged at every launch.
+    assert_eq!(probe()["decision"], json!({"decision": "merge"}));
     assert_ne!(
         mux.classic_import_probe(Some(&home.places()), BUNDLE, Mode::Manual).unwrap()["already_imported"],
         true

@@ -13,6 +13,7 @@ import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextHomeEngine
+import CmuxNextImportCards
 import CmuxNextHostedChief
 import CmuxNextLayout
 import CmuxNextOnboarding
@@ -205,7 +206,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 self?.transcript.composerSpellCheckingEnabled = enabled
             }
         }
-        wireFirstRunRows(registry)
+        // The first-run rows run the sidebar's New Terminal Tab and New Agent Chat (with their shortcuts) and Import from Classic.
+        transcript.onFirstRunAction = { action in _ = registry.perform(action.actionID, invocation: ActionInvocation(origin: .user)) }
+        classicOfferWatch = HomeFirstRunClassicOffer.follow(in: transcript) { ImportSuggestionsCenter.shared.offersClassicWorkspaces }
         // The first-run panel's agent rows open the agent's tab like a jump (Search Tabs).
         transcript.onFirstRunAgent = { [weak services] tab in _ = services?.revealTab(tab) }
         // task-owner: lives as long as this view; event-driven (Observation): the user's agents for the first-run
@@ -297,8 +300,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
     }
 
-    static let openTerminalAction: ActionID = "newSurface"
-    static let startAgentAction: ActionID = "palette.newAgentChat"
+    static let openTerminalAction = HomeFirstRunAction.openTerminal.actionID
+    static let startAgentAction = HomeFirstRunAction.startAgent.actionID
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }

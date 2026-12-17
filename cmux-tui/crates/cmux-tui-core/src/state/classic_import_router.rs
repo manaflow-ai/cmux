@@ -555,9 +555,11 @@ impl Mux {
                     Decision::Skip(SkipReason::Declined)
                 }
                 _ if !available => Decision::Skip(SkipReason::NoClassicSession),
+                // A baseline never reads unchanged: past `!available` it is one taken beside a
+                // save that was there, which cmux NEXT 2.0.0 recorded without asking, so its
+                // workspaces were never offered. It reads `merge` and asks once.
                 Load::Ledger(ledger)
-                    if ledger.observed_classic_files.as_ref() == Some(&observed)
-                        || ledger.baseline_classic_files.as_ref() == Some(&observed) =>
+                    if ledger.observed_classic_files.as_ref() == Some(&observed) =>
                 {
                     Decision::Skip(SkipReason::Unchanged)
                 }
