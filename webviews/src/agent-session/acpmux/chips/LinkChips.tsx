@@ -26,6 +26,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { refChipLook } from "./refChipLook.experiment";
 import { refGlyph, useRefChipState } from "./refChipState";
 import { Icon } from "../icons/Icon";
+import { Tooltip } from "../../../ui/Tooltip";
 import { useHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
@@ -234,44 +235,53 @@ export function UrlChip({
     session.takeOver(anchor, shown);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- it runs when the link resolves, not per render.
   }, [entered, now, anchor]);
+  // The "title" arm names the item and its state in a tooltip (ui/Tooltip, not a native title).
+  const tip =
+    look === "title" && refState?.title
+      ? `${refState.title}${refState.state ? ` (${refState.state})` : ""}`
+      : undefined;
+  const chip = (
+    <a
+      ref={setAnchor}
+      className={`cv-link cv-chip is-web${ref || reference ? " is-ref" : ""}${stateful ? ` is-refchip is-refchip-${look}` : ""}`}
+      data-ref-state={stateful ? refState?.state : undefined}
+      data-ref-kind={stateful ? refState?.kind : undefined}
+      data-session-ref={agent["data-session-ref"]}
+      // A link to one of the reader's chats right-clicks as that chat (menuParts.ts `session`).
+      data-open-session={agent["data-open-session"]}
+      data-open-session-sender={agent["data-open-session-sender"]}
+      href={href}
+      target={target}
+      rel="noreferrer"
+      {...trigger}
+      onPointerEnter={(event) => {
+        if (!privateHost) askSiteAgain(href);
+        agent.onPointerEnter?.();
+        enter().onPointerEnter?.(event);
+      }}
+      onFocus={(event) => {
+        if (!privateHost) askSiteAgain(href);
+        agent.onFocus?.();
+        enter().onFocus?.(event);
+      }}
+      onClick={(event) => {
+        agent.onClick?.(event);
+        videoLink.onClick?.(event);
+      }}
+    >
+      {mark}
+      <span className="cv-chip__label">{label}</span>
+    </a>
+  );
   return (
     <>
-      <a
-        ref={setAnchor}
-        className={`cv-link cv-chip is-web${ref || reference ? " is-ref" : ""}${stateful ? ` is-refchip is-refchip-${look}` : ""}`}
-        data-ref-state={stateful ? refState?.state : undefined}
-        data-ref-kind={stateful ? refState?.kind : undefined}
-        title={
-          look === "title" && refState?.title
-            ? `${refState.title}${refState.state ? ` (${refState.state})` : ""}`
-            : undefined
-        }
-        data-session-ref={agent["data-session-ref"]}
-        // A link to one of the reader's chats right-clicks as that chat (menuParts.ts `session`).
-        data-open-session={agent["data-open-session"]}
-        data-open-session-sender={agent["data-open-session-sender"]}
-        href={href}
-        target={target}
-        rel="noreferrer"
-        {...trigger}
-        onPointerEnter={(event) => {
-          if (!privateHost) askSiteAgain(href);
-          agent.onPointerEnter?.();
-          enter().onPointerEnter?.(event);
-        }}
-        onFocus={(event) => {
-          if (!privateHost) askSiteAgain(href);
-          agent.onFocus?.();
-          enter().onFocus?.(event);
-        }}
-        onClick={(event) => {
-          agent.onClick?.(event);
-          videoLink.onClick?.(event);
-        }}
-      >
-        {mark}
-        <span className="cv-chip__label">{label}</span>
-      </a>
+      {look === "title" ? (
+        <Tooltip label={tip ?? ""} disabled={!tip}>
+          {chip}
+        </Tooltip>
+      ) : (
+        chip
+      )}
       {videoLink.viewer}
       {chat ? (
         session.card

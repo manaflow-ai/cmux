@@ -776,7 +776,7 @@ button.cv-thumb:focus-visible {
   background: color-mix(in srgb, var(--cv-text) 7%, transparent);
   color: var(--agent-link, var(--cv-link));
   text-decoration: none;
-  transition: background-color 120ms ease;
+  transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-chip.is-refchip:hover { background: color-mix(in srgb, var(--cv-text) 13%, transparent); }
 .cv-chip.is-refchip .cv-chip__label { text-decoration: none; }
