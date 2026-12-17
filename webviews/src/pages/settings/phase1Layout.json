@@ -270,6 +270,17 @@
     "general": {
       "sections": [
         {
+          "id": "workflow",
+          "title": "Workflow",
+          "rows": [
+            {
+              "key": "tabs.newTabTemplate",
+              "title": "Work style",
+              "summary": "Choose whether ⌘N opens a New Tab page with a composer or a terminal."
+            }
+          ]
+        },
+        {
           "id": "window",
           "title": "Window",
           "rows": [

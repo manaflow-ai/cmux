@@ -534,11 +534,50 @@ def _base_dirs(plan: dict) -> list[str]:
     return sorted(dirs)
 
 
+def _prepare_webviews_base(base: Path, dirs: list[str]) -> str:
+    """Prepare the base's own bundle inputs and generated files, outside the head's node_modules."""
+    from benchlib import relevance
+
+    def run(args, cwd, *, input=None):
+        try:
+            result = subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"{args[0]}: {exc}"
+        if result.returncode:
+            detail = relevance._error_tail(result.stderr or result.stdout)
+            return None, f"{args[0]} exit {result.returncode}: {detail}"
+        return result.stdout, ""
+
+    # Read the base's manifest, not the head's: generators and imports can change between revisions.
+    specs, why = run([sys.executable, "-I", str(base / "scripts/cmux-next/web-bundle-key.py"),
+                      str(base), "--inputs"], base)
+    if specs is None:
+        return f"webviews base inputs: {why}"
+    if not specs.strip():
+        return "webviews base inputs: empty build input manifest"
+    paths, why = run(["git", "ls-files", "-z", "--cached", "--", *specs.splitlines()], base)
+    if paths is None:
+        return f"webviews base input paths: {why}"
+    # Cone mode accepts directories. Root files already exist, and the original cones already
+    # cover webviews/, scripts/, docs/ and the paths selected by the bench plan.
+    parents = {Path(path).parent.as_posix() for path in paths.split("\0") if path}
+    extra = sorted(parent for parent in parents if parent != "." and
+                   not any(parent == d or parent.startswith(d + "/") for d in dirs))
+    if extra:
+        _, why = run(["git", "sparse-checkout", "add", "--stdin"], base,
+                     input="\n".join(extra) + "\n")
+        if why:
+            return f"webviews base sparse inputs: {why}"
+    # The head install is not a base install: postinstall creates ignored, revision-specific
+    # strings, protocol and wasm files. A frozen install in this worktree also honors its lockfile.
+    _, why = run(["bun", "install", "--frozen-lockfile"], base / "webviews")
+    return f"webviews base install: {why}" if why else ""
+
+
 def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
     """A detached sparse worktree of REF (only DIRS, cone mode) in a fresh temp directory, or None and why
-    (fail open). Symlinks untracked node_modules from the main checkout so JS/TS benches (`cd webviews && bun ...`)
-    can run at HEAD^1 without reinstalling dependencies (without this, base runs crash on missing packages and leave
-    slow shared runners falsely marked regressed against the nightly baseline, cmux#79375)."""
+    (fail open). Webview package worktrees install from their own lockfile and generate their own
+    ignored bundle inputs. Other worktrees retain the untracked node_modules reuse from cmux#79375."""
     import shutil
     import tempfile
 
@@ -555,7 +594,16 @@ def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
             shutil.rmtree(tmp, ignore_errors=True)
             return None, (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1][:200]
     base_path = Path(tmp)
+    webviews = (base_path / "webviews/package.json").is_file()
+    if webviews:
+        why = _prepare_webviews_base(base_path, dirs)
+        if why:
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            shutil.rmtree(tmp, ignore_errors=True)
+            return None, why
     for sub in ("", *dirs):
+        if webviews and sub in ("", "webviews"):
+            continue
         src_nm = (relevance.ROOT / sub / "node_modules") if sub else (relevance.ROOT / "node_modules")
         dst_dir = (base_path / sub) if sub else base_path
         dst_nm = dst_dir / "node_modules"

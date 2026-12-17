@@ -114,6 +114,46 @@ class NightlyStandaloneSignerBuildsAppTest(unittest.TestCase):
         inject = steps[names.index("Inject universal Ghostty CLI helper")]
         self.assertTrue(_runs(inject, {**hit, "env.NIGHTLY_LOCAL_HELPER_HIT": "true"}))
 
+    def test_signer_skips_zig_and_license_archive_when_builder_licenses_verified(self):
+        jobs = workflow_jobs.jobs(WORKFLOW)
+        steps = _steps()
+        names = [s.get("name") for s in steps]
+        install = names.index("Install the prebuilt app")
+        env = steps[install]["env"]
+        for job in ("nightly-next-build", "nightly-next-prebuild"):
+            self.assertIn(f"needs.{job}.outputs.licenses_sha256", env["PREBUILT_LICENSES_SHA256"])
+            self.assertIn("steps.prebuild-pack.outputs.licenses_sha256", jobs[job]["outputs"]["licenses_sha256"])
+            pack = next(s for s in jobs[job]["steps"] if s.get("id") == "prebuild-pack")
+            self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", pack["env"]["NIGHTLY_LICENSES_SOURCE"])
+        hit = {
+            **ACTIONS_SIGNER,
+            "steps.nightly-product.outputs.hit": "true",
+            "needs.decide.outputs.track": "nightly-next",
+            "needs.decide.outputs.fast_build": "false",
+            "env.NIGHTLY_LOCAL_HELPER_HIT": "true",
+            "env.NIGHTLY_LOCAL_LICENSES_HIT": "true",
+            "vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE": "0",
+        }
+        for name in (
+            "Install Zig",
+            "Read whether the kept Zig package cache is complete",
+            "Cache Zig packages",
+            "Build the cmux-next source archive",
+            "Mark the kept Zig package cache complete",
+            "libghostty-vt Zig packages are covered by the notices",
+        ):
+            step = steps[names.index(name)]
+            self.assertFalse(_runs(step, hit), name)
+            # Publishing the source archive tarball still runs the archive/Zig path.
+            self.assertTrue(_runs(step, {**hit, "vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE": "1"}), name)
+            # Without verified builder licenses, the signer keeps the fallback path.
+            self.assertTrue(_runs(step, {**hit, "env.NIGHTLY_LOCAL_LICENSES_HIT": ""}), name)
+            # Standalone one-Mac publisher keeps building normally.
+            self.assertTrue(_runs(step, {**STANDALONE, "needs.decide.outputs.track": "nightly-next", "needs.decide.outputs.fast_build": "false"}), name)
+        # License verification + injection into cmux.app still runs on the prebuilt signer.
+        inject_lic = steps[names.index("Inject the Ghostty dependency licenses (cmux-next)")]
+        self.assertTrue(_runs(inject_lic, hit))
+
     def test_only_the_prebuilt_signer_skips_the_tree_dispatch_mint(self):
         jobs = workflow_jobs.jobs(nightly_source())
         for name in (JOB, "nightly-next-build", "nightly-next-prebuild", "build-nightly-app"):

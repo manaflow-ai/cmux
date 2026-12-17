@@ -32,11 +32,17 @@ fn prime_signed_out() -> Value {
 fn every_refusing_harness_signed_out_reads_as_a_sign_in() {
     for (harness, refusal) in [
         ("muse", "log in to Muse before opening a session (code -32000)"),
-        ("pi", "Authentication required: Configure an API key or log in with an OAuth provider. (code -32000)"),
+        (
+            "pi",
+            "Authentication required: Configure an API key or log in with an OAuth provider. (code -32000)",
+        ),
         ("grok", "Authentication required (code -32000)"),
         ("antigravity", "Authentication required (code -32000)"),
         ("cursor", "Authentication required (code -32000)"),
-        ("kiro", "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro agent. (code -32000)"),
+        (
+            "kiro",
+            "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro agent. (code -32000)",
+        ),
     ] {
         assert!(probe_wants_sign_in(refusal), "{harness}: {refusal}");
     }
@@ -137,4 +143,22 @@ fn prime_with_no_prime_sign_in_is_still_probed() {
     let program = std::path::Path::new("/opt/bin/prime-agent");
     assert!(setup_owed_refusal("prime", Some(program), &env).is_none());
     assert_eq!(signed_in_on_file("prime", Some(program), &env), Some(false));
+}
+
+/// With `NO_BROWSER=true`, Gemini CLI rejects stale/invalid cached OAuth credentials even while
+/// `oauth_creds.json` is still on disk.
+#[test]
+fn gemini_manual_authorization_required_even_with_stale_creds_reads_as_sign_in() {
+    for refused in [
+        "Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured. (code -32000)",
+        "Failed to authenticate with user code.",
+    ] {
+        for on_file in [Some(true), Some(false), None] {
+            let refusal = signed_out_refusal("gemini", refused, on_file)
+                .unwrap_or_else(|| panic!("gemini manual auth ({on_file:?}) was not a sign-in"));
+            assert!(probe_wants_sign_in(&refusal), "{refusal}");
+            assert!(refusal.contains("`gemini`"), "{refusal}");
+        }
+        assert!(signed_out_refusal("opencode", refused, Some(false)).is_none());
+    }
 }

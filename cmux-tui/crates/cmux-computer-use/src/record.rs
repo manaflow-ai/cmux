@@ -546,7 +546,9 @@ impl Recorder {
                 .map_err(|e| RecordError::desktop(&e))?;
             private_dir(&self.dir);
             let writer = mp4::Mp4Writer::create(&partial, first.frame.width, first.frame.height)
-                .map_err(|e| RecordError::new("recording_failed", format!("could not start recording: {e}")))?;
+                .map_err(|e| {
+                    RecordError::new("recording_failed", format!("could not start recording: {e}"))
+                })?;
             Ok(Job {
                 id: id.clone(),
                 session: session.to_string(),

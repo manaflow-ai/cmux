@@ -64,6 +64,50 @@ class ReleaseRcHelpers(unittest.TestCase):
         self.assertEqual(evaluate(label, fork), "ubuntu-24.04")
         self.assertFalse(evaluate(picker["if"], {**context, "github.ref": "refs/heads/topic"}))
 
+    def test_every_release_linux_control_plane_job_uses_deploy_pool_on_attempt_1(self):
+        """Replay RC5 (run 49842864768): tiny release control-plane Linux jobs must not queue
+        behind shared cmux-linux backlogs on attempt 1 when CI_OVERFLOW_LINUX is unset."""
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        secretless_jobs = ("refuse-release-ref", "resolve-release-ghostty-cli-helper", "resolve-variants")
+        owned_only_jobs = ("pick-sign-runner", "resolve-release-cmux-tui-client", "publish-release")
+        base_ctx = {
+            "github.repository_owner": "manaflow-ai",
+            "github.repository": "manaflow-ai/cmux",
+            "github.repository_id": "1144115288",
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/rc/v2.0.0-rc5",
+            "github.run_attempt": 1,
+            "vars.CI_OVERFLOW_LINUX": "",
+        }
+        overflow_ctx = {**base_ctx, "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404"}
+        fork_ctx = {**overflow_ctx, "github.repository_owner": "fork", "github.repository": "fork/cmux"}
+
+        linux_jobs = {
+            name for name, job in jobs.items()
+            if isinstance(job, dict) and "cmux-linux" in str(job.get("runs-on") or "")
+        }
+        self.assertEqual(linux_jobs, set(secretless_jobs) | set(owned_only_jobs))
+
+        for name in secretless_jobs:
+            with self.subTest(job=name):
+                label = jobs[name]["runs-on"]
+                self.assertEqual(evaluate(label, base_ctx), "cmux-need-secret-deploy")
+                self.assertEqual(evaluate(label, overflow_ctx), "cmux-need-secret-deploy")
+                self.assertEqual(evaluate(label, {**base_ctx, "github.run_attempt": 2}), "cmux-linux")
+                self.assertEqual(evaluate(label, {**overflow_ctx, "github.run_attempt": 2}), "blacksmith-4vcpu-ubuntu-2404")
+                self.assertEqual(evaluate(label, {**base_ctx, "github.repository_id": "12345"}), "cmux-linux")
+                self.assertEqual(evaluate(label, {**overflow_ctx, "github.repository_id": "12345"}), "blacksmith-4vcpu-ubuntu-2404")
+                self.assertEqual(evaluate(label, fork_ctx), "ubuntu-24.04")
+
+        for name in owned_only_jobs:
+            with self.subTest(job=name):
+                label = jobs[name]["runs-on"]
+                self.assertEqual(evaluate(label, base_ctx), "cmux-need-secret-deploy")
+                self.assertEqual(evaluate(label, overflow_ctx), "cmux-need-secret-deploy")
+                self.assertEqual(evaluate(label, {**overflow_ctx, "github.run_attempt": 2}), "cmux-linux")
+                self.assertEqual(evaluate(label, {**overflow_ctx, "github.repository_id": "12345"}), "cmux-linux")
+                self.assertEqual(evaluate(label, fork_ctx), "ubuntu-24.04")
+
     def test_release_has_independent_rc_helpers(self):
         """The signing job keeps its three independent preparation helpers in parallel."""
         needs = set(_job("build-sign-notarize")["needs"])
@@ -111,10 +155,12 @@ esac
         self.assertEqual(steps, jobs["build-sign-notarize-blacksmith"]["steps"])
         names = [step.get("name") for step in steps]
         step = steps[names.index("Install build deps (release packaging)")]
+        self.assertLess(names.index(step["name"]), names.index("Save compiled unsigned release checkpoint"))
         self.assertLess(names.index("Select Xcode"), names.index("Set up Node"))
         self.assertLess(names.index("Set up Node"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Install build deps"))
-        self.assertEqual(step["if"], "steps.guard_release_assets.outputs.skip_all != 'true'")
+        self.assertEqual(step["if"], "steps.checkpoint.outputs.restored != 'true' && "
+                                     "(steps.guard_release_assets.outputs.skip_all != 'true')")
         self.assertLessEqual(step["timeout-minutes"], 6)
         version = workflow["env"]["CREATE_DMG_VERSION"]
         node_version = "v" + (ROOT / ".node-version-22").read_text().strip()
@@ -135,15 +181,16 @@ case "${0##*/}" in
     pkg="$npm_config_prefix/lib/node_modules/create-dmg"
     mkdir -p "$pkg"
     echo "$INSTALL_VERSION" > "$pkg/cli.js" ;;
+  codesign|xcodebuild) echo "$0 $*" >> "$UNEXPECTED"; exit 99 ;;
   xcrun) [ "$1" = --find ] && [ "$2" != "$FAULT" ] ;;
 esac
 """
-            for tool in ("node", "npm", "xcrun", "codesign", "ditto", "spctl", "hdiutil"):
+            for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
                 (tools / tool).write_text("#!/bin/bash\n" + fake)
                 (tools / tool).chmod(0o755)
             env = dict(PATH=f"{tools}:/usr/bin:/bin", RUNNER_TEMP=tmp, CMUX_TOOLCHAIN_STORE=str(store.parent),
                        NODE_VERSION=node_version, CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
-                       NPM_CALLS=str(root / "npm.calls"),
+                       NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
                        GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
             for fault, message, installs, code in (
                 ("hit", "Verified resident", 0, 0), ("missing", "archive missing", 1, 0),
@@ -186,6 +233,7 @@ esac
                                  NODE_VERSION="v0" if fault == "wrong-setup" else node_version,
                                  INSTALL_VERSION="0.0.2" if fault == "wrong-install" else version))
                     log = result.stdout + result.stderr
+                    self.assertFalse((root / "unexpected").exists(), "packaging invoked codesign or xcodebuild")
                     self.assertEqual(result.returncode, code, log)
                     self.assertIn(message, log)
                     calls = (root / "npm.calls").read_text().splitlines()
@@ -267,6 +315,10 @@ esac
                                  CMUX_RELEASE_DMG_BIN="elsewhere" if fault == "shadow" else f"{tmp}/create-dmg",
                                  RELEASE_VARIANT=variant),
                     )
+                    if fault == "unreadable":
+                        self.assertIn("::error::Unreadable signed entry -rw-------", result.stderr)
+                        self.assertIn("Contents/embedded.provisionprofile", result.stderr)
+                        self.assertEqual(owner_only.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
                     self.assertFalse(list(root.glob("cmux-notary.*")))
                     self.assertEqual(stale.read_text(), "unrelated")

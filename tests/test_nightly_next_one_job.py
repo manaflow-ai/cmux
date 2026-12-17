@@ -699,12 +699,17 @@ echo provenance > "$2.ref"
         self.assertEqual(steps[fetch]["with"]["name"], "nightly-next-deltas-prebuilt")
         self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # Load publication tooling from the workflow commit before any secret-backed step.
-        tooling = names.index("Checkout publication tooling at the workflow commit")
-        self.assertTrue(steps[tooling]["uses"].startswith("actions/checkout@"))
-        self.assertEqual(steps[tooling]["with"]["ref"], "${{ github.sha }}")
-        self.assertEqual(steps[tooling]["with"]["path"], ".nightly-next-deltas/.publish-tooling")
-        self.assertIs(steps[tooling]["with"]["persist-credentials"], False)
+        # RFD 0217: the signer fetches no source and holds no git token. It admits the workflow commit's scripts
+        # (resolve-nightly-cmux-tui-client packed them) by their digest into .nightly-next-deltas before any
+        # secret-backed step (2026-12-14-signer-scripts-by-digest.md).
+        self.assertIn("resolve-nightly-cmux-tui-client", job.get("needs") or [])
+        self.assertFalse([b for b in blobs if "actions/checkout@" in b or "FETCH_TOKEN" in b],
+                         "the deltas signer checks nothing out and holds no git token")
+        tooling = names.index("Admit this run's signing scripts by their digest (no checkout, no git token)")
+        self.assertIn("SIGNER_SCRIPTS_ROOT", run_body(steps[tooling]))
+        self.assertEqual((job.get("env") or {}).get("SIGNER_SCRIPTS_ROOT"), "${{ github.workspace }}/.nightly-next-deltas")
+        self.assertEqual((job.get("env") or {}).get("PUBLISH_TOOLING"),
+                         "${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts")
         self.assertLess(0, tooling)
         self.assertLess(tooling, stray)
         # The signer holds the Sparkle key and nothing else: no R2 key, no upload.

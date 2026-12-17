@@ -245,7 +245,6 @@ env:
   CARGO_HTTP_MULTIPLEXING: "false"
 jobs:
   build-nightly-app:
-    # Why: 2026-11-28-build-nightly-app-comments.md
     permissions:
       contents: write
       actions: read
@@ -257,43 +256,35 @@ jobs:
       daemon_version: ${{ steps.resume.outputs.version || steps.remote_daemon.outputs.version }}
       cmux_tui_commit: ${{ steps.install_client.outputs.commit || steps.resume.outputs.cmux_tui_commit }}
       cmux_tui_key: ${{ steps.install_client.outputs.key }}
-      # Why: 2026-11-28-build-nightly-app-comments.md
       browser_data_proven: ${{ steps.browser-data-proof.outcome == 'success' && 'true' || '' }}
-    # Why: docs/ci/nightly-workflow-notes.md#note-38
-    runs-on: ${{ (inputs.decide_rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(inputs.decide_compile_archs, 'x86_64') && inputs.runner_rc_xl_builder || inputs.verify_xcode_27_2 && inputs.runner_owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && inputs.runner_attempt == github.run_attempt && (inputs.runner_trusted && fromJSON(inputs.runner_trusted) || inputs.runner_owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && inputs.decide_fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (inputs.decide_rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(inputs.decide_compile_archs, 'x86_64') && inputs.runner_rc_xl_builder || inputs.verify_xcode_27_2 && inputs.runner_owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && inputs.runner_attempt == github.run_attempt && (inputs.runner_trusted && fromJSON(inputs.runner_trusted) || inputs.runner_owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && inputs.decide_fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
-    # Why: 2026-11-26-build-nightly-app.md
     timeout-minutes: ${{ 150 }}
     env:
       CMUX_CI_XCODE_APP: ${{ inputs.verify_xcode_27_2 && '/Applications/Xcode_27.2.app' || vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ (inputs.verify_xcode_27_2 || contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27')) && '27' || '26' }}
-      NIGHTLY_FAST_BUILD: ${{ inputs.decide_fast_build }}
+      NIGHTLY_FAST_BUILD: &same-nightly-fast-build-34 ${{ inputs.decide_fast_build }}
       NIGHTLY_COMPILE_ARCHS: &same-nightly-compile-archs-14 ${{ inputs.decide_compile_archs }}
       CHANNEL_ICON_NAME: &channel-icon-name ${{ inputs.decide_icon_name }}
-      # Why: 2026-11-26-build-nightly-app-4.md
       NIGHTLY_PUBLISH_PEERS: resolve-nightly-ghostty-cli-helper build-nightly-ghostty-cli-helper build-nightly-remote-daemon
     steps:
       - name: Checkout trusted unsigned-resume controls
         if: inputs.nightly_next_unsigned_run != ''
-        uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           submodules: false
-
-      # Why: 2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
       - name: Take a CI pool token over the routing App (resume-read-token)
         id: resume-read-token-pool
         if: &same-if-51 (inputs.nightly_next_unsigned_run != '' || inputs.decide_track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-          # Why: 2026-11-30-ci-pool-tokens.md
-        env:
-          # Why: 2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+        env: &nightly-env-dup-2
+          POOL_TOKENS: &pool-tokens ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
+        run: &run-pick-pool-token |
           best=""; most=-1
           for t in $POOL_TOKENS; do
             left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
@@ -306,7 +297,7 @@ jobs:
         if: ${{ ((inputs.nightly_next_unsigned_run != '' || inputs.decide_track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
-        uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
@@ -319,155 +310,112 @@ jobs:
           POOL: ${{ steps.resume-read-token-pool.outputs.token }}
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
         env:
           GH_TOKEN: &resume-read-gh-token ${{ steps.resume-read-token.outputs.token || github.token }}
           SOURCE_RUN: ${{ inputs.nightly_next_unsigned_run }}
-          SOURCE_ATTEMPT: ${{ inputs.nightly_next_unsigned_attempt }}
-          # Why: 2026-11-26-build-nightly-app-1.md
+          SOURCE_ATTEMPT: &same-unsigned-attempt-74 ${{ inputs.nightly_next_unsigned_attempt }}
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "1800"
         run: python3 scripts/ci/resume-unsigned-nightly.py restore --run-id "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"
-
       - name: Retain resumed cmux-nightly-unsigned-app
         id: upload-retain-resumed-cmux-nightly-unsigned-app
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
-        uses: &a-upload actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: cmux-nightly-unsigned-app
-          path: unsigned-resume/app/
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          compression-level: 0
-
-      - name: Retain resumed cmux-nightly-unsigned-app (retry)
-        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-unsigned-app.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        uses: &a-upload actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: &w-retry-3
           name: cmux-nightly-unsigned-app
           path: unsigned-resume/app/
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
-
+      - name: Retain resumed cmux-nightly-unsigned-app (retry)
+        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-unsigned-app.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-3
       - name: Retain resumed cmux-nightly-remote-daemon
         id: upload-retain-resumed-cmux-nightly-remote-daemon
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-upload
-        with:
-          name: cmux-nightly-remote-daemon
-          path: unsigned-resume/daemon/
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          compression-level: 0
-
-      - name: Retain resumed cmux-nightly-remote-daemon (retry)
-        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-remote-daemon.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        with: &w-retry-4
           name: cmux-nightly-remote-daemon
           path: unsigned-resume/daemon/
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
-
+      - name: Retain resumed cmux-nightly-remote-daemon (retry)
+        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-remote-daemon.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-4
       - name: Retain resumed cmux-nightly-ghostty-cli-helper
         id: upload-retain-resumed-cmux-nightly-ghostty-cli-h
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-upload
-        with:
-          name: cmux-nightly-ghostty-cli-helper
-          path: unsigned-resume/ghostty/
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          compression-level: 0
-
-      - name: Retain resumed cmux-nightly-ghostty-cli-helper (retry)
-        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-ghostty-cli-h.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        with: &w-retry-5
           name: cmux-nightly-ghostty-cli-helper
           path: unsigned-resume/ghostty/
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
-
+      - name: Retain resumed cmux-nightly-ghostty-cli-helper (retry)
+        if: "!cancelled() && steps.upload-retain-resumed-cmux-nightly-ghostty-cli-h.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-5
       - name: Retain resumed cmux-next-license-trees
         id: upload-retain-resumed-cmux-next-license-trees
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-upload
-        with:
-          name: cmux-next-license-trees
-          path: unsigned-resume/licenses/
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          compression-level: 0
-
-      - name: Retain resumed cmux-next-license-trees (retry)
-        if: "!cancelled() && steps.upload-retain-resumed-cmux-next-license-trees.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        with: &w-retry-6
           name: cmux-next-license-trees
           path: unsigned-resume/licenses/
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
-
+      - name: Retain resumed cmux-next-license-trees (retry)
+        if: "!cancelled() && steps.upload-retain-resumed-cmux-next-license-trees.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-6
       - name: Retain resumed cmux-next-source-archive
         id: upload-retain-resumed-cmux-next-source-archive
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-upload
-        with:
-          name: cmux-next-source-archive
-          path: unsigned-resume/source/
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          compression-level: 0
-
-      - name: Retain resumed cmux-next-source-archive (retry)
-        if: "!cancelled() && steps.upload-retain-resumed-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        with: &w-retry-7
           name: cmux-next-source-archive
           path: unsigned-resume/source/
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
-
+      - name: Retain resumed cmux-next-source-archive (retry)
+        if: "!cancelled() && steps.upload-retain-resumed-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-7
       - name: Retain unsigned resume provenance
         id: upload-retain-unsigned-resume-provenance
         continue-on-error: true
         if: inputs.nightly_next_unsigned_run != ''
         uses: *a-upload
-        with:
-          name: cmux-nightly-unsigned-resume-receipt
-          path: unsigned-resume/receipt.json
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-
-      - name: Retain unsigned resume provenance (retry)
-        if: "!cancelled() && steps.upload-retain-unsigned-resume-provenance.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
-        uses: *a-upload
-        with:
+        with: &w-retry-8
           name: cmux-nightly-unsigned-resume-receipt
           path: unsigned-resume/receipt.json
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           overwrite: true
-
-      - name: Clear stale git locks (self-hosted reused workspace)
+      - name: Retain unsigned resume provenance (retry)
+        if: "!cancelled() && steps.upload-retain-unsigned-resume-provenance.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
+        uses: *a-upload
+        with: *w-retry-8
+      - &clear-stale-git-locks-self-hos-2
+        name: Clear stale git locks (self-hosted reused workspace)
         if: inputs.nightly_next_unsigned_run == ''
         shell: bash
         run: |
@@ -476,18 +424,15 @@ jobs:
           if [ -d "$ws/.git/modules" ]; then
             find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
           fi
-
-      - name: Checkout build ref
+      - &x8
+        name: Checkout build ref
         if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || inputs.decide_track == 'nightly')
         uses: *a-checkout
         timeout-minutes: 45
-        with:
+        with: &build-ref-recursive
           persist-credentials: false
-          ref: ${{ inputs.client_build_sha }}
+          ref: &tui-build-sha-ref ${{ inputs.client_build_sha }}
           submodules: recursive
-
-
-      # Why: 2026-12-11-the-warm-checkout-s-script-scripts.md
       - name: Bring the mirror-checkout action for the warm checkout's script
         id: mirror-action
         if: &warm-checkout-if inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly'
@@ -496,17 +441,16 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        # Why: 2026-12-11-inline-not-a-scripts-ci-file.md
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE"
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout publication tooling at the workflow commit (host git mirror)
+      - &pub-tooling-from-mirror
+        name: Checkout publication tooling at the workflow commit (host git mirror)
         id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
+        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -518,48 +462,44 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         timeout-minutes: 20
-        with:
+        with: &publish-tooling-scripts
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
-      # Why: docs/ci/nightly-workflow-notes.md#note-20, note-54
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
-        # Why: 2026-11-27-build-nightly-app-5.md
         timeout-minutes: 15
-        env:
+        env: &warm-checkout-env
           BUILD_SHA: &build-sha ${{ inputs.client_build_sha }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-
-      - name: Select Xcode
+      - &x10
+        name: Select Xcode
         if: &same-if-3 inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: ./scripts/select-ci-xcode.sh
-      - name: Select the SDK of the selected Xcode
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+      - &select-xcode-sdk-unless-resumed
+        name: Select the SDK of the selected Xcode
+        if: *same-if-3
         shell: bash
-        run: |
+        run: &select-configured-macos-sdk |
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
           [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset} (got '$SDKROOT')"; exit 1; }
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
-
       - name: Verify Xcode 27.2
         if: inputs.verify_xcode_27_2
         run: bash scripts/ci/nightly-steps/inline-05-verify-xcode-27-2.sh
-      # Why: 2026-11-26-build-nightly-app-retain-unsigned-resume-provenance-retry-3.md
-      - name: Clear build outputs a persistent runner kept
+      - &x11
+        name: Clear build outputs a persistent runner kept
         if: *same-if-3
         run: scripts/ci/clear-dirs.sh remote-daemon-assets
-
       - name: Wait through GitHub API rate limits in this job's gh calls
-        # Why: 2026-11-26-build-nightly-app-2.md
         if: inputs.nightly_next_unsigned_run == ''
-        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
-
-      - name: Fetch the Chromium engine
+        run: &install-gh-rate-limit-wait-command if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
+      - &x13
+        name: Fetch the Chromium engine
         if: *same-if-3
         env:
           CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
@@ -568,8 +508,8 @@ jobs:
           CMUX_CEF_R2_ENV_FILE: /dev/null
           GH_TOKEN: ${{ secrets.CMUX_CEF_READ_TOKEN }}
         run: bash -e scripts/ci/nightly-steps/app-fetch-chromium-engine.sh
-
-      - name: Start Release DerivedData empty
+      - &x14
+        name: Start Release DerivedData empty
         id: release-derived-data
         if: *same-if-3
         env:
@@ -577,10 +517,8 @@ jobs:
           SWIFT_IMPORT_FLAGS: &same-swift-import-flags-19 ${{ inputs.decide_swift_import_flags }}
           EMPTY_BROWSER_SOURCES: &same-empty-browser-sources-28 ${{ inputs.decide_empty_browser_sources }}
           DECIDE_TRACK: &same-decide-track-4 ${{ inputs.decide_track }}
-          DECIDE_CHANNEL: ${{ inputs.decide_channel }}
+          DECIDE_CHANNEL: &channel ${{ inputs.decide_channel }}
         run: bash scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh
-
-      # Why: 2026-11-26-build-nightly-app-3.md
       - name: Look up the nightly app compiled on the same inputs
         id: nightly-product
         if: inputs.nightly_next_unsigned_run == '' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && inputs.decide_track == 'nightly-next' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && inputs.decide_notary_test != 'true' && inputs.decide_notary_probe != 'true'
@@ -590,11 +528,11 @@ jobs:
           SKIP_REASON: &prod-skip-reason ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
           CMUX_TUI_TREE_KEY: &same-cmux-tui-tree-key-8 ${{ inputs.client_key }}
           NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
-          NIGHTLY_PRODUCT_CHANNEL: ${{ inputs.decide_channel }}
+          NIGHTLY_PRODUCT_CHANNEL: *channel
           NIGHTLY_PRODUCT_BUNDLE_ID: ${{ inputs.decide_bundle_id }}
-          NIGHTLY_PRODUCT_APP_NAME: ${{ inputs.decide_app_name }}
+          NIGHTLY_PRODUCT_APP_NAME: &same-nightly-product-app-name-49 ${{ inputs.decide_app_name }}
           NIGHTLY_PRODUCT_URL_SCHEME: ${{ inputs.decide_url_scheme }}
-          NIGHTLY_PRODUCT_ENTITLEMENTS: ${{ inputs.decide_entitlements }}
+          NIGHTLY_PRODUCT_ENTITLEMENTS: &same-nightly-product-entitlements-61 ${{ inputs.decide_entitlements }}
           NIGHTLY_PRODUCT_ICON_NAME: *channel-icon-name
           NIGHTLY_PRODUCT_VARIANTS: ${{ inputs.decide_variants }}
           NIGHTLY_PRODUCT_COMPILE_ARCHS: *same-nightly-compile-archs-14
@@ -603,8 +541,6 @@ jobs:
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: &prod-pw-readers ${{ inputs.decide_password_readers_out }}
         run: scripts/ci/nightly-release-product.sh lookup >> "$GITHUB_OUTPUT"
-
-      # Why: 2026-12-12-rc-arm64-product-reuse.md
       - name: Look up nightly-next arm64 app for RC reuse
         id: rc-arm64-product
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_track == 'rc' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && inputs.decide_notary_test != 'true' && inputs.decide_notary_probe != 'true' && contains(inputs.decide_compile_archs, 'arm64') && contains(inputs.decide_compile_archs, 'x86_64')
@@ -619,17 +555,16 @@ jobs:
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: *prod-pw-readers
         run: if [ -f scripts/ci/nightly-arm64-product.sh ]; then bash scripts/ci/nightly-arm64-product.sh lookup >> "$GITHUB_OUTPUT"; fi
-
-      - name: Compute Xcode compilation cache key
+      - &x15
+        name: Compute Xcode compilation cache key
         if: &same-if-1 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         id: compilation-cache-key
         env:
           CACHE_KEY_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-compilation-cache-key.sh
-
-      - name: Restore Xcode compilation cache
+      - &x16
+        name: Restore Xcode compilation cache
         id: compilation-cache-restore
-        # Why: 2026-11-26-build-nightly-app-look-up-the-nightly-app-compiled-on-the-sa-2.md
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '') && (inputs.decide_cold_cache != 'true')) && !env.LEFT_SLOT
         uses: ./.github/actions/cache-restore
         with:
@@ -638,16 +573,13 @@ jobs:
           key: &same-key-25 xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ inputs.client_build_sha }}
           restore-keys: |
             xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-
-
       - name: Install compilation dependencies
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true'
         run: bash scripts/ci/nightly-steps/inline-06-install-compilation-dependenci.sh
-      # Why: 2026-11-26-build-nightly-app-4.md
       - name: Restore the acpmux and OptChat Chief dependency builds (cmux-next)
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && runner.environment != 'self-hosted') && steps.nightly-product.outputs.hit != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: |
@@ -656,9 +588,9 @@ jobs:
             cmux-next-ios/rust -> target/cmux-mobile-host-app
           shared-key: nightly-next-rust-helpers-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'Native/OptChat/optchat-chief/Cargo.lock', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           cache-all-crates: true
-
-      - name: Fetch the resolved cmux-tui tree companions
-        if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending != 'true' && !env.LEFT_SLOT
+      - &x18
+        name: Fetch the resolved cmux-tui tree companions
+        if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
@@ -666,18 +598,20 @@ jobs:
           CMUX_TUI_CLIENT_COMMIT: ${{ inputs.client_commit }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-fetch-tree-companions.sh
-
-      - name: Stand in for the acpmux companion while the tree publishes
+      - &x19
+        name: Stand in for the acpmux companion while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && inputs.client_tree_pending == 'true') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
-      - name: Select the GitHub App pool for cmux-tui tree reads
+      - &tree-read-pool
+        name: Select the GitHub App pool for cmux-tui tree reads
         if: github.repository == 'manaflow-ai/cmux' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
         continue-on-error: true
         timeout-minutes: 1
         env:
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
         run: python3 scripts/ci/ci_pool_tokens.py
-      - name: Prefetch the cmux-tui client while the tree publishes
+      - &x20
+        name: Prefetch the cmux-tui client while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc') && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
@@ -690,46 +624,46 @@ jobs:
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
           TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
-
-      - name: Start building in-tree acpmux for the compilation cache
+      - &x21
+        name: Start building in-tree acpmux for the compilation cache
         if: &same-if-26 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && inputs.client_tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh start
-
-      - name: Prepare the OptChat Chief cache key
+      - &x22
+        name: Prepare the OptChat Chief cache key
         id: chief-cache-key
         if: &shared-if-7 (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
           SOURCE_KEY: ${{ inputs.client_chief_key }}
           ARCHS: ${{ env.NIGHTLY_COMPILE_ARCHS }}
         run: bash scripts/ci/nightly-steps/chief-cache-key.sh
-
-      - name: Restore the OptChat Chief cache
+      - &x23
+        name: Restore the OptChat Chief cache
         id: chief-cache-restore
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         continue-on-error: true
-        uses: &a-cache-restore actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        uses: &a-cache-restore actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
           restore-keys: |
             ${{ steps.chief-cache-key.outputs.restore_prefix }}
-
-      - name: Build the OptChat Chief (cmux-next)
+      - &x24
+        name: Build the OptChat Chief (cmux-next)
         id: chief-build
-        if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *shared-if-7
         run: bash scripts/ci/nightly-steps/chief-build.sh
-
-      - name: Resolve the iPhone host build identity
+      - &mobile-host-key
+        name: Resolve the iPhone host build identity
         id: mobile-host-key
         if: *shared-if-7
         continue-on-error: true
         env:
           SOURCE_KEY: ${{ inputs.client_mobile_host_source_key }}
         run: bash scripts/ci/nightly-steps/app-mobile-host-key.sh
-
-      - name: Restore the published iPhone host
+      - &mobile-host-cache
+        name: Restore the published iPhone host
         id: mobile-host-cache
         if: steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
@@ -737,34 +671,28 @@ jobs:
         with: &mobile-host-cache-inputs
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
-
-      - name: Build the cmux-next iPhone host (cmux-mobile-host)
+      - &x25
+        name: Build the cmux-next iPhone host (cmux-mobile-host)
         id: mobile-host-build
         if: *shared-if-7
         env:
           REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
           TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
         run: bash scripts/ci/nightly-steps/app-build-mobile-host.sh
-
-      # Why: 2026-11-26-build-nightly-app-5.md
       - name: Install Zig for fast cmux-tui client
         if: &same-if-17 inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
-          # Why: 2026-11-26-build-nightly-app-install-zig-for-fast-cmux-tui-client-2.md
           ZIG_FORCE_LOCAL_INSTALL: "1"
         run: ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig" ./scripts/install-zig-ci.sh
-
       - name: Start building fast arm64 cmux-tui client
         if: *same-if-17
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: 0.0.0-nightly-${{ inputs.client_build_short_sha }}
           CMUX_SERVER_RELEASE_KEYS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
-          # Why: 2026-11-26-build-nightly-app-6.md
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh start
-
       - name: Cache Swift packages
         if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '')
         id: swift-packages-restore
@@ -774,50 +702,45 @@ jobs:
           path: .spm-cache
           key: &same-key-43 spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
           restore-keys: spm-
-
-      # Why: 2026-11-26-build-nightly-app-sanitize-swift-package-cache.md
       - name: Sanitize Swift package cache
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && steps.release-derived-data.outputs.mode == ''
         run: python3 scripts/ci/sanitize-xcode-source-packages-cache.py .spm-cache
-
-      # Why: docs/ci/nightly-workflow-notes.md#note-13
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: *shared-if-2
+      - &restore-bun-web-bundles
+        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: *shared-if-7
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - name: Set up Bun (cmux-next web bundles)
-        if: *shared-if-2
-        uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - &x26
+        name: Set up Bun (cmux-next web bundles)
+        if: *shared-if-7
+        uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-
-      # Why: 2026-12-13-build-nightly-app-l2032.md
-      - name: Restore pinned Bun 1.4.4 for the one-job webview check
+      - &one-restore-bun-webview
+        name: Restore pinned Bun 1.4.4 for the one-job webview check
         if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && !env.LEFT_SLOT
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - name: Set up Bun (cmux-next web bundles)
+      - &one-x26-webview
+        name: Set up Bun (cmux-next web bundles)
         if: *one-webview-bun-if
         uses: *a-setup-bun
         with:
           bun-version: "1.4.4"
-
-      # Why: 2026-12-03-build-nightly-app-x26node.md
-      - name: Read the build tree's Node pin (cmux-next web bundles)
+      - &x26node
+        name: Read the build tree's Node pin (cmux-next web bundles)
         id: web-node-pin
-        if: *shared-if-2
+        if: *shared-if-7
         run: bash scripts/ci/nightly-steps/inline-08-read-the-build-tree-s-node-pin.sh
-      # Why: 2026-11-26-build-nightly-app-restore-pinned-node-24-22-1-from-the-ci-ca-2.md
-      - name: Restore pinned Node from the CI cache bucket
-        if: *shared-if-2
+      - &restore-node-web-bundles
+        name: Restore pinned Node from the CI cache bucket
+        if: *shared-if-7
         shell: bash
         continue-on-error: true
         env:
@@ -825,69 +748,74 @@ jobs:
           # Cache transport is optional; the pinned installer and PATH check remain below.
           CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: "90"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.web-node-pin.outputs.node_version }}" || true
-
-      # Why: 2026-12-10-the-webviews-app-s-vp-build-must-run-on-l1935.md
-      - name: Setup Node (cmux-next web bundles)
-        if: *shared-if-2
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      - &x27
+        name: Setup Node (cmux-next web bundles)
+        if: *shared-if-7
+        uses: &a-setup-node actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: ${{ steps.web-node-pin.outputs.node_version }}
-
-      - name: Check node is on PATH (cmux-next web bundles)
-        if: *shared-if-2
+      - &x28
+        name: Check node is on PATH (cmux-next web bundles)
+        if: *shared-if-7
         timeout-minutes: 12
         run: scripts/ci/ensure-setup-node.sh "${{ steps.web-node-pin.outputs.node_version }}"
-
-      # Why: 2026-11-26-build-nightly-app-restore-pinned-node-24-22-1-from-the-ci-ca.md
-      - name: Source key of the web bundles (cmux-next)
+      - &x29
+        name: Source key of the web bundles (cmux-next)
         id: app-web-key
-        if: *shared-if-2
+        if: *shared-if-7
         run: scripts/ci/nightly-steps/inputs-web-bundles.sh key
-
-      - name: Restore the published web bundles (cmux-next)
+      - &x30
+        name: Restore the published web bundles (cmux-next)
         id: app-web-r2
-        if: *shared-if-2
+        if: *shared-if-7
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
-        env:
+        uses: ./.github/actions/cache-restore-r2
+        env: &ci-cache-env
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_NAMESPACE: any
         with:
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.app-web-key.outputs.key }}
-
-      # Why: 2026-11-26-build-nightly-app-download-the-web-bundles-built-beside-the-.md
-      - name: Download the web bundles built beside the app (cmux-next)
-        if: &same-if-27 (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
+      - &x30-files
+        name: Restore the published web bundles from files.cmux.com (cmux-next)
+        id: app-web-files
+        if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && steps.app-web-r2.outputs.cache-hit != 'true' && steps.app-web-key.outputs.key != ''
         continue-on-error: true
-        uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        timeout-minutes: 3
+        env:
+          WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
+        run: s=.publish-tooling/scripts/nightly/restore-published-web-bundles.sh; [ -f "$s" ] || s=scripts/nightly/restore-published-web-bundles.sh; bash "$s" "$WEB_BUNDLE_KEY" web-bundles-out
+      - name: Download the web bundles built beside the app (cmux-next)
+        if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && steps.app-web-r2.outputs.cache-hit != 'true' && steps.app-web-files.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: cmux-nightly-web-bundles
           path: ${{ runner.temp }}/nightly-inputs/web
           merge-multiple: true
-
-      - name: Build the web bundles (cmux-next)
-        if: *shared-if-2
+      - &x31
+        name: Build the web bundles (cmux-next)
+        if: *shared-if-7
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
+          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit == 'true' || steps.app-web-files.outputs.hit == 'true' }}
           WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
           COLD_CACHE: ${{ inputs.decide_cold_cache }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
-
-      - name: Finish fetching the Chromium engine
+      - &x32
+        name: Finish fetching the Chromium engine
         if: *same-if-3
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine
-
-      - name: Finish building in-tree acpmux for the compilation cache
+      - &x33
+        name: Finish building in-tree acpmux for the compilation cache
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
-      # Why: 2026-11-26-build-nightly-app-7.md
       - name: Stop when the run can no longer publish (before the compile)
         if: *same-if-1
         env:
@@ -899,14 +827,12 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
-      # Why: 2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
         if: &same-if-21 ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && inputs.decide_track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
         continue-on-error: true
         timeout-minutes: 1
         env:
-          # Why: pool-tokens-secrets-ci-pool-token-1-secrets-ci-p.md
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
           POOL_FLOOR: "1000"
         run: bash scripts/ci/pool-token-pick.sh
@@ -941,8 +867,6 @@ jobs:
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
-
-      # Why: shadow-compare-with-the-golden-release-compile.md
       - name: "Shadow: compare with the golden Release compile"
         id: golden-shadow
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && inputs.decide_track == 'nightly-next'
@@ -951,17 +875,16 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
-
-      - name: Bundle the OptChat Chief and the iPhone host
+      - &x34
+        name: Bundle the OptChat Chief and the iPhone host
         id: chief-bundle
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
-
-      - name: Read whether the OptChat Chief was rebuilt
+      - &x35
+        name: Read whether the OptChat Chief was rebuilt
         id: chief-cache-result
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-cache-result.sh
-
       - name: Save the OptChat Chief cache
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && steps.chief-cache-key.outputs.cache_key != '' && steps.chief-cache-result.outputs.rebuilt == 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -969,118 +892,110 @@ jobs:
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
-
-      - name: Cache the iPhone host for unchanged inputs
+      - &mobile-host-save
+        name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
         with: *mobile-host-cache-inputs
-
-      # Why: docs/ci/nightly-workflow-notes.md#note-10
-      - name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
+      - &x37
+        name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
-        if: *same-if-27
+        if: (inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' || inputs.decide_track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
         continue-on-error: true
+        timeout-minutes: 2
         uses: *a-download
         with:
           pattern: cmux-nightly-notices
           path: ${{ runner.temp }}/nightly-inputs/notices
           merge-multiple: true
-
-      - name: Generate third-party notices (cmux-next)
-        if: *shared-if-2
+      - &x38
+        name: Generate third-party notices (cmux-next)
+        if: *shared-if-7
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh
-
-      - name: Drop the empty Iroh.framework stub (nightly-next)
+      - &x39
+        name: Drop the empty Iroh.framework stub (nightly-next)
         if: *shared-if-7
         run: bash scripts/ci/nightly-steps/app-drop-iroh-stub.sh
-
       - name: Prove the password-import readers are compiled out (cx-f58x notary test)
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_password_readers_out == 'true')
         run: bash scripts/ci/nightly-steps/inline-09-prove-the-password-import-read.sh
-      - name: Bound Xcode compilation cache size
+      - &x40
+        name: Bound Xcode compilation cache size
         if: *same-if-1
         id: compilation-cache-bound
         run: bash scripts/ci/nightly-steps/app-bound-compilation-cache.sh
-
-      - name: Bound the kept Rust target directories (warm nightly-next builder)
+      - &x41
+        name: Bound the kept Rust target directories (warm nightly-next builder)
         if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && inputs.decide_track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
-
       - name: Save Xcode compilation cache
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-hit != 'true' && steps.compilation-cache-bound.outputs.save == 'true'
         uses: ./.github/actions/cache-save
-        env:
-          AWS_ACCESS_KEY_ID: &cache-r2-key-id ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
-          AWS_SECRET_ACCESS_KEY: &cache-r2-secret ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
-          CI_CACHE_R2_ENDPOINT: &cache-r2-endpoint ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
+        env: &cache-save-env
+          AWS_ACCESS_KEY_ID: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+          CI_CACHE_R2_ENDPOINT: ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         with:
           backend: *same-backend-11
           path: build-universal/CompilationCache.noindex
           key: *same-key-25
-
       - name: Save Swift packages
         if: inputs.nightly_next_unsigned_run == '' && steps.nightly-product.outputs.hit != 'true' && (inputs.decide_track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache-save
-        env:
-          AWS_ACCESS_KEY_ID: *cache-r2-key-id
-          AWS_SECRET_ACCESS_KEY: *cache-r2-secret
-          CI_CACHE_R2_ENDPOINT: *cache-r2-endpoint
-          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
+        env: *cache-save-env
         with:
           backend: *same-backend-11
           path: .spm-cache
           key: *same-key-43
-
       - name: Finish building fast arm64 cmux-tui client
         if: *same-if-17
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh join
-
       - name: Bundle the fast cmux-tui client
         if: *same-if-17
         env:
           CMUX_TUI_BUILD_COMMIT: *build-sha
         run: bash scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh
-
       - name: Upload dSYMs to Sentry
         if: &same-if-44 inputs.decide_rc_prepare == '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_build_only != 'true' && inputs.decide_track != 'nightly-next'
         continue-on-error: true
-        env:
+        env: &sentry-env
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
         run: bash -e scripts/ci/nightly-steps/app-upload-dsyms.sh
-
-      - name: Resolve immutable SSH daemon metadata
+      - &x44
+        name: Resolve immutable SSH daemon metadata
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_build_only != 'true') && !env.LEFT_SLOT
         id: remote_daemon
         env:
           RESOLVED_DAEMON_BUILD: ${{ inputs.client_daemon_build }}
           DAEMON_DECIDE_TRACK: *same-decide-track-4
-          DECIDE_SHOULD_PUBLISH: ${{ inputs.decide_should_publish }}
+          DECIDE_SHOULD_PUBLISH: &should-publish ${{ inputs.decide_should_publish }}
         run: bash scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh
-
-      - name: Strip unsigned nightly app before transfer
+      - &x45
+        name: Strip unsigned nightly app before transfer
         if: *same-if-1
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
-      # Why: 2026-12-09-tree-request-fresh-dispatch-token.md
-      - name: Mint dispatch token
+      - &x46-mint
+        name: Mint dispatch token
         id: tree-dispatch-token
         if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT && (github.job != 'nightly-next-one' || env.CMUX_PREBUILT_APP != '1')
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
-        with:
+        with: &bot-app-with-2
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - name: Bundle the cmux-tui client
+      - &x46
+        name: Bundle the cmux-tui client
         id: install_client
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_fast_build != 'true' && inputs.decide_build_only != 'true' && !env.LEFT_SLOT
         env:
@@ -1096,38 +1011,29 @@ jobs:
           TREE_CANDIDATES: ${{ inputs.client_tree_candidates }}
           TREE_FALLBACK: ${{ inputs.client_tree_fallback }}
           TRACK: *same-decide-track-4
-          # Why: 2026-12-03-tui-client-fallback.md
           CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}
           CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"
           CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS: "120"
           CMUX_TUI_TREE_REJECTED_FALLBACK_WAIT_SECONDS: "1800"
         run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
-
-      - name: Report the embedded Chromium engine
+      - &x47
+        name: Report the embedded Chromium engine
         if: *same-if-3
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
-
-      # Why: 2026-12-11-rc-engine-slices.md
       - name: Require the Chromium engine for every RC architecture
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && inputs.decide_track == 'rc'
         run: bash scripts/cmux-next/require-cef-archs.sh build-universal/Build/Products/Release/cmux.app "$NIGHTLY_COMPILE_ARCHS"
-
       - name: Archive unsigned nightly app
         if: &same-if-32 inputs.nightly_next_unsigned_run == '' && (inputs.decide_build_only != 'true')
         run: bash scripts/ci/nightly-steps/app-archive-unsigned.sh
-
       - name: Prove the browser-data import is compiled out (cx-f58x notary test)
         if: &same-if-41 inputs.nightly_next_unsigned_run == '' && inputs.decide_build_only != 'true' && inputs.decide_notary_test_browser_data == 'true'
         run: bash scripts/ci/nightly-steps/browser-data-proof-start.sh
-
-      # Why: 2026-11-26-build-nightly-app-8.md
       - name: Stop when the run can no longer publish (before the upload)
         if: *same-if-32
         env:
           GH_TOKEN: ${{ github.token }}
         run: *check-publish-peers
-
-      # Why: docs/ci/nightly-workflow-notes.md#note-6
       - name: Upload unsigned nightly app
         id: upload-unsigned
         if: *same-if-32
@@ -1136,28 +1042,21 @@ jobs:
         env: &artifact-upload-concurrency
           ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
         uses: *a-upload
-        with:
-          name: cmux-nightly-unsigned-app
-          path: ${{ runner.temp }}/cmux-nightly-unsigned.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-
-      - name: Upload unsigned nightly app (retry)
-        if: "!cancelled() && steps.upload-unsigned.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && (inputs.decide_build_only != 'true'))"
-        timeout-minutes: 10
-        env: *artifact-upload-concurrency
-        uses: *a-upload
-        with:
+        with: &w-retry-9
           name: cmux-nightly-unsigned-app
           path: ${{ runner.temp }}/cmux-nightly-unsigned.tar.gz
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
           overwrite: true
-
-      # Why: 2026-11-26-build-nightly-app-9.md
-      - name: Keep the nightly-next dSYMs for publication
+      - name: Upload unsigned nightly app (retry)
+        if: "!cancelled() && steps.upload-unsigned.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && (inputs.decide_build_only != 'true'))"
+        timeout-minutes: 10
+        env: *artifact-upload-concurrency
+        uses: *a-upload
+        with: *w-retry-9
+      - &x48
+        name: Keep the nightly-next dSYMs for publication
         if: inputs.nightly_next_unsigned_run == '' && (inputs.decide_track == 'nightly-next' && inputs.decide_build_only != 'true') && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -1169,8 +1068,8 @@ jobs:
           retention-days: 7  # retention-class: publish
           compression-level: 6
           overwrite: true
-
-      - name: Keep the cmux-tui client dSYMs for Sentry
+      - &x49
+        name: Keep the cmux-tui client dSYMs for Sentry
         if: inputs.nightly_next_unsigned_run == '' && inputs.decide_track == 'nightly-next' && inputs.decide_build_only != 'true' && env.NIGHTLY_FAST_BUILD == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -1184,18 +1083,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
-
       - name: Finish the dSYM upload to Sentry
         if: *same-if-44
         continue-on-error: true
         run: bash -e scripts/ci/nightly-steps/app-finish-dsym-upload.sh
-
       - name: Finish the browser-data import proof
         id: browser-data-proof
         if: *same-if-41
         run: bash scripts/ci/nightly-steps/browser-data-proof-finish.sh
-
-      # Why: 2026-11-26-build-nightly-app-pack-the-nightly-app-for-reuse.md
       - name: Pack the nightly app for reuse
         id: nightly-product-pack
         if: success() && steps.nightly-product.outputs.record == 'true'
@@ -1207,7 +1102,6 @@ jobs:
           REUSED_FROM_SHA: ${{ steps.nightly-product.outputs.hit == 'true' && steps.nightly-product.outputs.source_sha || '' }}
           COMPILED_RUN: ${{ steps.nightly-product.outputs.hit == 'true' && steps.nightly-product.outputs.compiled_run_id || '' }}
         run: scripts/ci/nightly-release-product.sh record >> "$GITHUB_OUTPUT"
-
       - name: Upload the nightly app for reuse
         id: nightly-product-upload
         if: steps.nightly-product-pack.outputs.archive != ''
@@ -1219,7 +1113,6 @@ jobs:
           if-no-files-found: error
           retention-days: 2  # retention-class: rerun
           compression-level: 0
-
       - name: Upload the nightly app record
         if: steps.nightly-product-upload.outcome == 'success'
         continue-on-error: true
@@ -1230,7 +1123,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2  # retention-class: rerun
           overwrite: true
-
-      - name: Stop the helper builds still running
+      - &x50
+        name: Stop the helper builds still running
         if: always() && inputs.nightly_next_unsigned_run == ''
         run: python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds"

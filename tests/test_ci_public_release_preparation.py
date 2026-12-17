@@ -225,7 +225,7 @@ class TagRoute(unittest.TestCase):
 
     def test_every_mac_root_requires_an_explicit_build_result(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        for name in ("generate-ios-screenshots", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
+        for name in ("generate-ios-screenshots", "resolve-release-ghostty-cli-helper", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
             self.assertIn("pick-sign-runner", jobs[name]["needs"])
             self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs[name]["if"])
         self.assertEqual(jobs["pick-sign-runner"]["permissions"], {"actions": "read", "contents": "read"})
@@ -440,11 +440,465 @@ class TagPreparedReuseBridge(unittest.TestCase):
             self.assertEqual(parsed["route"], "partial")
 
         jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
-        self.assertIn("--reuse-bridge", jobs["pick-sign-runner"]["steps"][1]["run"])
+        tag_route = next(s for s in jobs["pick-sign-runner"]["steps"] if s.get("id") == "tag-route")
+        self.assertIn("--reuse-bridge", tag_route["run"])
         self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
-        self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+
+    def test_release_workflow_prunes_ios_screenshots_on_dispatch_gates_ghostty_and_allows_partial_draft(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        ios_if = jobs["generate-ios-screenshots"]["if"]
+        self.assertIn("github.event_name == 'push'", ios_if)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", ios_if)
+        self.assertNotIn("github.event_name != 'push'", ios_if)
+
+        guard_step = next(
+            s for s in jobs["build-sign-notarize"]["steps"] if s.get("id") == "guard_release_assets"
+        )
+        guard_env = guard_step.get("env") or {}
+        self.assertEqual(guard_env.get("REUSE_MODE"), "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        self.assertEqual(guard_env.get("PREPARED_PLAN"), "${{ needs.pick-sign-runner.outputs.prepared_plan }}")
+        self.assertIn("plan.missing_variants.includes(variant)", guard_step["with"]["script"])
+        resolve_step = next(s for s in jobs["resolve-variants"]["steps"] if s.get("id") == "resolve")
+        self.assertEqual(resolve_step["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
+
+
+def _eval_gha_run_name(template: str, *, event_name: str, inputs: dict[str, str], workflow_name: str) -> str:
+    """Evaluate a GitHub Actions run-name expression supporting (), &&, ||, ==, format(), and context lookups."""
+    expr = template.strip()
+    if not (expr.startswith("${{") and expr.endswith("}}")):
+        return expr or workflow_name
+    src = expr[3:-2].strip()
+    pos = 0
+
+    def skip_ws() -> None:
+        nonlocal pos
+        while pos < len(src) and src[pos].isspace():
+            pos += 1
+
+    def parse_or():
+        nonlocal pos
+        val = parse_and()
+        while True:
+            skip_ws()
+            if src.startswith("||", pos):
+                pos += 2
+                rhs = parse_and()
+                val = val if val else rhs
+            else:
+                return val
+
+    def parse_and():
+        nonlocal pos
+        val = parse_eq()
+        while True:
+            skip_ws()
+            if src.startswith("&&", pos):
+                pos += 2
+                rhs = parse_eq()
+                val = rhs if val else val
+            else:
+                return val
+
+    def parse_eq():
+        nonlocal pos
+        val = parse_atom()
+        skip_ws()
+        if src.startswith("==", pos):
+            pos += 2
+            rhs = parse_atom()
+            return val == rhs
+        if src.startswith("!=", pos):
+            pos += 2
+            rhs = parse_atom()
+            return val != rhs
+        return val
+
+    def parse_atom():
+        nonlocal pos
+        skip_ws()
+        if src[pos] == "(":
+            pos += 1
+            val = parse_or()
+            skip_ws()
+            assert src[pos] == ")", f"missing ) at {pos}: {src[pos:]}"
+            pos += 1
+            return val
+        if src[pos] == "'":
+            pos += 1
+            out = []
+            while pos < len(src):
+                if src[pos] == "'":
+                    if pos + 1 < len(src) and src[pos + 1] == "'":
+                        out.append("'")
+                        pos += 2
+                        continue
+                    pos += 1
+                    return "".join(out)
+                out.append(src[pos])
+                pos += 1
+            raise AssertionError("unterminated string literal")
+        start = pos
+        while pos < len(src) and (src[pos].isalnum() or src[pos] in "._-"):
+            pos += 1
+        ident = src[start:pos]
+        skip_ws()
+        if pos < len(src) and src[pos] == "(":
+            pos += 1
+            args = []
+            skip_ws()
+            if src[pos] != ")":
+                while True:
+                    args.append(parse_or())
+                    skip_ws()
+                    if src[pos] == ",":
+                        pos += 1
+                        continue
+                    break
+            assert src[pos] == ")", f"missing ) for {ident}(...) at {pos}"
+            pos += 1
+            assert ident == "format", f"unsupported function {ident}"
+            fmt = str(args[0])
+            for idx, arg in enumerate(args[1:]):
+                fmt = fmt.replace("{" + str(idx) + "}", str(arg))
+            return fmt
+        if ident == "github.event_name":
+            return event_name
+        if ident.startswith("inputs."):
+            return inputs.get(ident.removeprefix("inputs."), "")
+        raise AssertionError(f"unsupported identifier {ident}")
+
+    rendered = str(parse_or())
+    skip_ws()
+    assert pos == len(src), f"unparsed tail: {src[pos:]}"
+    return rendered or workflow_name
+
+
+class ReleaseRunNameTests(unittest.TestCase):
+    def _render(self, *, event_name: str, inputs: dict[str, str]) -> str:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        return _eval_gha_run_name(
+            doc["run-name"],
+            event_name=event_name,
+            inputs=inputs,
+            workflow_name=doc["name"],
+        )
+
+    def test_prepare_tag_without_draft_renders_unpublished_prepare_only(self) -> None:
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "", "variants": "all"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) v2.0.0 (all)")
+
+    def test_prepare_tag_with_draft_renders_unpublished_prepare_only_and_matches_tag_router(self) -> None:
+        import public_release_tag as router
+
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "19", "variants": "universal"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) v2.0.0 draft 19 (universal)")
+        self.assertTrue(router._is_staged_title(title, "v2.0.0"))
+        self.assertEqual(router._match_prepared_title(router.TITLE, title), ("v2.0.0", "19", "universal"))
+        self.assertEqual(router._match_prepared_title(router.TITLE_ANY, title), ("v2.0.0", "19", "universal"))
+
+        # Legacy prepared titles remain accepted for already-staged drafts.
+        legacy = "Prepare public v2.0.0 draft 19 all"
+        self.assertTrue(router._is_staged_title(legacy, "v2.0.0"))
+        self.assertEqual(router._match_prepared_title(router.TITLE, legacy), ("v2.0.0", "19", "all"))
+
+        # Non-draft preparation titles must NOT match as staged drafts.
+        no_draft = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "v2.0.0", "prepare_draft_id": "", "variants": "all"},
+        )
+        self.assertFalse(router._is_staged_title(no_draft, "v2.0.0"))
+        self.assertIsNone(router._match_prepared_title(router.TITLE, no_draft))
+
+    def test_plain_workflow_dispatch_renders_unpublished_dry_run(self) -> None:
+        title = self._render(
+            event_name="workflow_dispatch",
+            inputs={"prepare_tag": "", "prepare_draft_id": "", "variants": "arm64"},
+        )
+        self.assertEqual(title, "Prepare ONLY (unpublished) dry-run (arm64)")
+
+    def test_tag_push_still_renders_release_macos_app(self) -> None:
+        title = self._render(event_name="push", inputs={})
+        self.assertEqual(title, "Release macOS app")
+
+
+class ReleasePostNotarizeOverlapTests(unittest.TestCase):
+    def test_sentry_dsym_upload_starts_in_background_and_joins_after_sparkle_and_upload(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+
+        notarize_idx = names.index("Notarize app")
+        sentry_start_idx = names.index("Upload dSYMs to Sentry")
+        syspolicy_idx = names.index("Gate distribution with syspolicy_check")
+        appcast_idx = names.index("Generate Sparkle appcast")
+        upload_idx = names.index("Upload signed variant bundle")
+        sentry_finish_idx = names.index("Finish uploading dSYMs to Sentry")
+        cleanup_idx = names.index("Cleanup keychain")
+
+        self.assertLess(notarize_idx, sentry_start_idx)
+        self.assertLess(sentry_start_idx, syspolicy_idx)
+        self.assertLess(syspolicy_idx, appcast_idx)
+        self.assertLess(appcast_idx, upload_idx)
+        self.assertLess(upload_idx, sentry_finish_idx)
+        self.assertLess(sentry_finish_idx, cleanup_idx)
+
+        start_step = steps[sentry_start_idx]
+        self.assertIn("background_build.py start", start_step["run"])
+        self.assertIn("./scripts/upload-sentry-dsyms.sh", start_step["run"])
+        self.assertIn("sentry-dsyms", start_step["run"])
+
+        finish_step = steps[sentry_finish_idx]
+        self.assertTrue(finish_step.get("continue-on-error"))
+        self.assertIn("background_build.py join", finish_step["run"])
+        self.assertIn("sentry-dsyms", finish_step["run"])
+
+        cleanup_step = steps[cleanup_idx]
+        self.assertIn("background_build.py stop", cleanup_step["run"])
+        self.assertIn("sentry-dsyms", cleanup_step["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
+    def test_build_app_release_wires_persistent_slot_and_compilation_cache_with_retry(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        build_step = next(step for step in steps if step.get("name") == "Build app (Release)")
+        script = build_step["run"]
+        self.assertIn("CMUX_DERIVED_DATA_SLOT", script)
+        self.assertIn("scripts/ci/apfs_clone.py", script)
+        self.assertIn("scripts/ci/fleet-compilation-cache.sh", script)
+        self.assertIn("CMUX_FLEET_CAS_DERIVED_DATA", script)
+        self.assertIn('COMPILATION_CACHE_ENABLE_CACHING="$caching"', script)
+        self.assertIn("run_build YES", script)
+        self.assertIn("run_build NO", script)
+        self.assertIn("name '*.app' -exec rm -rf", script)
+
+
+class ZeroRestAndAppTokenRouting(unittest.TestCase):
+    """Deterministic proof: tag checks make 0 REST calls, App tokens precede github.token."""
+
+    def setUp(self):
+        import public_release_tag as router
+        self.router = router
+        self.sha = "a" * 40
+        self.tag = "v2.0.1"
+        self.ref = "refs/tags/" + self.tag
+        self.env = dict(
+            GITHUB_REPOSITORY=prep.REPO,
+            GITHUB_EVENT_NAME="push",
+            GITHUB_REF=self.ref,
+            GITHUB_REF_PROTECTED="true",
+            GITHUB_SHA=self.sha,
+            GITHUB_WORKFLOW_SHA=self.sha,
+            GITHUB_WORKFLOW_REF=f"{prep.REPO}/.github/workflows/release.yml@{self.ref}",
+        )
+        self.event = dict(
+            ref=self.ref,
+            before="0" * 40,
+            after="b" * 40,
+            created=True,
+            deleted=False,
+            forced=False,
+            repository=dict(id=1144115288),
+        )
+
+    def test_tag_ref_verification_makes_zero_rest_calls(self):
+        rest_calls = []
+
+        def read_no_tag_rest(path):
+            rest_calls.append(path)
+            if path.startswith(("git/ref/", "git/matching-refs/", "commits/")):
+                self.fail(f"unexpected REST call for tag verification: {path}")
+            if path.startswith("actions/workflows/227907677/runs?"):
+                return {"workflow_runs": [], "total_count": 0}
+            self.fail(f"unexpected path: {path}")
+
+        # Annotated tag: direct ref matches event["after"], peeled ref matches commit SHA.
+        annotated = {self.ref: self.event["after"], f"{self.ref}^{{}}": self.sha}
+        plan = self.router.plan_tag_reuse(
+            self.env, self.event, read=read_no_tag_rest, ls_remote=lambda tag: annotated
+        )
+        self.assertEqual(plan["route"], "build")
+        self.assertFalse(any(p.startswith(("git/", "commits/")) for p in rest_calls))
+
+        # Lightweight tag: direct ref equals both event["after"] and commit SHA.
+        lightweight_event = {**self.event, "after": self.sha}
+        self.assertIsNone(
+            self.router.select(
+                self.env, lightweight_event, read=read_no_tag_rest, ls_remote=lambda tag: {self.ref: self.sha}
+            )
+        )
+
+        # Moved or missing tag fails closed without any REST call.
+        for bad_refs in ({}, {self.ref: "c" * 40}, {self.ref: self.event["after"], f"{self.ref}^{{}}": "c" * 40}):
+            with self.subTest(bad_refs=bad_refs), self.assertRaisesRegex(ValueError, "tag moved"):
+                self.router.plan_tag_reuse(
+                    self.env, self.event, read=read_no_tag_rest, ls_remote=lambda tag: bad_refs
+                )
+
+    def test_ls_remote_tag_parses_direct_and_peeled_refs(self):
+        fake_out = f"{self.event['after']}\t{self.ref}\n{self.sha}\t{self.ref}^{{}}\n"
+        with patch.object(self.router.subprocess, "check_output", return_value=fake_out) as check_output:
+            parsed = self.router.ls_remote_tag(self.tag)
+        self.assertEqual(parsed, {self.ref: self.event["after"], f"{self.ref}^{{}}": self.sha})
+        cmd = check_output.call_args.args[0]
+        self.assertEqual(cmd[:2], ["git", "ls-remote"])
+        self.assertIn(f"refs/tags/{self.tag}", cmd)
+        self.assertIn(f"refs/tags/{self.tag}^{{}}", cmd)
+
+    def test_public_release_tag_prefers_app_token_over_github_token(self):
+        import subprocess
+        seen_tokens = []
+
+        def fake_check_output(cmd, env=None, timeout=None):
+            seen_tokens.append((env or {}).get("GH_TOKEN"))
+            return b'{"ok": true}'
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(self.router.subprocess, "check_output", side_effect=fake_check_output):
+            self.assertEqual(self.router.get("releases/latest"), {"ok": True})
+            self.assertEqual(self.router.receipt_zip(42), b'{"ok": true}')
+        self.assertEqual(seen_tokens, ["app-tok", "app-tok"])
+
+        # Fallback to GH_TOKEN only when the App token call fails (e.g. draft 404 or rate limit).
+        seen_tokens.clear()
+
+        def fail_app_then_succeed(cmd, env=None, timeout=None):
+            tok = (env or {}).get("GH_TOKEN")
+            seen_tokens.append(tok)
+            if tok == "app-tok":
+                raise subprocess.CalledProcessError(1, cmd)
+            return b'{"draft": true}'
+
+        with patch.dict(os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}),                 patch.object(self.router.subprocess, "check_output", side_effect=fail_app_then_succeed):
+            self.assertEqual(self.router.get("releases/19"), {"draft": True})
+        self.assertEqual(seen_tokens, ["app-tok", "job-tok"])
+
+    def test_release_and_stable_next_workflows_use_app_tokens_and_stay_under_size_limit(self):
+        release_path = ROOT / ".github/workflows/release.yml"
+        stable_path = ROOT / ".github/workflows/stable-next.yml"
+        for wf in (release_path, stable_path):
+            self.assertLess(wf.stat().st_size, 512_000 - 4_000, f"{wf.name} exceeds safe workflow size headroom")
+
+        release = yaml.safe_load(release_path.read_text(encoding="utf-8"))["jobs"]
+
+        # build-ghostty-cli-helper stays secretless/environmentless (test_ci_release_sdk_lane.sh)
+        self.assertNotIn("environment", release["build-ghostty-cli-helper"])
+
+        # resolve-release-cmux-tui-client: write-capable CI pool tokens (1 & 2 only) + spares
+        resolve_steps = release["resolve-release-cmux-tui-client"]["steps"]
+        pool_step = next(s for s in resolve_steps if "ci_pool_tokens.py" in s.get("run", ""))
+        self.assertIn("CI_POOL_TOKEN_1", pool_step["env"]["CI_POOL_TOKENS"])
+        self.assertIn("CI_POOL_TOKEN_2", pool_step["env"]["CI_POOL_TOKENS"])
+        self.assertNotIn("CI_POOL_TOKEN_3", pool_step["env"]["CI_POOL_TOKENS"])
+        resolve_step = next(s for s in resolve_steps if s.get("id") == "resolve")
+        self.assertIn("env.CI_POOL_GH_TOKEN || github.token", resolve_step["env"]["GH_TOKEN"])
+        self.assertIn("env.CI_POOL_GH_TOKEN_SPARES", resolve_step["env"]["GH_TOKEN_SPARES"])
+
+        # pick-sign-runner: CI pool token for tag-route + signing_runner snapshot
+        pick_steps = release["pick-sign-runner"]["steps"]
+        self.assertTrue(any("ci_pool_tokens.py" in s.get("run", "") for s in pick_steps))
+        tag_route = next(s for s in pick_steps if s.get("id") == "tag-route")
+        self.assertIn("env.CI_POOL_GH_TOKEN", tag_route["env"]["GH_APP_TOKEN"])
+        pick_step = next(s for s in pick_steps if s.get("id") == "pick")
+        self.assertIn("env.CI_POOL_GH_TOKEN || github.token", pick_step["env"]["SNAPSHOT_TOKEN"])
+
+        # build-sign-notarize (& blacksmith twin via anchor): App token minted after claim,
+        # wired into gh_app_token.sh and Guard immutable release assets, and refreshed after notarization.
+        for job_name in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
+            steps = release[job_name]["steps"]
+            claim_idx = next(i for i, s in enumerate(steps) if s.get("name") == "Claim the signing slot")
+            mint_idx = next(i for i, s in enumerate(steps) if s.get("id") == "release-app-token")
+            guard_idx = next(i for i, s in enumerate(steps) if s.get("id") == "guard_release_assets")
+            refresh_idx = next(i for i, s in enumerate(steps) if s.get("id") == "release-app-token-post")
+            appcast_idx = next(i for i, s in enumerate(steps) if s.get("name") == "Generate Sparkle appcast")
+            self.assertLess(claim_idx, mint_idx)
+            self.assertLess(mint_idx, guard_idx)
+            self.assertLess(refresh_idx, appcast_idx)
+            self.assertIn("steps.release-app-token.outputs.token || github.token",
+                          steps[guard_idx]["with"]["github-token"])
+            install_steps = [s for s in steps if "gh_app_token.sh --install" in s.get("run", "")]
+            self.assertEqual(len(install_steps), 2)
+            refresh_wrapper = next(
+                s for s in steps if s.get("name") == "Update this job's gh wrapper with the refreshed release App token"
+            )
+            self.assertIn('if [ -x "$dir/bin/gh" ]; then', refresh_wrapper["run"])
+            record_step = next(s for s in steps if s.get("name") == "Record the prepared public release and stage only to the pinned draft")
+            self.assertIn("steps.release-app-token-post.outputs.token", record_step["env"]["GH_APP_TOKEN"])
+
+        # publish-release: App token minted + gh_app_token.sh + GH_APP_TOKEN passed to upload/finalize/restore
+        pub_steps = release["publish-release"]["steps"]
+        pub_mint = next(s for s in pub_steps if s.get("id") == "publish-app-token")
+        self.assertEqual(pub_mint["with"]["permission-contents"], "write")
+        self.assertEqual(pub_mint["with"]["permission-actions"], "read")
+        self.assertTrue(any("gh_app_token.sh --install" in s.get("run", "") for s in pub_steps))
+        for name in ("Restore verified prepared variant bundles", "Upload release asset", "Publish verified release"):
+            step = next(s for s in pub_steps if s.get("name") == name)
+            self.assertIn("steps.publish-app-token.outputs.token", step["env"]["GH_APP_TOKEN"])
+
+        # stable-next.yml: tick, plan, slack-*, report all route through CI pool tokens
+        stable = yaml.safe_load(stable_path.read_text(encoding="utf-8"))["jobs"]
+        tick_pool = next(s for s in stable["tick"]["steps"] if "ci_pool_tokens.py" in s.get("run", ""))
+        self.assertIn("CI_POOL_TOKEN_1", tick_pool["env"]["CI_POOL_TOKENS"])
+        self.assertIn("CI_POOL_TOKEN_2", tick_pool["env"]["CI_POOL_TOKENS"])
+        self.assertNotIn("CI_POOL_TOKEN_3", tick_pool["env"]["CI_POOL_TOKENS"])
+        tick_dispatch = next(s for s in stable["tick"]["steps"] if s.get("name") == "Dispatch tonight's stable run")
+        self.assertIn("env.CI_POOL_GH_TOKEN || github.token", tick_dispatch["env"]["GH_TOKEN"])
+
+        plan_resume = next(s for s in stable["plan"]["steps"] if s.get("id") == "resume")
+        self.assertIn("env.CI_POOL_GH_TOKEN || github.token", plan_resume["env"]["GH_TOKEN"])
+        self.assertTrue(any("ci_pool_tokens.py" in s.get("run", "") for s in stable["plan"]["steps"]))
+
+        for job_name in ("slack-crash-class", "slack-sign", "slack-smoke-27", "slack-smoke-26", "report"):
+            steps = stable[job_name]["steps"]
+            self.assertTrue(any("ci_pool_tokens.py" in s.get("run", "") for s in steps), job_name)
+            slack_step = next(s for s in steps if "stable_next_slack.py" in s.get("run", ""))
+            self.assertIn("env.CI_POOL_GH_TOKEN || github.token", slack_step["env"]["GITHUB_TOKEN"], job_name)
+
+
+class ReleaseWebBundleCacheTests(unittest.TestCase):
+    def test_release_checks_shared_r2_and_local_web_bundle_cache_before_building(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        key_idx = names.index("Source key of the cmux-next web bundles")
+        r2_idx = names.index("Restore the published web bundles from R2")
+        provide_idx = names.index("Provide the cmux-next web bundles")
+        self.assertLess(key_idx, r2_idx)
+        self.assertLess(r2_idx, provide_idx)
+        r2_step = steps[r2_idx]
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore-r2")
+        self.assertEqual(r2_step["with"]["backend"], "r2")
+        self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
+        provide_run = steps[provide_idx]["run"]
+        self.assertIn("build-web-bundles.sh --from web-bundles-out", provide_run)
+        self.assertIn("CMUX_WEB_BUNDLE_CACHE_DIR", provide_run)
+        self.assertIn("build-web-bundles.sh --force --out-root", provide_run)
+
+
+class ReleaseRestorePinnedGoTests(unittest.TestCase):
+    def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore_idx = names.index("Restore pinned Go from the CI cache bucket")
+        setup_idx = names.index("Set up Go for bundled daemons")
+        self.assertLess(restore_idx, setup_idx)
+        restore_step = steps[restore_idx]
+        self.assertTrue(restore_step.get("continue-on-error"))
+        self.assertEqual((restore_step.get("env") or {}).get("TOOLCHAIN_R2_ALL"), "1")
+        self.assertIn("toolchain-r2.sh", restore_step["run"])
+        self.assertIn("daemon/remote/go.mod", restore_step["run"])
 
 
 if __name__ == "__main__":

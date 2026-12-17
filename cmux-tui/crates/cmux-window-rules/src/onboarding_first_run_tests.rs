@@ -289,14 +289,16 @@ fn probe(
 }
 
 #[test]
-fn a_first_contact_beside_an_existing_tree_records_a_baseline() {
+fn a_first_contact_beside_an_existing_tree_asks_when_classic_left_a_save() {
+    // An upgrade whose tree already holds a workspace of the person's own (a New Tab page
+    // from an earlier launch, an agent chat) still offers classic's workspaces: a baseline
+    // here read them unchanged on every later launch, so they were never offered again.
     let step = classic_probe(&probe(Mode::Automatic, true, false, true, Some(false)));
-    assert_eq!(
-        step,
-        ProbeStep { first_contact: true, action: ProbeAction::Baseline { notice: true } }
-    );
+    assert_eq!(step, ProbeStep { first_contact: true, action: ProbeAction::Confirm });
+    let running = classic_probe(&probe(Mode::Automatic, true, false, true, Some(true)));
+    assert_eq!(running.action, ProbeAction::Stop { record_seen: true });
     let quiet = classic_probe(&probe(Mode::Automatic, true, false, false, None));
-    assert_eq!(quiet.action, ProbeAction::Baseline { notice: false });
+    assert_eq!(quiet, ProbeStep { first_contact: true, action: ProbeAction::Baseline });
 }
 
 #[test]
@@ -383,8 +385,8 @@ fn the_wire_names_are_the_swift_ones() {
     assert_eq!(serde_json::to_value(Route::StartCard).unwrap(), "startCard");
     assert_eq!(serde_json::to_value(CardForm::Chief).unwrap(), "chief");
     assert_eq!(
-        serde_json::to_value(ProbeAction::Baseline { notice: true }).unwrap(),
-        serde_json::json!({"kind": "baseline", "notice": true})
+        serde_json::to_value(ProbeAction::Baseline).unwrap(),
+        serde_json::json!({"kind": "baseline"})
     );
     assert_eq!(
         serde_json::to_value(ProbeAction::Confirm).unwrap(),

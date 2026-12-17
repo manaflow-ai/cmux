@@ -143,6 +143,8 @@ impl ClientRegistry {
                     || capability == super::super::TREE_SELECTION_DELTAS_CAPABILITY
                     // The sidebar document's changed rows on `subscribe` (server/sidebar_doc_follow.rs).
                     || capability == super::super::cmd_subscribe::SIDEBAR_DOC_DELTAS_CAPABILITY
+                    // The personal rows' change set on `personal-changed` (server/personal_follow.rs).
+                    || capability == super::super::cmd_subscribe::PERSONAL_DELTAS_CAPABILITY
                     || capability == super::super::FRONTEND_BROWSER_TABS_CAPABILITY
                     || (capability == super::super::conversation_runs::CONVERSATION_RUNS_CAPABILITY
                         || capability
@@ -170,13 +172,21 @@ impl ClientRegistry {
                     || capability == super::super::phone_link::CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_ROW_DIGEST_CAPABILITY
                     || capability == super::super::LIST_WORKSPACES_SNAPSHOT_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
             let declared =
                 |name: &str| record.capabilities.iter().any(|capability| capability == name);
             record.writer.set_row_shape(
-                if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
+                if declared(super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY)
+                    && declared(super::super::LIST_WORKSPACES_ROW_DIGEST_CAPABILITY)
+                {
+                    super::super::tree_json::RowShape::Slim2Stamped
+                } else if declared(super::super::LIST_WORKSPACES_SLIM_V2_CAPABILITY) {
+                    super::super::tree_json::RowShape::Slim2
+                } else if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
                     super::super::tree_json::RowShape::Slim
                 } else if declared(super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY) {
                     super::super::tree_json::RowShape::OmitEmpty
