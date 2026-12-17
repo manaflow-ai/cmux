@@ -7088,7 +7088,7 @@ jobs:
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
-  # Why: live-feed switch
+  # Why: jobs/shadow-release-publisher.md
   shadow-release-publisher:
     needs: [decide, nightly-next-one, publish-nightly]
     if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true')
@@ -7112,7 +7112,7 @@ jobs:
             /*
             !/cmux-next-ios/verify/
       - *ci-infra-scripts-local
-      - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
+      - name: Pick release from git and manifest store, write shadow feed and comparison row
         env:
           AWS_ACCESS_KEY_ID: *next-r2-access-key
           AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
