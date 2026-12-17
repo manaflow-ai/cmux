@@ -101,7 +101,8 @@ fn each_thought_stretch_is_its_own_row_ended_by_the_next_row() {
     let mut m = Rows::default();
     let mut place = 0;
     for (index, line) in lines.iter().enumerate() {
-        for op in translate(&mut s, Harness::V1, place, line.len() as u64, line.as_bytes()).unwrap() {
+        for op in translate(&mut s, Harness::V1, place, line.len() as u64, line.as_bytes()).unwrap()
+        {
             m.apply(&op);
         }
         place = place.saturating_add(line.len() as u64);

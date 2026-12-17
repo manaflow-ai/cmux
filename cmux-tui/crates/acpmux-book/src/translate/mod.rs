@@ -27,9 +27,9 @@ mod kinds_tests;
 mod narration;
 mod streams;
 #[cfg(test)]
-mod thought_rows_tests;
-#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thought_rows_tests;
 mod user;
 #[cfg(test)]
 mod user_tests;
