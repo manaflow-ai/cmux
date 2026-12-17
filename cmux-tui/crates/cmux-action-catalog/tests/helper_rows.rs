@@ -3,7 +3,7 @@
 //! the same params (cmux-tui's `catalog_request_matches_cli` compares each with its CLI verb).
 //!
 //! These pin what the rows promise: the method and params each sends, which ones the palette
-//! offers, that the two that wait on cmux's approval card get the person deadline, that none is
+//! offers, that the three that wait on cmux's own card get the person deadline, that none is
 //! person-only, destructive or kept from MCP, and that every title is translated.
 
 use cmux_action_catalog::request::list_source;
@@ -23,6 +23,18 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
     ("helper.add", "helper add", "remoteLayer.helpers.add", &["path"]),
     ("helper.list", "helper list", "remoteLayer.helpers.list", &[]),
     ("helper.remove", "helper remove", "remoteLayer.helpers.remove", &["helper"]),
+    (
+        "helper.allowShortcuts",
+        "helper allow-shortcuts",
+        "remoteLayer.helpers.allowShortcuts",
+        &["helper"],
+    ),
+    (
+        "helper.revokeShortcuts",
+        "helper revoke-shortcuts",
+        "remoteLayer.helpers.revokeShortcuts",
+        &["helper"],
+    ),
     ("helper.reload", "helper reload", "remoteLayer.helpers.reload", &["helper"]),
     ("helper.check", "helper check", "remoteLayer.helpers.check", &["path", "socket"]),
     ("helper.state", "helper state", "remoteLayer.state", &["tab"]),
@@ -34,7 +46,13 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
 /// answers the tabs it restarted).
-const IN_PALETTE: &[&str] = &["helper.open", "helper.add", "helper.remove"];
+const IN_PALETTE: &[&str] = &[
+    "helper.open",
+    "helper.add",
+    "helper.remove",
+    "helper.allowShortcuts",
+    "helper.revokeShortcuts",
+];
 
 fn row(id: &str) -> &'static Action {
     find(id).unwrap_or_else(|| panic!("{id} is not a catalog action"))
@@ -74,7 +92,8 @@ fn each_row_sends_its_app_method_with_its_arguments() {
 }
 
 /// The approval card is cmux's own and the person answers it there, so no row is person-only, and
-/// every row reaches MCP. Nothing deletes a person's data: Remove narrows trust, Quit keeps the tab.
+/// every row reaches MCP. Nothing deletes a person's data: Remove and Revoke Shortcuts narrow
+/// trust, Quit keeps the tab.
 #[test]
 fn every_row_reaches_mcp_and_none_is_person_only_or_destructive() {
     for (id, ..) in ROWS {
@@ -109,13 +128,15 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
     assert!(argument(row("helper.add"), "path").required);
 }
 
-/// Open and Add wait for the person's answer on the approval card, so `action.run` gives them the
-/// person deadline; the checks that read a signature, an accessibility tree or restart a process
-/// get the waited-run one.
+/// Open, Add and Allow Shortcuts wait for the person's answer on cmux's card, so `action.run`
+/// gives them the person deadline, and no other row does (Revoke Shortcuts asks nothing); the
+/// checks that read a signature, an accessibility tree or restart a process get the waited-run
+/// one.
 #[test]
 fn waits_match_the_work() {
-    for id in ["helper.open", "helper.add"] {
-        assert!(row(id).waits_for_person, "{id} waits for the approval card");
+    let asks = ["helper.open", "helper.add", "helper.allowShortcuts"];
+    for (id, ..) in ROWS {
+        assert_eq!(row(id).waits_for_person, asks.contains(id), "{id}: waits for cmux's card");
     }
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
         assert!(row(id).waits_for_result, "{id} outlasts the 2 s control-plane deadline");
@@ -141,10 +162,12 @@ fn arguments_have_their_kinds() {
     }
 }
 
-/// Remove and Reload pick an added helper from the app's own list, by id, titled by name.
+/// Remove, Reload and the two shortcut rows pick an added helper from the app's own list, by id,
+/// titled by name.
 #[test]
 fn the_helper_argument_lists_the_added_helpers() {
-    for id in ["helper.remove", "helper.reload"] {
+    for id in ["helper.remove", "helper.allowShortcuts", "helper.revokeShortcuts", "helper.reload"]
+    {
         let helper = argument(row(id), "helper");
         assert!(helper.required, "{id}");
         let suggestions = helper.suggestions.expect("suggestions");

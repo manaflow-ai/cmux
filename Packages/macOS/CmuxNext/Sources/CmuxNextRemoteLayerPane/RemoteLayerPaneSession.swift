@@ -71,6 +71,8 @@ public final class RemoteLayerPaneSession {
     var agentDriving = false
     /// Use This Build on the Preview strip, with the event that pressed it: the app checks it is the person's click.
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
+    /// Whether this pane's helper takes cmux's shortcuts (``RemoteLayerPaneShortcuts``): off unless the person said so.
+    @ObservationIgnored let shortcuts = RemoteLayerPaneShortcuts()
 
     private let launcher: any RemoteLayerHelperLaunching
     private var channel: RemoteLayerMainChannel?
@@ -160,7 +162,7 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        setPreview(handle.preview)
+        admitted(handle)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
@@ -208,11 +210,6 @@ public final class RemoteLayerPaneSession {
         lastError = RemoteLayerStrings.didNotConnect
         endedByCmux = lastError
         forceQuit()
-    }
-
-    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
-    public func suspendForTesting(_ suspend: Bool) {
-        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
     }
 
     private func stop(reason: String?) {

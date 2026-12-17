@@ -31,7 +31,10 @@ extension KeyRouter {
     /// Whether `candidate` goes to the helper app a focused any-content pane shows instead of running: one of
     /// ``pageOwnableActions`` (Find and its neighbors), as a web page may own them. cmux's Find has nothing to search
     /// in a helper's pane (it refused, "not a terminal"), and an app's own search takes Cmd-F as in any Mac app.
+    /// A helper app the person lets take cmux's shortcuts (``KeyFacts/helperTakesShortcuts``) gets every one but
+    /// ``helperKeptActions``, whatever its tier or source.
     nonisolated static func helperPaneTakes(_ candidate: Candidate, focus: FocusState, facts: Facts) -> Bool {
+        if facts.helperTakesShortcuts { return !helperKeptActions.contains(candidate.id) }
         guard case .page(_, let tab) = focus.resolved, internalPageKind(tab, page: facts.internalPage) == InternalPageID.remoteLayer.rawValue,
               case .registry = candidate.source else { return false }
         return candidate.tier != .system && pageOwnableActions.contains(candidate.id)

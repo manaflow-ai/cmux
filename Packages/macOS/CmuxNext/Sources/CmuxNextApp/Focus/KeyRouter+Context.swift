@@ -152,7 +152,8 @@ extension KeyRouter {
                      fileExplorerFocused: FileExplorerService.hasKeyboard(window),
                      workspacesAsTabs: SidebarTunables.workspacesAsTabsOn,
                      pageReportsUnhandledKeys: pageHasKeys(window, controller: controller),
-                     typingOutsideFocusedTerminal: typingOutsideFocusedTerminal(window, controller: controller))
+                     typingOutsideFocusedTerminal: typingOutsideFocusedTerminal(window, controller: controller),
+                     helperTakesShortcuts: Self.helperTakingShortcuts(in: window) != nil)
     }
 
     /// The model names a terminal, but the keys go elsewhere (``KeyFacts/typingOutsideFocusedTerminal``,

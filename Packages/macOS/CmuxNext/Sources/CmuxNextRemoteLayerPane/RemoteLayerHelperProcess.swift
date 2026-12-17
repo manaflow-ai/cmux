@@ -73,6 +73,9 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
     /// The app the helper's code is (``RemoteLayerHelperLook/app(containing:)``): the tab shows its icon. Nil for a
     /// bare executable.
     public var app: String?
+    /// The helper the person added that this code is, sealed (``RemoteLayerHelperLauncher/sealedHelper(_:)``): the only
+    /// code their word on cmux's shortcuts can reach. Nil for any other.
+    public var sealedHelper: RemoteLayerAddedHelper?
 }
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
@@ -228,16 +231,16 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             // swapped after the check above (the sample's too) is caught here, before the pane shows a frame of it or
             // sends it a key. It is checked stopped, before any of its code runs: started running, other code could
             // pass the socket on and exec the added helper's in its place before this check.
-            var preview: RemoteLayerHelperSigner?
+            var preview: RemoteLayerHelperSigner?, sealed: RemoteLayerAddedHelper?
             do {
-                if approvals != nil { preview = try admit(RemoteLayerCode.process(pid), once: once) }
+                if approvals != nil { let code = RemoteLayerCode.process(pid); preview = try admit(code, once: once); sealed = sealedHelper(code) }
             } catch {
                 Darwin.kill(pid, SIGKILL)
                 watchExit(of: pid) { _ in }
                 throw error
             }
             Darwin.kill(pid, SIGCONT)
-            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path))
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path), sealedHelper: sealed)
         } catch let refused as Failure {
             Darwin.close(pair[0])
             throw refused
@@ -293,7 +296,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             throw error
         }
         let signed = try? code.get().signer.path
-        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)))
+        return RemoteLayerHelperHandle(fd: fd, pid: 0, preview: preview, app: signed.flatMap(RemoteLayerHelperLook.app(containing:)), sealedHelper: sealedHelper(code))
     }
 
     /// The code of the process listening on connected socket `fd`, by the kernel's audit token for it.

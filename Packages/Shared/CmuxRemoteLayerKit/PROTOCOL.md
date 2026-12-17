@@ -219,8 +219,8 @@ The SDK does all of this. A helper in another language can skip it and still wor
 ## Opening a pane
 
 Panes are opened over cmux's control socket (one JSON request per line, as every control method). From a shell,
-`cmux helper open PATH` (and `cmux helper add`, `list`, `remove`, `reload`, `check`, `state`, `tree`, `restart`,
-`quit`) sends one, as MCP's `app_helper_*` tools do; `cmux app call METHOD 'JSON'` sends any method. A person also
+`cmux helper open PATH` (and `cmux helper add`, `list`, `remove`, `allow-shortcuts`, `revoke-shortcuts`, `reload`,
+`check`, `state`, `tree`, `restart`, `quit`) sends one, as MCP's `app_helper_*` tools do; `cmux app call METHOD 'JSON'` sends any method. A person also
 opens a helper from an empty pane's "Choose Helper..." button.
 
 **`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}`, or fails with a
@@ -254,8 +254,10 @@ The helpers the person added, and reading and driving panes:
 | Method | Parameters | What it does |
 | --- | --- | --- |
 | `remoteLayer.helpers.add` | `path` | Asks the person to add the helper on cmux's approval card and waits: `{"added": true}` only after their click, else it fails with `declined` or `timed_out`. |
-| `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
+| `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at, takes_shortcuts}]}`; `takes_shortcuts` says whether the person let it use cmux's keyboard shortcuts. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
+| `remoteLayer.helpers.allowShortcuts` | `helper` | Asks the person, on cmux's own card, to let the helper receive cmux's keyboard shortcuts while its pane has the keyboard, and waits (up to 3 minutes): `{"allowed": true, "helper": {...}}` only after their click, else it fails with `not_found`, `not_sealed` (only a helper whose code is sealed can be allowed), `declined` or `timed_out`. Off by default; Option-Command-Return always returns the shortcuts to cmux. |
+| `remoteLayer.helpers.revokeShortcuts` | `helper` | Takes that back: `{"revoked": true or false, "helper": {...}}` (false when it was not allowed), or `not_found`. It only narrows, so it asks nothing; cmux's shortcuts work in the helper's panes again at once. |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
 | `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), `sealed` (whether an added one shows without asking at each start), and what to do next. |
 | `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. |
@@ -296,7 +298,8 @@ can move without telling the pane), so anything the helper opens on input lands 
 ## Keyboard and text input
 
 - cmux keeps its own shortcuts. Its key router takes every key bound to a cmux action before the pane sees it. Only
-  keys nothing in cmux took reach the helper.
+  keys nothing in cmux took reach the helper. The one exception is a helper the person lets use them ("cmux's
+  shortcuts" below).
 - Command-C, X, V, A, Z and Shift-Command-Z arrive as `edit` actions, since a helper may have no menu bar. The SDK
   does what an Edit menu would: the first responder up the chain (then the window's delegate, the application and
   its delegate) that implements the action and does not disable it gets it; when none does, the helper gets the
@@ -310,6 +313,32 @@ can move without telling the pane), so anything the helper opens on input lands 
 - When `accepts` is false, keys go raw as `key` messages, including key-ups and `flagsChanged`.
 - Keep `textState` current: send it when the focused view changes, when it starts or stops taking text, and when the
   caret moves.
+
+### cmux's shortcuts
+
+Off by default: Command-W, Command-T, Command-D, Command-1 to 9 and every other key bound to a cmux action run in cmux
+and never reach a helper. A person can let one helper they added use them. It is their choice alone:
+
+- **Who decides.** `cmux helper allow-shortcuts HELPER` (the palette's "Let Helper App Use cmux Shortcuts…",
+  `remoteLayer.helpers.allowShortcuts`) only asks. cmux shows its own card, the one `helper add` shows: it says what
+  changes, how to get the shortcuts back and where the state shows, and only the person's own click on Allow answers
+  it. No message of this protocol and no other control method turns it on, so a helper cannot give it to itself.
+- **Which code.** Their word is kept with the helper's entry in the list of added helpers, and holds for that code:
+  an entry made anew (another build they add or use) starts without it, and removing the helper removes it. A helper
+  whose code is not sealed (shown on their word for one start), a build in Preview and code they have not added
+  never get the shortcuts.
+- **When.** Only while that helper is running in a pane whose view has the keyboard. Another pane, tab or window
+  with the keyboard, a helper that is starting, not responding, ended or crashed, and a closed tab all leave the
+  shortcuts with cmux; each key is decided anew.
+- **What the helper gets.** The same `key` messages as for any Command or Control key cmux did not take; nothing in
+  the protocol changes. Quit, full screen and showing or hiding cmux's windows stay with cmux.
+- **The way back.** Option-Command-Return always gives the shortcuts back to cmux in that pane. cmux reads it before
+  any binding and before the pane, so the helper never sees it. They stay with cmux until the keyboard next comes to
+  the pane, or Resume on its bar.
+- **What shows.** While a helper may take the shortcuts, a bar above its pane says so and names the way back; it is
+  cmux's own view beside the helper's picture. Stop Allowing on it, `cmux helper revoke-shortcuts HELPER` and
+  `cmux helper remove HELPER` take the person's word back at once. `remoteLayer.state` reports `shortcuts` (`cmux`,
+  `helper` or `returned`) and `takes_shortcuts` (the helper has them at this moment).
 
 ## States a pane shows
 

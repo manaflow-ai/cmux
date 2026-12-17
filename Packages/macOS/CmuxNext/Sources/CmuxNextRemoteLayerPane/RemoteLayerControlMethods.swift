@@ -6,7 +6,7 @@ public import Foundation
 /// and "Which helpers cmux shows"): opening, the helpers the person added, and reading and driving panes; in DEV
 /// builds also `debug.remote_layer`. The App registers them and opens the tabs.
 ///
-/// SECURITY: no method adds a helper or trusts a build. `remoteLayer.open` and `remoteLayer.helpers.add` ask the person
+/// SECURITY: no method adds a helper, trusts a build or gives a helper cmux's shortcuts (RemoteLayerPanes+Shortcuts). `remoteLayer.open` and `remoteLayer.helpers.add` ask the person
 /// on cmux's approval card and wait for their click; the card names the program that asked, from the kernel's peer
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
 /// input reaches, until they click Use This Build on it. `remoteLayer.shot` gives a pane's picture, another app's
@@ -80,6 +80,7 @@ public struct RemoteLayerControlMethods {
             // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab <store_tab> close` closes it).
             .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
         ]
+        methods += shortcutMethods(panes, caller: caller)
         #if DEBUG
         methods.append(.mainActor("debug.remote_layer") { call in .value(try answer(panes.debug(call.params.mapValues(\.foundationObject)))) })
         #endif

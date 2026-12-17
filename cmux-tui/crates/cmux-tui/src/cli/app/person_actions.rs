@@ -29,6 +29,8 @@ const PERSON_ACTIONS: &[&str] = &[
     "helper.open",
     "helper add",
     "helper.add",
+    "helper allow-shortcuts",
+    "helper.allowShortcuts",
 ];
 
 /// Whether `action` (an action id or CLI name) waits for a person.

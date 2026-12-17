@@ -7,7 +7,9 @@
 //!
 //! Adding a helper app, and opening one that is not added yet, waits for the person's answer on
 //! cmux's own approval card: the card is the person-only step, so no row is person-only.
-//! Removing a helper only narrows what cmux trusts, so it asks nothing.
+//! Letting an added helper use cmux's keyboard shortcuts waits on cmux's own card the same way.
+//! Removing a helper, and taking the shortcuts back, only narrow what cmux trusts, so they ask
+//! nothing.
 
 use super::args;
 use crate::model::*;
@@ -78,7 +80,7 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.list",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.list", "List Helper Apps"),
-        description: Some("Lists the helper apps added to cmux: each one's id, name, path, bundle identifier, team id, whether it was built on this Mac, and when it was added."),
+        description: Some("Lists the helper apps added to cmux: each one's id, name, path, bundle identifier, team id, whether it was built on this Mac, when it was added, and whether it may use cmux's keyboard shortcuts (takes_shortcuts)."),
         keywords: &["helper", "app", "list", "added", "trusted"],
         category: "pane",
         symbol: "list.bullet",
@@ -103,6 +105,39 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[HELPER],
         cli_name: "helper remove",
         request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.remove", params: &[HELPER_PARAM] }),
+        ..Action::DEFAULT
+    },
+    // Off by default, and only the person's click on cmux's own card turns it on.
+    Action {
+        id: "helper.allowShortcuts",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.allowShortcuts", "Let Helper App Use cmux Shortcuts…"),
+        description: Some("Asks the person to let an added helper app (helper: its id, name or path) receive cmux's keyboard shortcuts while its pane has the keyboard: cmux shows its own card, and the run waits for their click. Nothing is allowed without it, and it is off by default. Option-Command-Return always returns the shortcuts to cmux, and a bar on the pane shows while the app has them. Only a helper whose code macOS keeps sealed (hardened runtime) can be allowed (else not_sealed)."),
+        keywords: &["helper", "app", "shortcuts", "keyboard", "keys", "allow", "pane"],
+        category: "pane",
+        symbol: "keyboard",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[HELPER],
+        cli_name: "helper allow-shortcuts",
+        waits_for_person: true,
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.allowShortcuts", params: &[HELPER_PARAM] }),
+        ..Action::DEFAULT
+    },
+    // Not destructive: it only narrows; the helper stays added and its panes keep showing it.
+    Action {
+        id: "helper.revokeShortcuts",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.revokeShortcuts", "Stop Helper App Using cmux Shortcuts…"),
+        description: Some("Stops an added helper app (helper: its id, name or path) receiving cmux's keyboard shortcuts: cmux's shortcuts work in that helper's panes again at once. It only narrows what the helper may do, so it asks nothing."),
+        keywords: &["helper", "app", "shortcuts", "keyboard", "keys", "revoke", "stop", "pane"],
+        category: "pane",
+        symbol: "keyboard.badge.ellipsis",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[HELPER],
+        cli_name: "helper revoke-shortcuts",
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.revokeShortcuts", params: &[HELPER_PARAM] }),
         ..Action::DEFAULT
     },
     // Not in the palette: an agent runs it after a rebuild; it answers the tabs it restarted.

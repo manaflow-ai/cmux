@@ -66,6 +66,16 @@ fn cases() -> Vec<Case> {
             values: vec![("argument:helper", json!("hlp_1"))],
         },
         Case {
+            id: "helper.allowShortcuts",
+            argv: &["helper", "allow-shortcuts", "hlp_1"],
+            values: vec![("argument:helper", json!("hlp_1"))],
+        },
+        Case {
+            id: "helper.revokeShortcuts",
+            argv: &["helper", "revoke-shortcuts", "hlp_1"],
+            values: vec![("argument:helper", json!("hlp_1"))],
+        },
+        Case {
             id: "helper.reload",
             argv: &["helper", "reload", "hlp_1"],
             values: vec![("argument:helper", json!("hlp_1"))],
