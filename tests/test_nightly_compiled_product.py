@@ -7,11 +7,13 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import compiled_product as product
+import compare_compiled_product as consumer
 
 
 class WorkflowTest(unittest.TestCase):
@@ -126,6 +128,92 @@ class CompiledProductTest(unittest.TestCase):
         self.run_command.side_effect = subprocess.CalledProcessError(1, "git diff")
         with self.assertRaises(subprocess.CalledProcessError):
             product.record(self.app, "arm64")
+
+
+    def test_readback(self):
+        (self.app.parent / "unrelated").write_text("outside")
+        directory = product.record(self.app, "arm64")
+        manifest = json.loads((directory / "manifest.json").read_text())
+        package = self.root / "artifact.zip"
+
+        def pack():
+            with zipfile.ZipFile(package, "w") as z:
+                z.write(directory / "cmux.app.tar", "cmux.app.tar")
+                z.writestr("manifest.json", json.dumps(manifest))
+            return "sha256:" + product.digest(package)
+
+        producer = manifest["producer"].copy()
+        digest = pack()
+
+        def check():
+            return consumer.compare(package, producer, digest, self.app, "arm64")
+
+        self.assertEqual(check(), 5)
+        with self.assertRaisesRegex(ValueError, "Actions digest"):
+            consumer.compare(package, producer, "sha256:" + "0" * 64, self.app, "arm64")
+        with self.assertRaisesRegex(ValueError, "inputs"):
+            consumer.compare(package, producer, digest, self.app, "arm64 x86_64")
+        for key in ("toolchain", "compile", "producer", "source_tree", "compile_sha256", "archive"):
+            with self.subTest(key=key), patch.dict(manifest, {key: {}}):
+                digest = pack()
+                with self.assertRaises(ValueError):
+                    check()
+
+    def test_bundle_differences(self):
+        self.populate_app()
+        resource = self.exe.with_name("resource")
+        resource.write_bytes(b"abc")
+        archive = self.root / "app.tar"
+        with tarfile.open(archive, "w") as bundle:
+            bundle.add(self.app, arcname="cmux.app")
+        key = product.digest(self.exe)
+
+        def check():
+            return consumer.compare_bundle(archive, self.app, key)
+
+        self.assertEqual(check(), 6)
+        self.exe.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "mode"):
+            check()
+        self.exe.chmod(0o755)
+        resource.write_bytes(b"abd")
+        with self.assertRaisesRegex(ValueError, "bytes"):
+            check()
+        resource.unlink()
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            check()
+        resource.write_bytes(b"abc")
+        link = self.exe.with_name("link")
+        link.unlink()
+        link.symlink_to("resource")
+        with self.assertRaisesRegex(ValueError, "link"):
+            check()
+        self.exe.write_bytes(b"executablX")
+        with self.assertRaisesRegex(ValueError, "main executable"):
+            check()
+
+    def test_actions_attempt(self):
+        sha = "1" * 40
+        repo = dict(full_name=consumer.REPO, id=123)
+        run = dict(repository=repo, head_repository=repo, id=54, run_attempt=2,
+                   head_sha=sha, head_branch="rc/v2.0.1", path=consumer.WORKFLOW,
+                   event="workflow_dispatch", conclusion="success")
+        job = dict(id=66, run_id=54, run_attempt=2, head_sha=sha, name="build-nightly-app",
+                   conclusion="success", steps=[dict(name="Retain unsigned compiled product for Stable",
+                                                     conclusion="success")])
+        artifact = dict(id=77, expired=False, name="cmux-compiled-v1-54-2", digest="sha256:" + "0" * 64,
+                        workflow_run=dict(id=54, head_sha=sha, repository_id=123, head_repository_id=123))
+        responses = {"runs/54/attempts/2": run, "jobs/66": job, "artifacts/77": artifact}
+        with patch.object(consumer, "api", responses.__getitem__):
+            def verify():
+                return consumer.evidence(sha, 54, 2, 66, 77)
+            self.assertEqual(verify()[0]["ref"], "refs/heads/rc/v2.0.1")
+            for obj, change in ((job, dict(run_attempt=1)), (job, dict(steps=[])),
+                                (run, dict(conclusion="failure")), (run, dict(head_branch="main")),
+                                (run, dict(head_repository={"id": 99})), (artifact, dict(expired=True)),
+                                (artifact, dict(name="cmux-compiled-v1-54-1"))):
+                with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
+                    verify()
 
 
 if __name__ == "__main__":

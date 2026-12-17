@@ -26,10 +26,7 @@ def digest(path):
     return value.hexdigest()
 
 
-def compile_product(app, archs):
-    """Run the Stable Release command with project defaults for icons and Swift flags."""
-    if archs not in ("arm64", "arm64 x86_64") or app.exists() or app.is_symlink():
-        raise ValueError("expected a clean Release destination and supported slices")
+def compile_spec(archs):
     command = [
         "xcodebuild", "-skipPackagePluginValidation", "-scheme", "cmux", "-configuration", "Release",
         "-derivedDataPath", "build-universal", "-destination", "generic/platform=macOS",
@@ -38,13 +35,32 @@ def compile_product(app, archs):
         "CODE_SIGNING_ALLOWED=NO", "build",
     ]
     settings = {"CMUX_NEXT_TUI_MODE": "deferred", "CMUX_SKIP_ZIG_BUILD": "1"}
+    return {"argv": command, "settings": settings}
+
+
+def toolchain():
+    return {
+        "xcode": output("xcodebuild", "-version"),
+        "sdk": output("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
+        "swift": output("xcrun", "swiftc", "--version"),
+        "clang": output("xcrun", "clang", "--version"),
+        "rust": output("rustc", "-Vv"),
+        "go": output("go", "version"),
+    }
+
+
+def compile_product(app, archs):
+    """Run the Stable Release command with project defaults for icons and Swift flags."""
+    if archs not in ("arm64", "arm64 x86_64") or app.exists() or app.is_symlink():
+        raise ValueError("expected a clean Release destination and supported slices")
+    spec = compile_spec(archs)
     env = os.environ.copy()
     for key in ("CHANNEL_ICON_NAME", "SWIFT_IMPORT_FLAGS", "OTHER_SWIFT_FLAGS", "XCODE_XCCONFIG_FILE",
                 "ASSETCATALOG_COMPILER_APPICON_NAME", "SWIFT_OPTIMIZATION_LEVEL"):
         env.pop(key, None)
     subprocess.run(["python3", "-I", "scripts/cmux-next/check_app_ffi_ops.py", "--check-modified"], check=True)
-    subprocess.run(command, env={**env, **settings}, check=True)
-    return {"argv": command, "settings": settings}
+    subprocess.run(spec["argv"], env={**env, **spec["settings"]}, check=True)
+    return spec
 
 
 def source_inputs():
@@ -106,14 +122,7 @@ def record(app, archs):
         "track": track,
         "architectures": actual,
         "compile": compile_inputs,
-        "toolchain": {
-            "xcode": output("xcodebuild", "-version"),
-            "sdk": output("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
-            "swift": output("xcrun", "swiftc", "--version"),
-            "clang": output("xcrun", "clang", "--version"),
-            "rust": output("rustc", "-Vv"),
-            "go": output("go", "version"),
-        },
+        "toolchain": toolchain(),
         "executable_sha256": digest(executable),
         "archive": {"name": archive.name, "sha256": digest(archive), "size": archive.stat().st_size},
     }
