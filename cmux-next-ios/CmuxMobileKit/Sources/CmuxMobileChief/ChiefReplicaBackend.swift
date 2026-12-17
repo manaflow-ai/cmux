@@ -166,7 +166,7 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
             do {
                 try await socket.send(.string(try ChiefCloudBackend.Core.text(frame)))
             } catch {
-                throw ConversationBackendError(code: -1, message: UserFacingError.message(error, fallback: "Couldn't send. Try again."))
+                throw ConversationBackendError(code: -1, message: UserFacingError.message(error, fallback: String(localized: "mobile.error.send", defaultValue: "Couldn't send. Try again.", bundle: .module)))
             }
             let outcome: Outcome
             if let known = early.removeValue(forKey: key) {

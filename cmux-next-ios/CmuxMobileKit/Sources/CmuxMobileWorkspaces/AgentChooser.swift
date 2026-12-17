@@ -168,7 +168,7 @@ struct AgentChooser: View {
             modelID = nil
             phase = .loaded(catalog)
         } catch {
-            phase = .failed(UserFacingError.message(error, fallback: "Couldn't load the agents. Try again."))
+            phase = .failed(UserFacingError.message(error, fallback: String(localized: "mobile.error.loadAgents", defaultValue: "Couldn't load the agents. Try again.", bundle: .module)))
         }
     }
 }

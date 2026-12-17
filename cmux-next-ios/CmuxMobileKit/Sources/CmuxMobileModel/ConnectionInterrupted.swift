@@ -7,7 +7,9 @@ import Foundation
 public struct ConnectionInterrupted: Error, Equatable, Sendable, LocalizedError {
     /// What a failure state says once the connection stayed down past the bound: what happened
     /// and what to do, never a raw timeout.
-    public static let message = "Can't reach your Mac right now. Make sure it's awake and cmux is open. This page reconnects on its own."
+    public static var message: String {
+        String(localized: "mobile.error.interrupted", defaultValue: "Can't reach your Mac right now. Make sure it's awake and cmux is open. This page reconnects on its own.", bundle: .module)
+    }
 
     public init() {}
 

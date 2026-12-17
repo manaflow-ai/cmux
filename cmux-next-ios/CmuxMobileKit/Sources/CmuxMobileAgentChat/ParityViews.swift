@@ -509,7 +509,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: String(localized: "mobile.error.restoreCheckpoint", defaultValue: "Couldn't restore the checkpoint. Try again.", bundle: .module)))
             }
             restoring = nil
         }
@@ -784,7 +784,7 @@ struct HandoffReviewScreen: View {
             do {
                 receipt = try await store.source.startHandoff(reviewed)
             } catch {
-                self.error = UserFacingError.message(error, fallback: "Couldn't start the handoff. Try again.")
+                self.error = UserFacingError.message(error, fallback: String(localized: "mobile.error.startHandoff", defaultValue: "Couldn't start the handoff. Try again.", bundle: .module))
             }
             starting = false
         }
