@@ -701,3 +701,28 @@ fn classic_missing_agent_directory_uses_launch_folder_before_the_shell_folder() 
     let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0];
     assert_eq!(tab.agent.as_ref().unwrap().working_directory.as_deref(), Some("/project"));
 }
+
+/// Classic's `NormallyEndedClaudeResumePolicy`: a Claude conversation that ended normally resumes on its own after
+/// an update when its local hook binding names it with automatic resume on, as classic restored it.
+#[test]
+fn a_normally_ended_claude_session_resumes_on_its_own_as_in_classic() {
+    let binding = |auto: bool, flavor: &str| {
+        json!({"source": "agent-hook", "kind": "claude", "checkpointId": "c-1", "autoResume": auto, "launchFlavor": {"kind": flavor}})
+    };
+    let ended = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let unmarked = json!({"kind": "claude", "sessionId": "c-1"});
+    let mid_turn = json!({"kind": "claude", "sessionId": "c-1", "hadActivePromptTurn": true});
+    let codex = json!({"kind": "codex", "sessionId": "c-1", "hadActivePromptTurn": false});
+    let codex_binding = json!({"source": "agent-hook", "kind": "codex", "checkpointId": "c-1", "autoResume": true});
+    let snapshot = decode_one(json!({"panels": [
+        terminal("ended", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("unmarked", json!({"agent": unmarked, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("no-consent", json!({"agent": ended, "resumeBinding": binding(false, "local"), "wasAgentRunning": false})),
+        terminal("ssh", json!({"agent": ended, "resumeBinding": binding(true, "ssh"), "wasAgentRunning": false})),
+        terminal("mid-turn", json!({"agent": mid_turn, "resumeBinding": binding(true, "local"), "wasAgentRunning": false})),
+        terminal("remote", json!({"agent": ended, "resumeBinding": binding(true, "local"), "wasAgentRunning": false, "isRemoteTerminal": true})),
+        terminal("codex", json!({"agent": codex, "resumeBinding": codex_binding, "wasAgentRunning": false})),
+    ]}));
+    let resumes: Vec<bool> = snapshot.windows[0].workspaces[0].layout.tabs().iter().map(|tab| tab.agent.as_ref().unwrap().auto_resume).collect();
+    assert_eq!(resumes, [true, true, false, false, false, false, false]);
+}
