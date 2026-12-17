@@ -211,6 +211,10 @@ def strip_zon_comments(text: str) -> str:
     """Drop `//` comments; a `//` inside a string literal (a URL) stays."""
     lines = []
     for line in text.splitlines():
+        # Without a comment marker, quote and escape tracking is unnecessary.
+        if "//" not in line:
+            lines.append(line)
+            continue
         in_string = False
         escaped = False
         cut = len(line)
@@ -231,6 +235,16 @@ def strip_zon_comments(text: str) -> str:
     return "\n".join(lines)
 
 
+def zon_manifest_files(root: Path):
+    """Yield manifests without descending into excluded .git directories."""
+    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        if "build.zig.zon" in files:
+            zon = Path(directory) / "build.zig.zon"
+            if zon.is_file():
+                yield zon
+
+
 def zon_declarations(roots: list[Path]) -> dict[str, tuple[str, str]]:
     """Map each declared package hash to its (dependency name, URL).
 
@@ -242,10 +256,8 @@ def zon_declarations(roots: list[Path]) -> dict[str, tuple[str, str]]:
     for root_index, root in enumerate(roots):
         if not root.is_dir():
             continue
-        for zon in root.rglob("build.zig.zon"):
+        for zon in zon_manifest_files(root):
             relative = zon.relative_to(root).parts
-            if ".git" in relative or not zon.is_file():
-                continue
             rank = int(root_index > 0 or relative[0] == ZIG_PKG_DIRECTORY)
             text = strip_zon_comments(zon.read_text(encoding="utf-8", errors="replace"))
             for raw_name, body in ZON_DEPENDENCY.findall(text):

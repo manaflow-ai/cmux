@@ -126,8 +126,10 @@ final class RemoteInputController {
     func scroll(deltaX: Double, deltaY: Double, precise: Bool,
                 phase: NSEvent.Phase, momentumPhase: NSEvent.Phase) {
         guard isActive else { return }
-        if let scrollEvent = scroll.add(deltaX: deltaX, deltaY: deltaY, precise: precise,
-                                        phase: phase, momentumPhase: momentumPhase) {
+        // Phased: the transport sends a plain `.scroll` to a host without `input.scroll_phase`.
+        if let scrollEvent = scroll.addPhased(
+            deltaX: deltaX, deltaY: deltaY, precise: precise,
+            phase: phase, momentumPhase: momentumPhase) {
             emit([scrollEvent])
         }
     }

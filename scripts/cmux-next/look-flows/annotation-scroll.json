@@ -1,5 +1,8 @@
 {
   "name": "annotation-scroll",
+  "fakeHarness": {
+    "id": "claude"
+  },
   "why": "A change to response annotations in a chat: a reply's words are selected and annotated, the numbered marker takes the person's theme, and the comment box rides the chat's scroll with its number.",
   "paths": [
     "webviews/src/annotations/**",
@@ -11,11 +14,11 @@
     {"wait": 2.0},
     {"shot": "annotation-reply"},
     {"look": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "timeout": 10}, "name": "Wait for the paragraph"},
-    {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads"}, "count": 3}, "name": "Select the paragraph"},
+    {"click": {"element": {"role": "AXStaticText", "labelContains": "Retry uploads", "nth": 1}, "count": 3}, "name": "Select the paragraph"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}, "name": "Wait for Add to chat"},
     {"wait": 1.0},
     {"shot": "annotation-selected"},
-    {"click": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "press": true}, "name": "Annotate the selection"},
+    {"click": {"element": {"role": "AXButton", "labelContains": "Add to chat"}}, "name": "Annotate the selection"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Response annotation"}, "timeout": 10}, "name": "The numbered marker is drawn"},
     {"wait": 1.0},
     {"type": {"text": "Take this from config."}, "name": "Write the comment"},

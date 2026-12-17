@@ -25,6 +25,8 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
   const checking = new Set<string>();
   // Harnesses whose chat start was refused (`probeErrorConfirmed`): unavailable until acpmux clears it.
   const confirmed = new Set<string>();
+  // Harnesses whose probe acpmux refused for the agent's own sign-in (`probeSignIn`).
+  const signIn = new Set<string>();
   const topModels = new Map<string, string[]>();
   for (const entry of entries as {
     harness?: unknown;
@@ -33,11 +35,13 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
     probeError?: unknown;
     probeChecking?: unknown;
     probeErrorConfirmed?: unknown;
+    probeSignIn?: unknown;
     peer?: unknown;
   }[]) {
     if (entry?.peer != null && entry.peer !== "") continue;
     if (typeof entry?.harness === "string" && entry.probeChecking === true) checking.add(entry.harness);
     if (typeof entry?.harness === "string" && entry.probeErrorConfirmed === true) confirmed.add(entry.harness);
+    if (typeof entry?.harness === "string" && entry.probeSignIn === true) signIn.add(entry.harness);
     const reason = harnessRefusal({ probeError: entry?.probeError });
     if (typeof entry?.harness === "string" && reason) refused.set(entry.harness, reason);
     if (typeof entry?.harness !== "string" || !Array.isArray(entry.models)) continue;
@@ -49,7 +53,11 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
     );
   }
   const withReason = (harness: Catalog[number]): Catalog[number] => {
-    if (harness.unavailable) return harness;
+    if (harness.unavailable) {
+      return !harness.signInRefusal && harness.probeFailed && signIn.has(harness.id)
+        ? { ...harness, signInRefusal: true as const }
+        : harness;
+    }
     const reason = refused.get(harness.id);
     if (reason)
       return {
@@ -57,7 +65,12 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
         unavailable: reason,
         probeFailed: true,
         ...(confirmed.has(harness.id) ? { refusalConfirmed: true as const } : {}),
+        ...(signIn.has(harness.id) ? { signInRefusal: true as const } : {}),
       };
+    if (signIn.has(harness.id)) {
+      const { checking: _checking, ...rest } = harness;
+      return { ...rest, signInRefusal: true as const };
+    }
     if (checking.has(harness.id)) return { ...harness, checking: true };
     if (harness.checking && byHarness.get(harness.id)?.some((model) => !isDefaultChoice(model))) {
       const { checking: _checking, ...ready } = harness;
@@ -70,7 +83,9 @@ export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
       ...harness,
       models: harness.models.some((model) => !isDefaultChoice(model))
         ? harness.models
-        : (byHarness.get(harness.id)?.length ? byHarness.get(harness.id)! : harness.models),
+        : byHarness.get(harness.id)?.length
+          ? byHarness.get(harness.id)!
+          : harness.models,
       ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
     }),
   );

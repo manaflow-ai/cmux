@@ -32,6 +32,8 @@ def load(name: str, path: Path):
 
 
 pool = load("pr_runner_pool", ROOT / "scripts/ci/pr_runner_pool.py")
+# The picker speaks the plain labels (mac-std, mac-light, ...) once it has PLAIN_OWNED_LABEL; before that, glaeda-*.
+PLAIN = hasattr(pool, "PLAIN_OWNED_LABEL")
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import warm_distance  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
@@ -418,8 +420,8 @@ def warm_lane(index: str = "") -> str:
 
 
 PR_XCODE = "/Applications/Xcode_26.6.app"
-MINI = "glaeda-std-xcode-26.6"
-LIGHT = "glaeda-light-xcode-26.6"
+MINI = "mac-std" if PLAIN else "glaeda-std-xcode-26.6"
+LIGHT = "mac-light" if PLAIN else "glaeda-light-xcode-26.6"
 OWNED_PINS = {**PINS, "CMUX_CI_XCODE_APP_PR": PR_XCODE}
 
 
@@ -732,8 +734,9 @@ class OwnedPools(unittest.TestCase):
             self.assertEqual(values["runner"], expected, (actor, attempt))
     def test_label_follows_the_lane_xcode_pin(self):
         self.assertEqual(pool.owned_pools(PR_XCODE), (MINI, LIGHT))
+        # Plain pools carry no Xcode version: the same labels for any pin.
         self.assertEqual(pool.owned_pools("/Applications/Xcode_27.0.1.app"),
-                         ("glaeda-std-xcode-27.0.1", "glaeda-light-xcode-27.0.1"))
+                         (MINI, LIGHT) if PLAIN else ("glaeda-std-xcode-27.0.1", "glaeda-light-xcode-27.0.1"))
         self.assertEqual(pool.owned_pools(""), ())
         self.assertEqual(pool.owned_pools("/Applications/Xcode.app"), ())
 
@@ -998,8 +1001,12 @@ class OwnedPools(unittest.TestCase):
             self.assertEqual(pool.slot_problems(raw, pin), [], raw)
         self.assertEqual(pool.slots('{"std": 40, "light": 4}', pin), {MINI: 40, LIGHT: 4})
         self.assertEqual(pool.slots('{"std": 40, "%s": 36}' % MINI, pin), {MINI: 36})
-        self.assertEqual(pool.slots("40", ""), {})
-        self.assertIn("names no Xcode version", pool.slot_problems("40", "")[0])
+        if PLAIN:
+            self.assertEqual(pool.slots("40", ""), {MINI: 40})
+            self.assertEqual(pool.slot_problems("40", ""), [])
+        else:
+            self.assertEqual(pool.slots("40", ""), {})
+            self.assertIn("names no Xcode version", pool.slot_problems("40", "")[0])
         self.assertEqual(pool.slots("0", pin), {})
         self.assertEqual(pool.slots("true", pin), {})
         self.assertEqual(owned_choice(fleet(), owned_slots="40").runner, MINI)
@@ -1017,6 +1024,11 @@ class OwnedPools(unittest.TestCase):
     def test_slot_problems_name_a_pin_with_no_gui_or_session_slot(self):
         # cmux-next-media.yml run 46409970234 (2026-11-30): one plain 27.2 slot kept the 27.2 pin routable,
         # but every gui label named 26.6, so the media tour had no runner on the pin.
+        if PLAIN:
+            # Plain labels carry no Xcode version, so a pin never lacks its gui or session runners.
+            raw = json.dumps({"mac-std": 60, "mac-gui": 10})
+            self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_27.2.app"), [])
+            return
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 1})
         problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
         self.assertEqual(len(problems), 1, problems)
@@ -1033,6 +1045,12 @@ class OwnedPools(unittest.TestCase):
         # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0. Rewriting the pin
         # to the slots' 26.6 let a job that asked for 27.2 build with 26.6, so the pin stays and the drift is named.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
+        if PLAIN:
+            # Plain labels name no Xcode: the pin stays and there is nothing to drift from.
+            plain_raw = json.dumps({"mac-std": 60, "mac-gui": 10, "mac-ios-sim": 36})
+            self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.2.app", plain_raw),
+                             ("/Applications/Xcode_27.2.app", ""))
+            return
         routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.2.app", raw)
         self.assertEqual(routed, "/Applications/Xcode_27.2.app")
         self.assertIn("xcode-pin-missing", drift)
@@ -1286,9 +1304,11 @@ class PerJobPlacement(unittest.TestCase):
         self.assertEqual((off["runner"], off["owned_jobs"]), (LARGE, ""))
 
 
-ROOT_MINI = "glaeda-root-std-xcode-26.6"
-SIDE_MINI = "glaeda-side-std-xcode-26.6"
-GUI_MINI = "glaeda-gui-std-xcode-26.6"
+ROOT_MINI = "mac-root-std" if PLAIN else "glaeda-root-std-xcode-26.6"
+SIDE_MINI = "mac-std" if PLAIN else "glaeda-side-std-xcode-26.6"
+GUI_MINI = "mac-gui" if PLAIN else "glaeda-gui-std-xcode-26.6"
+# The console gui runner label gui-token jobs take: mac-gui-console once the script has it (cmux-infra#9734), else GUI_MINI.
+GUI_CONSOLE = getattr(pool, "MAC_GUI_CONSOLE", GUI_MINI) if PLAIN else GUI_MINI
 
 
 class QueueBehindBusyRunners(unittest.TestCase):
@@ -1709,12 +1729,15 @@ class RootRunners(unittest.TestCase):
     def test_side_lanes_take_the_side_label_beside_a_root_count(self):
         self.assertTrue(pool.persistent(SIDE_MINI))
         self.assertEqual((pool.side_label(MINI), pool.pool_label(SIDE_MINI)), (SIDE_MINI, MINI))
-        self.assertEqual((pool.side_label(ROOT_MINI), pool.side_label(SIDE_MINI), pool.side_label(SMALL)), ("", "", ""))
+        # A plain pool's side runners carry the pool's own label, so its side label is itself.
+        self.assertEqual((pool.side_label(ROOT_MINI), pool.side_label(SIDE_MINI), pool.side_label(SMALL)),
+                         ("", SIDE_MINI if PLAIN else "", ""))
         rooted = pool.Choice(MINI, PR_XCODE, "", LARGE, 5, root_runner=ROOT_MINI, root_budget=3)
         self.assertEqual(pool.side_runner(rooted, {MINI: 36, ROOT_MINI: 16}), SIDE_MINI)
         # A live listing records a missing side label as zero, so side lanes
         # fall back to the pool label rather than queueing on an absent label.
-        self.assertEqual(pool.side_runner(rooted, {MINI: 36, ROOT_MINI: 16, SIDE_MINI: 0}), MINI)
+        if not PLAIN:
+            self.assertEqual(pool.side_runner(rooted, {MINI: 36, ROOT_MINI: 16, SIDE_MINI: 0}), MINI)
         self.assertEqual(pool.side_runner(pool.Choice(LIGHT, PR_XCODE, "", LARGE, 2,
                                                       root_runner=pool.root_label(LIGHT), root_budget=1),
                                           {LIGHT: 4, pool.root_label(LIGHT): 2}), pool.side_label(LIGHT))
@@ -1730,11 +1753,12 @@ class RootRunners(unittest.TestCase):
         routed = pool.routing_slots("{}", PR_XCODE, runners)
         self.assertEqual(routed[MINI], 1)
         self.assertEqual(routed[ROOT_MINI], 1)
-        self.assertEqual(routed[SIDE_MINI], 0)
+        # A plain pool's side label is the pool's own, so it is never missing while the pool is online.
+        self.assertEqual(routed[SIDE_MINI], 1 if PLAIN else 0)
 
     def test_gui_jobs_take_the_gui_label_beside_a_root_and_gui_count(self):
-        gui = "glaeda-gui-std-xcode-26.6"
-        self.assertTrue(pool.persistent(gui))
+        gui = GUI_CONSOLE
+        self.assertTrue(PLAIN or pool.persistent(gui))
         self.assertEqual((pool.gui_label(MINI), pool.pool_label(gui)), (gui, MINI))
         self.assertEqual((pool.gui_label(ROOT_MINI), pool.gui_label(gui), pool.gui_label(SMALL)), ("", "", ""))
         self.assertEqual((pool.root_label(gui), pool.side_label(gui)), ("", ""))
@@ -1745,7 +1769,8 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.gui_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 50, gui: 10}), "")
         self.assertEqual(pool.gui_runner(pool.Choice(LARGE, "", ""), {MINI: 50, ROOT_MINI: 19, gui: 10}), "")
         # The class form counts, and a gui count above the pool's machines is a typo.
-        self.assertEqual(pool.slots('{"std": 50, "root-std": 19, "gui-std": 10}', PR_XCODE)[gui], 10)
+        # The variable's class form counts toward the logged-in runners' label (GUI_MINI).
+        self.assertEqual(pool.slots('{"std": 50, "root-std": 19, "gui-std": 10}', PR_XCODE)[GUI_MINI], 10)
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
 
@@ -1753,11 +1778,11 @@ class RootRunners(unittest.TestCase):
         # glaeda#1530: a mini's console gui runner and its extra session runners carry
         # glaeda-session-<class>-xcode-<version>. Jobs that need a logged-in session but not the
         # console gui token take it, so they run beside a console GUI job.
-        session = "glaeda-session-std-xcode-26.6"
-        self.assertTrue(pool.persistent(session))
+        session = GUI_MINI if PLAIN else "glaeda-session-std-xcode-26.6"
+        self.assertTrue(PLAIN or pool.persistent(session))
         self.assertEqual((pool.session_label(MINI), pool.pool_label(session)), (session, MINI))
-        self.assertEqual(pool.session_label("glaeda-light-xcode-26.6"), "glaeda-session-light-xcode-26.6")
-        for label in (session, "glaeda-gui-std-xcode-26.6", ROOT_MINI, SMALL, ""):
+        self.assertEqual(pool.session_label(LIGHT), session if PLAIN else "glaeda-session-light-xcode-26.6")
+        for label in (session, GUI_MINI, ROOT_MINI, SMALL, ""):
             self.assertEqual(pool.session_label(label), "", label)
         self.assertEqual((pool.root_label(session), pool.side_label(session), pool.gui_label(session)), ("", "", ""))
         # The class form counts. A mini with guiRunners 2 carries it on two runners, so a count above
@@ -2126,6 +2151,39 @@ def spread(runners, *, hot=(), seed=""):
     return (json.loads(labels)[1] if labels else "", hit)
 
 
+
+@unittest.skipUnless(hasattr(pool, "owned_name"), "the shared owned/hosted classifier lands with the plain labels")
+class OwnedLabelClassifier(unittest.TestCase):
+    """One classifier says owned or hosted for every picker, in either label vocabulary (no hand-rolled prefix checks)."""
+
+    def test_an_owned_label_is_owned_not_hosted_for_ios_side_and_e2e(self):
+        for label in (MINI, LIGHT, ROOT_MINI, GUI_MINI, "mac-std", "mac-light", "mac-root-std", "mac-gui",
+                      "mac-ios-sim", "glaeda-std-xcode-26.6", "glaeda-aws-std-xcode-26.6", "cmux-mac"):
+            with self.subTest(label=label):
+                self.assertTrue(pool.owned_name(label))
+                self.assertFalse(ios_pool.hosted_macos(label))
+        for label in ("blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26", "macos-26", "ubuntu-latest", ""):
+            with self.subTest(label=label):
+                self.assertFalse(pool.owned_name(label))
+        for label in ("blacksmith-6vcpu-macos-26", "macos-26"):
+            self.assertTrue(ios_pool.hosted_macos(label), label)
+
+    def test_a_plain_pool_is_a_persistent_side_label_and_a_role_label_is_not(self):
+        self.assertTrue(pool.persistent("mac-std") and pool.is_side_label("mac-std"))
+        self.assertTrue(pool.persistent("mac-light") and pool.is_side_label("mac-light"))
+        for label in ("mac-root-std", "mac-gui", "blacksmith-6vcpu-macos-26", ""):
+            self.assertFalse(pool.is_side_label(label), label)
+        self.assertTrue(pool.has_role("mac-root-std", ("root",)))
+        self.assertFalse(pool.has_role("mac-std", ("root", "gui", "session")))
+        self.assertTrue(pool.has_role("mac-gui", ("gui",)))
+        self.assertTrue(pool.is_aws_label("glaeda-aws-std-xcode-26.6"))
+        self.assertFalse(pool.is_aws_label("mac-std"))
+
+    def test_ios_pool_slots_drop_role_labels_in_either_vocabulary(self):
+        slots = json.dumps({MINI: 40, ROOT_MINI: 10, GUI_MINI: 5})
+        self.assertEqual(ios_pool.pool_slots(slots, PR_XCODE), {MINI: 40})
+
+
 class SpreadFirstAdmission(unittest.TestCase):
     """Compile admission goes to an idle root runner on a mini with no root job running."""
 
@@ -2133,7 +2191,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.runner_member("cmux7s-glaeda"), "cmux7s")
         self.assertEqual(pool.runner_member("cmux7s-glaeda-2"), "cmux7s")
         self.assertEqual(pool.runner_member("mini-a-glaeda-12"), "mini-a")
-        for name in ("", "cmux15", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
+        for name in ("", "blacksmith-6vcpu-macos-26", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
             self.assertEqual(pool.runner_member(name), "", name)
 
     def test_spreads_to_an_empty_mini(self):
@@ -2229,8 +2287,8 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(spread(runners)[0], "glaeda-runner-mini-b-glaeda")
         self.assertEqual(spread(runners[:1]), ("", False))
         # A runner named outside glaeda's scheme has no known mini.
-        stray = {"name": "cmux15", "status": "online", "busy": False,
-                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-cmux15"}]}
+        stray = {"name": "blacksmith-6vcpu-macos-26", "status": "online", "busy": False,
+                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-blacksmith-6vcpu-macos-26"}]}
         self.assertEqual(spread([stray]), ("", False))
 
 
@@ -2264,11 +2322,13 @@ class LiveCapacity(unittest.TestCase):
         runners = [mini_runner("mini-a", 0, MINI, ROOT_MINI), mini_runner("mini-a", 1, gui),
                    mini_runner("mini-b", 0, MINI, ROOT_MINI, status="offline"), mini_runner("mini-c", 0, MINI)]
         # Live: a label routes while an online runner carries it; the variable's counts and omissions do not count.
+        # Plain side runners carry the pool's own label, so there is no separate zero side entry to record.
         self.assertEqual(pool.routing_slots('{"std": 40}', PR_XCODE, runners),
-                         {MINI: 2, ROOT_MINI: 1, gui: 1, SIDE_MINI: 0, pool.side_label(LIGHT): 0})
+                         {MINI: 2, ROOT_MINI: 1, gui: 1} if PLAIN
+                         else {MINI: 2, ROOT_MINI: 1, gui: 1, SIDE_MINI: 0, pool.side_label(LIGHT): 0})
         self.assertEqual(pool.routing_slots('{"std": 40, "root-std": 19, "gui-std": 10}', PR_XCODE,
                                             [mini_runner("mini-c", 0, MINI)]),
-                         {MINI: 1, SIDE_MINI: 0, pool.side_label(LIGHT): 0})
+                         {MINI: 1} if PLAIN else {MINI: 1, SIDE_MINI: 0, pool.side_label(LIGHT): 0})
         # Unreadable runners: the variable, as before.
         self.assertEqual(pool.routing_slots('{"std": 40, "root-std": 19}', PR_XCODE, None),
                          {MINI: 40, ROOT_MINI: 19})
@@ -2622,7 +2682,8 @@ class Wiring(unittest.TestCase):
                          "${{ steps.next-route.outputs.release_build || steps.detect.outputs.release_build }}")
 
 
-IOS_SIM = "glaeda-ios-sim"
+# The simulator capability label the script emits (plain mac-ios-sim after cmux-infra#9726, glaeda-ios-sim before).
+IOS_SIM = ios_pool.SIM_LABEL
 SIGNING_WORKFLOWS = ("ios-testflight.yml", "ios-app-store.yml", "ios-appstore-upload.yml")
 IOS_SLOTS = {MINI: 40, ROOT_MINI: 10, IOS_SIM: 2}
 
@@ -2861,7 +2922,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(json.loads(route.retry_runs_on), SMALL)
 
     def test_pipeline_uses_a_configured_idle_simulator_in_pool_order(self):
-        aws = MINI.replace("glaeda-", "glaeda-aws-")
+        aws = "glaeda-aws-std-xcode-26.6"
         wrong = aws.replace("26.6", "26.5")
         office = mini_runner("office", 0, MINI, IOS_SIM)
         cloud = mini_runner("cloud", 0, MINI, aws, IOS_SIM)  # AWS also advertises the office alias.
@@ -2928,7 +2989,7 @@ class IOSRouting(unittest.TestCase):
                 self.assertEqual(json.loads(output["retry_runs_on"]), SMALL)
 
     def test_pipeline_aws_shares_the_simulator_limit_with_office_jobs(self):
-        aws = MINI.replace("glaeda-", "glaeda-aws-")
+        aws = "glaeda-aws-std-xcode-26.6"
         runner = mini_runner("cloud", 0, aws, IOS_SIM)
         kit = {"id": 1, "path": ".github/workflows/cmux-next-ios-kit.yml", "run_attempt": 1}
         job = {"name": "CmuxMobileKit tests (macOS swift test, iOS simulator)", "labels": [MINI, IOS_SIM],
@@ -3742,7 +3803,7 @@ class IOSRouting(unittest.TestCase):
         kwargs = dict(ios_owned="1", owned="1", owned_slots=json.dumps(IOS_SLOTS), pr_xcode_app=PR_XCODE,
                       max_queued="", measure=lambda: load, now=NOW)
         self.assertTrue(ios_pool.resolve("test-ios", "auto", "", order="", **kwargs).persistent)
-        light = MINI.replace("-std-", "-light-")
+        light = LIGHT
         self.assertFalse(ios_pool.resolve("test-ios", "auto", "", order=f"{light},{SMALL}", **kwargs).persistent)
 
     def test_live_free_counts_idle_pool_runners_and_simulator_minis(self):
@@ -4152,9 +4213,9 @@ class IOSRouting(unittest.TestCase):
 class E2EQueueRounds(unittest.TestCase):
     """e2e_runner_pool.py queues for an owned pool within CI_PR_POOL_QUEUE_ROUNDS, as pull requests do."""
 
-    LIGHT = "glaeda-light-xcode-26.6"
-    ROOT_LIGHT = "glaeda-root-light-xcode-26.6"
-    SLOTS = {MINI: 32, "glaeda-light-xcode-26.6": 4, ROOT_MINI: 15, "glaeda-root-light-xcode-26.6": 2}
+    LIGHT = "mac-light" if PLAIN else "glaeda-light-xcode-26.6"
+    ROOT_LIGHT = "mac-root-light" if PLAIN else "glaeda-root-light-xcode-26.6"
+    SLOTS = {MINI: 32, LIGHT: 4, ROOT_MINI: 15, ROOT_LIGHT: 2}
 
     def snapshot(self):
         """The janitor snapshot of 2026-09-25 12:34:57 UTC that run 36136190497 read."""
@@ -4184,7 +4245,7 @@ class E2EQueueRounds(unittest.TestCase):
         for since, runner in ((2, MINI), (3, self.LIGHT)):
             choice = self.choice("2", since)
             self.assertEqual(choice.runner, runner, since)
-            self.assertTrue(choice.root_runner.startswith(pool.ROOT_PREFIX))
+            self.assertEqual(choice.root_runner, pool.root_label(choice.runner))
             self.assertIn("queue places", choice.reason)
             self.assertNotIn("free for this run now", choice.reason)
         self.assertFalse(pool.persistent(self.choice("2", 13).runner))
@@ -4390,7 +4451,7 @@ class LiveIdleRunners(unittest.TestCase):
                              live_now={MINI: 9}, live_runs={MINI: 3}, live_unknown=2)
         kwargs = dict(machines=29, jobs=10, root_jobs=1, queue_rounds="2", split="1", routed=routed,
                       live_owned={MINI: 3, ROOT_MINI: 3}, live_online={MINI: 29, ROOT_MINI: 15})
-        fixed = owned_choice(fleet(busy=26), owned_slots=json.dumps({MINI: 29, ROOT_MINI: 19, GUI_MINI: 10}),
+        fixed = owned_choice(fleet(busy=26), owned_slots=json.dumps({MINI: 29, ROOT_MINI: 19, GUI_CONSOLE: 10}),
                              **kwargs)
         self.assertEqual((fixed.runner, fixed.root_runner), (MINI, ROOT_MINI))
         self.assertGreaterEqual(fixed.root_budget, 1)
@@ -4399,8 +4460,10 @@ class LiveIdleRunners(unittest.TestCase):
                                               gui_runners=True)[0])
         # Without gui runners on std (another pool's gui count does not count), a newer
         # run's jobs after admission take root runners too: its whole peak is charged.
+        # (Plain names have one gui label for every pool, so there the gui count is simply left out.)
+        other_gui = {} if PLAIN else {"glaeda-gui-light-xcode-26.6": 4}
         whole = owned_choice(fleet(busy=26), owned_slots=json.dumps({MINI: 29, ROOT_MINI: 19, LIGHT: 4,
-                                                                     "glaeda-gui-light-xcode-26.6": 4}), **kwargs)
+                                                                     **other_gui}), **kwargs)
         self.assertEqual((whole.runner, whole.root_runner, whole.root_budget), (MINI, ROOT_MINI, 0))
         self.assertIn("0 of 15 root runners free", whole.reason)
 

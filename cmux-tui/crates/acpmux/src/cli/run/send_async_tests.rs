@@ -30,8 +30,8 @@ async fn quick_status_keeps_a_queued_receipt_when_the_read_stalls() {
 async fn quick_status_respects_the_remaining_caller_deadline() {
     let queued = json!({"deliveryId": "d1", "status": "queued"});
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(25);
-    let status = quick_status(&queued, Some(deadline), std::future::pending::<Result<Value>>())
-        .await;
+    let status =
+        quick_status(&queued, Some(deadline), std::future::pending::<Result<Value>>()).await;
     assert_eq!(status, queued);
     assert_eq!(tokio::time::Instant::now(), deadline);
     let polled = std::cell::Cell::new(false);

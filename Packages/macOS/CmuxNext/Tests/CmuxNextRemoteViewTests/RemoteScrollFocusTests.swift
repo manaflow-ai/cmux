@@ -22,7 +22,7 @@ import Testing
         scroll(controller, 0.009)
         #expect(sink.events.isEmpty)
         scroll(controller, 0.002)
-        #expect(sink.events == [.scroll(dx: 1, dy: -1, precise: true)])
+        #expect(sink.events == [.scrollPhased(dx: 1, dy: -1, precise: true, phase: 0, momentum: 0)])
     }
 
     @Test func losingFocusClearsTheRemainderAndIgnoresInactiveScroll() {
@@ -41,7 +41,7 @@ import Testing
         scroll(controller, 0.002)
         #expect(sink.events.isEmpty)
         scroll(controller, 0.008)
-        #expect(sink.events == [.scroll(dx: 1, dy: -1, precise: true)])
+        #expect(sink.events == [.scrollPhased(dx: 1, dy: -1, precise: true, phase: 0, momentum: 0)])
     }
 
     @Test func explicitlyReleasingInputClearsTheRemainder() {
@@ -57,6 +57,6 @@ import Testing
         scroll(controller, 0.002)
         #expect(sink.events.isEmpty)
         scroll(controller, 0.008)
-        #expect(sink.events == [.scroll(dx: 1, dy: -1, precise: true)])
+        #expect(sink.events == [.scrollPhased(dx: 1, dy: -1, precise: true, phase: 0, momentum: 0)])
     }
 }

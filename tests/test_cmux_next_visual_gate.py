@@ -1162,6 +1162,10 @@ class WiringTests(unittest.TestCase):
         following = re.search(r"\n  [a-z0-9-]+:\n", rest[len(name) + 3:])
         return rest[:following.start() + len(name) + 3] if following else rest
 
+    def parsed_jobs(self):
+        """nightly.yml's jobs parsed, YAML aliases resolved."""
+        return workflow_jobs.jobs(ROOT / ".github/workflows/nightly.yml")
+
     def jobs(self):
         """Return the workflow's top-level job bodies and their direct needs."""
         starts = list(re.finditer(r"(?m)^  ([a-z0-9-]+):\n", self.nightly))
@@ -1259,8 +1263,10 @@ class WiringTests(unittest.TestCase):
         # starts only once the build is ready, so it never runs beside the build for nothing.
         self.assertEqual(line(verdict, "needs"), line(gate, "needs").replace("]", ", verify-final-dmg-nightly]"))
         # A runner of its own, never the gate's Mac, and never Blacksmith (nightlies run only on ours).
-        runs_on = line(verdict, "runs-on")
-        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
+        # runs-on may be a YAML alias (#80506 dedupes nightly.yml with anchors): read the parsed value.
+        runs_on = workflow_jobs.runs_on(self.parsed_jobs()["visual-gate-nightly-verdict"])
+        # #85390 renamed the nightly-only fallback glaeda-nightly-only-m4pro -> mac-nightly-only.
+        self.assertIn("'mac-nightly-only'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("route-visual-gate-nightly", runs_on)
@@ -1274,11 +1280,13 @@ class WiringTests(unittest.TestCase):
         # re-run, which starts the gate beside this job, the queue budget plus the gate's own timeout.
         self.assertIn('budget=(--queue-budget-minutes 5 --hold-minutes 10 --since-job "Verify final nightly DMG")', verdict)
         self.assertIn("budget=(--queue-budget-minutes 15 --gate-timeout-minutes 75)", verdict)
-        self.assertIn("GATE_MODE: ${{ needs.route-visual-gate-nightly.outputs.mode }}", verdict)
+        # GATE_MODE is the *visual-gate-mode alias since #80506: read the parsed step env.
+        verdict_steps = self.parsed_jobs()["visual-gate-nightly-verdict"].get("steps") or []
+        self.assertIn("${{ needs.route-visual-gate-nightly.outputs.mode }}",
+                      [(step.get("env") or {}).get("GATE_MODE") for step in verdict_steps])
         self.assertIn("timeout-minutes: 75", gate)
-        # 100 min, or 220 in one-mini mode (132f7cef: one-mini jobs get 120 more for the capacity wait).
-        self.assertEqual(re.search(r"timeout-minutes: (.+)", verdict).group(1).strip(),
-                         "${{ vars.CI_NIGHTLY_MINI != '' && 220 || 100 }}")
+        # 100 min (#75070 folded CI_NIGHTLY_MINI, set nowhere, out of the one-mini 220).
+        self.assertEqual(re.search(r"timeout-minutes: (.+)", verdict).group(1).strip(), "${{ 100 }}")
         self.assertIn("persist-credentials: false", verdict)
         self.assertIn("sparse-checkout: |\n            scripts/ci/nightly_next_canary_mode.py\n", verdict)
         self.assertIn("blocks: ${{ steps.await.outputs.blocks }}", verdict)
@@ -1324,7 +1332,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("issues: read", find)
         self.assertNotIn("Read the visual gate's verdicts", find)
         job = self.job("recover-nightly-next-notarization")
-        self.assertIn("run: bash scripts/ci/nightly-steps/recover-continue-pending-notarization.sh",
+        # #83206 (RFD 0217) runs the step through create-dmg-kit.sh.
+        self.assertIn("run: bash scripts/create-dmg-kit.sh run bash scripts/ci/nightly-steps/recover-continue-pending-notarization.sh",
                       (ROOT / ".github/workflows/nightly.yml").read_text())
         self.assertNotIn("VISUAL_GATE_MODE", job)
         self.assertNotIn("VISUAL_GATE_VERDICTS", job)
@@ -1348,7 +1357,11 @@ class WiringTests(unittest.TestCase):
     def test_the_gate_is_placed_only_on_an_idle_runner_and_judges_every_state(self):
         route = self.job("route-visual-gate-nightly")
         self.assertIn("cmux_next_media_runner.py --same-repo true --idle-now", route)
-        self.assertIn("permission-organization-self-hosted-runners: read", route)
+        # The App token's inputs sit in the &glaeda-app-with anchor since #80506: read the parsed steps.
+        self.assertIn("read", [
+            (step.get("with") or {}).get("permission-organization-self-hosted-runners")
+            for step in self.parsed_jobs()["route-visual-gate-nightly"].get("steps") or []
+        ])
         self.assertIn("verdict=unavailable", route)
         self.assertIn("GITHUB_STEP_SUMMARY", route)
         self.assertIn("--min-passes 3", route)
