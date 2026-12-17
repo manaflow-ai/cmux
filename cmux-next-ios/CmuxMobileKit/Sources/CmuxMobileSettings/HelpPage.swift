@@ -124,9 +124,11 @@ struct DiagnosticsSharingNotice: View {
                     Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
                 }
                 Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
+                    // On the disclosure, not the stack: a stack's identifier replaces its children's, and the
+                    // policy link lost `settings.diagnostics.policy` (DiagnosticsSharingUITests).
+                    .accessibilityIdentifier("settings.diagnostics.notice")
                 DiagnosticsSharingPolicyLink()
             }
-            .accessibilityIdentifier("settings.diagnostics.notice")
         }
     }
 }
