@@ -22,7 +22,7 @@ public struct DaemonAppHostLaunchSupport {
     public nonisolated static func decision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?, binary: URL,
                                            bundledBinary: Bool) async -> DaemonVersionDecision {
         let appHostExpected = bundledBinary ? await available(beside: binary) : false
-        decision(running: identity, bundled: bundled,
-                 appHostExpected: appHostExpected)
+        return decision(running: identity, bundled: bundled,
+                        appHostExpected: appHostExpected)
     }
 }
