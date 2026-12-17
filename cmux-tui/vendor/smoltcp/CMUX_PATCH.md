@@ -291,3 +291,31 @@ unchanged:
 
 Remove this vendor copy when the smoltcp version used by cmux starts at the
 RFC 6928 window and has these commits.
+
+## A round trip that grows on the same route
+
+A path can get slower with no route change to report (a shaper turned on after the
+connection opened, a network that degraded). The estimate then sat under the real round
+trip: the tail-loss probe and the RTO fired before every ACK, each resend voided the sample
+in progress (Karn), and nothing could raise the estimate again. Measured with a 4 ms
+estimate on a path that became 300 ms: about ten segments a second sent twice with nothing
+lost, BBR's window on its floor for its ten-second minimum-RTT window, a 600 KB upload in
+16 s for 4 s.
+
+- The receiver reports a segment it already has in full as a duplicate, in the first SACK
+  block (DSACK, RFC 2883 section 4). Detector:
+  `test_sack_receiver_reports_a_duplicate_segment_first`.
+- A probe or an RTO keeps the RTT sample in progress, unused: the ACK that covers it may
+  be for either copy. If the peer then reports that resend as a duplicate, the first copy
+  had arrived and the ACK timed it: the estimate starts over from that round trip (as the
+  Eifel response restarts the RTO after a spurious timeout, RFC 4015), the window an RTO
+  cut for it is given back (Linux undoes a cut on a DSACK the same way), and the
+  controller's path model starts over as after `route_changed()`. With no duplicate
+  reported (an older peer, or a real loss) nothing changes: the sample is dropped as
+  before. Detectors: `test_an_ack_after_a_probe_is_not_timed`,
+  `test_a_probe_reported_as_a_duplicate_restarts_the_rtt_estimate`,
+  `test_a_duplicate_of_other_data_leaves_the_rtt_estimate`,
+  `test_a_timeout_reported_as_a_duplicate_gives_the_window_back`.
+- A duplicate ACK that carries a DSACK block answers a copy the peer did not need. It does
+  not count toward the duplicate threshold: three of them after a spurious timeout's
+  resent flight declared the head lost and ended BBR's startup.

@@ -26,6 +26,7 @@ import type {
   DevicesState,
 } from "../ops";
 import { Highlight } from "./Highlight";
+import { useHeldValue } from "../heldValue";
 
 function stripEllipsis(label: string): string {
   return label.replace(/(\.\.\.|…)+$/u, "").trim();
@@ -628,6 +629,8 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
   const [agentsError, runAgents] = useRun();
   const titleId = useId();
   const agentsTitleId = useId();
+  const [sharingOn, holdSharing] = useHeldValue(sharing.on);
+  const [agentsMayShare, holdAgents] = useHeldValue(sharing.agentsMayShare);
   return (
     <section className="group" data-devices-group="sharing">
       <h3 className="group-title">{labels.sharingSection}</h3>
@@ -642,10 +645,10 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
             </div>
             <div className="row-control">
               <Switch
-                checked={sharing.on}
+                checked={sharingOn}
                 disabled={sharing.busy}
                 labelId={titleId}
-                onToggle={(on) => void run({ action: "setSharing", on })}
+                onToggle={(on) => holdSharing(on, () => run({ action: "setSharing", on }))}
               />
             </div>
           </div>
@@ -662,10 +665,10 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
             </div>
             <div className="row-control">
               <Switch
-                checked={sharing.agentsMayShare}
+                checked={agentsMayShare}
                 disabled={sharing.busy}
                 labelId={agentsTitleId}
-                onToggle={(on) => void runAgents({ action: "setAgentsMayShare", on })}
+                onToggle={(on) => holdAgents(on, () => runAgents({ action: "setAgentsMayShare", on }))}
               />
             </div>
           </div>

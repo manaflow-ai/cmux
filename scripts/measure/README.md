@@ -56,6 +56,35 @@ Regression detector: `python3.9 tests/test_accounts_nightly_transport.py` checks
 subprocess arguments/environment, launcher/parser compatibility and failure before probe
 actions, including doctor refusal and terminal MCP denial.
 
+## Standalone Rust leaf-test rebuilds
+
+On a dedicated worker, run the registered benchmark against a clean disposable
+checkout at the exact measured revision. The harness checkout may differ from the
+measured checkout, so the same harness can measure a parent and its extraction commit.
+
+```sh
+scripts/bench/cmux-bench rust-leaf-rebuild --host anywhere --build SHA \
+  --arg disposable=1 --arg checkout=CHECKOUT \
+  --arg package=cmux-terminal-find --arg filter=wait_pattern \
+  --arg source=cmux-tui/crates/cmux-terminal-find/src/wait_pattern.rs \
+  --arg workload=terminal-wait --arg expected=2 --arg rounds=3
+```
+
+For the pre-extraction revision, use `package=cmux-tui-core` and the old source
+path with the same workload and filter. Keep the worker and toolchain fixed and
+alternate revisions over independent runs. This bench measures target-cold
+(registry/native dependencies may be warm), resident, and one-edit test commands
+with a private target and no intervening product binary build. It reports elapsed
+seconds and non-fresh Cargo artifact records, not exact rustc invocation counts.
+Raw logs and the v2 receipt retain the exact SHA, measured worker, toolchain and
+executed test names. The comparison keys include fingerprints of the worker,
+compiler/Cargo versions and sorted test inventory; differing keys produce unmatched
+rows. Import preserves the measured host and requires the exact `--build SHA`.
+Compare the raw inventories as well as the ledger rows. The original source is
+restored after an edit, including a failed compile. Use a disposable checkout
+only; never run it over a person's working copy. The existing binary-first
+incremental rebuild harness continues to measure its separate workload.
+
 ## Native macOS app compilation
 
 Run `scripts/bench/cmux-bench native-app-build --host fleet --arg configuration=nightly --arg ref=SHA`.
