@@ -18,26 +18,41 @@ extension LiveCoordinator {
     /// GETs the bytes and renders. On unless the relay catch-up switch (`relay.deltaCatchup`) is turned off; the hub takes a cold list only until its live watch is ready.
     func relayColdOpen(_ session: MacSession, on link: any MacLink) async {
         let macID = session.macID
-        func isCurrent() -> Bool {
-            session.currentLink === link && sessions[macID] === session
-        }
-        guard RelayCatchUp.enabled(), isCurrent(), !session.acpmux.isReady else { return }
+        guard RelayCatchUp.enabled(), session.currentLink === link, sessions[macID] === session,
+              !session.acpmux.isReady else { return }
         guard let keys = pairing?.push, let trust = keys.trust(),
               let mac = trust.macs[macID.lowercased()], let source = PushSignature.hexData(mac.identityKey)
         else { return }
         let phone = catchUps.cursors(for: macID)
         let viewer = RelayPushKey(keys: keys, user: trust.user)
         let chats = session.acpmux.catchUpChats().map(\.sessionID)
+        await relayColdOpen(session, on: link,
+                            calls: phone.relayColdOpenCalls(sourceDevice: macID, viewerDevice: identity.link, chats: chats)) { call in
+            guard let reply = try await self.api.relayCacheSnapshot(pathAndQuery: call.path) else { return nil }
+            return try phone.relayColdOpen(
+                surface: call.surface, envelope: reply.data, asOfMs: reply.cachedAtMs,
+                viewer: viewer, sourcePublic: source
+            )
+        }
+    }
+
+    /// Applies decoded relay first screens. The fetch is injected so the race between an async
+    /// relay response and a replacement link/session stays deterministic in the live test suite.
+    func relayColdOpen(
+        _ session: MacSession, on link: any MacLink, calls: [RelayColdOpenCall],
+        fetch: @escaping (RelayColdOpenCall) async throws -> RelayColdOpen?
+    ) async {
+        let macID = session.macID
+        func isCurrent() -> Bool {
+            session.currentLink === link && sessions[macID] === session
+        }
+        guard RelayCatchUp.enabled(), isCurrent(), !session.acpmux.isReady else { return }
         var asOf: Date?
-        for call in phone.relayColdOpenCalls(sourceDevice: macID, viewerDevice: identity.link, chats: chats) {
+        for call in calls {
             guard isCurrent() else { return }
             guard !session.acpmux.isReady else { break }
             do {
-                guard let reply = try await api.relayCacheSnapshot(pathAndQuery: call.path),
-                      let opened = try phone.relayColdOpen(
-                          surface: call.surface, envelope: reply.data, asOfMs: reply.cachedAtMs,
-                          viewer: viewer, sourcePublic: source)
-                else { continue }
+                guard let opened = try await fetch(call) else { continue }
                 guard isCurrent() else { return }
                 guard !session.acpmux.isReady else { break }
                 var applied: Set<String> = []
