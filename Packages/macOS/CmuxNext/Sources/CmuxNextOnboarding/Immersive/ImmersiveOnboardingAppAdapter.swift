@@ -42,6 +42,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 @MainActor
 public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
     var daemon: DaemonService { get }
+    var firstRunSetup: FirstRunSetup? { get } // carries onboarding's cmux Classic answer to the launch's import
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
     func localBrowserTabIDs() -> [String]
@@ -275,11 +276,9 @@ public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
     func splashSidebarMetricsData() -> Data? { nil }; func ensureOnboardingWindow() async -> NSWindow? { realAppWindow() }
-    func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
-        daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
-    }
+    func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] { daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) } }
 
-    var ownsDedicatedOnboardingWindow: Bool { false }
+    var ownsDedicatedOnboardingWindow: Bool { false }; var firstRunSetup: FirstRunSetup? { nil }
     var onboardingWindowID: String? { nil }
     func dedicatedOnboardingWorkspaceIDs() -> [String] { [] }
     func tearDownDedicatedOnboardingWindow() async {}

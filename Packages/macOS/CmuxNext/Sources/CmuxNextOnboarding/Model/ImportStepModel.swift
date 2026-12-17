@@ -70,7 +70,9 @@ public final class ImportStepModel {
     /// Rows going into an existing cmux profile (`BrowserSourceProfile.id`
     /// to profile id); the rest get their own matching profile.
     public private(set) var targets: [String: String] = [:]
-    @ObservationIgnored private let services: any OnboardingServices
+    @ObservationIgnored let services: any OnboardingServices
+    /// Open Settings' drag panel for the helper that holds Full Disk Access (ImportStepModel+FullDiskAccess).
+    @ObservationIgnored var fullDiskAccessPanel: FullDiskAccessHelperPanel?
     /// The first-run picker only offers installed browsers.
     @ObservationIgnored var browserFilter: ((ImportBrowser, URL?) -> Bool)?
     @ObservationIgnored private var task: Task<Void, Never>?; @ObservationIgnored private var importRunID = 0
@@ -262,7 +264,7 @@ public final class ImportStepModel {
             // A folder grant or rescan can discover new profiles without changing existing selections.
             let keptSelection = selectedProfiles.intersection(profileIDs).union(newProfileIDs)
             if keptSelection != selectedProfiles { selectedProfiles = keptSelection }
-            phase = .ready
+            phase = .ready; fullDiskAccessChecked()
         }
     }
 
@@ -505,9 +507,5 @@ public final class ImportStepModel {
         self.task = nil
         if case .importing = phase { phase = .cancelled }
         if phase == .detecting { phase = .idle }
-    }
-
-    public func openFullDiskAccessSettings() {
-        services.openExternal(.systemSettingsFullDiskAccess)
     }
 }

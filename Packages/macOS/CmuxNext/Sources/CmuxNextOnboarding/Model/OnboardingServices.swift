@@ -21,6 +21,9 @@ public protocol OnboardingServices: AnyObject {
     func authorizePasswordRead(reason: String) async -> Bool
     /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
+    /// The app that holds Full Disk Access for Safari's import (the helper,
+    /// ``CmuxNextBrowserImport/ProtectedFileReader``); nil when cmux reads Safari itself.
+    func fullDiskAccessHolder() async -> URL?
     /// Sign in to cmux (the onboarding Cloud screens): cmux.com's sign-in page in the browser.
     func signInToCmux()
     /// A cmux NEXT plan's checkout (`next_plus`, `next_pro`, `next_max`), or with nil the billing page,
@@ -71,6 +74,7 @@ public extension OnboardingServices {
     var firstRunChoices: (any FirstRunChoicesSource)? { nil }
     var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
     func canImportPasswords() async -> Bool { false }
+    func fullDiskAccessHolder() async -> URL? { await ProtectedFileReader.sharedHolder() }
     func importFromFiles(into profile: String?) {}
     func signInToCmux() {}
     func openBilling(plan: String?) {}

@@ -5266,6 +5266,268 @@
         }
       }
     },
+    "onboarding.import.fda.grant": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Disk Access"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الوصول الكامل إلى القرص"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Potpuni pristup disku"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fuld diskadgang"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Festplattenvollzugriff"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acceso total al disco"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accès complet au disque"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso completo al disco"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フルディスクアクセス"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Disk Access"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 디스크 접근 권한"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full disktilgang"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pełny dostęp do dysku"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acesso Total ao Disco"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступ к диску"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเข้าถึงดิสก์เต็มรูปแบบ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tam Disk Erişimi"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повний доступ до диска"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quyền truy cập toàn ổ đĩa"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全磁盘访问权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整磁碟取用權"
+          }
+        }
+      }
+    },
+    "onboarding.import.fda.helperRestarts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning it on restarts only this small helper, not cmux. Your import continues where you left it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيله يعيد تشغيل هذا المساعد الصغير فقط، وليس cmux. يستمر الاستيراد من حيث توقفت."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uključivanje ponovo pokreće samo ovaj mali pomoćni program, ne cmux. Uvoz se nastavlja tamo gdje ste stali."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du slår den til, genstartes kun denne lille hjælper, ikke cmux. Din import fortsætter, hvor du slap."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Einschalten startet nur dieser kleine Helfer neu, nicht cmux. Dein Import geht dort weiter, wo du aufgehört hast."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al activarlo solo se reinicia este pequeño asistente, no cmux. La importación continúa donde la dejaste."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’activer ne redémarre que ce petit assistant, pas cmux. Votre importation reprend là où vous l’avez laissée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attivandolo si riavvia solo questo piccolo assistente, non cmux. L’importazione riprende da dove l’hai lasciata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると再起動するのはこの小さなヘルパーだけで、cmux は再起動しません。読み込みは中断したところから続きます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការបើកវាចាប់ផ្ដើមឡើងវិញតែកម្មវិធីជំនួយតូចនេះប៉ុណ្ណោះ មិនមែន cmux ទេ។ ការនាំចូលរបស់អ្នកបន្តពីកន្លែងដែលអ្នកបានឈប់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "켜면 이 작은 도우미만 다시 시작되며 cmux는 다시 시작되지 않습니다. 가져오기는 멈춘 곳에서 이어집니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når du slår den på, startes bare denne lille hjelperen på nytt, ikke cmux. Importen fortsetter der du slapp."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włączenie uruchamia ponownie tylko ten mały pomocnik, nie cmux. Import będzie kontynuowany od miejsca, w którym go zostawiono."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ativar reinicia apenas este pequeno assistente, não o cmux. Sua importação continua de onde você parou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При включении перезапускается только этот небольшой помощник, а не cmux. Импорт продолжится с того места, где вы остановились."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเปิดใช้จะรีสตาร์ตเฉพาะตัวช่วยเล็กๆ นี้ ไม่ใช่ cmux การนำเข้าของคุณจะทำต่อจากจุดที่ค้างไว้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açmak yalnızca bu küçük yardımcıyı yeniden başlatır, cmux’u değil. İçe aktarma kaldığınız yerden devam eder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увімкнення перезапускає лише цього невеликого помічника, а не cmux. Імпорт продовжиться з того місця, де ви зупинилися."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật lên chỉ khởi động lại trình trợ giúp nhỏ này, không phải cmux. Quá trình nhập tiếp tục từ chỗ bạn dừng lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后只会重新启动这个小助手，不会重新启动 cmux。导入会从中断处继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後只會重新啟動這個小幫手，不會重新啟動 cmux。匯入會從中斷處繼續。"
+          }
+        }
+      }
+    },
     "onboarding.import.fda.subtitle": {
       "extractionState": "manual",
       "localizations": {

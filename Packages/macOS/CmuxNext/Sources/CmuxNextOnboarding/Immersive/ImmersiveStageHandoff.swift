@@ -358,7 +358,8 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// it moves there and goes back to its own display when the person returns (`goHome`). Not for an
     /// agent's Sign In, whose terminal tab stays with the cmux window on onboarding's display.
     private func followDisplay(_ target: NSScreen, reason: OnboardingHandoffReason) {
-        guard let controller, !reason.showsAppWindow else { return state.placed(.otherDisplay) }
+        // The windowed stage covers no display, so the other display's window is in plain view: it stays put.
+        guard let controller, !reason.showsAppWindow, !ImmersiveStageMode.current.isWindowed else { return state.placed(.otherDisplay) }
         if home == nil { home = controller.resolveLockedStageScreen() }
         controller.lockedStageScreen = target
         controller.lockedStageScreenFrame = target.frame

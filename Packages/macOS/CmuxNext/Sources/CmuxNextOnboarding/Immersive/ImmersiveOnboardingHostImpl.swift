@@ -30,6 +30,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var savedTourSettings: SettingsFileValues?
     /// The on-disk copy of `savedTourSettings`, so a walk cut off by a quit or an update still puts it back.
     let tourSettingsStore: ImmersiveTourSettingsStore
+    let welcomeExit = ImmersiveWelcomeExit()
     var didHideSidebarBeforeTour = false
     var allowingInternalAction = false
     var tourBrowserTabID: String?
@@ -123,7 +124,8 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.agentIcon(agent, side: side)
     }
 
-    public func probeClassicImport() async -> ImmersiveClassicImportAvailability { await adapter.probeClassicImport() }
+    public func probeClassicImport() async -> ImmersiveClassicImportAvailability { await ImmersiveWelcomeExit.probe(daemon: adapter.daemon) }
+    public func requestAfterOnboarding(_ intent: ImmersiveExitIntent) { welcomeExit.request(intent, setup: adapter.firstRunSetup) }
     public func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
         await demoTracker.runClassicImport(adapter: adapter, restoreTourDemoSettingsIfNeeded: { if self.hasAppliedTourDemoSettings { await self.restoreTourDemoSettings() } },
                                            clearOriginalWorkspace: { self.originalWorkspaceID = nil }, progress: progress)
@@ -366,19 +368,16 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     public func onboardingDidFinish(completed: Bool) {
         isClosingForExit = true
         stopTourDemos()
-        apiConfirmTask?.cancel()
-        apiConfirmTask = nil
-        docsConfirmTask?.cancel()
-        docsConfirmTask = nil
-        beat1PrewarmTask?.cancel()
-        beat1PrewarmTask = nil
+        apiConfirmTask?.cancel(); apiConfirmTask = nil
+        docsConfirmTask?.cancel(); docsConfirmTask = nil
+        beat1PrewarmTask?.cancel(); beat1PrewarmTask = nil
         setPersonalizeBackgroundComposerHidden(false)
         clearTourSidebarFilter()
         adapter.setNewTabPrewarm(count: nil)
-        if hasAppliedTourDemoSettings {
-            Task { [weak self] in
-                await self?.restoreTourDemoSettings()
-            }
+        // The settings the Tour cleared come back; then the welcome's Import from cmux Classic or Skip to Terminal runs.
+        Task { [weak self] in // task-owner: one-shot exit: restore, then the welcome's choice
+            guard let self else { return }
+            await self.welcomeExit.run(adapter: self.adapter, store: self.tourSettingsStore) { await self.restoreTourDemoSettings() }
         }
         setOnboardingActionLock(active: false, allowedActionIDs: [], onBlockedAction: nil)
         adapter.notifyOnboardingFinished(completed: completed)

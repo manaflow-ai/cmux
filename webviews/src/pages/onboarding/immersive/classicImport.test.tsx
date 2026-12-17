@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
 import { createStrings } from "../../shared/i18n";
 import table from "../generated/strings.json";
-import { ImmersiveOnboardingRoot } from "./ImmersiveOnboarding";
+import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./ImmersiveOnboarding";
 import { basePayload } from "./testPayload";
 
 const restore = installDom();
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 afterAll(restore);
 
-test("Import stage shows only browser data and never renders an inline cmux Classic card", async () => {
+test("Import stage shows only browser data when cmux Classic left nothing to import", async () => {
   const client = {
     call: async () => ({}) as never,
     subscribe: async () => () => {},
@@ -38,4 +38,63 @@ test("Import stage shows only browser data and never renders an inline cmux Clas
   expect(el.querySelector(".imm-classic-card")).toBeNull();
   expect(el.querySelector(".imm-card-title")?.textContent).toBe("Import Browser Data");
   expect(el.textContent).not.toContain("cmux Classic");
+});
+
+async function renderImport(classicImport: ImmersivePayload["classicImport"]) {
+  const sent: Array<Record<string, unknown>> = [];
+  const client = {
+    call: async (_op: string, params: unknown) => {
+      sent.push(params as Record<string, unknown>);
+      return {} as never;
+    },
+    subscribe: async () => () => {},
+    handle: () => () => {},
+  };
+  const el = document.createElement("div");
+  document.body.append(el);
+  const reactRoot = createRoot(el);
+  mounted.push({ root: reactRoot, el });
+  await act(async () =>
+    reactRoot.render(
+      <ImmersiveOnboardingRoot
+        client={client}
+        initial={{ ...basePayload(), classicImport }}
+        strings={createStrings(table, ["en"])}
+      />,
+    ),
+  );
+  return { el, sent };
+}
+
+const classic = (phase: string, wanted?: boolean) => ({ phase, progress: 0, workspaces: 0, settingsOnly: false, wanted });
+
+test("Import step offers cmux Classic's workspaces checked by default and reports that answer once drawn", async () => {
+  const { el, sent } = await renderImport(classic("available"));
+  const row = el.querySelector('[data-testid="imm-import-classic-option"]');
+  expect(row?.textContent).toContain("Import my cmux Classic workspaces");
+  expect(row?.textContent).toContain("They open here when setup ends.");
+  const box = row?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  expect(box?.checked).toBe(true);
+  expect(sent.filter((params) => params.action === "classicImportWanted")).toEqual([
+    { action: "classicImportWanted", on: true },
+  ]);
+  sent.length = 0;
+  await act(async () => box?.click());
+  expect(sent.filter((params) => params.action === "classicImportWanted")).toEqual([
+    { action: "classicImportWanted", on: false },
+  ]);
+});
+
+test("Import step's cmux Classic row keeps the person's unchecked answer and hides when nothing is left to import", async () => {
+  const unchecked = await renderImport(classic("available", false));
+  const box = unchecked.el.querySelector<HTMLInputElement>('[data-testid="imm-import-classic-option"] input');
+  expect(box?.checked).toBe(false);
+  expect(unchecked.sent.filter((params) => params.action === "classicImportWanted")).toEqual([
+    { action: "classicImportWanted", on: false },
+  ]);
+  for (const phase of ["checking", "unavailable", "alreadyImported"]) {
+    const { el, sent } = await renderImport(classic(phase));
+    expect(el.querySelector('[data-testid="imm-import-classic-option"]')).toBeNull();
+    expect(sent.filter((params) => params.action === "classicImportWanted")).toEqual([]);
+  }
 });

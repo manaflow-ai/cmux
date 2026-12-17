@@ -97,9 +97,9 @@ final class ImmersiveWindowLockCoordinator {
     }
 
     func initialDedicatedWindowFrame() -> NSRect? {
-        guard let c = controller, c.isPresented, let screen = resolveLockedStageScreen() else { return nil }
-        let notchTop = SplashStageGeometry.notchTop(for: screen)
-        return c.tourBandFrames(screenFrame: screen.frame, notchTop: notchTop).app
+        guard let c = controller, c.isPresented, resolveLockedStageScreen() != nil else { return nil }
+        let (stageFrame, notchTop) = c.stageGeometry()
+        return c.tourBandFrames(screenFrame: stageFrame, notchTop: notchTop).app
     }
 
     func adoptDedicatedWindowBeforePresent(_ appWindow: NSWindow) -> Bool {
@@ -180,8 +180,10 @@ final class ImmersiveWindowLockCoordinator {
 
         var needsRestack = restack
         let screen = resolveLockedStageScreen()
-        if let screenFrame = screen?.frame {
-            if let backdrop = c.backdropWindow, OnboardingWindowLock.frameDiffers(backdrop.lockedFrame, screenFrame) {
+        // Windowed, the stage is the stage window's rect, and that window is the person's to move.
+        let stageFrame: NSRect? = ImmersiveStageMode.current.isWindowed ? c.stageGeometry().frame : screen?.frame
+        if let screenFrame = stageFrame {
+            if let backdrop = c.backdropWindow, backdrop.locksGeometry, OnboardingWindowLock.frameDiffers(backdrop.lockedFrame, screenFrame) {
                 backdrop.setLockedFrame(screenFrame, display: false); needsRestack = true
             }
             if let overlay = c.overlayWindow, OnboardingWindowLock.frameDiffers(overlay.lockedFrame, screenFrame) {
@@ -202,8 +204,9 @@ final class ImmersiveWindowLockCoordinator {
             if let target = c.lockedAppWindowFrame, OnboardingWindowLock.frameDiffers(appWindow.frame, target) {
                 setLockedAppWindowFrame(target, on: appWindow)
                 needsRestack = true
-                if c.state.stage == .splash, let screen {
-                    let splashRect = c.splashAppFrame(screenFrame: screen.frame, notchTop: SplashStageGeometry.notchTop(for: screen))
+                if c.state.stage == .splash, screen != nil {
+                    let (splashStage, splashNotch) = c.stageGeometry()
+                    let splashRect = c.splashAppFrame(screenFrame: splashStage, notchTop: splashNotch)
                     c.opticalScaler.applyTracked(window: appWindow, visualRect: splashRect, alpha: c.splashWindowRevealedAlpha)
                 }
             }

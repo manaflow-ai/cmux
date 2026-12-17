@@ -8,12 +8,15 @@ public protocol ImmersiveClassicImportCapable: AnyObject {
     func probeClassicImport() async -> ImmersiveClassicImportAvailability
     /// Runs the consented cmux Classic import (workspaces, groups, settings, chats) with 0...1 progress updates.
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult
+    /// Keeps what the welcome screen asked for, to run once onboarding closed and the person's settings are back.
+    func requestAfterOnboarding(_ intent: ImmersiveExitIntent)
 }
 
 @MainActor
 public extension ImmersiveClassicImportCapable {
     func probeClassicImport() async -> ImmersiveClassicImportAvailability { .unavailable }
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult { .nothingSaved }
+    func requestAfterOnboarding(_ intent: ImmersiveExitIntent) {}
 }
 
 /// Wire payload for `ImmersivePagePayload.classicImport`.
@@ -23,6 +26,7 @@ nonisolated struct ImmersiveClassicImportPayload: Encodable, Equatable, Sendable
     var workspaces: Int
     var settingsOnly: Bool
     var message: String?
+    var wanted: Bool
 
     @MainActor
     init(_ state: ImmersiveClassicImportState) {
@@ -31,6 +35,7 @@ nonisolated struct ImmersiveClassicImportPayload: Encodable, Equatable, Sendable
         self.workspaces = state.workspaces
         self.settingsOnly = state.settingsOnly
         self.message = state.message
+        self.wanted = state.wanted
     }
 }
 

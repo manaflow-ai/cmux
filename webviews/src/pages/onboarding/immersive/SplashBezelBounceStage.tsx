@@ -1697,6 +1697,30 @@ export function SplashBezelBounceStage({
           <span>{tr(strings, "onboarding.imm.splash.getStarted", "Get Started")}</span>
           <span className="imm-bb-keycap">↵</span>
         </Button>
+        <div className="imm-bb-alt-actions">
+          {state.classicImport?.phase === "available" && (
+            <Button
+              bare
+              type="button"
+              className="imm-bb-alt-btn"
+              data-testid="imm-splash-import-classic"
+              disabled={expanding}
+              onClick={() => send("leave", { intent: "importClassic" })}
+            >
+              {tr(strings, "onboarding.imm.splash.importClassic", "Import from cmux Classic")}
+            </Button>
+          )}
+          <Button
+            bare
+            type="button"
+            className="imm-bb-alt-btn"
+            data-testid="imm-splash-skip-terminal"
+            disabled={expanding}
+            onClick={() => send("leave", { intent: "terminal" })}
+          >
+            {tr(strings, "onboarding.imm.splash.skipToTerminal", "Skip to Terminal")}
+          </Button>
+        </div>
       </div>
 
       <div

@@ -35,6 +35,8 @@ public struct ImmersiveClassicImportState: Sendable, Equatable {
     public var workspaces: Int
     public var settingsOnly: Bool
     public var message: String?
+    /// The Import step's row: import Classic's workspaces once onboarding closes (checked by default).
+    public var wanted = true
 
     public init(
         phase: Phase = .idle,

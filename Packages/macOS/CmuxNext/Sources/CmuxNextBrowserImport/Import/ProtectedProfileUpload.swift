@@ -33,9 +33,12 @@ public struct ProtectedProfileUpload: Sendable {
     }
 
     public let home: URL
+    /// Reads a file this app may not open (Safari's, without Full Disk Access for cmux) through the helper.
+    let reader: ProtectedFileReader
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, reader: ProtectedFileReader = .shared) {
         self.home = home
+        self.reader = reader
     }
 
     /// `url` is under one of the home's protected folders, as written or with its links resolved
@@ -62,13 +65,9 @@ public struct ProtectedProfileUpload: Sendable {
     /// `data`, bytes the app already holds, sent into an upload as `name`, held while `body` runs.
     public func bytes<T>(_ data: Data, as name: String, over transport: BrowserDataReader.Transport,
                          _ body: (Source) async throws -> T) async throws -> T {
-        try await upload(sending: { id in
-            // Empty bytes are one empty chunk, as an empty file is.
-            for offset in stride(from: 0, to: max(data.count, 1), by: Self.chunkBytes) {
-                let start = data.startIndex + offset
-                try await append(Data(data[start..<min(start + Self.chunkBytes, data.endIndex)]), as: name, to: id, over: transport)
-            }
-        }, over: transport) { try await body(Source(path: name, upload: $0)) }
+        try await upload(sending: { id in try await sendBytes(data, as: name, to: id, over: transport) }, over: transport) {
+            try await body(Source(path: name, upload: $0))
+        }
     }
 
     /// `profile` itself when it is not protected; else the files the readers open there
@@ -143,7 +142,12 @@ public struct ProtectedProfileUpload: Sendable {
     /// (`tooLarge`: over its cap) throws.
     private func send(_ file: URL, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
         let attributes = try? FileManager.checked.attributesOfItem(atPath: file.path)
-        guard attributes?[.type] as? FileAttributeType == .typeRegular, let handle = try? FileHandle(forReadingFrom: file) else { return }
+        guard attributes?[.type] as? FileAttributeType == .typeRegular else { return }
+        guard let handle = try? FileHandle(forReadingFrom: file) else {
+            // macOS refused this app (Safari's files need Full Disk Access): the helper reads them under its own grant.
+            guard ProtectedFileReader.helperReads(file, home: home), case .data(let data) = await reader.read(file) else { return }
+            return try await sendBytes(data, as: name, to: id, over: transport)
+        }
         defer { try? handle.close() }
         // The size when it was opened bounds the chunks (a file still growing ends there).
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
@@ -151,6 +155,14 @@ public struct ProtectedProfileUpload: Sendable {
             let chunk = try handle.read(upToCount: Self.chunkBytes) ?? Data()
             try await append(chunk, as: name, to: id, over: transport)
             if chunk.count < Self.chunkBytes { return }
+        }
+    }
+
+    /// `data` in ``chunkBytes`` chunks (empty bytes are one empty chunk, as an empty file is).
+    private func sendBytes(_ data: Data, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
+        for offset in stride(from: 0, to: max(data.count, 1), by: Self.chunkBytes) {
+            let start = data.startIndex + offset
+            try await append(Data(data[start..<min(start + Self.chunkBytes, data.endIndex)]), as: name, to: id, over: transport)
         }
     }
 

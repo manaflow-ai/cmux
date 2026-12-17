@@ -4,6 +4,7 @@ import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
 import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgents";
+import { ImmersiveClassicOption } from "./ImmersiveClassicOption";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
@@ -204,6 +205,16 @@ export interface ImmersivePayload {
   importerCanStart?: boolean;
   importerFlowProgress?: number | null;
   workStyle: "gui" | "terminal";
+  /** cmux Classic import state; `phase: "available"` shows the welcome's Import from cmux Classic and the Import step's row. */
+  classicImport?: {
+    phase: string;
+    progress: number;
+    workspaces: number;
+    settingsOnly: boolean;
+    message?: string | null;
+    /** The Import step's cmux Classic row: import once onboarding closes (checked by default). */
+    wanted?: boolean;
+  } | null;
   chromeStyle?: string;
   chromeStyles?: Array<{ id: string; name: string }>;
   density: string;
@@ -250,7 +261,8 @@ const HANDOFF_WAIT_STEPS: Record<
     whereKey: "onboarding.imm.handoff.where.systemSettings",
     whereFallback: "System Settings",
     stepKey: "onboarding.imm.handoff.step.fullDiskAccess",
-    stepFallback: "Turn on cmux under Full Disk Access.",
+    stepFallback:
+      "Turn on the cmux helper under Full Disk Access. Only that small helper restarts, not cmux, and your import picks up here.",
   },
   folderAccess: {
     whereKey: "onboarding.imm.handoff.where.folder",
@@ -1045,6 +1057,11 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
           variant="immersive"
           fallbackIcon={CMUX_DARK_ICON_DATA_URI}
           darkTemplateSrcs={darkTemplateSrcs}
+          beforeList={
+            state.classicImport?.phase === "available" ? (
+              <ImmersiveClassicOption wanted={state.classicImport.wanted ?? true} send={send} strings={strings} />
+            ) : null
+          }
           actions={actions}
           labels={{
             title: tr(strings, "onboarding.imm.import.title", "Import Browser Data"),

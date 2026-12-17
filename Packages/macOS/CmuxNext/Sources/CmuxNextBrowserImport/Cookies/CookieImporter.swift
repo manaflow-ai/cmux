@@ -24,7 +24,10 @@ public struct CookieImporter: Sendable {
     /// main actor, so the whole app hung until the prompt was answered.
     @concurrent public func run(_ profile: BrowserSourceProfile, into target: String, filter: CookieDomainFilter = CookieDomainFilter([String]()),
                     now: Date = Date()) async throws -> CookieImportReport {
-        let read = try Self.read(profile, keys: keys, now: now)
+        // Safari's cookie store needs Full Disk Access: read here, else by the helper under its own grant.
+        var safari: ProtectedFileReader.Read?
+        if let file = Self.safariCookieFile(profile) { safari = await ProtectedFileReader.shared.read(file) }
+        let read = try Self.read(profile, keys: keys, now: now, safariCookies: safari)
         var report = CookieImportReport(undecryptable: read.undecryptable, partitioned: read.partitioned, expired: read.expired)
         let cookies = filter.keepsAll ? read.cookies : read.cookies.filter(filter.keeps)
         var start = 0
@@ -41,7 +44,15 @@ public struct CookieImporter: Sendable {
 
     /// Reads (and decrypts) the cookies of one profile. Blocks on the
     /// Keychain prompt for Chromium browsers.
-    static func read(_ profile: BrowserSourceProfile, keys: any SafeStorageKeyProviding, now: Date) throws -> CookieReadResult {
+    /// Safari's cookie store for `profile` (`path` is ~/Library/Safari; the store is in Safari's container).
+    static func safariCookieFile(_ profile: BrowserSourceProfile) -> URL? {
+        guard profile.browser.family == .safari, let relative = profile.browser.safariCookieFile else { return nil }
+        return profile.path.deletingLastPathComponent().deletingLastPathComponent().appending(path: relative)
+    }
+
+    /// - Parameter safariCookies: Safari's store, already read (``ProtectedFileReader``); nil reads it here.
+    static func read(_ profile: BrowserSourceProfile, keys: any SafeStorageKeyProviding, now: Date,
+                     safariCookies: ProtectedFileReader.Read? = nil) throws -> CookieReadResult {
         #if CMUX_NO_BROWSER_DATA_IMPORT || CMUX_NO_COOKIE_IMPORT
         // The cx-f58x notary test builds read no other browser's cookie files
         // (CMUX_NO_COOKIE_IMPORT is the cookies-only notary bisect build).
@@ -60,10 +71,13 @@ public struct CookieImporter: Sendable {
         case .firefox:
             return try FirefoxCookieReader().read(profile.path.appending(path: "cookies.sqlite"), now: now)
         case .safari:
-            // `path` is ~/Library/Safari; the cookie file is in Safari's container.
-            guard let relative = browser.safariCookieFile else { return CookieReadResult(cookies: []) }
-            let home = profile.path.deletingLastPathComponent().deletingLastPathComponent()
-            let file = home.appending(path: relative)
+            guard let file = safariCookieFile(profile) else { return CookieReadResult(cookies: []) }
+            switch safariCookies {
+            case .data(let data): return try SafariBinaryCookies().parse(data, now: now)
+            case .denied: throw CookieImportError.needsFullDiskAccess
+            case .missing: return CookieReadResult(cookies: [])
+            case nil: break
+            }
             switch FileAccess.probe(file) {
             case .denied: throw CookieImportError.needsFullDiskAccess
             case .missing: return CookieReadResult(cookies: [])

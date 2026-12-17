@@ -45,6 +45,7 @@ final class OnboardingHandoffServices: OnboardingServices {
         router.begin(url == .systemSettingsFullDiskAccess ? .fullDiskAccess : .externalLink)
         inner.openExternal(url)
     }
+    func fullDiskAccessHolder() async -> URL? { await inner.fullDiskAccessHolder() }
     func importFromFiles(into profile: String?) {
         router.begin(.importFiles)
         inner.importFromFiles(into: profile)
