@@ -72,6 +72,11 @@ public final class RemoteLayerHelper {
     private var drag: RemoteLayerDragSession?
     private var listening: RemoteLayerListener?
     private var sentContext: UInt32 = 0
+    /// The pane's size is drawn and committed on this connection (``apply(_:live:)``). Until then the context is not
+    /// named: it holds the size the helper started at. Named from the layout inside the first resize (the stage lays
+    /// out, ``contentChanged()`` runs), it reached cmux before that resize's commit, and cmux showed a small picture
+    /// in the pane's corner for the frames the first draw took (4 frames of a map helper, 2026-12-17).
+    private var sizeCommitted = false
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
@@ -213,6 +218,7 @@ public final class RemoteLayerHelper {
         })
         self.channel = channel
         sentContext = 0
+        sizeCommitted = false
         lastTextState = nil
         pendingGeometry = nil
         motion = RemoteLayerMotionBurst()
@@ -503,7 +509,8 @@ public final class RemoteLayerHelper {
         // After the commit: cmux's frames held on these (older sizes, drawn over by this one) show together with it.
         fences.forEach { RemoteLayerFenceInbox.release($0.port) }
         // The fence this commit carried, not the one asked for: one let go is answered by the inbox (`fenceReleased`).
-        // Before the context, so cmux places a new context on the canvas.
+        // Before the context, so cmux places a new context on the canvas, and shows it for this size.
+        sizeCommitted = true
         send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasPlaced ? canvasSize.width : nil,
                             canvasHeight: canvasPlaced ? canvasSize.height : nil, committed: committed)))
         publishContext()
@@ -594,7 +601,7 @@ public final class RemoteLayerHelper {
 
     private func publishContext() {
         let id = window.contextID
-        guard id != 0, id != sentContext else { return }
+        guard sizeCommitted, id != 0, id != sentContext else { return }
         sentContext = id
         send(.context(.init(id: id)))
     }
