@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Build the deltas without the key",
+  "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+}

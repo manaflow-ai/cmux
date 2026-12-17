@@ -45,6 +45,8 @@ pub struct TreeDecorations {
     /// Cause text of each terminal's last host loss, keyed by public
     /// terminal id (tab JSON `end.cause` for a `host_lost` end).
     pub terminal_loss_causes: HashMap<String, Value>,
+    /// What the tab of a terminal on its way lists (terminal_respawn/shown.rs), by public id.
+    pub pending_shown: HashMap<String, terminal_respawn::shown::PendingShown>,
 }
 
 /// Why a terminal has no runtime surface while its host may still run its
@@ -319,6 +321,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            pending_shown: self.pending_shown_snapshot(None, false),
         }
     }
 
@@ -418,6 +421,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes,
+            pending_shown: self.pending_shown_snapshot(Some(&terminals), false),
         };
         (decorations, directories)
     }
@@ -474,6 +478,7 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            pending_shown: self.pending_shown_snapshot(None, false),
         }
     }
 
@@ -494,17 +499,7 @@ impl Mux {
         self.tab_tree_decorations_in_state(state, &surfaces)
     }
 
-    /// Each placed PTY tab's git branch, from the HEAD cache only (no
-    /// filesystem read), for an in-process frontend's tree snapshot. The
-    /// caller holds the state lock, as [`Self::tree_decorations_in_state`].
-    pub fn tab_git_branches_in_state(&self, state: &State) -> HashMap<SurfaceId, String> {
-        self.resolve_tab_directories(surface_directories_in_state(state), false)
-            .into_iter()
-            .filter_map(|(surface, directory)| Some((surface, directory.git_branch?)))
-            .collect()
-    }
-
-    fn resolve_tab_directories(
+    pub(in crate::mux) fn resolve_tab_directories(
         &self,
         directories: Vec<(SurfaceId, String)>,
         refresh: bool,

@@ -1377,3 +1377,23 @@ fn the_journal_id_survives_a_reopen_and_differs_between_journals() {
     let (other, _, _) = open(&SimStorage::new(91));
     assert_ne!(other.journal_id(), id, "two journals with one id");
 }
+
+/// A segment at its file's size limit (`EFBIG`, `RLIMIT_FSIZE`: the duress bench's disk leg on a
+/// host with no tmpfs) never took another byte: the writer retried into it without end, every
+/// record after it stayed not durable, and acpmux stopped the daemon after 10 s, so every session
+/// read dead (false-dead 10 of 29). The next retry goes into a new segment: the record becomes
+/// durable, nothing reads as a full disk, and the writer is not failing.
+#[test]
+fn a_segment_at_its_size_limit_moves_on_to_a_new_segment() {
+    let storage = SimStorage::new(61);
+    let (journal, _, _) = open(&storage);
+    assert_eq!(journal.append(1, Class::Ack, &[b'a'; 300]), Ok(1));
+    journal.wait_durable(1, WAIT).unwrap_or_else(|e| panic!("{e}"));
+    let before = journal.stats().segments_created;
+    storage.limit_file_size(Some(400));
+    assert_eq!(journal.append(1, Class::Ack, &[b'b'; 200]), Ok(2));
+    journal.wait_durable(2, WAIT).unwrap_or_else(|e| panic!("{e}"));
+    let stats = journal.stats();
+    assert!(stats.segments_created > before, "{stats:?}");
+    assert!(stats.failures >= 1 && stats.failing.is_none() && !stats.out_of_space, "{stats:?}");
+}

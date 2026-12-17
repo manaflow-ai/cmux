@@ -103,4 +103,54 @@ status=0
 (cd "$repo" && bash scripts/measure/relaunch-restore.sh dmg=build "base=$a" "head=$b" rounds=2) >"$root/log" 2>&1 || status=$?
 [[ "$status" == 1 ]] || fail "broken head: exit $status, want 1: $(cat "$root/log")"
 grep -q '"head round 1: did not restore"' "$root/log" || fail "broken head: problem not named: $(grep '^L5-PAIRS' "$root/log")"
+
+# base_job= head_job=: each side's app comes from a finished fleet build (a stand-in cmux-ci: status and artifact),
+# nothing builds here, and the pairs run as with built apps. A job at another commit, or a zip that is not the job's
+# artifact, fails the step before any check runs; one job without the other is a bad argument.
+reset
+rm -rf "$root/fleet" && mkdir -p "$root/fleet/zipA/A.app/Contents" "$root/fleet/zipB/B.app/Contents"
+(cd "$root/fleet/zipA" && python3 -c 'import shutil; shutil.make_archive("../A", "zip", ".")')
+(cd "$root/fleet/zipB" && python3 -c 'import shutil; shutil.make_archive("../B", "zip", ".")')
+cat >"$root/bin/cmux-ci" <<EOF
+#!/usr/bin/env bash
+fleet="$root/fleet"
+case "\$1 \$2" in
+  "status aaaaaaaaaaaa") zip=A ref=$a ;;
+  "status bbbbbbbbbbbb") zip=B ref=$b ;;
+  "status cccccccccccc") zip=B ref=$a; sum=\$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "\$fleet/B.zip")
+    printf '{"kind": "cmux", "state": "done", "ref": "%s", "source_digest": "%s", "labels": ["source-working-tree-v1"], "artifact": "sha256:%s"}\n' "\$ref" "dddddddddddddddddddddddddddddddddddddddd" "\$sum"; exit 0 ;;
+  "artifact aaaaaaaaaaaa") cp "\$fleet/\${CI_STUB_ZIP_A:-A}.zip" "\$3"; exit 0 ;;
+  "artifact cccccccccccc") cp "\$fleet/B.zip" "\$3"; exit 0 ;;
+  "artifact bbbbbbbbbbbb") cp "\$fleet/B.zip" "\$3"; exit 0 ;;
+  *) exit 9 ;;
+esac
+sum=\$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "\$fleet/\$zip.zip")
+printf '{"kind": "cmux", "state": "done", "ref": "%s", "artifact": "sha256:%s"}\n' "\$ref" "\$sum"
+EOF
+chmod +x "$root/bin/cmux-ci"
+# ditto is macOS's; the stand-in zips hold no symlinks, so the zipfile fallback unpacks them the same on Linux.
+(cd "$repo" && bash scripts/measure/relaunch-restore.sh dmg=build base=$a head=$b base_job=aaaaaaaaaaaa head_job=bbbbbbbbbbbb rounds=2) >"$root/log" 2>&1 \
+  || fail "fleet apps: exit $?: $(cat "$root/log")"
+[[ ! -e "$root/A.reload-args" && ! -e "$root/B.reload-args" ]] || fail "fleet apps: a side was built: $(cat "$root/log")"
+[[ "$(grep -c '^L5-PAIR base' "$root/log")" == 2 && "$(grep -c '^L5-PAIR head' "$root/log")" == 2 ]] || fail "fleet apps: pairs: $(cat "$root/log")"
+grep -q 'L5 pairs apps from fleet builds: base job aaaaaaaaaaaa head job bbbbbbbbbbbb' "$root/log" || fail "fleet apps: no source line"
+# `cmux-ci dev-build --ref HEAD_SHA` of an unlanded commit: status names the landed base as ref and shows the job as an
+# uploaded tree (no source.patch there); it is taken as the head's build.
+reset
+(cd "$repo" && bash scripts/measure/relaunch-restore.sh dmg=build base=$a head=$b base_job=aaaaaaaaaaaa head_job=cccccccccccc rounds=1) >"$root/log" 2>&1 \
+  || fail "fleet apps, uploaded-tree head: exit $?: $(cat "$root/log")"
+grep -q 'as patch uploaded tree dddddddddddd on' "$root/log" || fail "uploaded-tree head: not named: $(cat "$root/log")"
+for args in "base_job=aaaaaaaaaaaa" "head_job=bbbbbbbbbbbb" "base_job=aaaaaaaaaaaa head_job=aaaaaaaaaaaa"; do
+  status=0
+  # shellcheck disable=SC2086 # each case is a word list
+  (cd "$repo" && bash scripts/measure/relaunch-restore.sh dmg=build base=$a head=$b $args) >"$root/log" 2>&1 || status=$?
+  [[ "$status" == 2 ]] || fail "$args: exit $status, want 2: $(cat "$root/log")"
+done
+status=0
+(cd "$repo" && bash scripts/measure/relaunch-restore.sh dmg=build base=$b head=$a base_job=aaaaaaaaaaaa head_job=bbbbbbbbbbbb rounds=1) >"$root/log" 2>&1 || status=$?
+[[ "$status" == 3 ]] && grep -q "is not a done cmux build at $b" "$root/log" || fail "wrong commit: exit $status: $(cat "$root/log")"
+status=0
+(cd "$repo" && CI_STUB_ZIP_A=B bash scripts/measure/relaunch-restore.sh dmg=build base=$a head=$b base_job=aaaaaaaaaaaa head_job=bbbbbbbbbbbb rounds=1) >"$root/log" 2>&1 || status=$?
+[[ "$status" == 3 ]] && grep -q "is not its artifact" "$root/log" || fail "wrong zip: exit $status: $(cat "$root/log")"
+
 echo "relaunch-restore-pairs: base=SHA head=SHA builds both, interleaves one-relaunch checks with the load, summarizes"

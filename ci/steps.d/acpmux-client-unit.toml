@@ -1,0 +1,41 @@
+# Exercise the client independently of the daemon, including the Tokio transport and C ABI tests.
+[step.acpmux-client-unit]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 600
+title = "acpmux client: default and Tokio tests"
+about = "run the client library and FFI tests in both feature configurations"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/acpmux-client-unit.toml",
+  "cmux-tui/crates/acpmux-client/**",
+  "cmux-tui/crates/acpmux-list-types/**",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+export CARGO_TERM_COLOR=never
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+for mode in default tokio; do
+  echo "acpmux-client: $mode"
+  set -- cargo test --locked -p acpmux-client --lib --test ffi
+  if [ "$mode" = tokio ]; then
+    set -- "$@" --features tokio
+  fi
+  "$@" 2>&1 | tee "$log"
+  passed="$(grep -cE '^test result: ok\. [1-9][0-9]* passed' "$log" || true)"
+  if [ "$passed" -ne 2 ]; then
+    echo "::error::acpmux-client $mode expected two nonempty passing suites, got $passed"
+    exit 1
+  fi
+done
+'''

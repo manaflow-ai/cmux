@@ -212,7 +212,7 @@ fn measure(workspaces: usize) -> Measured {
         .unwrap_or_else(|error| panic!("put {key} failed: {error:?}"))
     };
     let put = |key: String, record: &Value| put_window(&key, WINDOW, record);
-    let session_subject = ("session".to_string(), session.clone());
+    let session_subject = ("session".to_string(), session);
     let mut failures = Vec::new();
 
     // The first put states the record: each tab it keeps is new to it.
@@ -285,7 +285,7 @@ fn measure(workspaces: usize) -> Measured {
     last["selected_tabs"].as_object_mut().unwrap().remove(&all[0].pane);
     let (subjects, _) = subjects_at(&mux, put("put-drop".into(), &last).revision);
     let expected =
-        std::iter::once(session_subject.clone()).chain(all[0].tab_path()).collect::<BTreeSet<_>>();
+        std::iter::once(session_subject).chain(all[0].tab_path()).collect::<BTreeSet<_>>();
     if subjects != expected {
         failures.push(format!(
             "a put that drops one pane must name the session and that pane's tab with its \

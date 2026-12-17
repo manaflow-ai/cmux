@@ -265,7 +265,7 @@ Option-click on the + (a tab of the selected tab's kind) goes to the same place.
 
 ## `tabs.newTabTemplate`
 
-The layout of the New Tab page. On `classic`, the template dots under the page switch it in place and save the choice here.
+Your work style: what Cmd-T and Cmd-N open. The first run asks it, and Settings shows it as **Settings > General > Workflow > Work style** (the palette: Work Style).
 
 ```json
 {
@@ -273,13 +273,12 @@ The layout of the New Tab page. On `classic`, the template dots under the page s
 }
 ```
 
-- `minimal` (the default): the composer, with its folder and machine, and nothing else.
-- `classic`: the Terminal, Browser and Agent switch.
-- `terminal`: the `minimal` page. New Tab never opens a terminal by itself; pick one on the page or use New Terminal Tab.
+- `minimal` (the default): GUI. Cmd-T opens the New Tab page: the composer, with its folder and machine, and nothing else. Cmd-N opens a new workspace on that page.
+- `terminal`: Terminals. Cmd-T opens a terminal, not the New Tab page, and Cmd-N opens a new workspace with a terminal. The page, opened another way, draws `minimal`.
 
-Cmd-T and the + button always open the New Tab page. Change the template in **Settings > General > Tabs** or with `cmux settings set tabs.newTabTemplate classic`.
+GUI in Settings clears the key. The first run calls the two Agents First and Terminal First. On the command line: `cmux settings set tabs.newTabTemplate terminal`.
 
-The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console` or the older `composer` shows `minimal`.
+The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console`, `classic` (the Terminal, Browser and Agent page) or the older `composer` shows `minimal`.
 
 ## `tabs.newTabApp`
 
@@ -498,6 +497,64 @@ Whether the sidebar groups workspaces by computer.
 - `true`: a section per computer, each under a header you can collapse.
 
 Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupByComputer true`.
+
+## `sidebar.groupBy`
+
+How the sidebar groups workspaces in the Projects list.
+
+```json
+{
+  "sidebar": { "groupBy": "none" }
+}
+```
+
+- `"none"` (default): keeps workspaces in their existing sidebar order.
+- `"folder"`: places loose workspaces under a header for each front tab's working folder, in first-seen order. Set `sidebar.folderlessUngrouped` to `true` to put workspaces without a folder at the end without a `No Folder` header.
+- `"recents"`: puts the first five top-level groups under `Projects`, then places loose workspaces under `Recents` in newest-activity-first order. Use the `Show N more` row to reveal additional groups.
+
+Grouping disables drag reordering while it is on. Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupBy folder`.
+
+## `sidebar.density`
+
+Controls how much detail each workspace row shows and how much vertical space it uses.
+
+```json
+{
+  "sidebar": { "density": "compact" }
+}
+```
+
+- `"compact"` (default): the shortest rows with the minimum status detail.
+- `"comfortable"`: gives rows more room while keeping the standard status details.
+- `"expanded"`: shows status, age, pull request and computer details under each workspace name.
+
+Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.density comfortable`.
+
+## `sidebar.sections.hidden`
+
+Hides sidebar sections by their section id.
+
+```json
+{
+  "sidebar": { "sections": { "hidden": ["sec_pinned"] } }
+}
+```
+
+The default is an empty list (`[]`). The section containing the selected workspace stays visible so the current workspace remains reachable. Set the value with a JSON array, for example `cmux settings set sidebar.sections.hidden '["sec_pinned"]'`.
+
+## `sidebar.sections.order`
+
+Places sidebar sections in a chosen order within their part of the sidebar.
+
+```json
+{
+  "sidebar": { "sections": { "order": ["sec_pinned", "sec_workspaces"] } }
+}
+```
+
+The default is an empty list (`[]`), which keeps the normal order. List section ids in the order you want them to appear. The built-in pinned and workspace sections use `sec_pinned` and `sec_workspaces`. Set the value with a JSON array, for example `cmux settings set sidebar.sections.order '["sec_pinned", "sec_workspaces"]'`.
+
+Read any of these values back with `cmux settings get <key>` after changing them, for example `cmux settings get sidebar.sections.order`.
 
 ## `workspaces.autoName`
 

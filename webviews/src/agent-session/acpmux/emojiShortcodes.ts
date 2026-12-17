@@ -83,9 +83,8 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
   table ??= import("../../icon-picker/generated/emoji-data.json")
     .then((module) => {
       const decoded = decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable);
-      // Names and keywords are folded in idle slices, not on the first keystroke that needs them:
-      // all at once is one ~30 ms task, which would land between the person's keys.
-      warmIdle(decoded.records);
+      // Keep ordinary chat typing free of background emoji folding: searchText builds lazily
+      // on demand if a `:shortcode` search reaches CLDR keyword matching.
       return indexEmoji(decoded.records);
     })
     .catch((error: unknown) => {
@@ -93,20 +92,6 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
       throw error;
     });
   return table;
-}
-
-/// Folds each record's search text (EmojiRecord.searchText) while the page is idle, a few ms at a time.
-function warmIdle(records: readonly EmojiRecord[], from = 0): void {
-  const idle = globalThis.requestIdleCallback;
-  const slice = (deadline?: IdleDeadline) => {
-    let at = from;
-    const end = deadline ? Infinity : from + 100;
-    while (at < records.length && at < end && (!deadline || deadline.timeRemaining() > 2))
-      void records[at++]!.searchText;
-    if (at < records.length) warmIdle(records, at);
-  };
-  if (idle) idle(slice);
-  else setTimeout(slice, 0);
 }
 
 export function indexEmoji(records: readonly EmojiRecord[]): EmojiShortcodes {

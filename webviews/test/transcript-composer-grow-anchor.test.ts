@@ -49,6 +49,18 @@ await requireBrowserLane("transcript-composer-grow-anchor.test.ts", async () => 
     const port = (vite.httpServer!.address() as { port: number }).port;
     if (process.env.ANCHOR_EXP)
       await page.addInitScript((value) => localStorage.setItem("cmux.experiments", value), process.env.ANCHOR_EXP);
+    // Under load (Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load"): ANCHOR_BUSY=N keeps the
+    // page's main thread busy in N ms slices back to back, yielding between them, as a loaded host does.
+    if (Number(process.env.ANCHOR_BUSY) > 0)
+      await page.addInitScript((ms) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          const end = performance.now() + ms;
+          while (performance.now() < end);
+          channel.port2.postMessage(0);
+        };
+        channel.port2.postMessage(0);
+      }, Number(process.env.ANCHOR_BUSY));
     await page.goto(`http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant })}`);
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
     await page.evaluate(() => document.fonts.ready);
@@ -165,14 +177,18 @@ await requireBrowserLane("transcript-composer-grow-anchor.test.ts", async () => 
         await startSampling(page);
         await grow(page);
         await shot(page, `after-${width}-bottom-5line`);
+        const grown = await page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames.length);
         await shrink(page);
         const frames = await stopSampling(page);
         const first = frames[0]!;
         const gaps = frames.map((frame) => Math.abs(frame.gap - first.gap));
         const worst = Math.max(...gaps);
+        // Per phase: the new lines (Shift-Return) and the lines taken back.
+        const worstGrow = Math.max(...gaps.slice(0, grown));
+        const worstShrink = Math.max(0, ...gaps.slice(grown));
         const lowest = Math.min(...frames.map((frame) => frame.scrollTop));
         console.log(
-          `ANCHOR ${width} frames=${frames.length} startGap=${first.gap} worstGapDrift=${worst} minScrollTop=${lowest} maxFromEnd=${Math.max(...frames.map((f) => f.fromEnd))}`,
+          `ANCHOR ${width} frames=${frames.length} startGap=${first.gap} worstGapDrift=${worst} grow=${worstGrow} shrink=${worstShrink} minScrollTop=${lowest} maxFromEnd=${Math.max(...frames.map((f) => f.fromEnd))}`,
         );
         if (shots) writeFileSync(path.join(shots, `frames-${width}-bottom.json`), JSON.stringify(frames));
         expect(frames.length).toBeGreaterThan(20);

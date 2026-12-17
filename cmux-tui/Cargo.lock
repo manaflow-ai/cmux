@@ -22,6 +22,7 @@ dependencies = [
  "backtrace",
  "base64",
  "blake2",
+ "blake3",
  "bytes",
  "chrono",
  "chrono-tz",
@@ -1412,6 +1413,8 @@ name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -1528,6 +1531,10 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
 ]
+
+[[package]]
+name = "cmux-app-surface"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-app-workspace-creation"
@@ -1774,6 +1781,7 @@ dependencies = [
 name = "cmux-chat-markdown"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde_json",
  "unicode-general-category",
  "unicode-normalization",
@@ -1949,7 +1957,7 @@ dependencies = [
 [[package]]
 name = "cmux-codex-acp"
 version = "0.1.0"
-source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc25deb4328b06c6a8a1ada74e86f447408"
+source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=f8413d3ca02f7ac31e354b354ec1539378e78e33#f8413d3ca02f7ac31e354b354ec1539378e78e33"
 dependencies = [
  "serde_json",
 ]
@@ -2171,6 +2179,7 @@ dependencies = [
  "cmux-output-paint",
  "ghostty-vt",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2343,6 +2352,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
  "libc",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2953,14 +2963,15 @@ dependencies = [
  "core-foundation-sys",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -2994,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -3347,6 +3358,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "libc",
  "memchr",
  "serde",
  "serde_json",
@@ -3441,6 +3453,13 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "cmux-startup-timings"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3594,6 +3613,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "regex",
  "serde",
  "serde_json",
@@ -3629,6 +3649,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -3910,6 +3931,7 @@ dependencies = [
  "cmux-device-kind",
  "cmux-egress",
  "cmux-embed",
+ "cmux-fault",
  "cmux-feed-core",
  "cmux-file-lock",
  "cmux-flow-trace",
@@ -3938,6 +3960,7 @@ dependencies = [
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",
+ "cmux-startup-timings",
  "cmux-supervise-core",
  "cmux-tag-cache",
  "cmux-tasks",
@@ -4411,6 +4434,12 @@ dependencies = [
 [[package]]
 name = "cmux-voice"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
 
 [[package]]
 name = "cmux-wallpaper"
@@ -4529,13 +4558,11 @@ dependencies = [
  "aead",
  "aes-gcm",
  "aho-corasick",
- "anyhow",
  "base16ct 0.2.0",
  "bitflags 1.3.2",
  "bitflags 2.13.2",
  "blake2",
  "block2",
- "bumpalo",
  "byteorder",
  "camino",
  "cc",
@@ -4543,7 +4570,6 @@ dependencies = [
  "cipher",
  "clap",
  "clap_builder",
- "cranelift-bitset",
  "crc32fast",
  "crossbeam-epoch",
  "crossbeam-utils",
@@ -4562,7 +4588,6 @@ dependencies = [
  "errno",
  "fastrand",
  "ff",
- "fnv",
  "form_urlencoded",
  "futures-channel",
  "futures-core",
@@ -4587,7 +4612,6 @@ dependencies = [
  "idna",
  "indexmap",
  "ipnet",
- "itertools 0.14.0",
  "libc",
  "libmimalloc-sys",
  "linux-raw-sys",
@@ -4611,10 +4635,8 @@ dependencies = [
  "pkcs8 0.10.2",
  "plist",
  "portable-atomic",
- "postcard",
  "ppv-lite86",
  "proc-macro2",
- "pulley-interpreter",
  "quote",
  "rand 0.9.5",
  "rand_chacha",
@@ -4630,7 +4652,6 @@ dependencies = [
  "rquickjs-core",
  "rusqlite",
  "rustc-hash 1.1.0",
- "rustc-hash 2.1.3",
  "rustix",
  "rustls",
  "rustls-webpki",
@@ -4672,9 +4693,6 @@ dependencies = [
  "uniffi",
  "url",
  "uuid",
- "wasm-encoder",
- "wasmparser",
- "wasmtime-internal-core",
  "x25519-dalek",
  "zerocopy 0.8.62",
  "zeroize",
@@ -5241,7 +5259,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.6",
+ "syn 1.0.109",
 ]
 
 [[package]]

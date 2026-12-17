@@ -98,7 +98,7 @@ pub(super) async fn watch(socket: PathBuf) {
                     socket = %socket.display(),
                     "the daemon socket drops every client slow to send ({why}); binding it again"
                 );
-                match std::fs::remove_file(&socket) {
+                match crate::home_fs::remove_file(&socket) {
                     Ok(()) => return,
                     Err(e) => {
                         tracing::warn!("socket probe: could not remove the socket entry: {e}")

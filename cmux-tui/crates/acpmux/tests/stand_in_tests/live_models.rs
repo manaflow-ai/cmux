@@ -3,7 +3,6 @@
 //! tests/fake_live_claude.py (stream-json control requests) and
 //! tests/fake_codex_app_server.py (`codex app-server` JSON-RPC lines).
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::live_models::{Cache, CacheKey, Cli, LiveModel, probe};
@@ -274,4 +273,18 @@ fn a_cached_list_without_the_default_mark_is_probed_again() {
     }];
     cache.store("claude", &key, &listed).unwrap();
     assert!(cache.load("claude", None).is_some(), "the current format is kept with no default");
+}
+
+#[test]
+fn codex_parse_omits_hidden_and_hidden_visibility_models_and_keeps_default_first() {
+    use serde_json::json;
+    let rows = acpmux::live_models::codex::parse(&[
+        json!({"id": "model-hidden-flag", "hidden": true}),
+        json!({"id": "model-vis-hide", "visibility": "hide"}),
+        json!({"id": "model-vis-none", "visibility": "none"}),
+        json!({"id": "model-secondary", "visibility": "list"}),
+        json!({"id": "model-default", "visibility": "list", "isDefault": true}),
+    ]);
+    let ids: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["model-default", "model-secondary"]);
 }

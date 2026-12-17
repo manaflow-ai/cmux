@@ -246,6 +246,14 @@ test("a chat's menu keeps its key hints and More models submenu", async () => {
   expect(disclosure()).toBeNull();
 });
 
+test("the model picker omits the redundant session caption and keeps checks in model rows", async () => {
+  await openMenu(false);
+  expect(list().textContent).not.toContain("Model · this session");
+  const rows = [...list().querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every((row) => row.querySelector(".ui-menu-check") || row.querySelector(".ui-menu-shortcut"))).toBe(true);
+});
+
 test("on New Tab the menu has no key hints", async () => {
   await openMenu(true);
   expect(list().querySelectorAll(".ui-menu-shortcut").length).toBe(0);
@@ -1123,7 +1131,7 @@ test("familyTabs: the cmux tab sits under Antigravity and over OpenCode, else ov
   expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
 });
 
-test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {
+test("familyTabs: Antigravity is a route of the Antigravity tab, drawn with the Antigravity mark", async () => {
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
   const gemini: QuickFamily = {
     id: "gemini",
@@ -1142,7 +1150,7 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   };
   const tabs = familyTabs([gemini, antigravity]);
   expect(tabs.map((tab) => [tab.key, tab.name, tab.mark, tab.routes.map((route) => route.id)])).toEqual([
-    ["gemini", "Antigravity", "gemini", ["gemini", "antigravity"]],
+    ["gemini", "Antigravity", "antigravity", ["gemini", "antigravity"]],
   ]);
   // The tab opens on the route that can start: Gemini CLI failed its probe (not signed in), even
   // when it is the new chat's harness.
@@ -1220,6 +1228,59 @@ test("leadRoute: a tab with nothing installed opens on the route it is named for
   expect(leadRoute(installed[0]!, "gemini").id).toBe("antigravity");
 });
 
+test("leadRoute: Antigravity tab never falls back to legacy gemini when both share the Antigravity display name", async () => {
+  const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
+  const signedOutRoute = (id: string, mark: string, note = "Signed out"): QuickFamily => ({
+    id,
+    name: "Antigravity",
+    mark,
+    models: [],
+    more: [],
+    note,
+    logIn: () => undefined,
+  });
+  const missingRoute = (id: string, mark: string): QuickFamily => ({
+    id,
+    name: "Antigravity",
+    mark,
+    models: [],
+    more: [],
+    note: "Not installed",
+    notInstalled: true,
+    setUp: () => undefined,
+  });
+
+  // Both installed and signed out (the real state when agy is signed out and gemini is also on PATH).
+  const bothSignedOut = familyTabs([signedOutRoute("gemini", "gemini"), signedOutRoute("antigravity", "antigravity")]);
+  expect(leadRoute(bothSignedOut[0]!, undefined).id).toBe("antigravity");
+  expect(leadRoute(bothSignedOut[0]!, "claude").id).toBe("antigravity");
+  expect(leadRoute(bothSignedOut[0]!, "gemini").id).toBe("antigravity");
+
+  // Antigravity checking while gemini is signed out.
+  const checking = familyTabs([
+    signedOutRoute("gemini", "gemini"),
+    signedOutRoute("antigravity", "antigravity", "Checking…"),
+  ]);
+  expect(leadRoute(checking[0]!, "claude").id).toBe("antigravity");
+
+  // Neither installed, both displaying "Antigravity".
+  const bothMissing = familyTabs([missingRoute("gemini", "gemini"), missingRoute("antigravity", "antigravity")]);
+  expect(leadRoute(bothMissing[0]!, undefined).id).toBe("antigravity");
+
+  // Signed-out gemini running while Antigravity is ready: Antigravity wins.
+  const agyReady = familyTabs([
+    signedOutRoute("gemini", "gemini"),
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      mark: "antigravity",
+      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", family: "antigravity" }],
+      more: [],
+    },
+  ]);
+  expect(leadRoute(agyReady[0]!, "gemini").id).toBe("antigravity");
+});
+
 // cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
 test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");
@@ -1235,7 +1296,7 @@ test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot
   expect(familyTabs(rail).map((tab) => [tab.key, tab.mark ?? null])).toEqual([
     ["claude", null],
     ["openai", null],
-    ["gemini", "gemini"],
+    ["gemini", "antigravity"],
     ["copilot", null],
     ["opencode", null],
     ["pi", null],
@@ -1283,7 +1344,7 @@ test("the symbols row draws one tab per family and the Account row switches its 
           current: "claude-sr2-m",
           onModel() {},
           harnessPlacement: "symbols",
-          families: { current: "claude-sr2", onPick() {}, onLaunch: (id) => launched.push(id), list: familyRail },
+          families: { current: "claude-sr2", onPick() {}, onLaunch: (id) => void launched.push(id), list: familyRail },
         }}
       >
         Model

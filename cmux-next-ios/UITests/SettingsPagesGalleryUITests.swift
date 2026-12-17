@@ -13,6 +13,8 @@ final class SettingsPagesGalleryUITests: XCTestCase {
         ("terminalSizing", "Terminal Size When Shared"), ("composer", "Composer"), ("browser", "Browser"),
         ("accentColor", "Accent color"), ("notifications", "Notifications"), ("transport", "Connection"),
         ("acknowledgements", "Acknowledgements"), ("devSwitches", "Switches"),
+        ("general", "General"), ("appearance", "Appearance"), ("privacy", "Privacy & Security"), ("about", "About"),
+        ("developer", "Developer"),
     ]
 
     @MainActor func testRootDark() { root("dark") }
@@ -40,7 +42,7 @@ final class SettingsPagesGalleryUITests: XCTestCase {
     }
 
     /// The v1-hidden pages (UnfinishedFeature), switched on: Chief Calls, Long-Press Menus, Screen
-    /// Sharing, and the root with Match Mac theme. Cloud Machines and Automations are not here:
+    /// Sharing, and Appearance with Match Mac theme and General with Long-Press Menus' row. Cloud Machines and Automations are not here:
     /// `CloudGate.enabled` is false in every build, so no person reaches them.
     @MainActor func testHiddenPagesDark() { hidden("dark") }
     @MainActor func testHiddenPagesLight() { hidden("light") }
@@ -63,6 +65,15 @@ final class SettingsPagesGalleryUITests: XCTestCase {
             } else {
                 shot(app, "\(route)-\(appearance)-missing")
             }
+            app.terminate()
+        }
+        // The pages that hold hidden rows: Appearance (Match Mac theme), General (Long-Press Menus).
+        for (route, title) in [("appearance", "Appearance"), ("general", "General")] {
+            app = launch(appearance, page: route, extra: Self.hiddenSwitches)
+            if app.navigationBars[title].waitForExistence(timeout: 30) {
+                pause(1)
+                scrollThrough(app, "\(route)Hidden-\(appearance)")
+            } else { XCTFail("\(appearance): \(title) with hidden rows") }
             app.terminate()
         }
         // Developer > Switches > Spinner Lab.
