@@ -221,6 +221,26 @@ fn start_folder_order() {
     assert_eq!(Spawn::default().start_folder(None, false, None, "/h"), None);
 }
 
+/// The room's folder on the room's own computer when that is another one (Remote Spaces rule 3):
+/// only an absolute folder applies, as it is, and the Mac's inherited folder never goes there.
+#[test]
+fn start_folder_on_the_rooms_other_computer() {
+    let inherited = Spawn { inherited_cwd: Some("/inh".into()), ..Spawn::default() };
+    let on = |room: Option<&str>, room_here: bool, local: bool| {
+        inherited.start_folder_on(room, room_here, local, Some("/d"), "/h")
+    };
+    assert_eq!(on(Some("/srv/app"), true, false).as_deref(), Some("/srv/app"));
+    assert_eq!(on(Some("~/app"), true, false).as_deref(), Some("/d"));
+    assert_eq!(on(Some("/srv/app"), false, false).as_deref(), Some("/d"));
+    // The room is on another computer than this Mac's daemon: its folder does not apply here.
+    assert_eq!(on(Some("/srv/app"), false, true).as_deref(), Some("/inh"));
+    // Without the new fact, the old rule: `room_here` follows `local`.
+    assert_eq!(
+        on(Some("~/room"), true, true),
+        inherited.start_folder(Some("~/room"), true, Some("/d"), "/h")
+    );
+}
+
 // MARK: WorkspaceSpawn.rowName
 
 #[test]
@@ -301,6 +321,7 @@ fn start_facts() -> TerminalStartFacts {
             cwd: Some("~/r".into()),
         }),
         local: true,
+        room_on_daemon: None,
         daemon_default: Some("/d".into()),
         workspace: "0123456789abcdef0123456789abcdef".into(),
         terminal: "fedcba98-7654-3210-fedc-ba9876543210".into(),
