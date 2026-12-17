@@ -62,6 +62,7 @@ class FFIRepoCase(unittest.TestCase):
             sh(d, "git", "config", "user.email", "t@example.com")
             sh(d, "git", "config", "user.name", "t")
         write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[package]\nname = \"anchor\"\n")
+        write(self.origin / "cmux-next-ios/rust/Cargo.lock", "# phone lock\n")
         write(self.origin / "cmux-tui/Cargo.toml", "[workspace]\n")
         write(self.origin / "cmux-tui/Cargo.lock", "# lock\n")
         write(self.origin / "cmux-tui/rust-toolchain.toml", "[toolchain]\n")
@@ -167,7 +168,7 @@ class FFICacheTest(FFIRepoCase):
         self.assertNotIn(p.stdout.strip(), (key, changed))
 
     def test_uncommitted_input_has_no_key(self):
-        write(self.checkout / "cmux-tui/Cargo.lock", "# edited\n")
+        write(self.checkout / "cmux-next-ios/rust/Cargo.lock", "# edited\n")
         p = self.run_helper("key", str(self.checkout), str(self.work / "inputs.json"))
         self.assertEqual(p.returncode, 3)
 
