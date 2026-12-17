@@ -121,12 +121,15 @@ final class ChiefVideoUITests: XCTestCase {
                 format: "identifier == 'PXGGridLayout-Info' AND label BEGINSWITH 'Photo'"
             ))
             try require(photos.element(boundBy: 1).waitForExistence(timeout: 15), "two photos in the system picker", app)
-            photos.element(boundBy: 0).tap()
-            photos.element(boundBy: 1).tap()
+            // By coordinate: iOS 26's picker reports its cells not hittable, though a tap there picks them.
+            for index in 0..<2 {
+                photos.element(boundBy: index).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                C.pause(0.5)
+            }
             step(app, "\(name)-2-picked")
             let confirm = pickerConfirm(app)
             try require(confirm.waitForExistence(timeout: 10), "the system picker's confirm button", app)
-            confirm.tap()
+            confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             print("CHIEFVIDEO \(name)-confirmed wall=\(Date().timeIntervalSince1970)")
             let drawer = C.any(app, "conversation.photoDrawer")
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: drawer)
