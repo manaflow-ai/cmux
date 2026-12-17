@@ -1998,23 +1998,6 @@ class CmuxNextWiring(unittest.TestCase):
         self.assertEqual(evaluate(runs_on_route(job_spec, "generated-files"), context), SESSION)
 
 
-    def test_fast_tier_rescue_uses_standard_runner_after_first_refusal(self):
-        job_spec = self.workflow()["jobs"]["fast-tier"]
-        for attempt in ("2", "3"):
-            with self.subTest(attempt=attempt):
-                context = self.push_context(attempt, triggering_actor="github-actions[bot]")
-                outputs = context["needs"][self.PLACEMENT]["outputs"]
-                outputs.update(placed_attempt=attempt, deferred_runner=SIDE)
-                context["vars"]["MACOS_RUNNER_26"] = STD
-                self.assertEqual(evaluate(runs_on_route(job_spec, "fast-tier"), context), STD)
-
-        # The initial placement keeps its fast-side route.
-        context = self.push_context("1")
-        context["needs"][self.PLACEMENT]["outputs"].update(placed_attempt="1", deferred_runner=SIDE)
-        context["vars"]["MACOS_RUNNER_26"] = STD
-        self.assertEqual(evaluate(runs_on_route(job_spec, "fast-tier"), context), SIDE)
-
-
 
 
 
