@@ -59,7 +59,7 @@ struct NewWorkspaceGroupEmptyTests {
         return services.machines.local.store.personal.workspace(session: qualified.session, key: qualified.key)?.group
     }
 
-    /// The groups whose members include no live workspace.
+    /// How many workspaces the personal store places in `group`.
     private static func members(of group: WorkspaceGroupID, _ services: AppServices) -> Int {
         services.machines.local.store.personal.workspaces.filter { $0.group == group }.count
     }
@@ -101,6 +101,13 @@ struct NewWorkspaceGroupEmptyTests {
                                         report: { "groups \(personal.groups.map(\.name))" })
         let group = try #require(personal.groups.first { !known.contains($0.id) }?.id)
         let shown = sidebar.model.groupID(personal: group.rawValue)
+        // The new group is one the editor's end deletes while it is still empty and unnamed (cx-rcby): either its
+        // editor is open, or (no editor in a window never ordered in) it already went. Only an open one is renamed.
+        try await PinnedPageTests.until({ sidebar.container.editingGroup == shown || personal.groups.allSatisfy { $0.id != group } },
+                                        within: .seconds(10), report: { "editor \(String(describing: sidebar.container.editingGroup))" })
+        try #require(sidebar.container.editingGroup == shown, "no name editor opened for the new empty group")
+        try #require(sidebar.groupEditor.explicit.contains(group), "the new group is not one its editor's end would delete")
+        let onDocument = services.sidebarDoc.isActive
 
         // The person types a name and presses Return: the rename, then the editor's end.
         sidebar.handle(.renameGroup(shown, "Later"))
@@ -113,7 +120,7 @@ struct NewWorkspaceGroupEmptyTests {
 
         await launched.stop()
 
-        #expect(kept != nil, "the named empty group was deleted when its editor closed")
+        #expect(kept != nil, "the named empty group was deleted when its editor closed (sidebar document active: \(onDocument))")
         #expect(count == 0)
     }
 }

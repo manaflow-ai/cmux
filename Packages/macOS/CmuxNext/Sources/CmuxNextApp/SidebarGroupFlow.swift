@@ -167,8 +167,6 @@ struct SidebarGroupFlow {
 
     /// `.renameGroup` / `.setGroupColor`, a pending edit until the store holds it: no recompute shows the old value.
     func edit(_ group: CmuxNextSidebar.GroupID, name: String? = nil, color: GroupTint? = nil, _ intent: SidebarIntent) {
-        // A person who names a group made empty keeps it (classic's New Empty Workspace Group).
-        if name?.trimmingCharacters(in: .whitespaces).isEmpty == false { editor.explicit.remove(.init(rawValue: SidebarDocStore.personalGroupID(item: group.rawValue))) }
         send(WorkspaceGroupID(rawValue: group.rawValue), name: name, color: color, edit: bridge.rows.edits.add(intent))
     }
 
