@@ -37,7 +37,7 @@ struct FileDropOverlayDragCompletionTests {
         // NSDraggingInfo exposes these nonisolated; this test uses its immutable fixture only on MainActor.
         nonisolated(unsafe) let draggingPasteboard: NSPasteboard
         nonisolated(unsafe) let draggingSource: Any? = nil
-        let draggingSequenceNumber: Int = 12925
+        var draggingSequenceNumber: Int = 12925
         var draggingFormation: NSDraggingFormation = .default
         var animatesToDestination = false
         var numberOfValidItemsForDrop = 1
@@ -106,6 +106,10 @@ struct FileDropOverlayDragCompletionTests {
             if terminal {
                 drag.draggingPasteboard.setString("pane-transfer", forType: DragOverlayRoutingPolicy.bonsplitTabTransferType)
             }
+            // A real drag's pasteboard is fixed for its lifetime and the overlay reads its
+            // types once per draggingSequenceNumber (#68172), so a different payload is a
+            // different drag: give it its own sequence number.
+            drag.draggingSequenceNumber += 1
             #expect(overlay.draggingUpdated(drag).isEmpty)
             #expect(overlay.hintBadgeView.isHidden)
             #expect(overlay.hintBadgeView.accessibilityLabel() == nil)

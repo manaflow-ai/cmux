@@ -67,39 +67,152 @@
 export const SOURCE = 'feat-cmux-next';
 export const TARGET = 'nightly-next';
 export const GATE_WORKFLOW = '.github/workflows/cmux-next.yml';
-export const GATE_JOB = 'cmux-next Release compile (Xcode 26)';
+// The exact Release compile jobs that gate a feat-cmux-next commit. The fleet job is what
+// runs on feat-cmux-next pushes now; the Xcode 26 name is kept so a run from before the rename still counts.
+// The 2026-12-06 rename to the fleet name stalled NIGHTLY silently: this list named only the old job.
+export const GATE_JOBS = ['cmux-next fleet Release compile', 'cmux-next Release compile (Xcode 26)'];
+export const GATE_JOB = GATE_JOBS[0];
 export const ACK_ENVIRONMENT = 'release-surface-ack';
 export const G3_G4_SKIPPED = 'skipped: no approval needed';
 const BOT_LOGINS = new Set(['web-flow', 'github-actions[bot]', 'GitHub']);
 const MAX_ACTIVITY_PAGES = 20;
 
-// GitHub's Actions installation shares its hourly core budget across jobs.
-// Wait briefly for the server's reset once per decision, without probing an
-// empty bucket. The read client is normally the quota-isolated glaeda-route
-// App token (nightly.yml), while the GITHUB_TOKEN remains the fallback when
-// that token cannot be minted. A long reset is surfaced after three minutes
-// instead of holding the promotion until a later hourly window. Never retry a
-// write or a permission failure.
+// One installation's hourly core budget is shared by every job that mints its
+// token. The promote job reads with the release App's own pool first and moves
+// to a spare token (another App's pool) at once when a read is refused
+// (budgetRequest). When the last token is refused too, wait briefly for the
+// server's reset once per decision, without probing an empty bucket. A long
+// reset is surfaced after three minutes instead of holding the promotion until
+// a later hourly window. Never retry a write or a permission failure.
 export const QUOTA_RESET_WAIT_MS = 3 * 60 * 1000;
-export function quotaResetRetry({
-  core, now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+
+// One bounded wait per hook for a spent pool's reset (x-ratelimit-reset),
+// then one retry of `request`; otherwise `error` is thrown again.
+function quotaResetWait({
+  core, now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), maxWaitMs = QUOTA_RESET_WAIT_MS,
 } = {}) {
   let waited = false;
-  return async (request, options) => {
+  return async (request, options, error) => {
+    const headers = error.response?.headers || {};
+    const reset = Number(headers['x-ratelimit-reset']);
+    const delay = Math.max(1000, reset * 1000 - now() + 1000);
+    if (waited || options.method !== 'GET' || error.status !== 403 ||
+        String(headers['x-ratelimit-remaining']) !== '0' || !Number.isFinite(reset) || reset <= 0 ||
+        delay > maxWaitMs) throw error;
+    waited = true;
+    core?.warning?.(`Installation quota exhausted on every read token; waiting ${Math.ceil(delay / 1000)}s until ${new Date(reset * 1000).toISOString()} before one read retry.`);
+    await sleep(delay);
+    return request(options);
+  };
+}
+
+export function quotaResetRetry(options = {}) {
+  const wait = quotaResetWait(options);
+  return async (request, requestOptions) => {
     try {
-      return await request(options);
+      return await request(requestOptions);
     } catch (error) {
-      const headers = error.response?.headers || {};
-      const reset = Number(headers['x-ratelimit-reset']);
-      const delay = Math.max(1000, reset * 1000 - now() + 1000);
-      if (waited || options.method !== 'GET' || error.status !== 403 ||
-          String(headers['x-ratelimit-remaining']) !== '0' || !Number.isFinite(reset) || reset <= 0 ||
-          delay > QUOTA_RESET_WAIT_MS) throw error;
-      waited = true;
-      core?.warning?.(`Actions installation quota exhausted; waiting ${Math.ceil(delay / 1000)}s until ${new Date(reset * 1000).toISOString()} before one read retry.`);
-      await sleep(delay);
-      return request(options);
+      return wait(request, requestOptions, error);
     }
+  };
+}
+
+// Every token the promote job reads with, primary first: the release App's own
+// installation pool (GH_TOKEN_PRIMARY), then the spares, each another pool
+// (GH_TOKEN_SPARE: the cmux-bot App; GH_TOKEN_SPARE_ROUTE: the glaeda-route
+// App; GH_TOKEN_FALLBACK: github.token, which every workflow in the repository
+// shares). Empty (a failed mint) and repeated tokens are dropped. nightly.yml's
+// `github-token:` is the same chain's head, so `github` is tokens[0]'s client.
+export const READ_TOKEN_CHAIN = ['GH_TOKEN_PRIMARY', 'GH_TOKEN_SPARE', 'GH_TOKEN_SPARE_ROUTE', 'GH_TOKEN_FALLBACK'];
+export function readTokens(env = {}) {
+  return [...new Set(READ_TOKEN_CHAIN.map((name) => String(env[name] || '').trim()).filter(Boolean))];
+}
+
+// Why a token's request was refused, or null. 'rate limit': its installation
+// pool (or GitHub's secondary limit) is spent, which another installation's
+// token does not share. 'unreachable': a read this token's App may not make
+// (the release App holds Contents and Workflows only; this repository is
+// public, so most reads need no permission, and any it refuses go to the
+// spare). A refused request did nothing on GitHub's side, so sending it again
+// is safe.
+export function refusal(error, options = {}) {
+  const status = error?.status;
+  const headers = error?.response?.headers || {};
+  const message = `${error?.message || ''} ${error?.response?.data?.message || ''}`;
+  if (status === 429) return 'rate limit';
+  if (status === 403 && (String(headers['x-ratelimit-remaining']) === '0' || /rate limit|abuse detection/i.test(message))) {
+    return 'rate limit';
+  }
+  if (status === 403 && (options.method || 'GET') === 'GET' && /not accessible by integration/i.test(message)) {
+    return 'unreachable';
+  }
+  return null;
+}
+
+// A GET whose answer cannot change while one decision is made: refs, compares,
+// commits, trees, contents at a commit, a commit's pull requests, annotations.
+// Never an /actions/ read (admittedTrain polls those until a run shows up).
+const UNKEYED = new Set(['method', 'url', 'baseUrl', 'headers', 'request', 'mediaType']);
+function memoKey(options) {
+  if ((options.method || 'GET') !== 'GET' || /\/actions\/|\/rate_limit/.test(String(options.url))) return null;
+  const params = Object.keys(options).filter((key) => !UNKEYED.has(key)).sort().map((key) => [key, options[key]]);
+  return JSON.stringify([options.url, options.mediaType?.format || '', params]);
+}
+
+// The hook's options carry its own client's request hook (Octokit's
+// request.hook) and may carry an authorization header: a spare's client gets
+// neither, so the call goes out through the spare's own auth.
+function forward(client, options) {
+  const { request: { hook, ...request } = {}, headers: { authorization, ...headers } = {}, ...rest } = options;
+  return client.request({ ...rest, headers, request });
+}
+
+// The promote job's request hook (github.hook.wrap('request', ...)), so no read
+// runs on one token alone (cmux#44171's gh_budget_wait.sh GH_TOKEN_SPARE, for
+// Octokit). The first refusal for the rate limit (or a read the token cannot
+// make) sends the call again at once on the next spare's client, which then
+// takes every later call (a spent pool stays spent until its reset). When the
+// last token is refused too, one bounded wait (quotaResetWait) applies.
+// `memo` answers a repeated snapshot GET (memoKey) from the first answer:
+// decideNewest decides each candidate through decide(), whose ranges overlap,
+// and every decide() read the same refs, compares and commits again. A failed
+// read is not kept, so retrying() still sends it again.
+export function budgetRequest({ core, spares = [], memo = true, now, sleep, maxWaitMs } = {}) {
+  const wait = quotaResetWait({ core, now, sleep, maxWaitMs });
+  let active = 0; // 0: the hook's own client (the primary token); n: spares[n - 1]
+  const cache = new Map();
+  const send = async (request, options) => {
+    for (;;) {
+      const at = active;
+      const go = at === 0 ? request : (o) => forward(spares[at - 1], o);
+      try {
+        return await go(options);
+      } catch (error) {
+        const why = refusal(error, options);
+        if (!why) throw error;
+        if (at < spares.length) {
+          if (active === at) {
+            active = at + 1;
+            core?.notice?.(`${options.method || 'GET'} ${options.url} was refused on read token ${at + 1} of ${spares.length + 1} (${why}); it and every later call go out on token ${at + 2} now.`);
+          }
+          continue;
+        }
+        if (why !== 'rate limit' || options.request?.skipQuotaWait) throw error;
+        return wait(go, options, error);
+      }
+    }
+  };
+  return async (request, options) => {
+    const key = memo ? memoKey(options) : null;
+    if (!key) return send(request, options);
+    if (!cache.has(key)) {
+      const pending = send(request, options);
+      cache.set(key, pending);
+      pending.catch(() => {
+        if (cache.get(key) === pending) cache.delete(key);
+      });
+    }
+    return cache.get(key);
   };
 }
 
@@ -193,6 +306,34 @@ export async function fetchTreeMarker(sha, { fetchImpl = globalThis.fetch, now =
 export const TREE_AT_INSTALL_LINE = 'NIGHTLY_NEXT_TREE_AT_INSTALL: v1';
 export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
+// G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
+// sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// Only a red verdict holds a commit back; one still compiling or never compiled is promoted (RFD 0217).
+// The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
+// to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
+// a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
+export const GOLDEN_STATUS = 'nightly-golden/compile';
+export const GOLDEN_REF = 'golden/compile';
+
+// { ref(): the refs/golden/compile commit or null when the ref does not exist (no golden gate yet),
+//   state(sha): the latest GOLDEN_STATUS state of sha or null }. Both throw on a failed read.
+export function goldenReader(github, owner, repo) {
+  return {
+    ref: async () => {
+      try {
+        return (await github.rest.git.getRef({ owner, repo, ref: GOLDEN_REF })).data.object.sha;
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    state: async (sha) => {
+      const { data } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 100 });
+      return (data || []).find((status) => status.context === GOLDEN_STATUS)?.state || null;
+    },
+  };
+}
+
 // Reads <sha>'s nightly.yml: its text, or throws.
 export function workflowReader(github, owner, repo) {
   return async (sha) => {
@@ -279,7 +420,7 @@ async function admitted(github, owner, repo, sha, { attempts, delayMs, sleep, co
       const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
         owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
       });
-      if (jobs.some((job) => job.status === 'completed' && job.name === GATE_JOB && job.conclusion === 'success')) {
+      if (jobs.some((job) => job.status === 'completed' && GATE_JOBS.includes(job.name) && job.conclusion === 'success')) {
         return true;
       }
     }
@@ -302,6 +443,9 @@ async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSh
   });
   const ordered = [...runs].sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0) || Number(b.id) - Number(a.id));
   const green = [];
+  // Loud failure: a completed gate run whose jobs match no GATE_JOBS name means the gate was renamed.
+  // Skipping silently is what stalled NIGHTLY on 2026-12-06, so this throws (the promote job goes red).
+  const unmatched = [];
   for (const run of ordered) {
     const candidate = run.head_sha;
     if (!candidate || candidate === excludeSha || run.event !== 'push' || run.head_branch !== SOURCE ||
@@ -318,7 +462,13 @@ async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSh
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
       owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
     });
-    if (jobs.some((job) => job.status === 'completed' && job.name === GATE_JOB && job.conclusion === 'success')) green.push(candidate);
+    if (jobs.some((job) => job.status === 'completed' && GATE_JOBS.includes(job.name) && job.conclusion === 'success')) green.push(candidate);
+    else if (run.status === 'completed' && run.conclusion === 'success' && jobs.length > 0 && !jobs.some((job) => GATE_JOBS.includes(job.name))) {
+      unmatched.push(...jobs.map((job) => job.name));
+    }
+  }
+  if (green.length === 0 && unmatched.length > 0) {
+    throw new Error(`GATE JOB NAME MISMATCH: no job in ${GATE_WORKFLOW} matches any of GATE_JOBS ${JSON.stringify(GATE_JOBS)}; the gate run jobs were ${JSON.stringify([...new Set(unmatched)])}. Update GATE_JOBS in scripts/ci/promote-nightly-next.mjs.`);
   }
   if (green.length === 0) return null;
   // Run creation time is not commit order: reruns and delayed workflow runs
@@ -614,7 +764,7 @@ export async function decide({
   github, owner, repo, sha, surfaceText, core, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   debounce = false, minIntervalHours = 0, admissionAttempts = 6, admissionDelayMs = 5000, now = () => Date.now(),
   verifyTrain = null, requireReleaseCompile = false, requireApproval = false, readTreeMarker = fetchTreeMarker,
-  readWorkflow = null,
+  readWorkflow = null, readGolden = null,
 }) {
   if (!/^[0-9a-f]{40}$/.test(sha)) return refuse(`promote_nightly_next_sha must be 40 lowercase hex characters, got ${sha}`);
 
@@ -671,6 +821,48 @@ export async function decide({
       sha = fallback;
       if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
         return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
+      }
+    }
+
+    // G7: a green golden Release compile of this exact commit, or else refs/golden/compile when it is an
+    // ancestor of the request (the newest commit known to compile). A missing refs/golden/compile refuses:
+    // a commit with no golden pass never promotes (569eca77 shipped that way).
+    const golden = readGolden || goldenReader(github, owner, repo);
+    let goldenHead;
+    try {
+      goldenHead = await golden.ref();
+    } catch (error) {
+      return refuse(`refs/${GOLDEN_REF} cannot be read (${error.status || error.message}); nothing promoted`);
+    }
+    if (!goldenHead) {
+      return refuse(`refs/${GOLDEN_REF} does not exist, so no commit has a recorded ${GOLDEN_STATUS} pass; nothing promoted`);
+    }
+    if (goldenHead !== sha) {
+      let state;
+      try {
+        state = await golden.state(sha);
+      } catch (error) {
+        return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
+      }
+      // RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): a commit whose golden compile
+      // has not finished (pending, or never ran because a newer push superseded it) is promoted itself, at once.
+      // Its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost a
+      // Mac queue plus a second 10-18 min compile of the same commit before every NIGHTLY. Only a red golden
+      // verdict (failure, error) still falls back to refs/golden/compile.
+      if (state !== 'success' && state !== 'failure' && state !== 'error') {
+        core?.notice?.(`${sha} has no ${GOLDEN_STATUS} verdict yet (${state || 'none'}); promoting it without waiting: its nightly's own Release compile is the compile check and a red one publishes nothing.`);
+      } else if (state !== 'success') {
+        let relation;
+        try {
+          relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;
+        } catch (error) {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} and refs/${GOLDEN_REF} (${goldenHead}) cannot be compared with it (${error.status || error.message})`);
+        }
+        if (relation !== 'ahead') {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}) and refs/${GOLDEN_REF} (${goldenHead}) is not its ancestor (compare status ${relation}); nothing promoted`);
+        }
+        core?.notice?.(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}); promoting refs/${GOLDEN_REF} ${goldenHead}, the newest commit known to compile.`);
+        sha = goldenHead;
       }
     }
   }
@@ -845,7 +1037,7 @@ export async function decide({
 // REQUEST_TITLE and that expression in step. QUEUE_EVICTED is the annotation
 // GitHub leaves on an evicted job; a request a person cancelled gets a
 // different one and stays cancelled.
-const REQUEST_TITLE = /^Promote nightly-next to (tick:)?([0-9a-f]{40})$/;
+const REQUEST_TITLE = /^Promote nightly-next to (tick:)?(?:workflow-only:)?([0-9a-f]{40})$/;
 const QUEUE_EVICTED = 'Canceling since a higher priority waiting request for nightly-next-promote exists';
 const PROMOTE_JOB = 'promote-nightly-next';
 const EVICTED_MAX_AGE_MS = 24 * 3_600_000;
@@ -947,36 +1139,222 @@ async function evictedCandidates({ github, core, owner, repo, sha, runId, now })
 // nightly.yml applies the same rule first, so a landing's request never joins
 // the promote queue, where it would evict the tick's waiting request.
 export const TICK_PREFIX = 'tick:';
+export const WORKFLOW_ONLY_PREFIX = 'workflow-only:';
 export const LANDING_ACTOR = 'github-actions[bot]';
 
 export function onCadence({ tick, actor }) {
   return tick || actor !== LANDING_ACTOR;
 }
 
-// promote_nightly_next_sha: [dry-run:][tick:]<sha>, the prefixes in either order.
+// promote_nightly_next_sha: [dry-run:][tick:][workflow-only:]<sha>, the prefixes in any order.
 export function parseRequest(requested) {
   let rest = (requested || '').trim();
   let dryRun = false;
   let tick = false;
+  let workflowOnly = false;
   for (;;) {
     if (rest.startsWith('dry-run:')) { dryRun = true; rest = rest.slice('dry-run:'.length).trim(); }
     else if (rest.startsWith(TICK_PREFIX)) { tick = true; rest = rest.slice(TICK_PREFIX.length).trim(); }
+    else if (rest.startsWith(WORKFLOW_ONLY_PREFIX)) { workflowOnly = true; rest = rest.slice(WORKFLOW_ONLY_PREFIX.length).trim(); }
     else break;
   }
-  return { sha: rest, dryRun, tick };
+  return { sha: rest, dryRun, tick, workflowOnly };
+}
+
+// Workflow and release-tooling-only deploy classifier (matches nightly_next_rolling.py).
+// Fail closed: any file outside workflow/release tooling + accompanying CI tests/docs,
+// any truncated file list (>=300), empty diff, or unread compare returns workflowOnly=false.
+export const WORKFLOW_ONLY_PRIMARY_PREFIXES = [
+  '.github/',
+  'scripts/release/',
+  'scripts/ci/',
+  'scripts/cmux-next/tests/',
+];
+export const WORKFLOW_ONLY_PRIMARY_FILES = new Set([
+  'scripts/prepare_candidate_plan.py',
+  'scripts/stable_candidate_publish.py',
+  'scripts/release_preflight_manifest.py',
+  'scripts/cmux-next/request-nightly-next.sh',
+  'scripts/cmux-next/continue-nightly-next.sh',
+  'scripts/cmux-next/release-notes.py',
+  'scripts/cmux-next/fetch-release-notes-span.sh',
+]);
+export const WORKFLOW_ONLY_SUPPORTING_PREFIXES = [
+  'tests/',
+  'docs/ci/',
+  'docs/release/',
+];
+
+export function isWorkflowOnlyPrimary(path) {
+  return WORKFLOW_ONLY_PRIMARY_FILES.has(path) ||
+    WORKFLOW_ONLY_PRIMARY_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function isWorkflowOnlySupporting(path) {
+  return WORKFLOW_ONLY_SUPPORTING_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function classifyWorkflowOnlyFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return { workflowOnly: false, reason: 'no changed files in range' };
+  }
+  if (files.length >= 300) {
+    return { workflowOnly: false, reason: 'compare file list may be truncated (>=300 files)' };
+  }
+  let primary = 0;
+  for (const file of files) {
+    const paths = [file?.filename, file?.previous_filename].filter(Boolean);
+    if (paths.length === 0) return { workflowOnly: false, reason: 'entry missing filename' };
+    for (const path of paths) {
+      if (isWorkflowOnlyPrimary(path)) primary += 1;
+      else if (!isWorkflowOnlySupporting(path)) {
+        return { workflowOnly: false, reason: `${path} is outside workflow/release tooling` };
+      }
+    }
+  }
+  if (primary === 0) {
+    return { workflowOnly: false, reason: 'no workflow or release-tooling file changed' };
+  }
+  return {
+    workflowOnly: true,
+    reason: `${files.length} file(s), all workflow/release tooling (0 app source changes)`,
+  };
+}
+
+export async function isWorkflowOnlyRange({ github, core, owner, repo, current, sha }) {
+  if (!current || !sha || !/^[0-9a-f]{40}$/.test(sha)) {
+    return { workflowOnly: false, reason: 'missing or invalid range boundary' };
+  }
+  try {
+    const { data } = await github.rest.repos.compareCommitsWithBasehead({
+      owner, repo, basehead: `${current}...${sha}`, per_page: 1, page: 1,
+    });
+    if (data?.status !== 'ahead') {
+      return { workflowOnly: false, reason: `compare status is ${data?.status || 'unknown'}` };
+    }
+    return classifyWorkflowOnlyFiles(data.files);
+  } catch (error) {
+    core?.warning?.(`Could not classify ${current.slice(0, 12)}...${sha.slice(0, 12)} for workflow-only bypass (${error.status || error.message}); keeping cadence wait.`);
+    return { workflowOnly: false, reason: 'compare failed' };
+  }
 }
 
 // The promote job's decision for one dispatch: the cadence gate, then
-// decideNewest().
-export async function decideRequest({ requested, actor, ...rest }) {
-  const { sha, dryRun, tick } = parseRequest(requested);
+// decideNewest(). Workflow/release-tooling-only commits bypass tickGapWait and
+// queuedResolverWait so workflow deploys advance nightly-next immediately
+// without waiting behind Nightly app-build slots or cadence spacing.
+export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
+  const { sha, dryRun, tick, workflowOnly } = parseRequest(requested);
   if (!onCadence({ tick, actor })) {
     return {
       decision: { action: 'skip', reason: `per-landing request for ${sha}; the 30-minute nightly-next tick (nightly-next-tick.yml) promotes`, sha },
-      requested: sha, scanFailed: false, dryRun, tick,
+      requested: sha, scanFailed: false, dryRun, tick, workflowOnly,
     };
   }
-  return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+  if (tick) {
+    const wait = await tickGapWait({ ...rest, minGapMinutes });
+    if (wait) {
+      let bypass = false;
+      if (workflowOnly) {
+        let current = null;
+        try {
+          current = (await rest.github.rest.git.getRef({ owner: rest.owner, repo: rest.repo, ref: `heads/${TARGET}` })).data.object.sha;
+        } catch {
+          current = null;
+        }
+        const wf = await isWorkflowOnlyRange({ ...rest, current, sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing tick gap (${wait}).`);
+        }
+      }
+      if (!bypass) {
+        return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick, workflowOnly };
+      }
+    }
+  }
+  const result = await decideNewest({ ...rest, sha });
+  const { decision } = result;
+  if (tick && actor?.endsWith('[bot]') && Number.isFinite(minGapMinutes) && minGapMinutes > 0 &&
+      decision.action === 'promote' && decision.current) {
+    const reason = await queuedResolverWait({ ...rest, current: decision.current });
+    if (reason) {
+      let bypass = false;
+      if (workflowOnly) {
+        const wf = await isWorkflowOnlyRange({ ...rest, current: decision.current, sha: decision.sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing queued-resolver wait (${reason}).`);
+        }
+      }
+      if (!bypass) {
+        return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick, workflowOnly };
+      }
+    }
+  }
+  return { ...result, dryRun, tick, workflowOnly };
+}
+
+// The tick can spend longer in the writer queue than the cadence. Moving
+// the ref before the current resolver starts makes it yield without a build
+// (49331473183, 49334635853, 49337388434). Give an already queued resolver
+// one normal cadence (10 min) to show pressure, then protect it only through
+// the first 30 min of its push. A started job, a retry or an unreadable
+// queue leaves the normal decision alone. Never wait for a quota reset here.
+async function queuedResolverWait({ github, core, owner, repo, current, now = () => Date.now() }) {
+  try {
+    const request = { signal: AbortSignal.timeout(5000), skipQuotaWait: true };
+    const { data } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+      owner, repo, workflow_id: 'nightly.yml', branch: TARGET, event: 'push', per_page: 1, request,
+    });
+    const run = data.workflow_runs?.[0];
+    if (!run?.id || run.head_branch !== TARGET || run.head_sha !== current || run.event !== 'push' ||
+        run.run_attempt !== 1 || run.status !== 'in_progress') return '';
+    const created = Date.parse(run.created_at);
+    const age = now() - created;
+    if (!(age >= 10 * 60_000 && age < 30 * 60_000)) return '';
+    const jobs = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+      owner, repo, run_id: run.id, filter: 'latest', per_page: 100, request,
+    });
+    const resolver = jobs.data.jobs.find(job => job.name === 'resolve-nightly-cmux-tui-client');
+    const queued = Date.parse(resolver?.created_at);
+    if (resolver?.status === 'queued' && queued >= created && now() - queued >= 10 * 60_000 && now() - created < 30 * 60_000) {
+      return `${TARGET} run ${run.id} still has its resolver queued; recheck on the next tick (30 min limit from push)`;
+    }
+  } catch (error) {
+    core?.warning?.(`Could not read the ${TARGET} resolver queue (${error.status || error.message}); keeping the promotion decision.`);
+  }
+  return '';
+}
+
+// The tick's even cadence, held in the one writer. The rolling rule in
+// nightly-next-tick.yml spaces the starts, but a one-commit tick dispatch
+// (inputs.sha) skips it and runs in its own concurrency group, so its request
+// could land right behind the regular tick's: on 2026-11-30 nightly-next moved
+// to db279424 at 13:21:33 and to 6666eeb9 at 13:22:09, two builds 30 s apart
+// (Leo: "at least evenly space them out a bit instead of nothing for 3 hours
+// then 3 at once?"). Every tick request is serialized here, so this job skips
+// one when nightly-next last moved under minGapMinutes ago (the activity API
+// stamps the ref update itself; the push run is created up to a minute later).
+// The next tick asks again for the newest buildable commit. A person's
+// dispatch is not held. A failed read does not hold the request either.
+export async function tickGapWait({ github, core, owner, repo, minGapMinutes = 0, now = () => Date.now() }) {
+  if (!Number.isFinite(minGapMinutes) || minGapMinutes <= 0) return '';
+  let last;
+  try {
+    const { data } = await github.request('GET /repos/{owner}/{repo}/activity', {
+      owner, repo, ref: `refs/heads/${TARGET}`, per_page: 1,
+    });
+    last = (data || [])[0];
+  } catch (error) {
+    core?.warning?.(`Could not read when ${TARGET} last moved (${error.status || error.message}); deciding without the tick gap.`);
+    return '';
+  }
+  const at = Date.parse(last?.timestamp || '');
+  if (!Number.isFinite(at)) return '';
+  const minutes = (now() - at) / 60_000;
+  if (minutes >= minGapMinutes) return '';
+  return `${TARGET} moved ${minutes.toFixed(1)} min ago (to ${(last.after || '').slice(0, 12)}), under the tick gap of ${minGapMinutes} min; the next tick promotes the newest buildable commit`;
 }
 
 export async function decideNewest({ github, core, owner, repo, sha, runId, ...rest }) {
@@ -987,13 +1365,46 @@ export async function decideNewest({ github, core, owner, repo, sha, runId, ...r
     core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
     return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
   }
+  // A successful decision can still be a fallback to an older SHA (e.g.
+  // a red golden compile). Keep that already-admitted decision as a floor,
+  // but give newer requests a chance before returning it. A no-op covers
+  // the current target, not merely the older SHA that led to the no-op.
+  let fallback = null;
+  const result = (decision) => ({ decision, requested: sha, scanFailed: false });
+  const covered = (decision) => decision.action === 'skip' && decision.current ? decision.current : decision.sha;
+  const advances = async (candidate) => {
+    const previous = covered(fallback);
+    if (!candidate || candidate === previous) return false;
+    try {
+      return (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${previous}...${candidate}` })).data.status === 'ahead';
+    } catch (error) {
+      core?.warning?.(`Could not compare admitted fallback ${previous} with ${candidate} (${error.status || error.message}); keeping the admitted fallback.`);
+      return false;
+    }
+  };
   for (const target of candidates.containing) {
+    if (fallback && !(await advances(target))) return result(fallback);
     core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
     const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
+    if (attempt.action !== 'refuse') {
+      // An exact decision, or a global debounce, retains its existing priority.
+      if (!attempt.sha || attempt.sha === target || (attempt.action === 'skip' && !attempt.current)) return result(attempt);
+      if (!fallback || await advances(covered(attempt))) fallback = attempt;
+      core?.notice?.(`${target} fell back to ${attempt.sha}; checking whether a later candidate can advance beyond ${covered(fallback)}.`);
+      continue;
+    }
     core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
   }
+  if (fallback && !(await advances(sha))) return result(fallback);
   const decision = await decide({ github, core, owner, repo, sha, ...rest });
+  if (fallback) {
+    if (decision.action === 'refuse') {
+      core?.notice?.(`${sha} is refused (${decision.reason}); keeping the admitted fallback ${fallback.sha}.`);
+      return result(fallback);
+    }
+    if (decision.sha === sha || (decision.action === 'skip' && !decision.current) || await advances(covered(decision))) return result(decision);
+    return result(fallback);
+  }
   if (decision.action === 'refuse') {
     for (const target of candidates.diverged) {
       core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);

@@ -161,6 +161,60 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.run_check("cargo test -p 'rd-host"), (0, ""))
 
 
+class ScopeTests(unittest.TestCase):
+    """2026-12-15, run 49590508104 (cmux#84391): `cargo test -p acpmux hub::inbox::tests::` built 134 integration
+    binaries it never ran and was killed at 1800 s."""
+
+    def setUp(self) -> None:
+        self.check = load()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        fixture(self.root)
+        self.big = self.root / "tui" / "crates" / "big"
+        write(self.big / "Cargo.toml", '[package]\nname = "big"\nversion = "0.1.0"\n')
+        for i in range(self.check.MAX_INTEGRATION_TESTS + 1):
+            write(self.big / "tests" / f"t{i}.rs", "")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_check(self, command: str, directory: str = "tui") -> tuple[int, str]:
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = self.check.main(["--command", command, "--directory", directory, "--root", str(self.root)])
+        return code, err.getvalue()
+
+    def test_an_unscoped_test_of_a_crate_with_many_integration_tests_is_refused_with_the_next_step(self) -> None:
+        for command in ("cargo test -p big hub::inbox::tests::", "cargo test -p big", "cargo nextest run -p big x",
+                        "cd crates/big && cargo t -p big -- --nocapture", "bash -lc 'cargo test -p big x'"):
+            with self.subTest(command=command):
+                code, err = self.run_check(command)
+                self.assertEqual(code, 2, err)
+                self.assertIn("builds all 41 integration-test binaries of big", err)
+                self.assertIn("--test FILE", err)
+        _, err = self.run_check("cargo test -p big hub::inbox::tests::")
+        self.assertIn("`cargo test --lib -p big hub::inbox::tests::` for unit tests", err)
+        _, err = self.run_check("cargo nextest run -p big x")
+        self.assertIn("`cargo nextest run --lib -p big x` for unit tests", err)
+
+    def test_a_target_selector_or_a_small_crate_passes(self) -> None:
+        for command in ("cargo test -p big --lib x", "cargo test -p big --test t3", "cargo test -p big --test=t3",
+                        "cargo test -p big --all-targets", "cargo nextest run -p big --lib", "cargo test -p tui-app",
+                        "cargo build -p big", "cargo clippy -p big", "cargo test -p big -p tui-app --lib",
+                        "cargo test --manifest-path crates/big/Cargo.toml"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_check(command), (0, ""))
+
+    def test_a_selector_after_the_double_dash_is_a_test_argument_not_a_target(self) -> None:
+        code, err = self.run_check("cargo test -p big -- --lib")
+        self.assertEqual(code, 2, err)
+
+    def test_autotests_false_counts_only_declared_tests(self) -> None:
+        write(self.big / "Cargo.toml", '[package]\nname = "big"\nversion = "0.1.0"\nautotests = false\n\n'
+                                       '[[test]]\nname = "t1"\npath = "tests/t1.rs"\n')
+        self.assertEqual(self.run_check("cargo test -p big"), (0, ""))
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_check_comes_from_the_workflow_commit_for_cargo_commands(self) -> None:
         # The source snapshot is untrusted (and a feat-cmux-next snapshot lacks main's scripts).
@@ -169,7 +223,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", body)
         self.assertIn("path: .fast-checks-cargo-tools", body)
         self.assertIn("persist-credentials: false", body)
-        self.assertIn("sparse-checkout: scripts/ci/cargo_package_workspace_check.py", body)
+        # The sparse list also carries the cargo memory clamp the Run step puts first on PATH.
+        self.assertIn("sparse-checkout: |\n            scripts/ci/cargo_package_workspace_check.py\n", body)
+        self.assertIn("            scripts/ci/cargo-mem-clamp.sh\n", body)
 
     def test_the_run_step_refuses_before_the_command_and_writes_a_receipt(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")

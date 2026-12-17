@@ -162,6 +162,25 @@ class PaidPortablePoolSnapshotTests(unittest.TestCase):
         self.assertNotIn("glaeda-linux-x64", snapshot["pools"])
         self.assertEqual(snapshot["label_started"], {owned: iso(2)})
 
+    def test_need_label_queue_and_starts_reach_the_snapshot(self):
+        # runner_pools.py marks a cmux-need-* label dead from these when it started nothing for 15 min while a job
+        # waited: a controller JIT label whose host is down never starts a job. Beside `pools`, whose readers each
+        # assume a macOS, lane or paid label.
+        need = "cmux-need-made-up-shape"
+        run = make_run(event="push", branch="feat-cmux-next")
+        jobs = [
+            {"name": "build", "status": "queued", "labels": [need], "created_at": iso(31)},
+            {"name": "test", "status": "queued", "labels": ["self-hosted", need], "created_at": iso(4)},
+            {"name": "lint", "status": "in_progress", "labels": [need], "created_at": iso(9),
+             "started_at": iso(6), "runner_name": "jit-1"},
+            {"name": "approval", "status": "waiting", "labels": [need], "created_at": iso(60)},
+            {"name": "other", "status": "queued", "labels": ["cmux-needs-x"], "created_at": iso(30)},
+        ]
+        snapshot = janitor.pool_load_snapshot([run], {run["id"]: jobs}, now=NOW)
+        self.assertEqual(snapshot["need"], {need: {"queued": 2, "running": 1, "oldest_queued_minutes": 31}})
+        self.assertNotIn(need, snapshot["pools"])
+        self.assertEqual(snapshot["label_started"], {need: iso(6)})
+
     def test_paid_linux_labels_share_the_rescues_narrow_label_predicate(self):
         run = make_run()
         labels = (LINUX, "blacksmith-2vcpu-linux-2404", "blacksmith-4vcpu-ubuntu-2404-arm")
@@ -202,6 +221,14 @@ class OwnedIdleTests(unittest.TestCase):
         self.assertEqual(counts[self.LABEL], {"online": 5, "busy": 2, "idle": 3})
         self.assertEqual(counts["glaeda-linux-arm64"], {"online": 0, "busy": 0, "idle": 0})
 
+    def test_a_sized_owned_label_is_counted_only_once_a_runner_carries_it(self) -> None:
+        sized = "cmux-linux-16vcpu"
+        counts = janitor.owned_linux_idle([self.runner(busy=False)])
+        self.assertNotIn(sized, counts)
+        roster = [self.runner(busy=False, labels=("self-hosted", sized)), self.runner(busy=True, labels=(sized,)),
+                  self.runner(busy=False, status="offline", labels=(sized,))]
+        self.assertEqual(janitor.owned_linux_idle(roster)[sized], {"online": 2, "busy": 1, "idle": 1})
+
     def test_attaches_counts_to_the_label_pool_entry(self) -> None:
         snapshot = {"pools": {self.LABEL: {"queued": 19, "running": 309, "oldest_queued_minutes": 12}}}
         runners = [self.runner(busy=False) for _ in range(4)] + [self.runner(busy=True)]
@@ -235,6 +262,30 @@ class OwnedIdleTests(unittest.TestCase):
         janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
         self.assertEqual(snapshot["pools"][self.LABEL]["online"], 700)
         self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 200)
+
+    def test_skips_the_runner_groups_blacksmith_manages(self) -> None:
+        # 2026-12-14: 33 of the 48 group pages a sweep read (1,708 of 2,811 runners) were Blacksmith scale sets, whose
+        # runners carry only their scale set's label and never an owned one: about 50 reads a sweep on the routing
+        # App's 5,000-an-hour budget, 46 of the 66 logged on it in one window.
+        owned = [self.runner(busy=False) for _ in range(3)]
+        read: list[str] = []
+
+        def fetch(path: str):
+            read.append(path)
+            if "runner-groups?" in path:
+                return {"runner_groups": [{"id": 7, "name": "Blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404"},
+                                          {"id": 4, "name": "Blacksmith runners 01KS"},
+                                          {"id": 31, "name": "cmux-fleet-linux"}]}
+            if "runner-groups/31/runners" in path:
+                return {"runners": owned}
+            if "runner-groups/" in path:
+                return {"runners": [self.runner(busy=False, labels=("blacksmith-4vcpu-ubuntu-2404",))] * 100}
+            return {"runners": []}
+
+        snapshot = {"pools": {self.LABEL: {"queued": 1, "running": 0, "oldest_queued_minutes": 1}}}
+        janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
+        self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 3)
+        self.assertEqual([p for p in read if "runner-groups/" in p], [p for p in read if "runner-groups/31/" in p])
 
     def test_an_unread_roster_leaves_no_idle_reading(self) -> None:
         for token, fetch in ((None, None), ("t", mock.Mock(side_effect=RuntimeError("HTTP 500")))):
@@ -292,6 +343,32 @@ class ProtectionTests(unittest.TestCase):
         self.assertIsNone(janitor.protected_reason(make_run(
             event="push", branch="exp/incremental-generation-canary-v2",
             name="Xcode incremental generation canary", path=".github/workflows/incremental-state-canary.yml")))
+
+
+    CI_RUN_NAME = ("v1;sha=9523b2615f96056be6b556c4df331abac4856c59;ref=lane/qol-activity-agent-label;cache=r2;"
+                   "release=arm64;coverage=compile-only")
+
+    def test_a_ci_run_names_release_setting_does_not_protect_it(self):
+        # Run 46059745828: attempt 2 of ci.yml at merged PR #53898's head, ten macOS jobs queued 179 minutes.
+        run = make_run(name=self.CI_RUN_NAME, branch="lane/qol-activity-agent-label", attempt=2)
+        self.assertIsNone(janitor.protected_reason(run))
+        verdict = janitor.classify(run, janitor.macos_usage(mac_jobs(queued=10)), make_pr(state="MERGED"),
+                                   newer_ci_run_waiting=False, pull_request_policy="compile-only", now=NOW)
+        self.assertEqual(verdict[0], "stale-pr")
+        self.assertIn("merged", verdict[1])
+
+    def test_a_merged_pull_requests_ci_run_is_cancelled_on_a_backed_up_pool(self):
+        run = make_run(name=self.CI_RUN_NAME, branch="feature", attempt=2)
+        result = plan([run], {run["id"]: mac_jobs(queued=10)}, prs={"feature": [make_pr(state="MERGED")]})
+        self.assertEqual([(d.candidate.run["id"], d.action) for d in result.decisions], [(run["id"], "cancel")])
+
+    def test_release_words_outside_the_setting_still_protect(self):
+        for name, path in (("Release;release=arm64", ".github/workflows/ci.yml"),
+                           ("v1;release=arm64", ".github/workflows/release.yml"),
+                           ("release=arm64 build", ".github/workflows/ci.yml"),
+                           ("v1;sha=a;publish=1", ".github/workflows/ci.yml")):
+            with self.subTest(name=name, path=path):
+                self.assertIsNotNone(janitor.protected_reason(make_run(name=name, path=path)))
 
 
 class CategoryTests(unittest.TestCase):
@@ -873,12 +950,14 @@ class WorkflowShapeTests(unittest.TestCase):
         steps = workflow["jobs"]["sweep"]["steps"]
         # Retry tooling is prepared before API work; its order is checked by
         # test_scheduled_workflow_gh_retry.py.
-        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job"}
+        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
+                   "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
-        # Only the glaeda-route App mint comes first (it spends the App's budget, not
-        # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
+        # Only an App mint comes first (it spends the App's budget, not GITHUB_TOKEN's), so the
+        # freshness probe's one read is on the App's budget too: cmux-bot's, never the routing App's,
+        # whose installation's hourly budget is for the runner mints.
         self.assertEqual(steps[0]["id"], "glaeda-token")
-        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
         self.assertEqual(steps[1]["id"], "fresh")
         self.assertEqual(steps[1]["env"]["GH_TOKEN"], "${{ steps.glaeda-token.outputs.token || github.token }}")
         for step in steps[2:]:
@@ -905,7 +984,11 @@ class WorkflowShapeTests(unittest.TestCase):
                     "github.event.workflow_run.pull_requests[0].base.ref == 'feat-cmux-next'")
         self.assertEqual(workflow["jobs"]["sweep"]["if"], "${{ !(" + no_sweep + ") }}")
         self.assertEqual(workflow["concurrency"], {
-            "group": "${{ (" + no_sweep + ") && 'ci-queue-janitor-noop-v2' || 'ci-queue-janitor-v2' }}",
+            # A fleet dispatch (the watchdog's recovery) gets its own group too, so it never waits behind
+            # the sweep stuck queued on the repair label.
+            "group": "${{ (" + no_sweep + ") && 'ci-queue-janitor-noop-v2' || "
+                     "(github.event_name == 'workflow_dispatch' && inputs.on_fleet) && 'ci-queue-janitor-fleet-v2' || "
+                     "'ci-queue-janitor-v2' }}",
             "cancel-in-progress": False,
         })
 
@@ -944,8 +1027,8 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("  sweep:\n    permissions:\n      actions: write\n      pull-requests: read\n      contents: read\n", text)
         # It mints GLAEDA_ROUTE_APP_KEY and CMUX_BOT_APP_KEY, so it runs on an ephemeral label the expression
         # names (tests/test_ci_fork_runner_routing.py). It runs off every pool it judges or moves: GitHub-hosted
-        # Ubuntu, or the fleet's one-job label when CI_QUEUE_JANITOR_ON_FLEET=1 (2026-11-20: a sweep waited 77 min).
-        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'cmux-gcp-repair-jit-x64' }}", text)
+        # the one-job repair VM, or the fleet label for a dispatch with on_fleet (2026-11-20: a sweep waited 77 min).
+        self.assertIn("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}", text)
         self.assertNotIn("blacksmith", yaml.safe_load(text)["jobs"]["sweep"]["runs-on"])
         self.assertIn("concurrency:\n  group: ${{ (github.event_name == 'workflow_run'", text)
         self.assertIn("vars.CI_JANITOR_QUEUE_THRESHOLD", text)
@@ -997,18 +1080,19 @@ class SweepRunnerTests(unittest.TestCase):
     It judges glaeda-* and cmux-fleet-linux-x64 (starved_labels.py) and moves the Blacksmith pools
     (runner_pools.py). On 2026-11-01 it queued behind a stalled Blacksmith size for 50 minutes, and on
     2026-11-20 a sweep waited 77 minutes to start. It runs on GitHub-hosted
-    Ubuntu; CI_QUEUE_JANITOR_ON_FLEET=1 moves it to the fleet label.
+    Ubuntu; a dispatch with on_fleet (the watchdog's recovery) moves one sweep to the fleet label.
     """
 
-    def runner(self, variables: dict[str, str]) -> str:
-        """The label the sweep's runs-on yields in manaflow-ai with these repository variables."""
+    def runner(self, variables: dict[str, str], inputs: dict[str, object] | None = None) -> str:
+        """The label the sweep's runs-on yields in manaflow-ai with these repository variables and dispatch inputs."""
         spec = importlib.util.spec_from_file_location("fork_routing", ROOT / "tests" / "test_ci_fork_runner_routing.py")
         routing = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(routing)
         expression = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["sweep"]["runs-on"]
         tree = routing.parse_expression(re.fullmatch(r"\$\{\{(.*)\}\}", expression.strip(), re.DOTALL).group(1))
         context = {"github.repository_owner": "manaflow-ai",
-                   **{f"vars.{name}": value for name, value in variables.items()}}
+                   **{f"vars.{name}": value for name, value in variables.items()},
+                   **{f"inputs.{name}": value for name, value in (inputs or {}).items()}}
 
         def value(node: tuple) -> object:
             kind = node[0]
@@ -1046,19 +1130,27 @@ class SweepRunnerTests(unittest.TestCase):
 
     def test_the_sweep_runs_on_the_repair_jit_label_off_the_pools_it_judges(self):
         # Not GitHub-hosted: on 2026-11-20 the hosted pool served none of our jobs for 15 hours.
-        self.assertEqual(self.runner({}), "cmux-gcp-repair-jit-x64")
+        self.assertEqual(self.runner({}), "cmux-need-secret-repair")
         # The variables that moved it before move it no more.
         for stale in ({"LINUX_RUNNER": "blacksmith-32vcpu-ubuntu-2404"}, {"CI_REPAIR_SKIP_FLEET": "0"},
                       {"CI_REPAIR_SKIP_FLEET": "1"},
                       {"RUNNER_POOLS": json.dumps({"linux": "blacksmith-16vcpu-ubuntu-2404"})}):
             with self.subTest(variables=stale):
-                self.assertEqual(self.runner(stale), "cmux-gcp-repair-jit-x64")
+                self.assertEqual(self.runner(stale), "cmux-need-secret-repair")
 
-    def test_the_fleet_variable_moves_the_sweep_to_the_fleet_label(self):
-        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-fleet-linux-x64")
-        for other in ("", "0", "true", "blacksmith-4vcpu-ubuntu-2404"):
-            with self.subTest(value=other):
-                self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": other}), "cmux-gcp-repair-jit-x64")
+    def test_the_on_fleet_input_moves_the_sweep_to_the_fleet_label(self):
+        self.assertEqual(self.runner({}, {"on_fleet": True}), "cmux-fleet-linux-x64")
+        self.assertEqual(self.runner({}, {"on_fleet": False}), "cmux-need-secret-repair")
+        # The retired variable moves it no more (goal linux-pickers-gone: no Linux runs-on reads a variable).
+        self.assertEqual(self.runner({"CI_QUEUE_JANITOR_ON_FLEET": "1"}), "cmux-need-secret-repair")
+
+    def test_a_fleet_dispatch_has_a_concurrency_group_of_its_own(self):
+        # In the shared group it would wait behind the sweep stuck queued on the repair label.
+        group = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["concurrency"]["group"]
+        self.assertIn("inputs.on_fleet) && 'ci-queue-janitor-fleet-v2'", group)
+        on = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[True]
+        self.assertEqual(on["workflow_dispatch"]["inputs"]["on_fleet"]["type"], "boolean")
+        self.assertFalse(on["workflow_dispatch"]["inputs"]["on_fleet"]["default"])
 
 
 class OrphanDetectionTests(unittest.TestCase):
@@ -1573,6 +1665,11 @@ class FakeGitHub(janitor.GitHub):
             self.runs[run_id]["status"] = "completed"
             return {}
         raise AssertionError(f"unexpected {method} {path}")
+
+    def branch_tips(self, branches):
+        # `git ls-remote` in the janitor; here the same branch -> head map GET /branches/<branch> reads.
+        self.log.append(("LS-REMOTE", ",".join(branches)))
+        return {branch: self.branches[branch] for branch in branches if branch in self.branches}
 
     def download(self, artifact):
         self.calls += 1
@@ -2578,11 +2675,13 @@ class ReadTokenSplitTests(unittest.TestCase):
     def test_under_the_floor_the_sweep_stops_instead_of_draining_the_read_installation(self):
         """2026-11-20 23:10-23:18Z: one sweep's 57 run pages and 2,000 job listings left glaeda-route at 872 of 5000,
         and the runner scaler, which mints on the same installation, read 0 left at 00:24Z with 396 lane-build and 200
-        gate creates waiting. Under READ_TOKEN_FLOOR a read is not sent: the sweep ends as a rate-limit skip, on
-        neither token."""
+        gate creates waiting. Under READ_TOKEN_FLOOR, with the sweep token at or under its own SWEEP_TOKEN_READ_FLOOR
+        too, a read is not sent: the sweep ends as a rate-limit skip, on neither token."""
         github = janitor.GitHub("bot", "manaflow-ai/cmux", fallback_token="workflow")
         github.use_read_token("reader")
         github.read_token_floor = 3000
+        github.sweep_token_read_floor = 4000
+        github.rate_limits["core"] = {"remaining": 4000}
         sent = []
         left = iter(["3100", "3000"])
 
@@ -2600,6 +2699,65 @@ class ReadTokenSplitTests(unittest.TestCase):
             github.request("POST", "/repos/manaflow-ai/cmux/actions/runs/1/cancel")
         self.assertEqual(sent, ["Bearer reader", "Bearer reader", "Bearer bot"])
         self.assertIn("READ_TOKEN_FLOOR", github.rate_limited)
+        self.assertIn("SWEEP_TOKEN_READ_FLOOR", github.rate_limited)
+
+    def test_under_the_read_floor_the_reads_move_to_the_sweep_token_while_it_has_room(self):
+        """2026-11-27 19:14Z-20:05Z: glaeda-route sat under READ_TOKEN_FLOOR (2,574 left at 19:22Z, 796 at 19:52Z, run
+        46059609305) while cmux-bot had over 8,000 left. Every sweep stopped at its first run page, ended green and
+        uploaded no macos-pool-load snapshot for 55 minutes. Now the reads go on the sweep's own token while that
+        token has more than SWEEP_TOKEN_READ_FLOOR left (read once from GET /rate_limit, which GitHub does not
+        count), the read installation keeps its floor, and the sweep stops only once both are at their floors."""
+        github = janitor.GitHub("bot", "manaflow-ai/cmux", fallback_token="workflow")
+        github.use_read_token("reader")
+        github.read_token_floor = 3000
+        github.sweep_token_read_floor = 4000
+        github.rate_limits["core (read token)"] = {"remaining": 2574}
+        sent = []
+        bot_left = iter(["4100", "4000"])
+
+        def urlopen(request, timeout=30):
+            sent.append((request.full_url.split("api.github.com", 1)[-1].split("?")[0],
+                         request.get_header("Authorization")))
+            if request.full_url.endswith("/rate_limit"):
+                return self.Response(json.dumps({"resources": {"core": {"limit": 12500, "remaining": 8488,
+                                                                         "used": 4012}}}).encode())
+            return self.Response(b'{"jobs": []}', self.budget(next(bot_left)))
+
+        with mock.patch.object(janitor.urllib.request, "urlopen", urlopen), mock.patch("builtins.print"):
+            github.jobs(1)  # cmux-bot unread: one free /rate_limit read says 8488 left, so the read goes on it
+            github.jobs(2)  # its answer said 4100 left, above 4000: on cmux-bot again; this one says 4000
+            with self.assertRaises(janitor.RateLimited):
+                github.jobs(3)  # both at their floors: not sent
+        self.assertEqual(sent, [("/rate_limit", "Bearer bot"), ("/repos/manaflow-ai/cmux/actions/runs/1/jobs", "Bearer bot"),
+                                ("/repos/manaflow-ai/cmux/actions/runs/2/jobs", "Bearer bot")])
+        self.assertIn("SWEEP_TOKEN_READ_FLOOR", github.moved_reads)
+        self.assertIn("SWEEP_TOKEN_READ_FLOOR", github.rate_limited)
+
+    def test_an_unread_sweep_token_budget_or_a_zero_floor_keeps_the_stop(self):
+        for floor, answer in ((4000, None), (0, b'{"resources": {"core": {"remaining": 9000}}}')):
+            with self.subTest(floor=floor):
+                github = janitor.GitHub("bot", "manaflow-ai/cmux", fallback_token="workflow")
+                github.use_read_token("reader")
+                github.read_token_floor = 3000
+                github.sweep_token_read_floor = floor
+                github.rate_limits["core (read token)"] = {"remaining": 10}
+                sent = []
+
+                def urlopen(request, timeout=30, answer=answer):
+                    sent.append(request.full_url)
+                    if answer is None:
+                        raise urllib.error.URLError("connection reset")
+                    return self.Response(answer)
+
+                with mock.patch.object(janitor.urllib.request, "urlopen", urlopen), mock.patch("builtins.print"):
+                    with self.assertRaises(janitor.RateLimited):
+                        github.jobs(1)
+                self.assertTrue(all(url.endswith("/rate_limit") for url in sent), sent)
+
+    def test_the_sweep_token_keeps_a_4000_call_floor_by_default(self):
+        self.assertEqual(janitor.SWEEP_TOKEN_READ_FLOOR, 4000)
+        text = (ROOT / ".github/workflows/ci-queue-janitor.yml").read_text()
+        self.assertIn("SWEEP_TOKEN_READ_FLOOR: ${{ vars.CI_JANITOR_SWEEP_TOKEN_READ_FLOOR }}", text)
 
     def test_at_the_floor_a_capped_cancel_still_reads_its_run_and_cancels(self):
         """2026-11-24 19:05Z, sweep 45464022363: the listing left glaeda-route at READ_TOKEN_FLOOR, then each planned
@@ -2609,6 +2767,8 @@ class ReadTokenSplitTests(unittest.TestCase):
         github = janitor.GitHub("bot", "manaflow-ai/cmux", fallback_token="workflow")
         github.use_read_token("reader")
         github.read_token_floor = 3000
+        # cmux-bot's reads below (7000 left) stay under this, so past the cancels the listing still stops.
+        github.sweep_token_read_floor = 8000
         github.rate_limits["core (read token)"] = {"remaining": 2900}
         run = make_run(status="queued")
         ghost = make_run(status="queued", age=60 * 48)
@@ -2651,7 +2811,8 @@ class ReadTokenSplitTests(unittest.TestCase):
     def test_the_sweep_leaves_a_3000_call_floor_by_default(self):
         self.assertEqual(janitor.READ_TOKEN_FLOOR, 3000)
         text = (ROOT / ".github/workflows/ci-queue-janitor.yml").read_text()
-        self.assertIn("READ_TOKEN_FLOOR: ${{ vars.CI_JANITOR_READ_TOKEN_FLOOR }}", text)
+        self.assertIn("READ_TOKEN_FLOOR: ${{ steps.pool-read.outputs.token != '' && '500' || vars.CI_JANITOR_READ_TOKEN_FLOOR }}",
+                      text)
 
     def test_no_read_token_or_one_of_the_sweeps_own_changes_nothing(self):
         for read in ("", "bot", "workflow"):
@@ -2674,11 +2835,12 @@ class ReadTokenSplitTests(unittest.TestCase):
                     self.assertEqual(janitor.main(argv), 0)
             self.assertEqual(taken, want)
 
-    def test_the_workflow_passes_glaeda_route_as_the_read_token_only_beside_cmux_bot(self):
+    def test_the_workflow_passes_a_pool_or_glaeda_route_read_token_only_beside_cmux_bot(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         step = next(s for s in workflow["jobs"]["sweep"]["steps"] if s.get("name") == "Cancel wasted macOS runs")
         self.assertEqual(step["env"]["READ_TOKEN"],
-                         "${{ steps.cmux-bot-token.outputs.token && steps.glaeda-token.outputs.token || '' }}")
+                         "${{ steps.cmux-bot-token.outputs.token && (steps.pool-read.outputs.token || "
+                         "steps.glaeda-token.outputs.token) || '' }}")
         self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.cmux-bot-token.outputs.token || "
                                                   "steps.glaeda-token.outputs.token || github.token }}")
 
@@ -3886,6 +4048,25 @@ class LostAssignmentSweepTests(unittest.TestCase):
             self.assertNotIn([str(stuck["id"]), "rerun-failed-jobs"], fake.posts())
             self.assertEqual(fake.snapshots[-1]["lost_reruns"], [])
 
+    def test_a_403_rerun_refusal_stays_pending_without_failing_the_sweep(self):
+        stuck, other, jobs = lost_world(age=85, event="push", branch="feature")
+        fake = FakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other)}, jobs)
+        fake.prs["feature"] = []
+        fake.branches["feature"] = "aaa"
+        with tempfile.TemporaryDirectory() as temp:
+            code, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0)
+            fake.runs[stuck["id"]]["conclusion"] = "cancelled"
+            fake.refuse_rerun.add(stuck["id"])
+            fake.log.clear()
+
+            code, text = self.sweep(fake, temp)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "rerun-failed-jobs"]])
+        self.assertEqual([entry["run_id"] for entry in fake.snapshots[-1]["lost_reruns"]], [stuck["id"]])
+        self.assertIn("refused", text)
+
     def test_a_newer_run_at_the_head_before_the_re_run_gets_none(self):
         stuck, other, jobs = lost_world(age=85, event="pull_request", branch="feature")
         newer = make_run(event="pull_request", branch="feature", sha="aaa", status="completed", age=20,
@@ -4120,6 +4301,13 @@ class UnclaimedLegDetectionTests(unittest.TestCase):
 
 
 class UnclaimedLegPlanTests(unittest.TestCase):
+    def test_an_ios_retry_requiring_the_same_host_runtime_keeps_its_queue_position(self):
+        run, jobs = unclaimed_world(path=".github/workflows/test-ios.yml", label="glaeda-std-xcode-27.2",
+                                    name="mobile-core-package")
+        decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("stay on the owned label", decision.note)
+
     def test_run_39652497071_is_cancelled_for_a_blacksmith_re_run_at_the_live_branch_head(self):
         run, jobs = unclaimed_world(age=50)
         decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)
@@ -6583,6 +6771,17 @@ class JoblessRunTests(unittest.TestCase):
         options = {"max_cancels": 5, "exclude_ids": set(), "rerun_state": True, "cmux_bot": True, **kwargs}
         return janitor.build_jobless_plan(jobless, {MACHINES: [self.pr] if prs is None else prs}, **options)
 
+    def test_a_full_branch_listing_with_no_run_ahead_is_unknown_never_jobless(self):
+        # Review of #47915 (F1): branch_runs() reads one page of the newest runs. A full page of newer, finished
+        # runs can hide an older holder, so no run ahead on it proves nothing: the run is left alone, not cancelled.
+        newer = [tui_push(status="completed", sha=f"n{i:02d}", age=10) for i in range(janitor.BRANCH_RUNS_PAGE)]
+        holders, jobless, notes = self.find([self.parked], self.jobs, listed=newer)
+        self.assertEqual((holders, jobless), ([], []))
+        self.assertTrue(any("listing" in note and str(self.parked["id"]) in note for note in notes), notes)
+        # A page short of full is the whole branch: no run ahead there is jobless, as before.
+        holders, jobless, _ = self.find([self.parked], self.jobs, listed=newer[:-1])
+        self.assertEqual([o.run["id"] for o in jobless], [self.parked["id"]])
+
     def test_the_44272405805_shape_force_cancels_its_superseded_holder(self):
         # The holder is outside the in-flight inventory, as during the 112-run backlog: the branch listing finds it.
         holders, jobless, notes = self.find([self.parked], self.jobs, listed=[self.holder])
@@ -6614,6 +6813,24 @@ class JoblessRunTests(unittest.TestCase):
             holders, jobless, notes = self.find([self.parked], {**self.jobs, same_head["id"]: []}, listed=[ahead])
             self.assertEqual((holders, jobless), ([], []), ahead)
             self.assertIn(f"waits behind run {ahead['id']}", notes[0])
+
+    def test_a_same_head_run_ahead_keeps_even_a_stranded_superseded_holder(self):
+        # The same-head run may be the one holding the group; force-cancelling the older superseded run frees nothing.
+        same_head = tui_push(status="queued", sha="b953f55a", age=500)
+        jobs = {**self.jobs, same_head["id"]: []}
+        holders, jobless, notes = self.find([self.parked], jobs, listed=[self.holder, same_head])
+        self.assertEqual((holders, jobless), ([], []))
+        self.assertIn(f"waits behind run {same_head['id']}", notes[0])
+
+    def test_a_cancel_sent_with_its_outcome_unknown_keeps_the_re_run(self):
+        # cancel_orphans() answers CANCEL_SENT after a non-409 error: the cancel may have taken, so the entry stays
+        # and plan_lost_reruns() re-runs it once the run reads cancelled.
+        _, jobless, _ = self.find([self.parked], self.jobs)
+        [decision] = self.plan(jobless)
+        result = {self.parked["id"]: f"{janitor.CANCEL_SENT}POST /cancel failed (502)"}
+        [entry] = janitor.jobless_reruns([decision], result, now=NOW)
+        self.assertEqual((entry["run_id"], entry["jobless"], entry["cancel_unconfirmed"]),
+                         (self.parked["id"], True, True))
 
     def test_young_jobful_protected_and_already_cancelled_runs_are_not_candidates(self):
         young = tui_push(status="pending", sha="a", age=59)
@@ -6806,6 +7023,331 @@ class JoblessSweepTests(unittest.TestCase):
         self.assertEqual(fake.posts(), [])
         self.assertFalse(any("/actions/workflows/" in path and "status" not in path for _, path in fake.log))
 
+
+HEAL = "lane/rd-host-heal-scope"
+
+
+class PushHolderTests(unittest.TestCase):
+    """2026-11-20: run 44428962232 (cmux-tui artifacts, a push to lane/rd-host-heal-scope at 08139f38) held
+    `cmux-tui-artifacts-ref-<ref>` with only two jobs queued on ubuntu-24.04 with no runner, while run 44807860049
+    at the branch tip ab5e6cb2 sat `pending`."""
+
+    def setUp(self):
+        self.holder = tui_push(status="queued", sha="08139f38", age=2750, branch=HEAL)
+        self.newer = tui_push(status="pending", sha="ab5e6cb2", age=135, branch=HEAL)
+        self.jobs = stranded_jobs(480)
+
+    def judge(self, tip="ab5e6cb2", jobs=None, newer=None):
+        return janitor.judge_push_holder(self.holder, newer or self.newer, tip,
+                                         self.jobs if jobs is None else jobs, now=NOW)
+
+    def test_the_44428962232_shape_is_a_holder(self):
+        self.assertEqual(janitor.push_holder_pairs([self.holder, self.newer], "manaflow-ai/cmux"),
+                         [(self.holder, self.newer)])
+        found, why = self.judge()
+        self.assertEqual(why, "")
+        self.assertIs(found.run, self.holder)
+        self.assertIsNone(found.job_id)  # never re-run
+        self.assertIn("`ubuntu-24.04`", found.evidence)
+
+    def test_a_run_with_no_job_started_and_none_finished_is_a_holder(self):
+        never = [{"status": "queued", "name": "build", "labels": [HOSTED], "created_at": iso(2700), "runner_name": None}]
+        self.assertIsNotNone(self.judge(jobs=never)[0])
+
+    def test_a_job_with_a_runner_waiting_for_approval_or_queued_briefly_keeps_the_run(self):
+        for job in (gate_job(age=400, status="in_progress", runner="r1"), gate_job(age=400, runner="r1"),
+                    gate_job(age=400, status="waiting"), gate_job(age=3)):
+            found, why = self.judge(jobs=[job])
+            self.assertIsNone(found, job)
+            self.assertIn("has a runner", why)
+
+    def test_the_tip_must_be_the_newer_runs_head_and_not_the_holders(self):
+        self.assertIn("still the branch tip", self.judge(tip="08139f38")[1])
+        self.assertIn("not at the branch tip", self.judge(tip="c0ffee00")[1])
+        self.assertIn("not read or the branch is gone", self.judge(tip=None)[1])
+
+    def test_only_lane_branch_push_runs_with_a_newer_waiting_run_are_paired(self):
+        kept = []
+        for branch in ("main", "feat-cmux-next", "nightly-next", "release/1.2", "next-batch/7", "cmux-tui-pin-abc",
+                       "rc/0.64", "v0.64.1"):
+            kept += [tui_push(status="queued", sha="old", age=300, branch=branch),
+                     tui_push(status="pending", sha="new", age=30, branch=branch)]
+        pull_request = dict(tui_push(status="queued", sha="old", age=300, branch="lane/a"), event="pull_request")
+        rerun = tui_push(status="queued", sha="old", age=300, branch="lane/b", attempt=2)
+        fork = make_run(event="push", status="queued", sha="old", age=300, branch="lane/c", path=TUI_ARTIFACTS,
+                        owner="someone")
+        nightly = nightly_run("old", 300, branch="lane/d")
+        lone = tui_push(status="queued", sha="old", age=300, branch="lane/e")
+        same_head = [tui_push(status="queued", sha="old", age=300, branch="lane/f"),
+                     tui_push(status="pending", sha="old", age=30, branch="lane/f")]
+        older_waiting = [tui_push(status="queued", sha="new", age=30, branch="lane/g"),
+                         tui_push(status="pending", sha="old", age=300, branch="lane/g")]
+        other_workflow = [tui_push(status="queued", sha="old", age=300, branch="lane/h"),
+                          make_run(event="push", status="pending", sha="new", age=30, branch="lane/h", path=WEB)]
+        newer = [dict(tui_push(status="pending", sha="new", age=30, branch=branch), path=run["path"])
+                 for branch, run in (("lane/a", pull_request), ("lane/b", rerun), ("lane/c", fork),
+                                     ("lane/d", nightly))]
+        runs = [*kept, pull_request, rerun, fork, nightly, lone, *same_head, *older_waiting, *other_workflow, *newer]
+        self.assertEqual(janitor.push_holder_pairs(runs, "manaflow-ai/cmux"), [])
+
+    def test_ls_remote_answers_exactly_the_branches_asked_for(self):
+        text = f"ab5e6cb2\trefs/heads/{HEAL}\n1111\trefs/heads/x/{HEAL}\n2222\trefs/heads/other\n"
+        self.assertEqual(janitor.parse_ls_remote(text, [HEAL, "gone"]), {HEAL: "ab5e6cb2"})
+
+    def test_the_plan_honours_no_janitor_unread_pull_requests_and_its_cap(self):
+        found, _ = self.judge()
+        cases = {
+            "pull requests were not read": {},
+            "labelled `no-janitor`": {HEAL: [make_pr(48001, head="ab5e6cb2", labels=("no-janitor",))]},
+            "not fully read": {HEAL: [make_pr(48001, head="ab5e6cb2", labels_truncated=True)]},
+            "push holder cap of 0": {HEAL: [make_pr(48001, head="ab5e6cb2")]},
+        }
+        for why, prs in cases.items():
+            [decision] = janitor.build_push_holder_plan([found], prs, exclude_ids=set(),
+                                                        max_cancels=0 if "cap" in why else 5)
+            self.assertEqual(decision.action, "skip", why)
+            self.assertIn(why, decision.note)
+        closed = make_pr(47000, state="CLOSED", head="08139f38", labels=("no-janitor",))
+        [decision] = janitor.build_push_holder_plan([found], {HEAL: [make_pr(48001, head="ab5e6cb2"), closed]},
+                                                    exclude_ids=set(), max_cancels=5)
+        self.assertEqual(decision.action, "cancel")
+        self.assertEqual(janitor.build_push_holder_plan([found], {HEAL: []}, exclude_ids={self.holder["id"]},
+                                                        max_cancels=5), [])
+
+
+class PushHolderSweepTests(unittest.TestCase):
+    def sweep(self, *args, truncated=False):
+        holder = tui_push(status="queued", sha="08139f38", age=2750, branch=HEAL)
+        newer = tui_push(status="pending", sha="ab5e6cb2", age=135, branch=HEAL)
+        fake = FakeGitHub({r["id"]: dict(r) for r in (holder, newer)},
+                          {holder["id"]: stranded_jobs(480), newer["id"]: []},
+                          ignore_cancel=[holder["id"]])
+        fake.branches = {HEAL: "ab5e6cb2"}
+        fake.prs = {HEAL: [make_pr(48001, head="ab5e6cb2")]}
+        real_listing = janitor.listing_state
+        listing = (lambda github, unlisted: {**real_listing(github, unlisted), "truncated": True}) if truncated \
+            else real_listing
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary.md"
+            argv = ["--repo", "manaflow-ai/cmux", "--summary", str(summary),
+                    "--workflows-dir", str(Path(temp) / "none"), *args]
+            with mock.patch.object(janitor, "GitHub", lambda token, repo, fallback_token="": fake), \
+                    mock.patch.dict("os.environ", {"GH_TOKEN": "t"}), \
+                    mock.patch.object(janitor.time, "sleep", lambda _: None), \
+                    mock.patch.object(janitor, "utc_now", lambda: NOW), \
+                    mock.patch.object(janitor, "listing_state", listing), \
+                    mock.patch("builtins.print"):
+                code = janitor.main(argv)
+            return code, fake, summary.read_text(), holder
+
+    def test_a_truncated_sweep_still_force_cancels_the_holder(self):
+        code, fake, text, holder = self.sweep(truncated=True)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(fake.posts(), [[str(holder["id"]), "cancel"], [str(holder["id"]), "force-cancel"]])
+        self.assertIn("plus the superseded lane push holders", text)
+        self.assertIn("### Superseded lane push holders", text)
+        self.assertIn("force-cancelled", text)
+
+    def test_a_complete_sweep_cancels_it_once(self):
+        code, fake, text, holder = self.sweep()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(fake.posts(), [[str(holder["id"]), "cancel"], [str(holder["id"]), "force-cancel"]])
+        self.assertIn(holder["html_url"], text)
+
+    def test_dry_run_reports_and_cancels_nothing(self):
+        code, fake, text, holder = self.sweep("--dry-run", truncated=True)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(fake.posts(), [])
+        self.assertIn("would cancel", text)
+        self.assertIn(holder["html_url"], text)
+
+    def test_a_job_that_started_before_the_cancel_keeps_the_run(self):
+        holder = tui_push(status="queued", sha="08139f38", age=2750, branch=HEAL)
+        started = [dict(job, status="in_progress", runner_name="r1") if job["status"] == "queued" else job
+                   for job in stranded_jobs(480)]
+        fake = FakeGitHub({holder["id"]: dict(holder)}, {holder["id"]: started})
+        decision = janitor.OrphanDecision(janitor.Orphan(holder, "superseded", "verify", NOW, 0), "cancel")
+        results, failures = janitor.cancel_push_holders(fake, [decision], now=NOW)
+        self.assertEqual((results, failures), ({holder["id"]: "kept: a job of it started since the first read"}, 0))
+        self.assertEqual(fake.posts(), [])
+
+    def test_zero_cap_reads_no_tips(self):
+        code, fake, text, _ = self.sweep("--max-push-holder-cancels", "0", "--max-jobless-cancels", "0", truncated=True)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(fake.posts(), [])
+        self.assertFalse(any(method == "LS-REMOTE" for method, _ in fake.log))
+        self.assertIn("No superseded push holders to clear.", text)
+
+
+def truncate(fake):
+    """The in-flight listing hits its page ceiling, as run 44702795585's did (queued 3992/3992 truncated)."""
+    listed = fake.in_flight_runs
+
+    def in_flight_runs():
+        runs = listed()
+        fake.run_listing["queued"] = dict(fake.run_listing.get("queued") or {}, truncated=True, total_at_least=True)
+        return runs
+    fake.in_flight_runs = in_flight_runs
+    return fake
+
+
+class TruncatedJoblessSweepTests(unittest.TestCase):
+    """Run 44702795585 on 2026-11-20: 6059 of at least 6080 in-flight runs listed, so the sweep decided nothing, and
+    a jobless run was never cleared during the backlog that strands them. find_jobless() reads each candidate's own
+    jobs, its workflow's runs on its branch and its holder's jobs, so the jobless pass still acts; nothing else does."""
+
+    sweep = JoblessSweepTests.sweep
+    world = JoblessSweepTests.world
+
+    def orphan_world(self):
+        stuck, fake = self.world()
+        orphan = make_run(status="queued", age=340, branch="ci/macos26-app-host-repair")
+        fake.runs[orphan["id"]] = dict(orphan)
+        # A newer job on its pool got a runner: the orphan pass's evidence (TruncatedSweepTests' world).
+        busy = make_run(status="in_progress", age=20, branch="busy")
+        fake.runs[busy["id"]] = dict(busy)
+        fake.job_map[orphan["id"]] = [linux_job(age=330), orphan_job(age=220)]
+        fake.job_map[busy["id"]] = [served_job(age=15)]
+        return stuck, orphan, fake
+
+    def test_a_complete_sweep_cancels_the_orphan_and_the_jobless_run(self):
+        stuck, orphan, fake = self.orphan_world()
+        with tempfile.TemporaryDirectory() as temp:
+            code, text, load, _ = self.sweep(fake, temp)
+        self.assertEqual(code, 0, text)
+        self.assertIs(load["truncated"], False)
+        self.assertIn([str(orphan["id"]), "cancel"], fake.posts())
+        self.assertIn([str(stuck["id"]), "cancel"], fake.posts())
+
+    def test_a_truncated_sweep_still_clears_a_jobless_run_at_an_open_head_and_re_runs_it(self):
+        stuck, fake = self.world()
+        truncate(fake)
+        with tempfile.TemporaryDirectory() as temp:
+            code, text, load, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0, text)
+            self.assertIs(load["truncated"], True)
+            self.assertEqual(fake.posts(), [[str(stuck["id"]), "cancel"], [str(stuck["id"]), "force-cancel"]])
+            [entry] = load["lost_reruns"]
+            self.assertEqual((entry["run_id"], entry["jobless"], entry["open_head"]), (stuck["id"], True, True))
+            self.assertIn("### Jobless runs", text)
+            self.assertIn("only the jobless pass acted", text)
+            self.assertIn("Jobless pass on this partial sweep: force-cancel 0 holder(s), cancel 1 jobless run(s)", text)
+            # The next sweep is truncated too: the settled cancel is re-run whole at the same head.
+            fake.runs[stuck["id"]].update(status="completed", conclusion="cancelled")
+            fake.snapshots.append(load)
+            code, text, load, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(fake.posts()[-1], [str(stuck["id"]), "rerun"])
+            self.assertTrue(fake.app_only_posts[-1].endswith(f"/runs/{stuck['id']}/rerun"))
+            self.assertEqual(load["lost_reruns"], [])
+
+    def test_a_truncated_sweep_cancels_no_orphan_or_superseded_run_and_carries_other_re_runs(self):
+        stuck, orphan, fake = self.orphan_world()
+        truncate(fake)
+        other = {"run_id": 999001, "attempt": 1, "head_sha": "abc", "branch": "elsewhere",
+                 "cancelled_at": iso(5), "open_head": True}
+        fake.snapshots[-1]["lost_reruns"] = [other]
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(janitor, "skip_superseded_delivery") as delivery, \
+                mock.patch.object(janitor, "skip_superseded_dev_publish") as dev:
+            code, text, load, _ = self.sweep(fake, temp)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn([str(orphan["id"]), "cancel"], fake.posts())
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "cancel"], [str(stuck["id"]), "force-cancel"]])
+        delivery.assert_not_called()
+        dev.assert_not_called()
+        # A pending entry that is not a jobless run's is carried forward as it was, never read or re-run.
+        self.assertEqual(load["lost_reruns"][0], other)
+        self.assertEqual([e["run_id"] for e in load["lost_reruns"]], [999001, stuck["id"]])
+        self.assertIn("decided nothing else", text)
+
+
+class JobListingIsCompleteTests(unittest.TestCase):
+    """GitHub.jobs() answers every job of a run or raises: a listing cut short can hide a running job, and a cancel
+    made on it would cut that job (the review BLOCK on cmux#27114)."""
+
+    def jobs(self, pages):
+        github = janitor.GitHub("token", "manaflow-ai/cmux")
+        asked = []
+
+        def request(method, path, body=None):
+            asked.append(path)
+            return pages[len(asked) - 1]
+
+        github.request = request
+        return github, asked
+
+    def test_every_page_is_read_until_a_short_one(self):
+        full = [{"id": index} for index in range(100)]
+        github, asked = self.jobs([{"total_count": 140, "jobs": full}, {"total_count": 140, "jobs": full[:40]}])
+        self.assertEqual(len(github.jobs(7)), 140)
+        self.assertEqual(len(asked), 2)
+
+    def test_a_cut_listing_raises(self):
+        full = [{"id": index} for index in range(100)]
+        github, asked = self.jobs([{"jobs": full}] * janitor.MAX_JOB_PAGES)
+        with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            github.jobs(7)
+        self.assertEqual(len(asked), janitor.MAX_JOB_PAGES)
+        github, _ = self.jobs([{"total_count": 140, "jobs": full[:90]}])
+        with self.assertRaisesRegex(RuntimeError, "90 of 140"):
+            github.jobs(7)
+
+
+class VersionFreeLabelTests(unittest.TestCase):
+    """glaeda's version-free owned labels (mac-std, mac-light, mac-gui, ...) are counted as a lane label is."""
+
+    def test_a_version_free_label_is_a_jobs_lane_label(self):
+        for label in ("glaeda-session-std-xcode-26.6", "mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim",
+                      "mac-trusted-std", "mac-nightly"):
+            self.assertEqual(janitor.lane_label({"labels": ["self-hosted", label]}), label)
+        for label in ("glaeda-std-xcode-26.6", "mac-xl", "mac-std-xcode-26.6", "macos-26", "blacksmith-6vcpu-macos-26"):
+            self.assertIsNone(janitor.lane_label({"labels": [label]}), label)
+
+    def test_the_fleet_gates_reading_keeps_version_free_labels(self):
+        for label in ("glaeda-std-xcode-26.6", "glaeda-ios-sim", "mac-std", "mac-light", "mac-gui", "mac-gateway"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-root-std", "mac-root-xl", "mac-gui-console", "mac-ios-sim", "mac-small", "mac-nightly-only",
+                      "mac-trusted-signing", "mac-signing-root-trusted-std"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-xl", "mac-root", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
+            self.assertFalse(janitor.fleet_gates_label(label), label)
+        reading = gates_reading()
+        reading["labels"]["mac-std"] = dict(reading["labels"]["glaeda-side-std-xcode-26.6"], listening=7)
+        gates, why = janitor.fleet_gates(json.dumps(reading))
+        self.assertIsNone(why)
+        self.assertEqual(gates["labels"]["mac-std"]["listening"], 7)
+        self.assertIn("glaeda-std-xcode-26.6", gates["labels"])
+
+    def test_a_plain_label_counts_toward_the_pool_it_stands_for_as_the_glaeda_spelling_does(self):
+        # RFD 0185 phase 2: the picker will hand out mac-std for glaeda-std-xcode-27.2, mac-root-std for the root
+        # pool, so the janitor's reservation counts and the marker's peaks must read the same for both spellings.
+        pairs = {"mac-std": "glaeda-std-xcode-27.2", "mac-light": "glaeda-light-xcode-27.2",
+                 "mac-root-std": "glaeda-root-std-xcode-27.2", "mac-gui": "glaeda-gui-std-xcode-27.2"}
+        for plain, pool in pairs.items():
+            self.assertEqual(janitor.owned_label({"labels": [plain]}), pool, plain)
+            self.assertEqual(janitor.runner_pool({"labels": ["self-hosted", plain]}), pool, plain)
+            self.assertTrue(janitor.is_macos_job({"labels": [plain]}), plain)
+            usage = {spelling: janitor.macos_usage(mac_jobs(queued=3, running=2, label=spelling))
+                     for spelling in (plain, pool)}
+            self.assertEqual(usage[plain].held_by_pool, usage[pool].held_by_pool, plain)
+            self.assertEqual(usage[plain].queued_by_pool, usage[pool].queued_by_pool, plain)
+            self.assertEqual((usage[plain].queued, usage[plain].running), (3, 2), plain)
+        # the peak a marker reserves is the same whichever spelling its jobs asked for
+        marker = ("glaeda-std-xcode-27.2", 5, 1)
+        for jobs in ([{"labels": ["mac-std"]}] * 2, [{"labels": ["glaeda-std-xcode-27.2"]}] * 2):
+            self.assertEqual(janitor.marker_peaks(marker, jobs),
+                             [("glaeda-std-xcode-27.2", 5), ("glaeda-root-std-xcode-27.2", 3)])
+        for label in ("mac-sim", "mac-nightly", "mac-gateway", "mac-trusted-std", "macos-26", ""):
+            self.assertIsNone(janitor.owned_label({"labels": [label]}), label)
+
+    def test_a_start_on_a_version_free_label_is_read(self):
+        def started(label):
+            return {"labels": [label], "status": "in_progress", "runner_name": "r", "runner_id": 1,
+                    "started_at": "2026-11-30T10:00:00Z"}
+        found = janitor.label_started([{"id": 1}], {1: [started("mac-std"), started("glaeda-std-xcode-26.6"),
+                                                         started("mac-xl"), started("ubuntu-24.04")]})
+        self.assertEqual(found, {"glaeda-std-xcode-26.6": "2026-11-30T10:00:00Z", "mac-std": "2026-11-30T10:00:00Z"})
 
 if __name__ == "__main__":
     unittest.main()

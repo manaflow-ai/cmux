@@ -105,17 +105,26 @@ def _read(path: Path) -> str:
         return ""
 
 
+COMMENT_LINE = re.compile(r"^[ \t]*(?:#|//).*$", re.MULTILINE)
+
+
+def _code(text: str) -> str:
+    # A script's whole-line comments can name a dispatch (gh_budget_wait.sh recalls a `gh workflow run` 500)
+    # without the script making one; only its code counts.
+    return COMMENT_LINE.sub("", text)
+
+
 def dispatches(run: str, root: Path, pattern: re.Pattern = DISPATCH) -> bool:
     if pattern.search(run):
         return True
     for rel in SCRIPT.findall(run):
         path = root / rel.removeprefix("./")
-        text = _read(path)
+        text = _code(_read(path))
         if pattern.search(text):
             return True
         if path.suffix == ".py":
             for name in imported(text):
-                if pattern.search(_read(path.with_name(f"{name}.py"))):
+                if pattern.search(_code(_read(path.with_name(f"{name}.py")))):
                     return True
     return False
 

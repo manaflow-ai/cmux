@@ -64,10 +64,11 @@ const context = {
   ref: scenario.ref,
   sha: scenario.headSha,
   eventName: scenario.eventName,
-  payload: { schedule: scenario.schedule },
+  payload: { schedule: scenario.schedule, before: scenario.before },
   repo: { owner: 'manaflow-ai', repo: 'cmux' },
 };
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
+const rateLimited = () => Object.assign(new Error('API rate limit exceeded for installation'), { status: 403 });
 // scenario.runs (main nightly runs, each with a status) and scenario.jobs (by run id)
 // answer the in-flight read; an omitted list means the API answered with no runs.
 const actions = {
@@ -89,6 +90,7 @@ const github = { paginate: async (fn, params, mapFn) => {
   actions,
   git: {
     getRef: async () => {
+      if (scenario.restRateLimited) throw rateLimited();
       if (!scenario.tagSha) throw notFound();
       return { data: { object: { type: 'commit', sha: scenario.tagSha } } };
     },
@@ -101,6 +103,11 @@ const github = { paginate: async (fn, params, mapFn) => {
   },
   repos: {
     compareCommitsWithBasehead: async ({ basehead }) => {
+      // An rc/** push compares its own range (rcBasehead), not the nightly tag's.
+      if (scenario.rcCompare) {
+        if (basehead !== scenario.rcBasehead) throw new Error(`expected ${scenario.rcBasehead}, got ${basehead}`);
+        return { data: scenario.rcCompare };
+      }
       if (!scenario.compare) throw new Error('comparison unavailable');
       if (basehead !== `${scenario.tagSha}...${scenario.headSha}`) {
         throw new Error(`expected a cumulative comparison, got ${basehead}`);
@@ -113,6 +120,17 @@ const github = { paginate: async (fn, params, mapFn) => {
 // contract cannot disagree about what reaches the app.
 const exec = { getExecOutput: async (command, args, options) => {
   const child = require('node:child_process');
+  // The tag read over the git protocol: answered from the scenario, never the network.
+  if (command === 'git' && args[0] === 'ls-remote') {
+    scenario.lsRemoteCalls = (scenario.lsRemoteCalls || 0) + 1;
+    if (scenario.lsRemote === 'fail') throw new Error('The process git failed with exit code 128');
+    if (!scenario.tagSha) return { exitCode: 0, stdout: '', stderr: '' };
+    const ref = args[2];
+    const stdout = scenario.lsRemote === 'annotated'
+      ? `${'c'.repeat(40)}\t${ref}\n${scenario.tagSha}\t${ref}^{}\n`
+      : `${scenario.tagSha}\t${ref}\n`;
+    return { exitCode: 0, stdout, stderr: '' };
+  }
   const result = scenario.classifier
     ? child.spawnSync('bash', ['-c', scenario.classifier],
         { cwd: scenario.root, input: options?.input, encoding: 'utf8' })
@@ -127,14 +145,15 @@ const exec = { getExecOutput: async (command, args, options) => {
 const run = new Function('github', 'context', 'core', 'process', 'exec',
   `return (async () => {\n${scenario.script}\n})();`);
 run(github, context, core, process, exec).then(() => {
-  console.log(JSON.stringify({ outputs, notices, warnings, tables }));
+  console.log(JSON.stringify({ outputs, notices, warnings, tables, lsRemoteCalls: scenario.lsRemoteCalls || 0 }));
 }).catch((e) => { console.error(e); process.exit(1); });
 """
 
 
 def decide_script() -> str:
     lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
-    start = lines.index("      - name: Decide whether a nightly build is needed")
+    # decide-main runs the same step name with a module call; the script under test is decide's.
+    start = lines.index("      - name: Decide whether a nightly build is needed", lines.index("  decide:"))
     script_at = next(
         i for i in range(start, len(lines)) if lines[i].strip() == "script: |"
     )
@@ -164,6 +183,8 @@ def run_decide(
     extra_env=None,
     comparison=None,
     classifier=None,
+    ls_remote="ok",
+    rest_rate_limited=False,
     now_ms: int = 1700000000000,
     main_push_builds: str = "1",
     runs=None,
@@ -171,6 +192,9 @@ def run_decide(
     max_in_flight: str = "3",
     fail_status=None,
     fail_after_first_page_status=None,
+    before=None,
+    rc_compare=None,
+    rc_basehead=None,
 ):
     env = {
         "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
@@ -195,11 +219,16 @@ def run_decide(
                 "schedule": schedule,
                 "compare": APP_CHANGE if comparison is None else comparison,
                 "classifier": classifier,
+                "lsRemote": ls_remote,
+                "restRateLimited": rest_rate_limited,
                 "root": str(ROOT),
                 "runs": runs,
                 "jobs": jobs or {},
                 "failStatus": fail_status,
                 "failAfterFirstPageStatus": fail_after_first_page_status,
+                "before": before,
+                "rcCompare": rc_compare,
+                "rcBasehead": rc_basehead,
             }
         ),
     }
@@ -240,6 +269,35 @@ def ci_scripts():
     finally:
         sys.path[:] = original_path
     return detect, nightly
+
+
+def test_tag_read_over_git_spends_no_rest_budget() -> None:
+    # Runs 46206315182, 46209833240, 46210723317: the installation's REST budget
+    # was dry for 30+ minutes and the tag read threw, so every scheduled tick
+    # failed. git ls-remote answers without that budget.
+    result = run_decide(event="schedule", schedule="*/15 * * * *",
+                        rest_rate_limited=True, tag_sha=HEAD_SHA)
+    assert result["lsRemoteCalls"] == 1
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
+    assert not should_build(result)
+
+
+def test_tag_read_over_git_peels_an_annotated_tag() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=HEAD_SHA, ls_remote="annotated")
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
+    assert not should_build(result)
+
+
+def test_missing_tag_over_git_builds() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=None)
+    assert result["lsRemoteCalls"] == 1
+    assert should_build(result)
+
+
+def test_git_failure_falls_back_to_the_rest_tag_read() -> None:
+    result = run_decide(event="workflow_dispatch", tag_sha=HEAD_SHA, ls_remote="fail")
+    assert any("git ls-remote" in w for w in result["warnings"]), result["warnings"]
+    assert summary_values(result)["nightly tag"] == HEAD_SHA
 
 
 def test_decision_summary_distinguishes_push_throttle_from_manual_build() -> None:
@@ -435,6 +493,8 @@ def test_a_partial_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_after_first_page_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
@@ -447,6 +507,8 @@ def test_a_first_page_in_flight_read_skips_the_tick() -> None:
         runs=[],
         comparison=APP_CHANGE,
         fail_status="in_progress",
+        # A later tick of the hour: the hour's first tick builds uncounted.
+        now_ms=AT_0917,
     )
     assert not should_build(result)
     assert "finish enumerating main nightly runs" in result["warnings"][0]
@@ -521,6 +583,60 @@ def test_schedule_dispatch_and_rc_are_not_throttled() -> None:
     assert should_build(
         run_decide(event="push", ref="refs/heads/rc/v1.2.3", tag_age_hours=0.1)
     )
+
+
+BEFORE_SHA = "c" * 40
+RC_REF = "refs/heads/rc/cnx-ios-builder"
+
+
+def rc_comparison(paths, status="ahead"):
+    return comparison(paths, status=status, merge_base_commit={"sha": BEFORE_SHA})
+
+
+def test_an_rc_push_that_leaves_the_macos_app_unchanged_builds_nothing() -> None:
+    """rc/cnx-ios-builder: 0 successes in 15 runs (run 48910819128) for pushes that never touch the macOS app."""
+    result = run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA,
+        rc_compare=rc_comparison(["web/app/page.tsx", "web/app/layout.tsx"]),
+        rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}",
+    )
+    assert not should_build(result)
+    assert "Skipping this RC build" in summary_values(result)["reason"]
+    assert not result["warnings"]
+
+
+def test_a_new_rc_branch_compares_from_its_merge_base_with_main() -> None:
+    result = run_decide(
+        event="push", ref=RC_REF, before="0" * 40,
+        rc_compare=rc_comparison(["web/app/page.tsx"], status="diverged"),
+        rc_basehead=f"main...{HEAD_SHA}",
+    )
+    assert not should_build(result)
+
+
+def test_an_rc_push_that_changes_the_macos_app_builds() -> None:
+    result = run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA,
+        rc_compare=rc_comparison(["Sources/AppDelegate.swift"]),
+        rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}",
+    )
+    assert should_build(result)
+
+
+def test_an_unproven_rc_comparison_builds() -> None:
+    too_many = rc_comparison([f"web/{i}.ts" for i in range(300)])
+    assert should_build(run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA, rc_compare=too_many, rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}"))
+    # No comparison at all (the API failed): builds, with a warning.
+    failed = run_decide(event="push", ref=RC_REF, before=BEFORE_SHA, comparison=False)
+    assert should_build(failed)
+    assert any("RC push" in w for w in failed["warnings"])
+
+
+def test_a_forced_rc_run_builds_whatever_changed() -> None:
+    assert should_build(run_decide(
+        event="push", ref=RC_REF, before=BEFORE_SHA, extra_env={"FORCE_BUILD": "true"},
+        rc_compare=rc_comparison(["web/app/page.tsx"]), rc_basehead=f"{BEFORE_SHA}...{HEAD_SHA}"))
 
 
 def test_main_push_builds_nothing_and_the_hourly_tick_publishes() -> None:
@@ -661,7 +777,55 @@ def test_a_failed_in_flight_read_skips_the_tick() -> None:
                         fail_status="queued")
     assert not should_build(result)
     assert "complete main-run list" in summary_values(result)["reason"]
+    assert "hour's first tick builds" in summary_values(result)["reason"]
     assert result["warnings"]
+
+
+def test_a_failed_in_flight_read_still_builds_on_the_hours_first_tick() -> None:
+    """11-29 03:11Z-05:19Z: every tick's run list hit "API rate limit exceeded for installation",
+    each skipped, and NIGHTLY sat at 90570a1 for 3 h. A spent REST budget must not stop it: the
+    hour's first tick builds without the count, at most one uncounted build an hour."""
+    at_0902 = AT_0917 - 15 * 60_000
+    first = run_decide(event="schedule", schedule=TICK, now_ms=at_0902,
+                       runs=in_flight((1, "c" * 40))["runs"],
+                       jobs={"1": in_flight((1, "c" * 40))["jobs"]["1"]},
+                       fail_status="queued")
+    assert should_build(first)
+    assert "without the timer cap's count" in summary_values(first)["reason"]
+    later = [run_decide(event="schedule", schedule=TICK, now_ms=at_0902 + m * 60_000,
+                        fail_status="queued") for m in (15, 30, 45)]
+    assert [should_build(r) for r in later] == [False, False, False]
+    # An already published commit still builds nothing, counted or not.
+    published = run_decide(event="schedule", schedule=TICK, now_ms=at_0902, tag_sha=HEAD_SHA,
+                           fail_status="queued")
+    assert not should_build(published)
+    assert "already published" in summary_values(published)["reason"]
+
+
+def test_a_failed_in_flight_read_builds_once_in_the_backstop_hour() -> None:
+    """Hour 08 has two ticks under minute 15: 08:02 and the 5 8 * * * backstop. With the run list
+    unread neither sees the other, so only the backstop builds uncounted, on time or late."""
+    at_0802 = AT_0817 - 15 * 60_000
+    tick = run_decide(event="schedule", schedule=TICK, now_ms=at_0802, fail_status="queued")
+    assert not should_build(tick)
+    assert "complete main-run list" in summary_values(tick)["reason"]
+    for now in (at_0802 + 3 * 60_000, AT_0837):
+        backstop = run_decide(event="schedule", schedule=BACKSTOP, now_ms=now, fail_status="queued")
+        assert should_build(backstop)
+        assert "without the timer cap's count" in summary_values(backstop)["reason"]
+
+
+def test_a_failed_in_flight_read_on_the_first_tick_reports_a_neutral_change() -> None:
+    """The input check still runs after the uncounted gate: a neutral change skips, and says so."""
+    at_0902 = AT_0917 - 15 * 60_000
+    result = run_decide(event="schedule", schedule=TICK, interval="0", now_ms=at_0902,
+                        comparison=NEUTRAL_CHANGE, fail_status="queued")
+    assert not should_build(result)
+    reason = summary_values(result)["reason"]
+    assert "nothing that reaches the app changed" in reason
+    assert "without the timer cap's count" not in reason
+    assert result["warnings"]
+    assert "skipping this tick" not in " ".join(result["warnings"])
 
 
 def test_an_unavailable_in_flight_read_does_not_change_non_tick_liveness() -> None:

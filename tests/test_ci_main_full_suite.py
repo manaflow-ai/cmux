@@ -10,7 +10,9 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from argparse import Namespace
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/main_full_suite.py"
@@ -126,6 +128,33 @@ class GateTests(unittest.TestCase):
         # An unreadable timestamp still holds: better one late run than a duplicate.
         self.assertIsNotNone(MODULE.in_flight_run([run(status="queued", conclusion=None, created_at=None)], now=NOW))
 
+    def test_the_batch_gap_holds_until_the_last_run_ended_long_enough_ago(self):
+        now = datetime(2026, 9, 22, 1, 0, tzinfo=timezone.utc)
+        ended = lambda minute, **kw: run(head_sha=OTHER, updated_at=f"2026-09-22T00:{minute:02d}:00Z", **kw)
+        self.assertIn("under the 30 min batch gap", MODULE.gap_reason([ended(40)], 30, now=now))
+        self.assertIn("under the 30 min batch gap", MODULE.gap_reason([ended(40, conclusion="cancelled")], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(30)], 30, now=now))
+        # The newest ending counts, not the first listed.
+        self.assertIsNotNone(MODULE.gap_reason([ended(10), ended(50)], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(40)], 0, now=now))
+        self.assertIsNone(MODULE.gap_reason([], 30, now=now))
+        self.assertIsNone(MODULE.gap_reason([ended(40, event="push")], 30, now=now))
+
+    def test_gap_minutes_parse(self):
+        self.assertEqual(MODULE.parse_minutes(None), MODULE.DEFAULT_GAP_MINUTES)
+        self.assertEqual(MODULE.parse_minutes(""), MODULE.DEFAULT_GAP_MINUTES)
+        self.assertEqual(MODULE.parse_minutes("45"), 45)
+        self.assertEqual(MODULE.parse_minutes("-3"), 0)
+
+    def test_a_recent_run_holds_the_gate(self):
+        recent = {**run(head_sha=OTHER), "updated_at": "2999-01-01T00:00:00Z"}
+        with tempfile.TemporaryDirectory() as directory:
+            fake_gh(directory, f"cat <<'JSON'\n{json.dumps(recent)}\nJSON\n")
+            result, output = gate(directory)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "dispatch=false")
+        self.assertIn("batch gap", result.stdout)
+
     def test_a_busy_main_holds_the_gate(self):
         busy = {**run(status="in_progress", conclusion=None, head_sha=OTHER), "created_at": "2999-01-01T00:00:00Z"}
         with tempfile.TemporaryDirectory() as directory:
@@ -160,6 +189,147 @@ class ReportTests(unittest.TestCase):
         ]
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
+
+    def test_older_completion_cannot_change_newer_main_status(self):
+        # Use the run IDs from the green/red pair in cmux#82819; delivery
+        # order and timestamps here are deliberately controlled.
+        for old_result, new_result in (("success", "failure"), ("failure", "success")):
+            for in_window in (True, False):
+                with self.subTest(old_result=old_result, in_window=in_window):
+                    older = run(id=49158033630, run_number=1, conclusion=old_result,
+                                created_at="2026-12-12T00:00:00Z")
+                    newer = run(id=49186531028, run_number=2, conclusion=new_result,
+                                created_at="2026-12-12T01:00:00Z")
+                    recent = [newer, older] if in_window else [newer]
+                    args = Namespace(repo="test/repo", branch="main", run_id=str(older["id"]), extra_section=None)
+                    with patch.object(MODULE, "list_runs", return_value=recent) as read, \
+                         patch.object(MODULE, "gh_json_lines", return_value=[older]) as by_id, \
+                         patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+                         patch.object(MODULE, "issue_mentions", return_value=True), \
+                         patch.object(MODULE, "gh_write", return_value=True) as write:
+                        self.assertEqual(MODULE.command_report(args), 0)
+                    read.assert_called_once()
+                    self.assertEqual(by_id.call_count, 0 if in_window else 1)
+                    issue.assert_not_called()
+                    write.assert_not_called()
+
+    def test_current_completion_reuses_list_and_ignores_later_cancelled_run(self):
+        current = run(id=1, run_number=1, conclusion="success")
+        cancelled = run(id=2, run_number=2, conclusion="cancelled",
+                        created_at="2026-09-22T01:00:00Z")
+        args = Namespace(repo="test/repo", branch="main", run_id="1", extra_section=None)
+        with patch.object(MODULE, "list_runs", return_value=[cancelled, current]) as read, \
+             patch.object(MODULE, "gh_json_lines", return_value=[current]) as by_id, \
+             patch.object(MODULE, "open_issue", return_value={"number": 7}) as issue, \
+             patch.object(MODULE, "issue_mentions", return_value=False), \
+             patch.object(MODULE, "gh_write", return_value=True) as write:
+            self.assertEqual(MODULE.command_report(args), 0)
+        read.assert_called_once()
+        by_id.assert_not_called()
+        issue.assert_called_once()
+        self.assertEqual(write.call_count, 2)
+
+    def test_same_second_dispatches_use_workflow_run_number(self):
+        older = run(id=1, run_number=10, conclusion="success")
+        newer = run(id=2, run_number=11, conclusion="failure")
+        self.assertEqual(MODULE.latest_tested_run([older, newer])["id"], 2)
+        self.assertEqual(MODULE.latest_tested_run([newer, older])["id"], 2)
+
+    def test_a_transient_gh_read_failure_is_retried(self):
+        # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
+        calls, pauses = [], []
+        reset = subprocess.CalledProcessError(1, ["gh"], stderr='Get "https://api.github.com/...": read tcp: read: connection reset by peer')
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise reset
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"id": 7}\n', stderr="")
+
+        MODULE.subprocess.run = fake
+        try:
+            self.assertEqual(MODULE.gh_json_lines(["x"], sleep=pauses.append), [{"id": 7}])
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(pauses, list(MODULE.READ_BACKOFF_S[:2]))
+
+    def test_a_permanent_gh_read_failure_is_not_retried(self):
+        calls = []
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            raise subprocess.CalledProcessError(1, cmd, stderr="gh: Not Found (HTTP 404)")
+
+        MODULE.subprocess.run = fake
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.gh_json_lines(["x"], sleep=lambda _s: None)
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 1)
+
+    def _fake_writes(self, outcomes):
+        """subprocess.run stand-in: each call takes the next outcome (an exception to raise, or None for ok)."""
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            outcome = outcomes[len(calls) - 1]
+            if outcome is not None:
+                raise outcome
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        return calls, fake
+
+    def _with_fake(self, fake, fn):
+        real = MODULE.subprocess.run
+        MODULE.subprocess.run = fake
+        try:
+            return fn()
+        finally:
+            MODULE.subprocess.run = real
+
+    # Run 48236585982 (2026-12-09): one secondary-limit 403 on the issue comment failed the whole sync job.
+    SCRAPING = ("gh: You have exceeded a secondary rate limit ... For more on scraping GitHub and how it may affect "
+                "your rights, please review our Terms of Service (HTTP 403)")
+
+    def test_a_secondary_limit_write_is_retried(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr=self.SCRAPING)
+        calls, fake = self._fake_writes([limited, None])
+        pauses = []
+        self.assertTrue(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pauses, [MODULE.WRITE_BACKOFF_S[0]])
+
+    def test_a_write_still_limited_warns_instead_of_failing(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="gh: API rate limit exceeded (HTTP 429)")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), len(MODULE.WRITE_BACKOFF_S) + 1)
+        self.assertLessEqual(sum(pauses), MODULE.WRITE_DEADLINE_S)
+
+    def test_a_long_retry_after_gives_up_within_the_deadline(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 429 Retry-After: 3600")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual((len(calls), pauses), (1, []))
+
+    def test_any_other_write_failure_still_fails(self):
+        denied = subprocess.CalledProcessError(1, ["gh"], stderr="gh: Resource not accessible by integration (HTTP 403)")
+        calls, fake = self._fake_writes([denied])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=lambda _s: None))
+        self.assertEqual(len(calls), 1)
+
+    def test_issue_writes_go_through_the_rate_limit_retry(self):
+        report = SCRIPT.read_text().split("def command_report", 1)[1].split("\ndef main", 1)[0]
+        self.assertNotIn('"gh", "api"', report)
+        self.assertIn("gh_write(", report)
 
     def test_issue_plan(self):
         plan = MODULE.issue_plan
@@ -275,6 +445,16 @@ class WorkflowWiringTests(unittest.TestCase):
     def test_push_completion_schedule_and_manual_triggers(self):
         self.assertRegex(self.text, r'(?m)^  push:\n    branches: \[main\]$')
         self.assertRegex(self.text, r'(?m)^  schedule:\n    - cron: "23 \*/3 \* \* \*"$')
+        # The batch gap's 30-minute tail: every hour at :23 and :53, the report only on the three-hourly entry.
+        crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.text)
+        minutes = set()
+        for cron in crons:
+            minute, hours = cron.split()[:2]
+            spans = [range(24)] if hours == "*" else [range(0, 24, 3)] if hours == "*/3" else [
+                range(int(a), int(b) + 1) for a, b in (part.split("-") for part in hours.split(","))]
+            minutes |= {hour * 60 + int(minute) for span in spans for hour in span}
+        self.assertEqual(minutes, {hour * 60 + m for hour in range(24) for m in (23, 53)})
+        self.assertIn("github.event.schedule == '23 */3 * * *'", self.text)
         self.assertIn("\n  workflow_dispatch:\n", self.text)
         self.assertIn("workflows: [CI]", self.text)
 
@@ -352,7 +532,24 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_actions_are_pinned_by_sha(self):
         for ref in re.findall(r"uses:\s*(\S+)", self.text):
+            if ref.startswith("./"):
+                continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
+
+    def test_report_installs_bounded_budget_wait_after_token_routing(self):
+        report = self.text.split("\n  report:\n", 1)[1]
+        token = report.index("run: bash scripts/ci/gh_app_token.sh --install --reads-only")
+        budget = report.index("run: bash scripts/ci/gh_budget_wait.sh --install")
+        attribution = report.index("- name: Attribute new failures to merged pull requests")
+        sync = report.index("- name: Open, update or close the tracking issue")
+        self.assertLess(token, budget)
+        self.assertLess(budget, attribution)
+        self.assertLess(budget, sync)
+        wait = int(re.search(r'GH_BUDGET_WAIT_MAX_SECONDS: "(\d+)"', report).group(1))
+        job_minutes = int(re.search(r"timeout-minutes: (\d+)", report).group(1))
+        attribution_minutes = int(re.search(r"timeout-minutes: (\d+)", report[attribution:]).group(1))
+        self.assertGreater(wait, 0)
+        self.assertLessEqual(wait + attribution_minutes * 60 + 60, job_minutes * 60)
 
     def test_report_only_follows_dispatched_ci_on_main(self):
         report = self.text.split("\n  report:\n", 1)[1]

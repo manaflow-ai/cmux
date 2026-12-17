@@ -109,7 +109,7 @@ class OnlyNarrowReadTokensAreLeftUnrevoked(unittest.TestCase):
 
     def test_write_and_routing_tokens_keep_the_revoke(self) -> None:
         # The freeze expire job writes issues; CI and ci-macos route with administration read.
-        _, expire = step(load("merge-freeze.yml"), "expire", "glaeda-token")
+        _, expire = step(load("merge-freeze.yml"), "expire", "cmux-bot-token")
         self.assertEqual(expire["with"]["permission-issues"], "write")
         self.assertNotIn("skip-token-revoke", expire["with"])
         for name, job in (("ci.yml", "changes"), ("ci-macos.yml", "admission-placement")):
