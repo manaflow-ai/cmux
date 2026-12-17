@@ -692,20 +692,22 @@ fn a_gateway_launchers_codex_gets_codexs_words_after_its_codex() {
 
 #[test]
 fn a_codex_subrouter_route_keeps_capacity_retries_inside_the_turn() {
+    let route_config = serde_json::json!({
+        "provider": "subrouter",
+        "base_url": "http://subrouter.example/v1",
+        "headers": {
+            "X-Subrouter-Agent": "codex",
+            "X-Subrouter-Retry-Policy": "autonomous"
+        },
+        "stream_idle_timeout_ms": 900000,
+        "supports_websockets": true
+    })
+    .to_string();
     let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
         "argv": ["codex", "app-server"],
         "family": "codex",
         "env": {
-            (crate::routes::CODEX_ROUTE_CONFIG): {
-                "provider": "subrouter",
-                "base_url": "http://subrouter.example/v1",
-                "headers": {
-                    "X-Subrouter-Agent": "codex",
-                    "X-Subrouter-Retry-Policy": "autonomous"
-                },
-                "stream_idle_timeout_ms": 900000,
-                "supports_websockets": true
-            }
+            (crate::routes::CODEX_ROUTE_CONFIG): route_config
         }
     }))
     .unwrap();
