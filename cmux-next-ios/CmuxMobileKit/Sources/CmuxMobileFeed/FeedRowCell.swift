@@ -60,8 +60,9 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     private let avatarGlyph = UIImageView()
     private let unread = UIView()
     private let name = UILabel()
-    private let source = UILabel()
-    private let time = UILabel()
+    /// Internal for FeedHeaderAgeTests: the place and the time on the header's line.
+    let source = UILabel()
+    let time = UILabel()
     /// The last time VoiceOver reads, formatted once per date (a reused cell keeps it).
     private var spokenDate: (date: Date, text: String)?
     private let menuButton = UIButton(type: .custom)
@@ -432,25 +433,27 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         let font = styles.font(.subheadline)
         let semibold = styles.font(.subheadline, weight: .semibold)
         let stamp = Self.relativeTime(item.createdAt, now: Date())
-        // VoiceOver reads when, not "3m": "Today at 2:05 PM". At accessibility sizes the time is
-        // hidden and the source line carries it.
+        // VoiceOver reads when, not "3m": "Today at 2:05 PM".
         if spokenDate?.date != item.createdAt { spokenDate = (item.createdAt, Self.fullDate.string(from: item.createdAt)) }
         let date = spokenDate?.text ?? ""
         time.accessibilityLabel = date
-        let frame = layout.header
-        if styles.isAccessibilitySize {
-            // At accessibility sizes the source wraps under the name instead of truncating.
-            name.attributedText = NSAttributedString(string: item.agentName, attributes: [.font: semibold, .foregroundColor: UIColor.label])
-            source.attributedText = NSAttributedString(string: "\(item.place) · \(stamp)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
-            time.isHidden = true
-            source.accessibilityLabel = item.place.isEmpty ? date : "in \(item.place), \(date)"
-            let line = ceil(font.lineHeight)
-            name.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: line)
-            source.frame = CGRect(x: frame.minX, y: frame.minY + line + 2, width: frame.width, height: line)
-            return
-        }
         time.isHidden = false
         source.accessibilityLabel = item.place.isEmpty ? nil : "in \(item.place)"
+        let frame = layout.header
+        if styles.isAccessibilitySize {
+            // At accessibility sizes the source goes under the name. It truncates and the time keeps its
+            // width, as on one line: one "place · 3m" label cut the time first ("cmux.com ·…").
+            name.attributedText = NSAttributedString(string: item.agentName, attributes: [.font: semibold, .foregroundColor: UIColor.label])
+            source.attributedText = NSAttributedString(string: item.place, attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
+            time.attributedText = NSAttributedString(string: item.place.isEmpty ? stamp : "· \(stamp)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
+            let line = ceil(font.lineHeight)
+            let row = Self.sourceLine(width: frame.width, source: item.place.isEmpty ? 0 : ceil(source.intrinsicContentSize.width),
+                                      time: ceil(time.intrinsicContentSize.width))
+            name.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: line)
+            source.frame = CGRect(x: frame.minX, y: frame.minY + line + 2, width: row.source, height: line)
+            time.frame = CGRect(x: frame.minX + row.timeX, y: frame.minY + line + 2, width: row.time, height: line)
+            return
+        }
         name.attributedText = NSAttributedString(string: item.agentName, attributes: [.font: semibold, .foregroundColor: UIColor.label])
         source.attributedText = NSAttributedString(string: "· \(item.place)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
         time.attributedText = NSAttributedString(string: "· \(stamp)", attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
@@ -874,6 +877,15 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         formatter.doesRelativeDateFormatting = true
         return formatter
     }()
+
+    /// The accessibility-size source line: the place truncates first and the time keeps its width (it
+    /// truncates only when it alone is wider than the line). Widths in points; the gap is 4.
+    static func sourceLine(width: CGFloat, source: CGFloat, time: CGFloat) -> (source: CGFloat, timeX: CGFloat, time: CGFloat) {
+        let timeWidth = min(time, width)
+        guard source > 0 else { return (0, 0, timeWidth) }
+        let sourceWidth = min(source, max(0, width - timeWidth - 4))
+        return (sourceWidth, sourceWidth > 0 ? sourceWidth + 4 : 0, timeWidth)
+    }
 
     static func relativeTime(_ date: Date, now: Date) -> String {
         let seconds = Int(now.timeIntervalSince(date))
