@@ -34,6 +34,10 @@ pub struct StoreConfig {
     /// (`hub/store_pressure.rs`). Default 15; 0: off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_free_percent: Option<u8>,
+    /// Minimum UTF-8 string length (bytes) offloaded to `<session>/blobs/<hh>/<blake3>.zst`
+    /// (`store/blob_offload.rs`). Default: `16 KiB` in production (`0` disables).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_offload_min_bytes: Option<usize>,
 }
 
 impl StoreConfig {
@@ -78,6 +82,7 @@ impl Default for StoreConfig {
             closed_log_days: None,
             max_bytes: None,
             min_free_percent: None,
+            blob_offload_min_bytes: None,
         }
     }
 }
