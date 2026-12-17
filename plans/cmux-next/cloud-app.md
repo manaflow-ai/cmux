@@ -30,7 +30,7 @@ REACT-PAGES, ONE-CATALOG, PAGE-SCHEME-CEF, APP-R1, D11, T1; plans `cloud-parity.
 4. Live-VM work is stopped. No non-production Freestyle key exists (`~/.secrets/freestyle-nonprod.env`
    does not exist on 2026-10-04). The dev backend can only use the production key. All slices
    test against a fake control plane and recorded fixtures. Live-VM verification is UNVERIFIED
-   until Lawrence creates the non-production account
+   until the Freestyle account owner creates the non-production account
    (`.cmux-scratch/nx-worker/freestyle-nonprod-account-steps.md`).
 
 ## 1. Layers and owners
@@ -350,7 +350,7 @@ Windows and holds: no package pushes under `cmux-tui/` (HOLD active). The genera
 cmux-lawrence-2 with a unique tag. A review subagent runs before C1, C2 and C5 land (protocol and
 security).
 
-## 7. Decisions (for the coordinator and Lawrence)
+## 7. Decisions (the coordinator records the picks; recommendations are the defaults)
 
 1. DECISION: where does the Cloud app server crate live? RECOMMEND `first-party-apps/cloud/server/`
    as its own Cargo workspace that depends on cmux-tui crates by path, because it stays outside the
@@ -361,7 +361,7 @@ security).
 3. DECISION: VPC and tunnel records in v1? RECOMMEND the main web owner (`privateNetwork.ts`), with
    lane 12's `TeamDO` policy later, because parity v1 must match main and two owners at once break
    the single-writer rule.
-4. DECISION: live-VM tests? RECOMMEND that Lawrence creates the non-production Freestyle account
+4. DECISION: live-VM tests? RECOMMEND that the Freestyle account owner creates the non-production Freestyle account
    (steps file above), because the only key today is the production key and the brief forbids it in
    dev and staging. Until then every Cloud slice is fixture-only and live attach is UNVERIFIED.
 5. DECISION: machine change feed? RECOMMEND that L1 (or `UserDO` later) publishes machine events,

@@ -16,11 +16,11 @@ Spec: spec/integrations.md (draft 3, D14, S1, S2, S3), research/google-oauth-cas
 | --- | --- | --- |
 | Google providers, ops, push receiver, renewals, deletion, KMS client, rate limits, approvals, event log, feed poster | integrations lead (code, workerd tests, staging only) | backend/apps/api, backend/packages/protocol |
 | New Worker routes, DO tags, Queue or R2 bindings, rate-limit namespaces, secrets on staging | backend lead (via main) | wrangler.jsonc, deploy |
-| Google Cloud projects, consent screen, brand verification, OAuth clients with real secrets, Pub/Sub topic and push subscription, scope submissions, demo video upload, CASA lab purchase and signing | Lawrence (exact step files prepared by the lead) | `.cmux-scratch/nx-worker/integrations/` (private) |
-| Privacy policy, Limited Use statement, data deletion help page on cmux.com | web owner lands the text the lead drafts; Lawrence approves | web/ (a main merge deploys production) |
-| AWS KMS key and the Worker's IAM principal | Lawrence or the infra owner (step file), money: about 1 USD per key per month plus requests | AWS console |
+| Google Cloud projects, consent screen, brand verification, OAuth clients with real secrets, Pub/Sub topic and push subscription, scope submissions, demo video upload, CASA lab purchase and signing | the Google Cloud account owner (exact step files prepared by the lead) | `.cmux-scratch/nx-worker/integrations/` (private) |
+| Privacy policy, Limited Use statement, data deletion help page on cmux.com | web owner lands the text the lead drafts after legal review | web/ (a main merge deploys production) |
+| AWS KMS key and the Worker's IAM principal | the AWS account owner or the infra owner (step file), money: about 1 USD per key per month plus requests | AWS console |
 
-Nothing in this plan deploys to production. Production gets Google secrets only after verification, on Lawrence's word.
+Nothing in this plan deploys to production. Production gets Google secrets only after verification, through the release rails.
 
 ## 3. Slice order (each slice: workerd tests, typecheck, review subagent for security, OAuth and token storage)
 
@@ -67,9 +67,9 @@ G12. End-to-end test (P16 done-when). In workerd: a signed Pub/Sub push for a co
 | 1 to 4 | 3. Sensitive-scope verification: Calendar scopes and `gmail.send`, scope justifications, demo video | lead drafts; Lawrence records and submits (step file 03) |
 | 0 to 4 | 4. Dogfood Gmail read: Internal app in the manaflow Workspace, or the dev project in Testing with named test users (7-day reauth) | Lawrence creates; lead wires staging (step file 04) |
 | 2 to 6 | 5. CASA controls built and evidenced (G1 to G12, the controls matrix) | lead (step file 05 is the evidence index) |
-| 6 to 12 | 6. Submit restricted scopes; 7. lab assessment (Google assigns the level; about 675 to 1,800 USD per year at the lower level, about 4,500 at the higher); 8. enable Gmail push and server-side Gmail automations in production | Lawrence signs and pays; lead fixes findings |
+| 6 to 12 | 6. Submit restricted scopes; 7. lab assessment (Google assigns the level; about 675 to 1,800 USD per year at the lower level, about 4,500 at the higher); 8. enable Gmail push and server-side Gmail automations in production | the Google Cloud account owner signs and pays; lead fixes findings |
 
-Yearly recertification: a calendar entry 30 days before the Letter of Assessment date, owned by the integrations lead, signed by Lawrence.
+Yearly recertification: a calendar entry 30 days before the Letter of Assessment date, owned by the integrations lead, signed by the Google Cloud account owner.
 
 ## 5. Decisions for main (recommendations)
 

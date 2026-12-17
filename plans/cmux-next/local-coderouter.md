@@ -120,7 +120,7 @@ Locally, the hosted coderouter is one account, after the local accounts in the f
 8. Webviews picker mark and status chip. Gate: the webviews checks (bun test, typecheck, biome).
 9. Hosted upstream account and the hq-ff contract fixtures.
 
-## Decisions for Lawrence
+## Open decisions (recommended defaults stand)
 1. Legal and money: the router pools many consumer Claude and ChatGPT subscriptions with the CLIs' own OAuth client ids. Both providers' terms can restrict this.
 2. Taste: there is no Settings > Agents section. Use Settings > Accounts (my default), or add a new Agents section.
 3. Taste: does a priority drag mean strict fill-first, or a spread inside each tier (my default)?
@@ -135,10 +135,10 @@ Locally, the hosted coderouter is one account, after the local accounts in the f
 ## Lead decisions (hq-5c, 2026-10-07)
 - UI home: Settings > Accounts ("Model accounts"), matching the Settings redesign P2 category Accounts.
 - Priority: spread inside each priority tier (not strict fill-first).
-- Pooling consumer subscriptions: legal question for Lawrence; phases 1-4 (security core, keys, forwarding, routing with API-key accounts) do not depend on it.
+- Pooling consumer subscriptions: legal question (superseded by the 2026-10-07 decision below); phases 1-4 (security core, keys, forwarding, routing with API-key accounts) do not depend on it.
 
 ## Chief rule (2026-10-07)
-OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
+OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until the legal question is answered (it was, 2026-10-07, below). API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
 "yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
@@ -153,7 +153,7 @@ parity-matrix.md (123 rows) is the behavior source. Where it differs from this p
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.
 - Drain on takeover is longer than the 8-minute overload wait, and the old router sends Connection: close at once.
-Money decisions for Lawrence, OFF until he answers: spending paid Claude extra usage after the pool is exhausted; auto-redeeming Codex reset credits.
+Money decisions, OFF until a recorded decision turns them on: spending paid Claude extra usage after the pool is exhausted; auto-redeeming Codex reset credits.
 ## F. Phases (each phase writes red tests first)
 1. Crate, `acpmux router serve`, listeners, security gate, keys. Red tests: Origin, Host rebinding, foreign key, `LoopbackAddr`, OPTIONS, body limit. Needs the main WINDOW (new member, Cargo.lock, acpmux Cargo.toml; add all dependencies now). Gates: Testbox, plus the Windows jobs (the crate uses `cfg(unix)`).
 2. Keychain store behind a trait, `config.json`/`state.json`, redaction, panic hook. Red tests: no secret in Debug, logs or a panic. The Keychain test runs on a fleet Mac (headless). WINDOW-LITE.
@@ -165,7 +165,7 @@ Money decisions for Lawrence, OFF until he answers: spending paid Claude extra u
 8. Webviews picker mark and status chip. Gate: the webviews checks (bun test, typecheck, biome).
 9. Hosted upstream account and the hq-ff contract fixtures.
 
-## Decisions for Lawrence
+## Open decisions (recommended defaults stand)
 1. Legal and money: the router pools many consumer Claude and ChatGPT subscriptions with the CLIs' own OAuth client ids. Both providers' terms can restrict this.
 2. Taste: there is no Settings > Agents section. Use Settings > Accounts (my default), or add a new Agents section.
 3. Taste: does a priority drag mean strict fill-first, or a spread inside each tier (my default)?
@@ -180,10 +180,10 @@ Money decisions for Lawrence, OFF until he answers: spending paid Claude extra u
 ## Lead decisions (hq-5c, 2026-10-07)
 - UI home: Settings > Accounts ("Model accounts"), matching the Settings redesign P2 category Accounts.
 - Priority: spread inside each priority tier (not strict fill-first).
-- Pooling consumer subscriptions: legal question for Lawrence; phases 1-4 (security core, keys, forwarding, routing with API-key accounts) do not depend on it.
+- Pooling consumer subscriptions: legal question (superseded by the 2026-10-07 decision below); phases 1-4 (security core, keys, forwarding, routing with API-key accounts) do not depend on it.
 
 ## Chief rule (2026-10-07)
-OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
+OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until the legal question is answered (it was, 2026-10-07, below). API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
 "yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
@@ -198,4 +198,4 @@ parity-matrix.md (123 rows) is the behavior source. Where it differs from this p
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.
 - Drain on takeover is longer than the 8-minute overload wait, and the old router sends Connection: close at once.
-Money decisions for Lawrence, OFF until he answers: spending paid Claude extra usage after the pool is exhausted; auto-redeeming Codex reset credits.
+Money decisions, OFF until a recorded decision turns them on: spending paid Claude extra usage after the pool is exhausted; auto-redeeming Codex reset credits.

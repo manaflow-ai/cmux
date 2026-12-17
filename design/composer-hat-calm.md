@@ -109,5 +109,5 @@ the transcript.
 ## 5. The live line (not changed here)
 
 Our live line names the newest call and rolls on each one. Claude Code's never does. Changing that would reverse a
-decision Leo made himself (the Codex-style live line, `oneRowPerCall`), so it is a question for him and is left out
-of this change.
+shipped decision (the Codex-style live line, `oneRowPerCall`, Leo's own pick), so it is left out of this change;
+reversing it goes through design-propose (cmuxterm-hq docs/design/design-propose.md).

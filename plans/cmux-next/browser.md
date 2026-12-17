@@ -2,7 +2,7 @@
 
 Research and design note for goal 8 of `REWRITE.md`. Written 2026-09-28. Paths are absolute or rooted at the named repo. `cmux2:` = `~/fun/cmux2`, `fork:` = `~/fun/cef-cmux` (branch `cmux/8037`), `dist:` = `~/fun/cef-cmux-dist`, `cmux:` = this worktree.
 
-## Decisions that need Lawrence
+## Open decisions (recommendations are the defaults)
 
 1. **Browser granularity.** A Chromium `Browser` shows only its active tab. cmux panes show several web tabs at the same time (splits, columns). This note proposes one Chromium `Browser` per cmux pane, not per cmux window. Extensions then see one Chrome window per pane that holds CEF tabs.
 2. **CEF presentation is a child `NSWindow`, not an `NSView`.** The fork keeps a frameless child window over our placeholder view (fork:`libcef/browser/chrome/views/chrome_child_window_mac.mm:186-198`). This breaks Liquid Glass over web content, overlays drawn in the main window, column-strip horizontal scroll, and clipping. Mitigations are below. This is the biggest risk of the CEF path. Chrome style plus offscreen rendering is not possible, because CEF OSR requires Alloy style, and Alloy has no extension tab model.
@@ -532,7 +532,7 @@ Fixes from this work:
 - SelectorsHub: no DevTools panel. uBlock Origin (MV2, GitHub CRX): loads with no errors but did not block the test ad within 5 reloads (filter lists may still download on first run). Not diagnosed.
 - Store suite on fork API 21 (2026-10-10 section): the 1Password and Redux DevTools popups did not open from the toolbar, and three popup checks lost their CDP connection (LanguageTool, Talend API Tester, Loom); none diagnosed.
 
-### Decisions for Lawrence (extensions)
+### Decisions (extensions)
 
 Decided 2026-09-30 and done (next section): Google Chrome's native messaging folders, `chrome://newtab` for new Chromium tabs, the omnibox keyword mode. `identity.getAuthToken`: the web OAuth fallback (option b), done in fork API 13.
 
@@ -593,7 +593,7 @@ Bug: the attached WebKit inspector flickered in and out on every frame. Cause: `
 
 Fix: `WebKitTab.contentView` is a tab-owned `WebKitPageContainer`. The chrome pins the container; the web view inside uses autoresizing only, and nothing sets its frame after it is added. WebKit's attach path is the one owner while attached: its own dock buttons (bottom, right, separate window) and its own resize edge. A container resize reaches the web view once through autoresizing; WebKit then re-places both views. `debug.webkit_inspector` (DEBUG) counts frame changes of the web view and its siblings since `{"action":"start"}`.
 
-Decision for Lawrence: the WebKit inspector does not use the cmux DevTools dock model (divider, divider menu) that Chromium tabs use. WebKit re-places the web view on every web view frame change, so a second owner cannot be stable without private WebKit hooks. The WebKit inspector keeps Safari's own dock controls.
+Decision (the default stands): the WebKit inspector does not use the cmux DevTools dock model (divider, divider menu) that Chromium tabs use. WebKit re-places the web view on every web view frame change, so a second owner cannot be stable without private WebKit hooks. The WebKit inspector keeps Safari's own dock controls.
 
 ## Extension UI and page background, fork API 11 and 12 (2026-09-30)
 

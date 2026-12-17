@@ -5,7 +5,7 @@ import { defineExperiment } from "../../experiments/experiment";
 /// status dot (RFD 0130: all three positions conceded "a chat on another machine earns its machine
 /// name in view, because that changes what a command does"). acpmux marks the fact that earns it
 /// (`composerStatus.facts[].atRest`, the machine of a peer's session); the switch only chooses whether
-/// the pane draws it. Off by default: showing it always changes a shipped look, which is Leo's call.
+/// the pane draws it. Off by default: showing it always changes a shipped look, which is a design proposal (design-propose) in its own PR.
 /// Gallery `agent-pane.composer-status-dot` (`machine-at-rest-*`), design/composer-status-dot.md.
 export const composerMachineAtRest = defineExperiment({
   id: "composer-machine-at-rest",

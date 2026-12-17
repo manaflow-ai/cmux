@@ -1,6 +1,6 @@
 # Privacy policy draft: opt-in hang reports (NOT PUBLISHED)
 
-Status: draft for Lawrence's legal review, 2026-10-23. Nothing here is live. The published
+Status: draft for legal review, 2026-10-23. Nothing here is live. The published
 policy is `web/app/[locale]/(legal)/privacy-policy/content/<locale>.json` (20 locales, "Last
 updated: September 1, 2026"); this draft names each English change and where it goes. After
 approval: edit `en.json`, translate the same paragraphs into the other 19 files, and bump

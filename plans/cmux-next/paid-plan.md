@@ -152,7 +152,7 @@ Development (https://cmux-api-development.debussy.workers.dev, Stripe test mode,
   tap; click to the return page that grants the credits **3.4 s**; balance 19.99 USD after.
 - Staging has no Stripe key by design: it shares the development Stripe sandbox (usage-billing.md §9).
 
-## 9. Needs Lawrence (not done by agents)
+## 9. Needs the Stripe account owner (not done by agents)
 
 - Final prices and included amounts (today: the §1 proposal; `billing-catalog.ts` still has 5/20/100/20).
 - Live Stripe keys and turning on real charges (code refuses live keys; `BillingLivePolicy.shipped`).

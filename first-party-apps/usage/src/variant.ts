@@ -1,4 +1,4 @@
-// Design variants (DEV/NIGHTLY switch; Lawrence picks after dogfood).
+// Design variants (DEV/NIGHTLY switch; a design-propose PR picks one after dogfood).
 //
 // The `variant` app setting selects one. `cycleVariant` writes the setting
 // through the proposed `app.settings.set`; until that op exists it keeps an

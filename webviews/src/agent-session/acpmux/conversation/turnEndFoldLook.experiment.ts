@@ -8,7 +8,7 @@ import { MOTION_MS } from "../../../motion/scale.generated";
 /// (scripts/fold-matrix.ts, median of 3 runs, 18 cells) recommends `wipe`: on the base turn its largest step is
 /// 0 to 5 px against fade's 88 (350 at 120 calls), it opens no band (fade's gap: up to 462 px, the gash),
 /// and it draws no doubled text (snapshot's dissolve does for ~100 ms). The shipped `fade` stays the default
-/// until Leo tries `wipe` in his build (the chat-hold rule: a new default look is his call). A `data-turn-end-fold` attribute
+/// until a design-propose PR picks `wipe` (the chat-hold rule: a new default look is a design proposal). A `data-turn-end-fold` attribute
 /// over the transcript (the gallery's variants) wins over this.
 /// Compare in `agent-pane.turn-end-fold` and `agent-pane.big-claude-fold`.
 export const turnEndFoldLook = defineExperiment({

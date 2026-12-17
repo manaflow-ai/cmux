@@ -18,12 +18,12 @@ Bead: cx-y79zh (P1). Base read: origin/feat-cmux-next at bc24e6885fff.
   pooled across the team; overage is at cost. Leo approved only Team, so Go, Pro and Max stay as they
   are. This is price set `v2` (`cmux-ai-usage-team-seat25-v2`); v1 is not edited. Under v2 a Team
   team with no operator setting is per seat. Only development and staging use v2, and only with
-  `BILLING_USAGE_PRICE_SET=v2`. Production stays on v1 until Leo gives a separate go.
+  `BILLING_USAGE_PRICE_SET=v2`. Production stays on v1 until its own production switch goes through the release rails.
 - 2026-11-09, Leo: Cloud machine time joins the pool as `cloud.machine_usd` facts (source `cloud`) that
   CloudDO records at list price, naming the machine's creator; the level, the team spend, the included
   stop read every money meter (`BILLABLE_METERS`) only under price set v2 (`poolsMachineTime`); v1, the
   production set, bills model spend only. The member limit and billable retention count the facts under
-  either set. Production billing still waits for Leo's go.
+  either set. Production billing still waits for its release-rails switch.
 - 2026-11-09 22:35Z, Leo (cmuxterm-hq plans/team-plan/margins.md "Decided"): "[taste] Model overage at the
   provider's list price plus 10%, instead of at cost." -> "sure"; "[taste] What happens at the team's spending
   cap. The lane suggests refusing new starts for members, and pausing machines after a 15-minute warning, with
@@ -45,7 +45,7 @@ Placement (lane lead 2026-10-13, after Lawrence's "no main merge without his yes
 the cmux-next API Worker (option a), with its own test-mode Stripe key; it reads the team link from
 Stripe subscription metadata (stackTeamId / stackUserId) and needs no web database or main change.
 
-Live decisions for Lawrence (add to the live step list):
+Live decisions (add to the live step list):
 - Team included amount: per team or per seat (per seat means the pusher subtracts it and the price is flat).
 
 Support note (S1 behavior change): the team cap now counts charged failures (the provider may have
@@ -109,7 +109,7 @@ idempotency, meters, corrections or failure handling; those parts below are ours
 6. Money exposure today: every paid plan, including Go at 10 USD, lets each member spend up to
    200 USD of our provider cost per month, unbilled. Pricing pages say nothing about AI.
 
-## 1. What is billed (MONEY DECISION for Lawrence)
+## 1. What is billed (MONEY DECISION)
 
 Options:
 
@@ -127,7 +127,7 @@ RECOMMENDED: B with (ii). DECIDED by Lawrence: A (pass-through) with (ii). The f
 version). Included amount per plan is a Stripe graduated tier (first N USD at 0, then 1.00 USD per
 unit). Proposal numbers to replace: Go 5, Pro 20, Max 100, Team 20 per seat, multiplier 1.2.
 Strongest objection: an included allowance on a 10 USD plan can cost more than the plan earns;
-answer: the allowance is a Lawrence number, and the 200 USD member default should drop to the
+answer: the allowance is a recorded pricing number, and the 200 USD member default should drop to the
 included amount for Go until a card-backed overage is on.
 
 Stripe objects (RECOMMEND):
@@ -211,7 +211,7 @@ Stripe down: nothing is lost. Facts keep accruing; the next run sends the newest
 next cron pass, exponential backoff on 429. Alert when a subscription has not synced for 2 hours.
 Backend down: no level read, no push, same retry.
 Period close: set an invoice finalization grace period in Stripe (UNVERIFIED value, for example 24 h;
-a Billing setting, needs Lawrence) and run the final push on `invoice.created`. If a closed period's
+a Billing setting, needs the Stripe account owner) and run the final push on `invoice.created`. If a closed period's
 level is still above the pushed value after finalization, the worker writes a carry-over fact into the
 current period (`carry:<subscription>:<period_start>`), never a second charge for the old one.
 Drift report: after each push read the meter event summary for the period and compare with the level;
@@ -263,7 +263,7 @@ the billing period too (cleaner copy, needs the period in TeamDO).
 - Period boundary: facts carry `at`; Stripe periods are not UTC months; a test-clock test covers it.
 - Currency: USD only; all prices USD.
 - Tax: Stripe Tax is off (no `automatic_tax`). Usage lines follow the subscription's tax settings.
-  Turning it on is Lawrence's decision.
+  Turning it on is a recorded billing decision (a live step in section 10).
 - Test vs live: the Worker never holds a Stripe key; web test key only on the dev backend; meter
   and price ids per mode by lookup key; refuse a `sk_live` key outside production web.
 - Existing subscribers: adding a metered item changes what they may pay. Terms and customer notice
@@ -283,7 +283,7 @@ Freestyle VM, never the laptop.
 
 ## 8. Slice plan (behavior tests at real boundaries, no unit tests)
 
-| slice | change | proof | needs Lawrence |
+| slice | change | proof | needs the Stripe account owner |
 | --- | --- | --- | --- |
 | S0 | web: find the plan item by price, not `items.data[0]` (10 sites) | webhook + seat reconcile on a test-mode subscription with two items | no |
 | S1 | backend facts: `settleCall`, charged-path fix, ledger columns, no prune, integer money, `usage.fact.correct`, daily rebuild check | dev Worker: real calls, `team.ai_limit.get` spend equals fact sum; settle failure cases | no |
@@ -323,7 +323,7 @@ allowlist change was needed). Script: `backend/scripts/stripe-usage-e2e.ts`.
   (test mode only; staging and production ignore it). Staging must never get STRIPE_USAGE_KEY while it
   shares the development Stripe sandbox; a separate sandbox is needed if staging ever pushes.
 
-## 10. Live steps for Lawrence (none done; all test-mode work above)
+## 10. Live steps for the Stripe account owner (none done; all test-mode work above)
 
 Lawrence's answers (2026-10-14, through the chief):
 - Included amounts: keep the test values, Go 5, Pro 20, Max 100, Team 20 USD per month.
@@ -393,7 +393,7 @@ by design); alerts on truncation and on sync failure are live steps.
   touches only those until the list is removed by a second reviewed change.
 - Gates for that change: correctness review and security review by subagents (both APPROVE), a
   production dry run (the sync's read-only mode: lists what it would add and send, writes nothing),
-  the chief's go, and Lawrence's yes for money. The restricted key is created by Lawrence in the
+  the chief's go, and a recorded money decision. The restricted key is created by the Stripe account owner in the
   Dashboard and set on the production Worker through the release rails with a receipt.
 - Order with the included-amount stop: first one complete, untruncated live sync with no allowlist
   marks every billable team; only then `USAGE_HARD_STOP_UNBILLED=1` in production. During a deploy an
@@ -435,7 +435,7 @@ as part of the price set, per plan, beside the included USD.
 - Proof: route tests in `backend/apps/api/test/inference-spend-facts.test.ts` ("team included amount
   per seat", "the console's team usage line"), payment service faked at HTTP.
 
-## 14. S5: the console usage view (two designs, Lawrence picks)
+## 14. S5: the console usage view (two designs, design-propose picks)
 
 - The Team page's "AI usage" section (`backend/apps/dashboard/src/routes/-ai-usage-view.tsx`) for
   billing.manage readers: the team's usage this period against the included amount and the stop state
@@ -443,7 +443,7 @@ as part of the price set, per plan, beside the included USD.
   limit), and the team default (change or reset to the cmux default). Members see their own line only.
   React over HTTP against the Worker ops; no Swift. Copy in en and ja, no vendor names.
 - Two designs: `meter` (a progress line, member rows with thin bars) and `ledger` (three figures and a
-  quiet table). Row actions appear on hover or keyboard focus. The page uses `meter` until Lawrence picks;
+  quiet table). Row actions appear on hover or keyboard focus. The page uses `meter` until a `design-propose` run (HQ docs/design/design-propose.md) picks;
   `?ai_view=ledger` shows the other on the real page.
 - Preview with sample data, both designs in six states (billed per team, billed per seat above the
   included amount, unbilled near the stop, unbilled above it with the stop off, stopped, plan not known):
@@ -501,7 +501,7 @@ CMUX_UITEST, team `team_6774f37212cb1152d2a9`. Catalog `--set=e2e` made the per-
   adds or moves the usage item for the new period.
 - Credential (review P2, accepted for test mode): the route uses BILLING_LEVELS_KEY, which the sync
   route also uses, and `actor` is what the caller says. Before the live step the route gets its own
-  operator key (a live step for Lawrence, with the S6 key work).
+  operator key (a live step for the account owner, with the S6 key work).
 - Test clocks (review P3, development only): the setting time is real time and a test clock's period
   start can be later than real time, so on a test clock a setting can apply to a period that already
   started. In live mode a period start is never in the future. The e2e makes the setting before it
@@ -592,6 +592,5 @@ marked, else none (`under`). `near` at 80%.
 - cmux-platform refuses new machine starts at `at_cap` and pauses running machines after a 15-minute warning. The
   member budget refuses new calls only (unchanged).
 
-Question for Leo (not built, nothing changes until he answers): with the default cap (2x the pool), an admin can
-raise or lower the cap but cannot remove it (setting none falls back to the default). Is that what he wants, or
-should an admin be able to turn the cap off?
+Open question (not built; the default cap stands until a PR changes it): with the default cap (2x the pool), an admin can
+raise or lower the cap but cannot remove it (setting none falls back to the default). Should an admin be able to turn the cap off?

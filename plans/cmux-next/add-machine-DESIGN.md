@@ -45,7 +45,7 @@ Linux. The app is one sheet on top of it.
   Settings > Machines, and on the Machines sidebar's add button. Per machine, `machine.doctor`
   ("Check Machine") opens the same checklist. `machine add HOST` from the CLI or MCP only opens
   the card with the host filled in; the enroll starts when the user presses Add (trust policy,
-  conservative default until Leo decides).
+  conservative default; a change goes through a PR).
 
 ## Step contract (one JSON line each)
 

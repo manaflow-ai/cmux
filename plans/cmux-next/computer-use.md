@@ -32,7 +32,7 @@ session host (cmux-tui daemon): mints launch credentials; supervises the CUA hos
 Mac app: Agent activity pane + titlebar indicator + onboarding window (projections; no session logic)
 ```
 
-Decisions in this note (each also in section 9 for Lawrence):
+Decisions in this note (each also in section 9):
 
 1. **The CUA host stays the cmux-cua daemon, in the cmux-cua repo.** The activity store is a new module family in `cmux-cua-core` (pure reducer, redaction, retention, schema) plus a SQLite store in the daemon crate. Reason: it must run inside the signed helper (TCC), on Linux unchanged, and it must see every tool call at the dispatcher. Hosted Linux CI (`ci-rust-linux.yml`, `cargo test -p cmux-cua-core ...`) already covers `cmux-cua-core`, so every step gets hosted verification without local cargo.
 2. **One store per daemon process.** The native and Codex-compat profiles are separate daemons on separate sockets; each owns `<state>/cua/activity-<profile>.sqlite` and its blobs (single writer per file). Readers merge by session id; ids embed the profile (`cua_n_…`, `cua_c_…`).
@@ -138,7 +138,7 @@ Frames go before events (spec): only the 30-day rule and the per-session event c
 Redaction at write time (C5). The spec says typed text is never stored in clear; this note applies that to everything an agent can make the machine type or inject:
 
 - `type_text.text`, `set_value.value`, `page.insert_text.text`, `page.type_keystrokes.text`, a `press_key` of one printable character without a command modifier, and the characters of `perform_actions` steps of those kinds: stored as `{redacted: "text", length}`. No hash (a short text hashed with a key on the same disk is guessable).
-- `page.execute_javascript.javascript`: stored as `{redacted: "javascript", length}` by default (it can carry the same secrets as typed text). A user policy `store_javascript: true` keeps the first 4 KB. Decision for Lawrence (section 9).
+- `page.execute_javascript.javascript`: stored as `{redacted: "javascript", length}` by default (it can carry the same secrets as typed text). A user policy `store_javascript: true` keeps the first 4 KB. Open decision (section 9); the default stands.
 - Hotkeys with a command, control or option modifier, key names (`return`, `tab`, arrows), coordinates, element indices, app names and window ids: clear.
 - AX: element labels of secure text fields are masked; the stored `ax_digest` keeps no AX text at all.
 - Frames: ScreenCaptureKit content filters exclude password manager and authentication UI windows from stored frames (capture redaction, not an action denylist, D15); secure field rectangles from the AX snapshot are blurred before the thumbnail is encoded. Linux: crop and blur from AT-SPI `PASSWORD_TEXT` roles. A screenshot of a field that shows typed text in clear (not a secure field) is stored as captured; the pane says so in its info popover.
@@ -181,7 +181,7 @@ Prototype variants behind Debug Settings (`AgentActivityTunables.layout`, choice
 2. `timeline`: one vertical timeline across all live sessions (per-agent lanes, like a trace viewer), click a lane to drill in.
 3. `grid`: a wall of live session tiles (latest thumbnail, or live frame when watched), click to open the split view; for many concurrent agents.
 
-Each variant is screenshotted from the mock data source in a contained no-activate window; Lawrence picks.
+Each variant is screenshotted from the mock data source in a contained no-activate window; a `design-propose` run (HQ docs/design/design-propose.md) picks.
 
 Performance: idle pane with no live session: zero wakeups. Live session: one wakeup per new event batch (stream push). Thumbnails decoded off main into an LRU of 256 decoded images. List and filmstrip virtualized; 1,000 sessions and 20,000 events per session must scroll at 120 Hz.
 
@@ -201,7 +201,7 @@ Performance: idle pane with no live session: zero wakeups. Live session: one wak
 5. The pane is a tab kind plus a palette action; no floating panel. Amended 2026-11-22 for the live preview card (not the Agent activity pane), after Leo: asking where the preview of the running situation was, and for "the ability to drag it around and" hide it (2026-11-22, paraphrased) and "But why can't I click and drag? And why can't I full screen this picture?" (2026-10-29):
    - The card in an agent chat or terminal pane drags anywhere inside its pane. A press that moves more than 4 px drags; a press that does not move still enlarges the card. It has a Full Size button, and its close button hides it behind a small Show Preview chip that sits where the card was.
    - The daemon owns where it sits and whether it is hidden, per Computer Use session (`cmux-tui` `remote_host/computer_use_preview_place.rs`). A place is two fractions of the room around the card plus a size (small, large or full). The surfaces send moves as `remote-host-call computer_use.preview {session, x?, y?, size?, hidden?}`, and every relayed preview line carries `card.place` and `card.hidden`. A hidden card sends no frames until it shows again. React and the Swift terminal card only draw it and report the person's moves.
-   - A floating panel is a prototype only. It is behind an off-by-default setting next to `computerUse.livePreview`; it never activates or takes key focus, floats over all windows, and is hidden and shown from the menu bar. Whether it ships is Leo's call after he tries it.
+   - A floating panel is a prototype only. It is behind an off-by-default setting next to `computerUse.livePreview`; it never activates or takes key focus, floats over all windows, and is hidden and shown from the menu bar. Whether it ships is decided by a `design-propose` run (HQ docs/design/design-propose.md).
 6. Linux: one headless display per machine first; per workspace later.
 7. Helper build, signing and notarization return to nightly and release CI: coordinate with the release lane's existing jobs, use the release environment secrets, same notarization path via the team App Store Connect API key.
 8. Default layout: split.

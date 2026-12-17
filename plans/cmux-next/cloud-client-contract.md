@@ -426,7 +426,7 @@ and for classic VMs before upgrade.
    records come from a one-time read-only JSONL export per wave (encrypted, R2 bucket
    `cmux-next-migration`), imported by the admin op `cloud.migration.import` into the team's
    CloudDO as `classic: true` (state-placement.md section 6). No live connection to classic.
-   Who runs the export and with which read credential is Lawrence's decision.
+   Who runs the export and with which read credential is an open decision for the migration lane (recorded here before the export runs).
 2. What the user sees: a one-time banner on the Cloud page, "You have N machines from cmux Cloud
    classic", with "Move them" and "Later". Before the move, classic machines are listed read-only
    with a "Classic" badge.
@@ -439,12 +439,12 @@ and for classic VMs before upgrade.
    overlay, and the machine loses the "Classic" badge. A failed upgrade leaves a working classic
    machine and a typed error. Alternative: "Snapshot and recreate" on the new image.
 5. Cutover: classic stays read-write for users who did not move. A date for a forced move is
-   Lawrence's decision.
+   an open decision, recorded here before any forced move.
 
 ## 5. Decisions (through the coordinator)
 
-- M1: the classic-side fence (`moved_to_next`, a small main PR). Prepared, merged only with
-  Lawrence's verdict. Until it is live for a user, imported machines are read-only in cmux-next.
+- M1: the classic-side fence (`moved_to_next`, a small main PR). Prepared, merged through the classic main PR
+  review. Until it is live for a user, imported machines are read-only in cmux-next.
 - M2: DECIDED: upgrade in place first, snapshot-and-recreate as the fallback.
 - C1: DECIDED: network/firewall/tunnel/domain/publication ops are dropped in v1.
 - C2: DECIDED: files only over the daemon link.
@@ -464,7 +464,7 @@ and for classic VMs before upgrade.
 
 - The terminal on the new backend depends on lane 12's VM overlay endpoint and bind, and on a new
   cmux-next image (owner: backend lead now that the classic pipeline is out).
-- The classic export needs Lawrence's choice of operator and read credential.
+- The classic export needs a recorded choice of operator and read credential (the migration lane makes it).
 
 ### VM daemon ops (VM install at bind, coordinator and a9, 2026-10-05)
 

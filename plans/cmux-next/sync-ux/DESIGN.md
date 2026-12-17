@@ -233,7 +233,7 @@ best screen the worst one whenever another device is open, and the iOS rules tha
 livable" (visibility, keyboard, previews) exist only to fight that default. Why not `largest`: phones
 are always cropped. `latest` puts the cost on whoever is not using the terminal, and the take-over
 chip makes the hand-off explicit when needed. The spec's U6 ("the smallest attached viewer wins") is
-superseded by this decision pending Lawrence's confirmation (decision D1 below); it is one value
+superseded by this decision (decision D1 below); it is one value
 (`TerminalSizingMode::default`), so reverting is one line plus the fixtures.
 
 Two-people-typing ping-pong (the one weakness of `latest`): phase S4 adds a hand-off lease: a
@@ -302,7 +302,7 @@ same way; docs/shared-terminal-sizing.md "Showing the bounds" is the detailed co
 | S4 | Hand-off lease (1.5 s owner idle) with an injected clock | after S3 |
 | S5 | cnx-ios on the same protocol: `set-client-info` identity fields, `resize-attached-view` instead of `resize-surface`, visibility through `set-size-counts`, chip and take-over (owner: cnx-ios lane) | follow-up bead |
 
-## Part 3. Decisions for Lawrence
+## Part 3. Open decisions (recommendations are the defaults)
 
 - D1 Default terminal sizing policy. Reply `last active: the grid follows whoever last typed or took over; a phone glance never resizes the Mac (recommended)` or `fit everyone: the smallest attached screen always wins (old spec U6)` or `largest: the biggest screen wins, smaller ones are cropped`.
 - D2 New workspace rows from other devices. Reply `open the row's slot with the move spring even while "new workspace animation" is off, because a remote insert needs explaining (recommended)` or `keep remote inserts instant while ui.animations.newWorkspace is off, as local ones are`.

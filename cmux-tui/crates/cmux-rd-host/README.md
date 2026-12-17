@@ -365,7 +365,7 @@ the glibc 2.31 floor. The archive holds `bin/cmux-rd`, `LICENSE` (GPL-3.0-or-lat
 ## Licensing and codecs
 
 - cmux-tui, including this crate, is GPL-3.0-or-later (Lawrence, 2026-10-03). x264 waits
-  for Lawrence's legal decision on H.264 patent royalties; the default encoder is Cisco's
+  for a recorded legal decision on H.264 patent royalties (D-RD1); the default encoder is Cisco's
   OpenH264 binary downloaded from Cisco at run time (Cisco pays the royalties), feature
   `openh264` (on by default, `--codec openh264`, below). x264 is opt-in only
   (`--features x264`, needs a static `libx264.a`, Ubuntu's `libx264-dev`) and never in a
@@ -393,7 +393,7 @@ the glibc 2.31 floor. The archive holds `bin/cmux-rd`, `LICENSE` (GPL-3.0-or-lat
     flushed and renamed, so a reader never sees a partial file.
   - Loading: `--openh264-lib PATH`, else the installed copy. `load_verified` hashes the
     file again and only then loads it with `dlopen`; a file with another hash is refused.
-  - x264 carries no patent coverage; it ships to no one until Lawrence decides (D-RD1).
+  - x264 carries no patent coverage; it ships to no one (D-RD1); shipping it is a licensing change in its own PR.
 - The encoder sits behind one trait (`encoder::H264Encoder`). Hardware encoders (VA-API,
   NVENC, and VideoToolbox on macOS hosts) are later implementations of the same trait.
 - `--profile high` (default) is for the macOS pane's VideoToolbox decoder; the Linux bench

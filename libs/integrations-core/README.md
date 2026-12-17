@@ -60,7 +60,7 @@ The repository has no top-level `packages/` directory, and on the default case-i
 
 ## Adoption by the backend
 
-License first: this package is GPL-3.0-or-later AND MIT, and `backend/` is BUSL-1.1. Lawrence decides how the BUSL gateway may use it before step 1.
+License first: this package is GPL-3.0-or-later AND MIT, and `backend/` is BUSL-1.1. How the BUSL gateway may use it is a licensing decision the adoption PR records before step 1.
 
 The backend lead does these steps in one backend PR:
 

@@ -1,6 +1,6 @@
 # Agent picker (proposal)
 
-Status: design proposal by the ACP UI integration lead, for Leo's agent-pane lane to build (their area). Nothing is built until Leo's coordinator answers. Source studies: the reference captures in manaflow-ai/cmux-app-screenshots (private repo; product names stay there).
+Status: design proposal by the ACP UI integration lead, for Leo's agent-pane lane to build (their area). The agent-pane lane builds it on the recommended defaults below. Source studies: the reference captures in manaflow-ai/cmux-app-screenshots (private repo; product names stay there).
 
 ## Problem
 

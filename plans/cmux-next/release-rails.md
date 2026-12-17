@@ -294,8 +294,8 @@ A settings-only change to a production Worker (the script-settings API: observab
 tail consumers; no new version, no code) is allowed outside deploy-worker.sh only when all of these
 hold (Lawrence through the chief, 2026-10-12):
 
-1. Who: a named lane lead (or a worker the lead names) acts on a recorded decision by Lawrence or
-   the chief, written on the bead before the change.
+1. Who: a named lane lead (or a worker the lead names) acts on a recorded decision (the lane's or
+   the chief's), written on the bead before the change.
 2. Record on the bead, before and after: the full settings object read back from the API (GET,
    then the PATCH answer), the version id that serves 100% (it must not change), the UTC time of the
    change. Change only the named fields; every other field stays as read.
@@ -364,7 +364,7 @@ deploy-staging and on `workflow_dispatch target=promote`:
   staging-proven commit. `--issue` opens or comments on the issue labeled `prod-stale` and closes
   it when production is current. It runs in promote-gates on every feat-cmux-next backend push
   (GitHub schedules run only from main; cmux-lawrence has no Cloudflare credential). The chief
-  watches the `prod-stale` label and asks Lawrence after 72 h.
+  watches the `prod-stale` label and runs the exact-SHA promote (HQ `skills/infra/cloud-api-promote`) after 72 h.
 - **Accepted risk (Lawrence, 2026-10-13: no ruleset on feat-cmux-next, "only me and people in my
   team work on this").** Any repository writer can change the production deploy path on
   feat-cmux-next (backend.yml, deploy-worker.sh, prod-promote.ts, the approvals file), and the

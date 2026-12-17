@@ -548,7 +548,7 @@ class InstalledHelperRegression(unittest.TestCase):
             result = self.run_helper(directory, marker, labels=("exploration",))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("exploration PR, needs a decision from Leo or the team before merging.", result.stderr)
+            self.assertIn("exploration PR, needs a recorded decision before merging.", result.stderr)
 
     def test_exploration_label_refuses_main_fix_before_validator(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -582,7 +582,7 @@ class InstalledHelperRegression(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(validator_marker.exists())
-            self.assertIn("exploration PR, needs a decision from Leo or the team before merging.", result.stderr)
+            self.assertIn("exploration PR, needs a recorded decision before merging.", result.stderr)
 
     def test_a_cmux_next_run_still_running_refuses_even_with_override(self):
         """ci-status and the reported checks were green while the cmux-next run's

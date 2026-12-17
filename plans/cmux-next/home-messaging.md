@@ -750,7 +750,7 @@ between two existing org members creates their relationship only when both send 
   appeared at once for one link and needed a tap for another).
 - Invite card image: `/og/invite/<code>.png`, 1200x630 PNG, public cache 1 day when
   personalized (first name and avatar or initial only), 5 min generic. Three designs
-  (conversation default, terminal, minimal) in `invite-card-variants.tsx`; Lawrence picks.
+  (conversation default, terminal, minimal) in `invite-card-variants.tsx`; a `design-propose` run (HQ docs/design/design-propose.md) picks.
   Privacy: personalization by the code alone is acceptable because invite codes are
   unguessable (group ids carry 80 random bits; address DMs are keyed HMACs); strongest
   objection: anyone who sees a forwarded link learns the inviter's first name and avatar,

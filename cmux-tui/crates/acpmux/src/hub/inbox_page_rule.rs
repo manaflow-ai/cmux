@@ -34,8 +34,8 @@ pub(super) const FOLD_MS: u64 = 6 * 60 * 60 * 1000;
 pub(super) const REPAGE_MS: u64 = 60 * 60 * 1000;
 /// The most texts the fold table remembers; the least recently seen go first.
 const FOLDS_MAX: usize = 1024;
-/// The tags that mark a message for the person (CLAUDE.md: "ask Leo only about taste, the
-/// irreversible, outward or physical, tagged").
+/// The tags that mark a message for the person (taste, the irreversible, outward or physical,
+/// tagged).
 const PERSON_TAGS: [&str; 5] = ["[leo]", "[taste]", "[irreversible]", "[outward]", "[physical]"];
 
 /// What the rule makes of a message.

@@ -267,7 +267,7 @@ body {
   /* row: a menu or list row's highlight, inside a floating surface's inset */
   --role-row-height: var(--ds-control-row); /* 28px */
   --role-row-radius: var(--ds-radius-sm); /* 4px */
-  /* floating: anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, Leo's pending popup-corner call; flip `row.radius` to `control.radius` here) */
+  /* floating: anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, the pending popup-corner call, a design-propose run; flip `row.radius` to `control.radius` here) */
   --role-floating-inset: var(--ds-space-1); /* 4px */
   --role-floating-min-height: calc(var(--role-row-height) + (2 * var(--role-floating-inset))); /* 36px */
   --role-floating-radius: min(var(--role-row-radius) + var(--role-floating-inset), round(down, var(--role-floating-min-height) / 3, 4px)); /* 8px */
@@ -294,7 +294,7 @@ body {
 /* design-scale:end */
 
 /* FLOATING MATERIAL B1 (experiment floating-material, ui/glass/floatingMaterial.experiment.ts; off by default,
-   the default needs Leo's word; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
+   the default is a design-propose PR; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
    material on the web, the theme surface at 88% in light and dark, blur 32, saturate 1. Under `b1` the
    floating levels take it: popover 72/24 -> 88/32, menu 80/32 (72 dark) -> 88/32, chip 60/24 -> 88/32 (a
    tooltip's host-fitted --cmux-tooltip-tint still wins over the chip fallback), the transient web tint

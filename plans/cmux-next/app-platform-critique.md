@@ -190,6 +190,6 @@ A drag carries typed items `{kind: "file"|"doc"|"diff"|"text"|"url"|"task", hand
 - **A shared document owner adds latency to every keystroke.** Answer: the view applies edits locally at once (intent log) and the owner confirms; only conflicting edits round-trip.
 - **Hidden apps that still run can surprise the user.** Answer: `hiddenAccess` is visible in Settings, defaults are listed, and "Show Hidden Apps" is always in the palette.
 
-## 5. Decisions for Lawrence (through the coordinator)
+## 5. Open decisions (the lane decides; the recommended default stands)
 
 See the lane 3 report.

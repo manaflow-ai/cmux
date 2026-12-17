@@ -431,8 +431,8 @@ Open policy question (D10, acp-remote-guard.md): the app reaching a remote acpmu
 daemon over the user's SSH identity is the user's own LocalApp-equivalent client, not a Web client.
 Today the daemon-side link would carry origin `remote`, which hides Send for Codex and opencode.
 Proposal: a daemon-relayed connection from a trusted local (Unix) client of the remote daemon gets
-the LocalApp rights except folder choice outside the workspace roots; needs Leo's and the chief's
-decision.
+the LocalApp rights except folder choice outside the workspace roots; needs a recorded
+decision from the acpmux lane and the chief.
 
 Objection: "Running agents on the remote needs the harness installed and signed in there (claude,
 codex auth on every SSH machine)." Answer: correct, and that is the honest model: the agent must run
@@ -478,12 +478,12 @@ ACPMUX = acpmux (Leo's lane). CATALOG and SETTINGS are not needed by any slice b
 | S3 | App: `Intent.splitPane` with provisional pane via `cmux-layout-reducer-ffi`, local focus, typeahead per terminal id, "starting" surface state, no resync on transaction-tagged delta | Swift CmuxNext (no frozen file if the FFI target exists; else Package.swift token) | T1, T2, T7 | S1 (keys); works before S2 with a slower confirm |
 | S4 | Attach channel: pre-opened stream pool, then multiplexed attaches | LINK + CORE (`cmux-remote` bridge) | T6 | S2 |
 | S5 | Theme push: per-client colors to every daemon, OSC answers from the input-owning client; agent pane first-frame theme; font in theme message | CORE + Swift + webviews | T8, T9 | none |
-| S6 | acpmux TUI colors from the terminal's answered background | ACPMUX (Leo review) | acpmux unit test | S5 |
-| S7 | Remote agent chat: daemon supervises acpmux on its machine; `agent-session-new`, harness/model catalog, `draft_set`, mode/config over the G2 wire; daemon-side `check_frame`; app routes by pane machine; remote folder picker via `fs.*` | CORE + ACPMUX (Leo review) + Swift | T10, T11 | D10 decision |
+| S6 | acpmux TUI colors from the terminal's answered background | ACPMUX (acpmux lane review) | acpmux unit test | S5 |
+| S7 | Remote agent chat: daemon supervises acpmux on its machine; `agent-session-new`, harness/model catalog, `draft_set`, mode/config over the G2 wire; daemon-side `check_frame`; app routes by pane machine; remote folder picker via `fs.*` | CORE + ACPMUX (acpmux lane review) + Swift | T10, T11 | D10 decision |
 | S8 | Cloud: run T12 and T10 against a Freestyle machine on an own-tag dev stack | none | T12 | S3, S7 |
 | S9 | Federation daemon half (cx-wb5.2, branch feat-cmux-next-federation-tui-r22): `new-remote-terminal-tab` / `update-remote-terminal-tab` / `remote-terminal-snapshot` (remote-terminal-tabs-v1), `create-terminal {detached:true}` (detached-terminals-v1), terminal.project/move tree-changed. A port of its 15 commits onto the tip, red tests first; the Swift half is already on feat-cmux-next. Uses S1's namespaced client ids for the tab and the detached terminal | CORE | its own red tests + T3 | S1 |
 
-Leo must review for acpmux: S6 (theme detection), S7 (acpmux started by the daemon: home, socket,
+The acpmux lane reviews: S6 (theme detection), S7 (acpmux started by the daemon: home, socket,
 lifetime, upgrade; new session-create path through the daemon; `draft_set` from a relayed client;
 the origin and rights of a daemon-relayed trusted client vs D10's Web rules).
 

@@ -132,7 +132,7 @@ Never sent anywhere. Lines are appended; the file is rotated at 5 MiB (`audit.js
   build client, it has no UI for consent, and it must not start listeners.
 - What the update changes on their machine: nothing until they act. No listener starts, no
   grant exists, `teammate_access` is false.
-- What we ask them to do (a message from Lawrence, not automation): run the two commands in
+- What we ask them to do (a message from the host owner, not automation): run the two commands in
   section 5 (or, after slice 2, flip the Settings toggle and click Allow).
 - Then Lawrence runs `cmux host list` / `cmux host dial <leo-host>` from his Mac (outbound).
 

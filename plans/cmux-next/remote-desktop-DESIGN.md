@@ -195,7 +195,7 @@ the signed screen agent helper (remote-desktop.md RD10) before Release.
 - Software H.264: libwebrtc's bundled OpenH264 is built from source. Cisco's patent license covers
   only Cisco's downloaded binary (remote-desktop.md, cmux-rd-host README). Before M2 ships to users,
   the Linux host must load Cisco's binary through `cmux-encode` or use a hardware encoder. This is a
-  legal decision for Lawrence (D-RD1).
+  legal decision (D-RD1), recorded before any Linux build ships it.
 
 ## 9. The first shared slice (landed with this file)
 

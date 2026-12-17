@@ -110,7 +110,7 @@ where they are built.
    network.
 9. Uninstall deletes the staged tree, the storage, the grants and the approval in one commit.
 
-## 8. Open questions (for Lawrence)
+## 8. Open questions (the lane answers; defaults below stand)
 
 1. **Private hosts.** Today a host such as a LAN or tailnet GitLab is refused. Option: allow a host
    the user adds in Settings, one at a time, with a warning. Default: refused.

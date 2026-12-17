@@ -252,8 +252,8 @@ if [ -z "$sha" ] || [ -z "$base" ]; then
 fi
 if jq -e 'any(.labels[]?; .name == "exploration")' < <(printf '%s\n' "$pr_json") >/dev/null 2>&1; then
   refuse \
-    'exploration PR, needs a decision from Leo or the team before merging.' \
-    'remove the exploration label only after Leo or the team decides to merge'
+    'exploration PR, needs a recorded decision before merging.' \
+    'record the decision in the PR (design-propose for a UI choice), then remove the exploration label'
 fi
 # Advisory only: a bug-fix PR should carry an Observed / Not run proof
 # section, and a PR citing a bench or percentile a `perf` title and a

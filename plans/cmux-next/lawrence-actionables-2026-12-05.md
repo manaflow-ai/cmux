@@ -103,7 +103,7 @@ in the named section; stacked PRs go after their base):
 75407  # iPhone-Mac link ML-KEM-1024 WireGuard PSK and PQ TLS (after #75225; a1490)
 75328  # iOS Chief first page in the opening write, 3 trips -> 2 (after #75037; a1480)
 
-# --- extensions / design (prototype; Lawrence picks)
+# --- extensions / design (prototype; design-propose picks)
 75413  # plugins: one tool definition for the Mac and Cloud (design + prototype; a1496)
 ```
 
@@ -127,7 +127,7 @@ verb.
 ## 2. In the mega build
 
 All open into feat-cmux-next and listed in `mega-integration.prs`. SMALL
-PRs merge on green CI by themselves; BIG and HOLD wait for Lawrence's OK.
+PRs merge on green CI by themselves; BIG and HOLD merge pinned once they add no red (cmux-next landing rule).
 
 | Ask (his words) | Msg / date | Owner | PR(s), class | Status |
 |---|---|---|---|---|
@@ -207,7 +207,7 @@ PRs merge on green CI by themselves; BIG and HOLD wait for Lawrence's OK.
 | "i think we should do tailscale ssh" | 61213 (Dec 5) | a1184 | [hq#49086](https://github.com/manaflow-ai/cmuxterm-hq/pull/49086) merged | merged |
 | "for the top 40 workspaces, find all the trajectories ... send to lucas" | 61924 (Dec 5) | a1491 | 5 zips sent to Lucas's Slack DM | merged |
 | "remove sr2 agy from lucas's macbook ... only if lucas types sr2 claude or sr2 agy" | 58614 (Dec 3) | a1442 | subrouter-internal opt-in landed | merged |
-| "fix it ... default claude code should just work and point to latest fable" / "fable 5.2" | 58390, 58447 (Dec 3) | a1437 | aliases fixed (5 fleet minis need a gateway policy change: Lawrence's call) | merged |
+| "fix it ... default claude code should just work and point to latest fable" / "fable 5.2" | 58390, 58447 (Dec 3) | a1437 | aliases fixed (5 fleet minis need a gateway policy change: open, through the subrouter runbook) | merged |
 | "make search heuristic put bigger numbers first" | 58315 (Dec 3) | a1436 | model sort landed | merged |
 | "is sequoia expected to work? ... is sequoia fixed" | 58323, 58500, 59010 (Dec 3) | a1407 | 0c53a3e2..0286b39b on feat-cmux-next | merged |
 | "find the agent doing the sudo thing and tell it to stop" | 58353 (Dec 3) | Chief | done | merged |
@@ -249,7 +249,7 @@ PRs merge on green CI by themselves; BIG and HOLD wait for Lawrence's OK.
 | "cleanup diff viewer too" | 45066 | a1316 | merged |
 | "prototype ... where we get rid of home ... stop using native macos for [3 dots]" | 45077 | a1307, a1317 | merged |
 | "this preview thing is not very good" | 45090 | a1318 | merged |
-| "go look at my slack ... everything leo li is asking me to do" | 47716, 48117 | a1321 | merged (12 Leo decisions wait on Lawrence) |
+| "go look at my slack ... everything leo li is asking me to do" | 47716, 48117 | a1321 | merged (12 Leo decisions open) |
 | "gootta fix columns stuff" / bg issue / 2:47 video | 48100, 48127, 48138 | a1322, a1323 | merged |
 | "make spacing here aligned (imessage sidebar + compose button)" | 48132 | a1324 | merged |
 | "we have to drastically improve these UIs" (Chief info panel) | 48143 | a1325 | merged |
@@ -341,11 +341,11 @@ ship in other products. Listed so nothing is lost; not counted above.
 - **No LLM in CI** (`68ccc552`): "no LLM ever gets called ... in CI/CD at
   ALL"; remove Leo's merge policy tool; keep only the feat-cmux-next compile guard.
 
-## Flags for Lawrence and a1485
+## Flags for a1485
 
 - **#74284 (spaces per window) is in the build**, but on Dec 3 Lawrence said
   "stop working on spaces for now" (58755). Default picked here: leave it in
-  the build as BIG (it merges only on his OK); a1485 should say so in the
+  the build as BIG (it merges pinned once it adds no red); a1485 should say so in the
   #75077 checks.
 - **10 asks have an open PR outside the build** (1b): 6 of them get the 10 PR lines above; #75243 and #74865 are SMALL and merge on green; #74194 and #74830 need their owner to rebase or fold first.
 - **3 asks have no owner** (1a). Each has a one-line task.

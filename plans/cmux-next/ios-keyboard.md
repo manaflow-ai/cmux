@@ -181,5 +181,5 @@ UNVERIFIED (the simulator harness delivers plain hardware keys but drops special
 Return, Delete and Esc): hardware Return sends / Shift-Return adds a line, Esc back, held-key
 repeat, the key bar hiding with a hardware keyboard (`GCKeyboard`, device only), real IME
 composition and dictation, iPad split view and Stage Manager, VoiceOver frames (A1). These need the device. Device: nxkb (990a6c8c2be) is installed on Lawrence's iPhone; the
-signed-in gate waits for the phone's Tailscale, and typing needs Lawrence (devicectl cannot
+signed-in gate waits for the phone's Tailscale, and typing needs a person at the phone (devicectl cannot
 record this phone's screen; screenshots only).

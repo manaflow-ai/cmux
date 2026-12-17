@@ -17,7 +17,7 @@ each probe re-runs the failing step at one candidate, on a warm ios-live slot fi
 and the first red candidate is the culprit. It prints the verdict and posts ONE comment on the
 culprit's pull request naming the failing test and the red run (a marker keeps a second run from
 commenting again). It never reverts and never blocks anything: a revert or a blocking check is a
-new guard and waits for Leo's say-so (RFD 0029, step 3).
+new guard and lands as its own pull request (RFD 0029, step 3).
 
 A probe that gives no verdict (the step never ran, the fleet was busy) stops the bisect: the
 summary names the narrowed range instead of guessing.

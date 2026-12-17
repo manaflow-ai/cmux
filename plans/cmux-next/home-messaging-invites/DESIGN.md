@@ -135,7 +135,7 @@ What was not true, and its state on 2026-10-19:
    production serves 675e043722ea since 09:49Z (hosted-chief-REPORT.md step 2).
 2. A production Chief created by `chief.create` starts with its brain disabled, and the four
    allowed owner teams have $0 Cloud credits, so a Chief reply in the cloud can be a credits
-   refusal. Decision for Lawrence (money): grant credits or keep refusals.
+   refusal. Open money decision: grant credits or keep refusals (refusals stay until it is recorded).
 3. No health check alerts when cloud Home is down.
 
 Plan:
@@ -160,7 +160,7 @@ Plan:
 ## 4. Rollout
 
 1. Backend slice behind no flag (it only adds paths that were refused or silent before). Deploy
-   staging first; production needs Lawrence's approval (prod deploy).
+   staging first; production goes through the release rails (release-rails.md, promote-gates).
 2. The client slice ships in the next nightly.
 3. Backfill: none needed. Austin's existing invite becomes visible to him in Requests as soon as
    his app calls `user.ensure` after the backend deploy (his address gets linked; the ledger

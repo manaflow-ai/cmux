@@ -9,7 +9,7 @@ name: nightly-next train
 #   train commit (promote guard G1'/G2'). Repository variable
 #   NIGHTLY_NEXT_TRAIN decides how far it goes:
 #     unset | dry-run   plan and per-car guards only; the run summary is the
-#                       plan (the default until Leo turns it on);
+#                       plan (the default until the variable is set to on);
 #     on                the whole train; needs environment nightly-next-train
 #                       (below);
 #     off               nothing runs.

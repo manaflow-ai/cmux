@@ -2547,7 +2547,7 @@ jobs:
   # The Windows installer of these binaries, built and Authenticode-signed on Linux
   # (scripts/ci/windows-msi.py; map piece D4, RFD 0157 step 4). A per-user MSI: the five exes in
   # %LOCALAPPDATA%\Programs\cmux\bin, that folder on the user PATH, one Apps entry across upgrades.
-  # No Authenticode certificate exists yet (RFD 0157: Leo's decision when its step comes), so
+  # No Authenticode certificate exists yet (RFD 0157 picks one when its step comes), so
   # every run signs with a throwaway certificate (--test-sign) and verifies it: the signing path
   # is proven before a real certificate goes in. Then Wine's msiexec installs, reinstalls,
   # refuses an older version over it and uninstalls, leaving nothing on disk or on PATH. The

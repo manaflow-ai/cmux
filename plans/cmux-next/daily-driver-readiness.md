@@ -71,7 +71,7 @@ The overnight BusyWatchdog crash was fixed and merged in
 fleet compile, and launch smoke. The audited published nightly predates that
 repair. A new nightly and longer soak are still required.
 
-Release identity belongs to Lawrence's release decision. Missing F2 is already
+Release identity belongs to the release lane (skills/cmux-release). Missing F2 is already
 in open #17188; live status is already in #16819/#16431. Groups source is merged
 in #17186; it is not a source-missing finding. Avoid duplicate fixes in those
 lanes. The optional ACP appendix remains unverified and follows

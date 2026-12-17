@@ -10,7 +10,7 @@
 //! a review chat's prompt (review denies at once instead).
 //!
 //! A trust policy change: off unless `agents.harnessMagic.approvalReview.enabled` is `true`
-//! (default-on waits on Leo's list); `ACPMUX_HM_APPROVALREVIEW` `0` turns it off and `1` on,
+//! (turning it on by default is its own PR); `ACPMUX_HM_APPROVALREVIEW` `0` turns it off and `1` on,
 //! over the setting. The command is `agents.harnessMagic.approvalReview.command` (an argv array).
 //! The reviewer starts in a fresh directory and gets the chat folder in the brief.
 //! Each verdict is written on the prompt's record (`autoReview`: verdict and ms) and counted

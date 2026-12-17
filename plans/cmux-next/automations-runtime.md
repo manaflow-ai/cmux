@@ -151,7 +151,7 @@ Every automation and app gets the same four things without chief writing them, o
 
 Keep: SchedulerDO, ConnectionDO and the external-effect ledger, the Run shape, op names, the projection, `AutomationRunWorkflow` as the only Workflow class. Adapt: body `{type: code, ref}`; wrapped step; `worker_loaders`, `CmuxCaps`, `AutomationEgress`, `AutomationTail`, `AutomationStateDO` (migration v4); per-run tokens; a `host.wake_runs` message to hosts on reconnect. Replace: nothing. Do not use WfP.
 
-## 8. Decisions for Lawrence (coordinator relays)
+## 8. Open decisions (the recommendation is the default; the lane records the pick here)
 
 - **R1. Tier 1 runtime.** Rec: Dynamic Workers + Dynamic Workflows in our API Worker. Evidence: WfP user Workers cannot run Workflows, cron or queue consumers, and their analytics did not attribute usage (1.1). WfP stays a later option for user HTTP apps; cancel the subscription if no such need appears.
 - **R3. Tier 2 engine.** Rec: ship the pinned workerd harness with the wake shim now (verified on Freestyle), and build the Rust Workflows-compatible engine with workerd as executor as the target (removes the emulated engine's restart bug and about 0.9 CPU s/min of Node and esbuild idle). Alternatives: keep the wrangler harness indefinitely; DBOS on Postgres (second API, polls).

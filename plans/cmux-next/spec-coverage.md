@@ -36,7 +36,7 @@ Some items appear in two areas (for example TeamVmDO, P10 and git actions), so t
 4. The CodeRouter plan lets VM tokens manage the account pool. The spec denies account rights to automation VM tokens. Owner: none (package 20).
 5. SV-R4 is not applied: cmux-server-core still sets 0700 on the user-mode root. Owner: L10.
 6. Effect is pinned to 4.0.0-rc.117, not the 4.0.0 release (D25 wants exact pins of the release). Owner: backend lead.
-7. The bottom band default has an extra icon-only Customize item between Settings and the account icon (56f2f5c247c). S11 says only Settings and the account icon. Lawrence must confirm.
+7. The bottom band default has an extra icon-only Customize item between Settings and the account icon (56f2f5c247c). S11 says only Settings and the account icon. Open: the lane confirms or removes it.
 8. S7 asks for the license to be recorded in the copy commit of the reference code. No license record was found. Owner: ACP/agent pane lead.
 9. The agent pane calls `file.search`, but no Rust handler serves it (package 7).
 
@@ -68,7 +68,7 @@ Source: spec/sidebar-sections.md, spec/visuals/**, spec/plan-tab-search.md, spec
 | Drag and drop between sections and regions; tab, space, url items | IN PROGRESS | coordinator: sidebar sections lead | No drag code yet. |
 | Sort, filter, density, header badges, rename and icon override (U0) | IN PROGRESS | coordinator: sidebar sections lead | Backlog. |
 | Window rail as a sections region | DONE | 1280059aae6 | - |
-| Open: collapse per window or synced; do sections replace the space bar (s9) | NO OWNER | - | Lawrence has not decided. |
+| Open: collapse per window or synced; do sections replace the space bar (s9) | NO OWNER | - | Undecided. |
 | Agent session list location (S6, open) | NO OWNER | - | Undecided. |
 
 ### Windows and Settings
@@ -160,7 +160,7 @@ Source: spec/sidebar-sections.md, spec/visuals/**, spec/plan-tab-search.md, spec
 | GPUI and browser ports match every state | IN PROGRESS | coordinator: GPUI lane + browser lead | Other repos. Unverified. |
 | Screenshot-diff harness with CI gating and coverage | NO OWNER | - | Plan only. |
 | Reduce Transparency fallback for the remaining raw glass panels | NO OWNER | - | Onboarding variants still call `Glass.makePanel`. |
-| Non-macOS font choice | NO OWNER | - | Lawrence has not decided. |
+| Non-macOS font choice | NO OWNER | - | Undecided. |
 
 ## Platform core: components, catalog, identity, sync, mailbox
 
@@ -379,7 +379,7 @@ Source: spec/backend.md, spec/home-and-agents.md, spec/plan-ios-rewrite.md, spec
 | Dogfood readiness app-receipt | DONE | CmuxiOSAuth/DogfoodReadinessReceipt.swift | - |
 | Install on the phone, sign in, screenshots | IN PROGRESS | L14 a137f79e0edfeef9c | The phone never connected. |
 | Delete the old iOS code (IOS1; step 3) | IN PROGRESS | L14 a137f79e0edfeef9c | Branch 01bf7e0fc8c waits for the phone gate. |
-| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Lawrence's pick pending. |
+| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Pick pending (design-propose). |
 | CloudHomeSource over cmux.wire/1 (step 5) | IN PROGRESS | L14 a137f79e0edfeef9c | Blocked: Home ops not routed. |
 | Mac local conversations on iOS while the Mac is reachable (D10) | IN PROGRESS | L14 a137f79e0edfeef9c | Needs transport. |
 | Transcript on CmuxHomeRender (IOS3) | IN PROGRESS | L14 a137f79e0edfeef9c | Interim view today. |
@@ -599,7 +599,7 @@ Source: spec/browser-use.md, spec/passkeys.md, spec/computer-use.md, spec/acp-ui
 | Signing guards: notarized launch smoke, certificate-in-profile check (step 8) | IN PROGRESS | coordinator: passkeys lead | Entitlement asserted in the sign script. No leaf check or launch smoke. |
 | Feature matrix in CEF and WebKit: platform, managers, hybrid, security keys, conditional UI, extensions (B10) | IN PROGRESS | coordinator: passkeys lead | No ceremony run in any cmux-next build. |
 | Secure sign-in sheet passkey path (s3.5.2) | IN PROGRESS | coordinator: passkeys lead | Not started. Overlaps the feed sign-in handover (L9). |
-| Passkey decisions D1-D6 (s6) | IN PROGRESS | coordinator: passkeys lead | Waiting for Lawrence. |
+| Passkey decisions D1-D6 (s6) | IN PROGRESS | coordinator: passkeys lead | Open decision; recommendations are the defaults. |
 | K14: the RC channel has no passkeys; land #12857 (s6 D6) | NO OWNER | - | The spec says a release lane owns it. No such lane. |
 | Parity ports pass the known-bugs table (B10) | IN PROGRESS | coordinator: browser lead + cmux-browser lane | Unverified. |
 
@@ -661,7 +661,7 @@ Source: spec/browser-use.md, spec/passkeys.md, spec/computer-use.md, spec/acp-ui
 | `rd.*` catalog ops with risk classes (s10.2) | NO OWNER | - | - |
 | Phase 2: macOS host in the helper, consent, indicator, grants, audit, clipboard, RFB client | NO OWNER | - | Shares the helper with computer use. |
 | Phases 3-4: Wayland, Windows, audio, files, iOS and web clients, AV1, multi-viewer | NO OWNER | - | Later phases. |
-| D-RD2: apply now for restricted macOS entitlements | NO OWNER | - | Waiting for Lawrence. |
+| D-RD2: apply now for restricted macOS entitlements | NO OWNER | - | Needs the Apple Developer account holder to submit. |
 | Remote Chromium tab view: CDP screencast, relayed input, iOS reuse (U4) | NO OWNER | - | Not in any plan step. |
 
 ## VM image, cmux server, transport, release, fleet
@@ -684,7 +684,7 @@ Source: spec/plan-vm-image.md, spec/plan-server.md, spec/plan-transport.md, deci
 | Verifier idle-wakeup and clone-identity check (s13.3, s13.6) | DONE | c7cdb4c3c4ce (main) | The promotion gate uses this check. |
 | V3 prototype rebake from main (cmuxnp-dev-) | DONE | b8b55a63d897 (vm-image.md s13.10) | All checks pass. The p95 readiness tail is worse (cause unverified). |
 | Production promotion plan with rollback (V3; s13) | DONE | 13693f40df43 | The plan is ready. |
-| Production snapshot promotion (V3; s13.5-13.8) | IN PROGRESS | L1 a62c42237cb5703d4 | Waits for Lawrence. A 10-clone p95 readiness comparison is the gate. |
+| Production snapshot promotion (V3; s13.5-13.8) | IN PROGRESS | L1 a62c42237cb5703d4 | A 10-clone p95 readiness comparison is the gate. |
 | Four review bugs on feat-cmux-next (L1 report) | IN PROGRESS | L1 a62c42237cb5703d4 | The coordinator has the report. |
 | Make the new image the cmux-next default (step 5) | NO OWNER | - | Depends on steps 1-4. |
 | Idle-wakeups open items: heartbeats, DemandTimer migration, busy-watchdog tab mapping (plans/cmux-next/idle-wakeups.md s8) | NO OWNER | - | App-side list. No lane owns it (unverified). |
@@ -732,7 +732,7 @@ Source: spec/plan-vm-image.md, spec/plan-server.md, spec/plan-transport.md, deci
 | Overlay provider in cmux-remote, `cmux link` dialing, session routing, "via cloud region" label (step 5; T2; D38) | IN PROGRESS | L12 a00f9f88e497a3922 | Not started. |
 | T4: overlay carries cmux.wire/1 frames unchanged | IN PROGRESS | L12 a00f9f88e497a3922 | Needs the overlay provider. |
 | iOS in-app WireGuard endpoint (T3; s11) | IN PROGRESS | L12 a00f9f88e497a3922 | Not started. L14 integrates it. |
-| Wi-Fi to cellular roaming test | IN PROGRESS | L12 a00f9f88e497a3922 | Needs the phone, the L14 Network Lab and a slot with Lawrence. |
+| Wi-Fi to cellular roaming test | IN PROGRESS | L12 a00f9f88e497a3922 | Needs the phone, the L14 Network Lab and a person with the phone. |
 | Delete the old relay paths (T1; s14; step 6) | IN PROGRESS | L12 a00f9f88e497a3922 | CmuxNextMobile still uses the old relay. Deletion after the overlay ships. |
 | Ask Freestyle for direct tunnel-to-tunnel paths (D38; s16) | NO OWNER | - | Lawrence is the contact. Not sent (unverified). |
 | Direct host-to-host bulk copy under a job grant (L12-1) | NO OWNER | - | Accepted. No implementation or job owner. |
@@ -746,7 +746,7 @@ Source: spec/plan-vm-image.md, spec/plan-server.md, spec/plan-transport.md, deci
 | release-next env, protected nightly-next branch, scoped R2 token, separate Sparkle key (R2) | DONE | d43ea8aabad; live infra per L21 | Ruleset 24398398, bucket cmux-nightly-next. |
 | First nightly-next publish (approved base 1e6c86ba7aef) | IN PROGRESS | L21 a6af4f2116fab191c | Nothing published yet. |
 | cmux hq offers the nightly-next download (R1) | IN PROGRESS | L21 a6af4f2116fab191c | Not started. |
-| Move repo-level signing secrets into environments (R2 finding) | NO OWNER | - | Any in-repo branch workflow can read them. Needs Lawrence. |
+| Move repo-level signing secrets into environments (R2 finding) | NO OWNER | - | Any in-repo branch workflow can read them. Needs a repo admin. |
 | Fresh tagged app for Lawrence every few hours (P3) | NO OWNER | - | No mechanism found. nightly-next may cover it once it publishes. |
 | Daemon capability CI gate, cmux-tui from the same commit, automatic pin bumps (P10) | NO OWNER | - | Only manual awaitingPin lists exist. |
 
@@ -845,7 +845,7 @@ Source: spec/cloud-and-automations.md, spec/automations-runtime.md, spec/automat
 | --- | --- | --- | --- |
 | Every team gets a team VM, created with the team | NO OWNER | - | No create path. |
 | TeamVmDO: VM id, wake and idle leases, routing, KRL push | NO OWNER | - | The "team VM lead" has no agent. cmux-tasks Owner::resolve is a stub. |
-| Team VM image and `team` role set | IN PROGRESS | L1 a62c42237cb5703d4 | Plan only. Promotion waits for Lawrence. |
+| Team VM image and `team` role set | IN PROGRESS | L1 a62c42237cb5703d4 | Plan only. Promotion goes through vm-image.md section 13. |
 | Default Postgres per app: role, database, peer auth, WAL to R2 (A15, R7) | IN PROGRESS | L10 a07ed15c10e36f8c8 | Plan logic in cmux-server-core. Runner and team_vm.db.* remain. |
 | Linux user and group reconciler from TeamDO; UIDs never reused (D27) | NO OWNER | - | - |
 | Permission hierarchy compiled to role groups, POSIX ACLs, setgid, umask 007 (D27, D29, D30) | NO OWNER | - | - |
@@ -1002,7 +1002,7 @@ Source: spec/enterprise.md, spec/integrations.md, spec/tasks.md, spec/tasks-desi
 | Fork model: template, contract tests, upgrade flow (S4, D17) | IN PROGRESS | coordinator: Tasks lead | Drift test and property suite landed. |
 | Tasks as first-party app cmux/tasks with server block | IN PROGRESS | coordinator: Tasks lead | Schema fixture landed. No manifest. |
 | Tasks web dashboard | IN PROGRESS | coordinator: Tasks lead | Not started. |
-| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md. Lawrence must decide. |
+| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md. Open; the Tasks lead decides. |
 
 ## NO OWNER work packages, in priority order
 
@@ -1043,7 +1043,7 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Goal: no build ships a feature gated on a capability its bundled daemon lacks, and Lawrence gets a new app on a schedule.
 - Files: .github/workflows/cmux-next.yml, nightly.yml, release.yml, scripts/cmux-next/pin-cmux-tui.sh, CmuxNextDaemon DaemonEndpoint.swift (awaitingPin), cmux.rc.entitlements.
 - Done when: a planted unserved capability fails CI; a scheduled build reaches Lawrence without manual steps (nightly-next may be enough); a non-protected branch workflow cannot read signing secrets; an installed RC has the passkey entitlement.
-- Depends on: L21 first publish; Lawrence approves the secrets move and picks D6. Coordinate with: L21, L6, passkeys lead.
+- Depends on: L21 first publish; a repo admin makes the secrets move; the passkeys lead picks D6. Coordinate with: L21, L6, passkeys lead.
 
 **P6. Visual parity tooling (P2, B11)**
 - Covers: debug verbs for the unverified states (pressed, hover card open, status set, palette row hover); screenshot-diff harness with CI gating and per-port coverage; Reduce Transparency fallback for the remaining raw glass panels.
@@ -1078,21 +1078,21 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Goal: the fast remote desktop app Lawrence asked for, built from the landed plan (remote-desktop.md).
 - Files: new cmux-tui/crates/cmux-rd-*, new CmuxNext remote view module, first-party-apps/remote-desktop, cmux-browser-host CDP screencast.
 - Done when: phase 1 streams a VM desktop to a Mac pane within the s2 latency budget and passes the s11.1 policy tests; a headless VM tab can be watched and driven under D20.
-- Depends on: L12 datagram service; Lawrence decides D-RD2. Coordinate with: L12, L1, L10, L3. Restart L17 ad807ab16e5dd462a or start a new lead.
+- Depends on: L12 datagram service; D-RD2 (approved 2026-10-03; the Apple account holder submits). Coordinate with: L12, L1, L10, L3. Restart L17 ad807ab16e5dd462a or start a new lead.
 
 **P11. VM image build (V1, V2)**
 - Covers: three-layer image recipe with inputs.lock and CI bake; coderouter and curated programs in every VM; `cmux host` bind agent and supervisor; store updater and signed channel manifest; team role and JuiceFS in the image; `vm.image.*` ops and `cloud.machines.*` settings; make the new image the cmux-next default; idle-wakeups open items.
 - Goal: build what vm-image.md planned.
 - Files: images/cmux-vm (new), cmux-server-core manifest, cmux-tui (host role), web/scripts/build-devbox-freestyle.ts, CmuxNextCloud, CmuxNextSettings, CmuxNextWakeups.
 - Done when: a CI bake is reproducible from the lock and passes the smoke test; clone tests pass with no 1 s poll; tampered and downgraded manifests are refused.
-- Depends on: signing key custody decision; Lawrence approves any production default. Coordinate with: L1 a62c42237cb5703d4 (resume it for this), L10.
+- Depends on: signing key custody decision; any production default goes through the release rails. Coordinate with: L1 a62c42237cb5703d4 (resume it for this), L10.
 
 **P12. Automations tier 1 (A11, A12, A13, A16, A17, A20, C1)**
 - Covers: env.cmux binding from the catalog; one code.storage repo per team with automation.deploy and code_ref; Dynamic Workers and Dynamic Workflows; observability by default; telemetry store (R8); cmux-automations skill and CLI verbs; tier 2 automations-host role and soak results; Rust Workflows engine (R3); app job queue (R9); Chief-written apps in code.storage.
 - Goal: user automation code runs in the decided cloud tier, deployed from code.storage with one prompt.
 - Files: backend/packages/protocol, backend/apps/api (automation-workflow.ts, wrangler loader bindings), skills/, Rust CLI.
 - Done when: a run loads tenant code at its pinned commit through the loader; the skill runs init, test, deploy and run; each run has a trace and a timeline.
-- Depends on: Lawrence decides R3, R8, R9. Coordinate with: backend lead (DO tag registry), L10, L1.
+- Depends on: recorded decisions on R3, R8, R9 (the lead makes them). Coordinate with: backend lead (DO tag registry), L10, L1.
 
 **P13. Automations runs and UX (D13, D21, A19)**
 - Covers: run.get/cancel/retry/approve/logs; message, presence, machine and store triggers; op step type; agent_prompt body; TargetPolicy host with daemon exit receipts; per-run budgets; projection read path; import local rules; creation form; run history UI.
@@ -1113,7 +1113,7 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Goal: every team gets a working team VM that members and agents reach with short-lived certificates.
 - Files: backend/apps/api (TeamVmDO, team-do.ts), cmux-tui team-host role, image sshd config, cmux-tasks owner.rs.
 - Done when: a new team's VM boots with members and agents able to SSH in; revocation cuts sessions; a paused VM serves a Tasks write within the wake budget; a crash loses no acknowledged op.
-- Depends on: P11; Lawrence decides D33-D36. Coordinate with: Tasks lead, backend lead, L1, L10, L12, enterprise lead.
+- Depends on: P11; recorded decisions on D33-D36 (the lead makes them). Coordinate with: Tasks lead, backend lead, L1, L10, L12, enterprise lead.
 
 **P16. Google integrations and CASA (D14, S1, S2, S3)**
 - Covers: Google Calendar connection; Gmail connection (send, readonly, modify); CASA steps 0-8; Gmail Pub/Sub new-email triggers; watch and channel renewals.
@@ -1188,6 +1188,6 @@ Order: Lawrence's direct asks first (decisions marked as Lawrence's, plus Home, 
 - Done when: a hosted Linux test refuses metadata IPs; one benchmark run publishes per-task logs; rows draw favicons.
 - Coordinate with: browser lead, L2, L11, app platform lead.
 
-### Decision batch for Lawrence (no agent; the coordinator asks)
+### Decision batch (the coordinator records each; recommendations are the defaults)
 
 These rows wait for a decision, not for work: S6 (agent session list place); sidebar s9 (collapse per window or synced; sections versus the space bar); bottom band Customize item (finding 7); non-macOS font; D-RD2 (apply for restricted macOS entitlements); D33, D34, D35, D36 (team VM SSH paths, gate default, metadata store, FUSE fallback); R3, R8, R9 (workflow engine, telemetry store, app job queue); A18 quota and price levels; B10 desktop web app scope (is webviews/ that app?); the integrations lead and CASA signer (S1); passkey D1-D6 including K14; Tasks T1-T5; moving signing secrets into environments; sending the Freestyle ask list; N1 final name.

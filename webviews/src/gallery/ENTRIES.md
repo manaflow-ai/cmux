@@ -370,7 +370,7 @@ See `src/ui/variant-pick/README.md` for the common API and in-thread adapter.
 ## Experiments: compare alternative implementations
 
 An experiment is a named set of alternative implementations ("arms") of one behavior or look, so
-Lawrence can see them side by side and pick one. Three pieces, all next to the component:
+they can be compared side by side and one picked (a design-propose PR). Three pieces, all next to the component:
 
 1. The definition, `<name>.experiment.ts`: `defineExperiment({ id, title, description, arms,
    defaultArm })` from `src/experiments/experiment.ts`. Each arm has a `label` and a one-line

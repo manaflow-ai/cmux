@@ -524,7 +524,7 @@ chat runs after it started:
 - The switch is one an agent may set (`schemas/settings/source/agent-policy.json`, the base's choice for the
   picker). Keep-running copies a chat and its folder to the person's Cloud machine, which this branch's own
   setting kept for the person alone to turn on. Whether the one switch should be the person's alone is an open
-  decision for Leo.
+  decision; the built default stands until a PR changes it.
 - A chat started in a new Cloud VM (the base's Cloud, or Auto with a busy Mac) lives on that VM and needs no
   Auto record. The Cloud machine an Auto chat is taken over by is the team's one Auto machine
   (`machine-pick.ts`), not a new VM per chat. Both are "Cloud" to the person; making them one machine policy is

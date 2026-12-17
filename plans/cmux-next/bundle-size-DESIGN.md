@@ -171,7 +171,7 @@ engine inside the app, and the first Chromium tab never waits for a download.
 Stage B (cut #5, section 6) is not a size plan any more:
 - Do not propose it again as a size cut, and do not set the repository
   variable `CMUX_NEXT_CEF_ON_DEMAND` for the nightly. Its code stays as it is
-  (off by default) until Leo says what to do with it.
+  (off by default); turning it on or deleting it goes through a PR with its measurements.
 - Size work on Chromium goes into the engine the app ships: the official
   build (#4), `resources.pak` (#11), ICU (#13), and the remote browser host's
   helpers. Each one is measured with `bundle-size.py` before and after.

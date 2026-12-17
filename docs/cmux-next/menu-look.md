@@ -59,7 +59,8 @@ value. "text N%" is the theme's text color at N%.
 
 Letter shortcuts: the Claude reference shows a bare letter on a menu row's right (P, R, F, A, D).
 The menu spec (design/menus.md) says not to draw a bare letter keycap there, so no look adds them;
-a row shows the shortcut its action really has. Changing that is Leo's call.
+a row shows the shortcut its action really has. Changing that goes through design-propose (cmuxterm-hq
+docs/design/design-propose.md) and its pull request.
 
 ## Measured from the references
 

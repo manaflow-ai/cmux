@@ -199,4 +199,4 @@ zero-tolerance list.
    closes layer 1 a, and is the closest thing to a static proof of P1 the toolchain allows.
 3. **All raw calls through seams** (`threading-model.md` slice (c)), so layer 2 sees every blocking call.
 4. **A stall gate on the fleet's end-to-end runs**: each run ends by reading `debug.hangs` and fails on a stall
-   over 100 ms that is not on a reviewed list. That needs Lawrence's OK, since it is a CI gate.
+   over 100 ms that is not on a reviewed list. It lands as its own PR, since it is a CI gate.

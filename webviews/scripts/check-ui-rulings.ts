@@ -36,7 +36,7 @@ type BoundaryAllowance = {
 };
 
 // These are existing loops that predate this advisory check. Keep each exception tied to a
-// semantic selector and a dated Leo decision; a new status loop must be reported for review.
+// semantic selector and a dated design decision (a ruling or design-propose PR); a new status loop must be reported for review.
 const ALLOWLIST: Allowance[] = [
   {
     file: "agent-session/acpmux/conversation/conversation.css",

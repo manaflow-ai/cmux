@@ -1,6 +1,6 @@
 # Sidebar direct drag
 
-Status: exploration, cx-tab-kinds-3, 2026-10-05. Does not merge until Leo or the team has tried it.
+Status: exploration, cx-tab-kinds-3, 2026-10-05. Does not merge until it has been dogfooded on a tagged build.
 Builds on sidebar-sections.md (sections, regions, tiles) and the workspace list drag (R77, nxdog30).
 
 Leo (2026-10-05): things do not need a wiggle or an edit mode to be draggable. Rows and tiles drag

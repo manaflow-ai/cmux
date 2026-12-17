@@ -8,7 +8,7 @@
     "leo-2": "The corner rule's values where they move a drawn radius (card 12, composer 16, popup 12, toast 12).",
     "leo-3": "The prose column (800 px today) down to 560 to 720 px, and tool rows at 13/20.",
     "leo-4": "The name: Instrument, or Frame.",
-    "skin": "A skin value outside the four questions; the debate record says the skin's defaults wait on Leo.",
+    "skin": "A skin value outside the four questions; the debate record leaves the skin's defaults to a design-propose run.",
     "skeleton": "A settled skeleton value the app does not draw yet; moving it is a default change in its own PR, with before and after captures.",
     "no-token": "Nothing in the app carries this value yet: a missing token (RFD section 9)."
   },

@@ -9,7 +9,7 @@
 
 ## Benefits / Drawbacks / Side effects / Past data
 
-<!-- Required when this changes product behaviour or data a person already has (chat history, the chat store, settings, journals); delete it otherwise. Never a gate: Leo's approval card shows these four lines, and shows the section as missing when it is. One line each:
+<!-- Required when this changes product behaviour or data a person already has (chat history, the chat store, settings, journals); delete it otherwise. Never a gate: the approval card shows these four lines, and shows the section as missing when it is. One line each:
 - Benefits: what gets better, with a before/after number where there is one
 - Drawbacks: what gets worse or harder, or "none found" with what you checked
 - Side effects: what else behaves differently (other readers, other surfaces, timing, disk, CPU)

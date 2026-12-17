@@ -8,7 +8,7 @@ PARKED 2026-10-02 (capacity): privacy fix draft PR 17063 (feat-cmux-next-acct-la
 
 - Five first-party apps run on the app platform and use only the public app API (the generated `cmux` global, the view builders, the manifest): **search**, **inbox**, **notes**, **coderouter** (UI and onboarding for CodeRouter) and **usage** (plan usage and limits in the macOS menu bar). They are the platform's proof: anything they cannot do with the public API is a platform gap (section 3), never a private hook.
 - Sources live in `first-party-apps/<name>/` (manifest `cmux-app.json`, `src/main.ts`, built `dist/main.js`, bun tests, preview fixtures, README). App ids are `cmux/<name>`. `bun first-party-apps/build.ts [--check]` packs and validates all of them.
-- Each app has two or three design variants, selected by the app setting `variant` (marked `x-cmux-devOnly`, a DEV/NIGHTLY switch) and the palette command "Next <App> Variant". Lawrence picks after dogfood.
+- Each app has two or three design variants, selected by the app setting `variant` (marked `x-cmux-devOnly`, a DEV/NIGHTLY switch) and the palette command "Next <App> Variant". A `design-propose` run (HQ docs/design/design-propose.md) picks after dogfood.
 - Three tiers (D51): first-party, Verified, unverified (section 4). One sandbox model for all tiers, with a "complete sandbox" switch any user can turn on for any app (D52, section 5).
 - Operations that do not exist yet are called with `cmux.call("<family>.<verb>")` and listed per app as "Proposed operations"; they answer `operation.unsupported` until an owner implements them, and the apps show what is missing.
 
@@ -182,7 +182,7 @@ A root is a grant resource selector `{kind: "workspaceFolder", workspace}` or `{
 - Screenshots: a private harness renders one contribution with the real native renderer (CmuxNextApps scene renderer, JavaScriptCore prototype engine) offscreen from fixture-backed operations and writes PNGs; it never shows a window or takes focus. Screens are kept in hq scratch, not in this repo.
 - In the tagged app: the prototype registry loads bundled samples only; first-party apps reach a tagged build when `scripts/cmux-next/sync-app-runtime.sh` also copies `first-party-apps/*` (request to the app platform lead) and pane kinds mount (S1). Until then the in-app path is UNVERIFIED.
 
-## 7. Decisions for Lawrence (through the coordinator)
+## 7. Decisions (through the coordinator)
 
 Accepted by the coordinator on 2026-10-02:
 

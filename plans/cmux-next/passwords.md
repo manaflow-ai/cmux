@@ -18,7 +18,7 @@ Design: fork hook, the same shape as the extension install prompt handler (`cmux
 - `cmux_set_password_prompt_handler(cb, ctx)`: the fork keeps the `PasswordFormManagerForUI` in a registry under a prompt id and calls the embedder with `{prompt_id, browser_id, kind: save|update, origin, username, other_usernames_count}`. Never the password.
 - `cmux_password_prompt_answer(prompt_id, action, username_utf8)`: `save`, `update`, `never` (blocklists the site), `dismiss`. A changed username goes through `OnUpdateUsernameFromPrompt`. The password stays inside Chromium from the form to the store.
 - A navigation away or tab close drops the registry entry and sends `CMUX_PASSWORD_PROMPT_GONE`.
-- Native Swift prompt anchored to a key glyph in the omnibar (CmuxNextBrowser/UI). Prototype variants behind a Debug Settings switch: popover under the omnibar, a bar at the top of the page, a toast in the pane corner. Lawrence picks.
+- Native Swift prompt anchored to a key glyph in the omnibar (CmuxNextBrowser/UI). Prototype variants behind a Debug Settings switch: popover under the omnibar, a bar at the top of the page, a toast in the pane corner. A `design-propose` run (HQ docs/design/design-propose.md) picks.
 - Agent-driven tabs never prompt (the fill switch already turns saving off). Incognito never prompts (`IsSavingAndFillingEnabled` requires `!IsOffTheRecord()`).
 
 ### 1.2 Autofill
@@ -149,7 +149,7 @@ New ext-e2e checks, Bitwarden first, then 1Password, LastPass, Dashlane, Proton 
 
 Order: 0 and 1 now (no fork, no window); 2 to the browser-host lead; 3 starts in parallel (the fork build is about 3.5 h per arch); 4 to 7 follow 3; 8 waits for a window.
 
-## 5. Decisions for Lawrence
+## 5. Open decisions (recommendations are the defaults)
 
 - **P1. Backend.** The Passwords page's provider is the Mac app, not a Rust daemon module (UI-STACK default). Recommended: Mac app; the daemon holds nothing about passwords.
 - **P2. Agent metadata.** Agents and MCP see no sites or usernames (recommended), or an opt-in `passwords:metadata` scope.

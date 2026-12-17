@@ -53,7 +53,7 @@ Before `NIGHTLY_NEXT_TRAIN=on`:
 descends from it, so a plain promotion is refused (the ancestor check). Keep
 `NIGHTLY_NEXT_TRAIN=on`: a train with nothing quarantined ships the tip's
 tree. Going back to plain promotion means moving nightly-next to a
-feat-cmux-next commit by force, which is Leo's call.
+feat-cmux-next commit by force, a pull request of its own to this doc and the train's settings.
 
 ## Durable verdict
 

@@ -18,7 +18,7 @@ Lawrence states these repeatedly. Apply all of them without being asked; list in
 - Extensible where it makes sense: apps/extensions get the same API through the generated `cmux` JS/TS global and scopes (see the app platform spec).
 
 ## Prototypes, then pick
-- For user-facing design, build several variants behind a DEV/NIGHTLY switch (Debug Settings or palette), with screenshots and a recommendation. Lawrence picks after dogfood. Never one variant presented as final.
+- For user-facing design, build several variants behind a DEV/NIGHTLY switch (Debug Settings or palette), with screenshots and a recommendation. design-propose (cmuxterm-hq docs/design/design-propose.md) picks after dogfood. Never one variant presented as final.
 
 ## Ownership and correctness
 - `plans/cmux-next/OWNERSHIP-PRINCIPLES.md` is binding: single writer per entity; typed ops with idempotency keys; clients are mirror + intent log; destructive policy at the owner; client view state stays client.
