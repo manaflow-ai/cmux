@@ -27,16 +27,8 @@ extension UpdaterService {
         // Restart to Update is a plain quit and relaunch, no afterimage (Leo, 2026-11-24: "not the wannabe smooth transition thing"):
         // the windows leave as the quit starts, the relaunched app restores them the normal way; a failed install brings them back (`UpdateWindowHandoff`).
         let handoff = UpdateWindowHandoff(unsaved: services.quitUnsaved)
-        willRelaunch = { [weak services] in services?.quit.origins.record(.explicit(.keep)); services?.windows.keepsOrder = true; services?.windows.captureGeometry(); services?.windows.recordSaver.layoutCache.flushNow(force: true) }
+        willRelaunch = { [weak self, weak services] in services?.quit.origins.record(.explicit(self?.relaunchEndsSessions == true ? .endKeepLayout : .keep)); services?.windows.keepsOrder = true; services?.windows.captureGeometry(); services?.windows.recordSaver.layoutCache.flushNow(force: true) }
         handoff.savesBeforeLeaving = { [weak services] in if let services { await services.windows.recordSaver.launchRecord.flush(); services.windows.recordSaver.launchImages.windowsChanged(); await services.windows.recordSaver.launchImages.captureForQuit(); await services.windows.recordSaver.launchRecord.flush(); await AgentQuitFiles.saveImages(services.agentTabs) { AgentQuitFiles.isIncognito($0, in: services) }; await services.cache.savePageFramesForQuit() } }; handoff.pausesPictures = { [weak services] in services?.launchImages.pictures?.stop() }; handoff.cameBack = { [weak services] in services?.windows.keepsOrder = false; services?.launchImages.pictures?.resume() }; handoff.attach(to: self)
-        // Switch to cmux Classic: asks on the active window, then quits ending terminals and agents but keeping
-        // the windows and workspaces, which come back if the person updates to NEXT again.
-        confirmClassicSwitch = { [weak services] spec in
-            let window = services?.windows.active?.window ?? NSApp.keyWindow ?? NSApp.mainWindow
-            let answer = await CmuxDialogCenter.shared.present(spec, in: window.map(CmuxDialogScope.window) ?? .app)
-            return answer.button == UpdaterService.classicSwitchButtonID
-        }
-        willSwitchToClassic = { [weak services] in services?.quit.origins.record(.explicit(.endKeepLayout)); services?.windows.captureGeometry(); services?.windows.recordSaver.layoutCache.flushNow(force: true) }
         isSheetPresented = { sheet.isPresented }
         sheet.onDismiss = { [weak self] in self?.updateSheetClosed() }
         // The check's progress and result show on the sidebar's notice card; with the

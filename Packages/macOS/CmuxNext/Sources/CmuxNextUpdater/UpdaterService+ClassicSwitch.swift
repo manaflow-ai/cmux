@@ -51,10 +51,13 @@ extension UpdaterService {
     public func switchToClassic() async -> ClassicSwitchOutcome {
         if let refusal = classicRefusal() { return .refused(refusal) }
         guard let release = ClassicRelease.offered(to: identity) else { return .refused(UpdaterStrings.channelsSwitchUnavailable) }
-        guard !switchRunning else { return .refused(RollbackRefusal.busy.message) }
+        // Its own quit still pending counts as running: a second switch would keep Classic as the NEXT build.
+        guard !switchRunning, !rollbackQuitPending else { return .refused(RollbackRefusal.busy.message) }
         switchRunning = true
         defer { switchRunning = false }
-        guard let confirm = confirmClassicSwitch, await confirm(Self.classicSwitchDialog(release)) else { return .cancelled }
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        let answer = await CmuxDialogCenter.shared.present(Self.classicSwitchDialog(release), in: window.map(CmuxDialogScope.window) ?? .app)
+        guard answer.button == Self.classicSwitchButtonID else { return .cancelled }
         log.append("classic: switching \(identity.build) -> Classic \(release.version) (\(release.build))")
         // A staged NEXT update would install as the quit ends and relaunch forward, over Classic.
         if let staged = stagedBuild(), !staged.isEmpty {
@@ -62,6 +65,10 @@ extension UpdaterService {
             log.append("classic: cancelled the staged update \(staged)")
         }
         guard await awaitRunningKeep(limit: .seconds(20)) else { return .refused(RunningKeepBusy(build: identity.build).description) }
+        // While the download and swap run the running build counts as kept (the swap keeps it), so no keep a newly
+        // staged update starts clones the bundle the swap puts Classic in place of (as ``swapForRollback`` does).
+        let keepBefore = keptRunningBuild
+        keptRunningBuild = .kept
         let label = UpdaterStrings.classicLabel(release.version)
         buildSwitchProgress = BuildSwitchProgress(build: release.build, stage: .download)
         revert = RevertProgress(step: .downloading, target: release.version, label: label)
@@ -70,6 +77,7 @@ extension UpdaterService {
             swapped = try await downloadAndSwapClassic(release)
         } catch {
             log.append("classic: did not switch: \(error)")
+            keptRunningBuild = keepBefore
             buildSwitchProgress = nil
             revert = RevertProgress(step: .failed, target: release.version, label: label, failure: UpdaterStrings.classicFailed)
             return .refused(UpdaterStrings.classicFailed)
@@ -112,7 +120,6 @@ extension UpdaterService {
         try await work.run(.userVisible, mayBlock: .files) {
             try ClassicSwap.perform(current: current, staged: staged, runningBuild: build, store: store, limit: limit, record: record)
         }
-        keptRunningBuild = .kept
         // Classic installs a found update by itself only with its automatic install on: off, so it offers
         // NEXT again on its update pill instead of reinstalling it at its next quit.
         let automatic = defaults.object(forKey: Self.classicAutomaticInstallKey) as? Bool
@@ -137,13 +144,15 @@ extension UpdaterService {
         onNextQuitRefused?({ [weak self] in
             guard let self else { return }
             rollbackQuitPending = false
+            relaunchEndsSessions = false
             if helper.isRunning { helper.terminate() }
             installAbandoned?()
             buildSwitchProgress = nil
             // task-owner: the swap back, on the files lane; it ends by itself and shows on the card.
             Task { await self.undoClassicSwap(swapped) }
         })
-        willSwitchToClassic?()
+        relaunchEndsSessions = true
+        willRelaunch?()
         hidesForRelaunch?()
         NSApplication.terminateFromRunLoop()
         return .quitting
@@ -292,7 +301,7 @@ struct ClassicSwap: Sendable {
     nonisolated static func recover(current: URL) -> [String] {
         let folder = current.deletingLastPathComponent()
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
-        return names.filter { $0.hasPrefix(ClassicDownload.stagedPrefix) && $0.hasSuffix(".app") }.compactMap { name in
+        return names.filter { $0.hasPrefix(ClassicDownload.stagedPrefix) && $0.hasSuffix("-\(current.lastPathComponent)") }.compactMap { name in
             (try? FileManager.default.removeItem(at: folder.appending(path: name, directoryHint: .isDirectory))) == nil ? nil : "removed \(name)"
         }
     }
