@@ -1,6 +1,7 @@
 import CmuxNextCompat
+import Foundation
 
-private struct SubscriptionState: Sendable {
+struct SubscriptionState: Sendable {
     var owner: UUID?
     var channel: RemoteDeviceChannel?
 
@@ -10,7 +11,7 @@ private struct SubscriptionState: Sendable {
     }
 }
 
-private final class RemoteSubscriptionLock: @unchecked Sendable {
+final class RemoteSubscriptionLock: @unchecked Sendable {
     private struct State {
         var held = false
         var waiters: [CheckedContinuation<Void, Never>] = []
