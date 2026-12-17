@@ -1085,7 +1085,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // the rows never cut from one set to another in one frame.
         let topCover = pagesMoved && topAfterPages ? coverForTop() : nil
         pagesChanging = pagesMoved
-        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
+        // A live apply redraws the changed rows on screen in its own pass (`applyInScreenSpace`).
+        let redrawnInApply = applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil,
+                                        animated: animated, live: live, redraw: plan.reconfigure)
         pagesChanging = false
         settleRoom(rowsChanged: applyCount != snapshotsBefore, keepingReader: !jumpingToPages && revealing == nil)
         if pagesMoved, !jumpingToPages, !topAfterPages, revealing == nil, let intoHeld { stayInRowsHeld(intoHeld) }
@@ -1102,7 +1104,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
         // snapshot re-solved the whole list's layout for each change.
-        reconfigureShown(plan.reconfigure, keepingReader: live || !animated)
+        if !redrawnInApply { reconfigureShown(plan.reconfigure, keepingReader: live || !animated) }
     }
 
     /// Structure changes that were not animated because they changed the rows above the screen
@@ -1248,9 +1250,13 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// `moves`), or a new snapshot; the row being read stays in place when nothing animates.
     /// `resting`: the held order applied as the scroll ends (UIKit's end callbacks still read as
     /// scrolling then), not a reorder under a moving list.
+    /// Returns whether the rows of `redraw` on screen were redrawn in the apply's own layout pass
+    /// (a live apply in screen space); otherwise the caller redraws them (`reconfigureShown`).
+    @discardableResult
     private func applyOrder(_ sections: [ListSectionIDs], plan: ListApplyPlan, moved: Set<String>?, animated: Bool,
-                            resting: Bool = false, live: Bool = false) {
-        guard let dataSource else { return }
+                            resting: Bool = false, live: Bool = false, redraw: [String] = []) -> Bool {
+        guard let dataSource else { return false }
+        var redrawn = false
         // The first list shows at once: it takes over from what the page drew over an empty list
         // (its placeholder rows, its empty state), which goes in the same frame. Faded in, its rows
         // were near-transparent for their first frames, and the band read empty (T42). Live: every
@@ -1330,7 +1336,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             length.sections = snapshot.numberOfSections
             let liveApply = live && animated
             if liveApply {
-                applyLive(snapshot, anchor: anchor, travelled: travelled)
+                redrawn = applyLive(snapshot, anchor: anchor, travelled: travelled, redraw: redraw)
             } else {
                 #if DEBUG
                 let started = CACurrentMediaTime()
@@ -1352,15 +1358,19 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         ListApplyProbe.shared.orderChanged("workspaces")
         #endif
         noteReorderCounts()
+        return redrawn
     }
 
     /// A live structure change, animated, with the rows on screen kept where they are (the first
     /// row of `anchor` still listed and not in `travelled`), by `liveCompensation`.
-    private func applyLive(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?, travelled: Set<String>) {
-        guard let dataSource else { return }
+    /// Returns whether it redrew the rows of `redraw` on screen itself (`applyInScreenSpace`).
+    private func applyLive(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?, travelled: Set<String>,
+                           redraw: [String]) -> Bool {
+        guard let dataSource else { return false }
         switch liveCompensation {
         case .screenSpace:
-            applyInScreenSpace(snapshot, anchor: anchor, travelled: travelled)
+            applyInScreenSpace(snapshot, anchor: anchor, travelled: travelled, redraw: redraw)
+            return true
         case .animationBlock:
             UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.allowUserInteraction, .curveEaseInOut]) {
                 dataSource.apply(snapshot, animatingDifferences: true)
@@ -1385,6 +1395,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             dataSource.apply(snapshot, animatingDifferences: true)
             layout?.anchorTarget = nil
         }
+        return false
     }
 
     /// `LiveCompensation.screenSpace`: the snapshot, and the offset that keeps the row being read in
@@ -1403,22 +1414,28 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// cell's own frame can lag the layout by a pass (a row sized in the apply's layout pass moves
     /// its cell in the next one), and a slide from that frame drew the row being read up to 61 pt
     /// off its place under a finger (the stress rig, 2026-12-04).
+    /// - The rows of `redraw` on screen take their new values right after the snapshot, before the
+    ///   one layout pass and restore: a structure change and the values that came with it are laid
+    ///   out once, not once for the snapshot and again for the redraw (two passes over every row on
+    ///   screen, a quarter of the busiest bench's main thread on an iPhone, 2026-12-16). A row whose
+    ///   height changed opens or closes to its new height as it slides (`resize`).
     private func applyInScreenSpace(_ snapshot: NSDiffableDataSourceSnapshot<String, String>, anchor: ReadingAnchor?,
-                                    travelled: Set<String>) {
+                                    travelled: Set<String>, redraw: [String] = []) {
         guard let dataSource, let collectionView else { return }
         sweepLeavingCopies()
         let old = dataSource.snapshot()
         let offsetBefore = collectionView.contentOffset.y
-        func laidTop(_ indexPath: IndexPath) -> CGFloat? { collectionView.layoutAttributesForItem(at: indexPath)?.frame.minY }
         // The rows on screen, top first, and where each is laid out on screen.
         var shown: [(id: String, cell: UICollectionViewCell)] = []
         var before: [String: CGFloat] = [:]
+        var heightBefore: [String: CGFloat] = [:]
         var placed: [ShownRow] = []
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
                   let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
             shown.append((id, cell))
             before[id] = frame.minY - offsetBefore
+            heightBefore[id] = frame.height
             placed.append(ShownRow(id: id, top: frame.minY - offsetBefore, height: frame.height))
         }
         // A row that leaves the screen is drawn out by a copy of it, and a copy is a round trip to
@@ -1456,6 +1473,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         UIView.performWithoutAnimation {
             Self.timed("ws.ls.apply") { dataSource.apply(snapshot, animatingDifferences: false) }
+            redrawShown(redraw)
             if let anchor { Self.timed("ws.ls.restore") { restore(anchor, excluding: travelled) } }
             Self.timed("ws.ls.layout") { collectionView.layoutIfNeeded() }
         }
@@ -1463,14 +1481,24 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let offsetAfter = collectionView.contentOffset.y
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
+        var grew: [String: CGFloat] = [:]
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
-                  let top = laidTop(indexPath) else { continue }
-            after.append((id, cell, before[id].map { $0 - (top - offsetAfter) }))
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            after.append((id, cell, before[id].map { $0 - (frame.minY - offsetAfter) }))
+            if let was = heightBefore[id], abs(was - frame.height) > 0.5 { grew[id] = was - frame.height }
         }
         for (index, row) in after.enumerated() {
             if let delta = row.delta {
-                if abs(delta) > 0.5 { slide(row.cell.layer, from: delta, why: "moved") }
+                // The layer's centre moves by the change of top and half the change of height
+                // (`animateGeometry`).
+                let change = grew[row.id] ?? 0
+                if change != 0 {
+                    resize(row.cell, from: change)
+                    geometrySlides += 1
+                }
+                let centre = delta + change / 2
+                if abs(centre) > 0.5 { slide(row.cell.layer, from: centre, why: change != 0 ? "grew" : "moved") }
                 continue
             }
             if old.indexOfItem(row.id) == nil || travelled.contains(row.id) {
@@ -2805,24 +2833,26 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // them slides to its new place on screen instead of jumping there (`animateGeometry`).
         let before = shownGeometry()
         defer { animateGeometry(from: before) }
-        var redrawn = false
-        #if DEBUG
+        if redrawShown(ids), let anchor { restore(anchor, excluding: []) }
+    }
+
+    /// Gives each row of `ids` with a cell on screen its new value in that cell; returns whether
+    /// any was redrawn. The cells size themselves in the next layout pass.
+    @discardableResult
+    private func redrawShown(_ ids: [String]) -> Bool {
+        guard let dataSource, let collectionView, !ids.isEmpty else { return false }
         var redrawnIDs: [String] = []
-        defer {
-            if !redrawnIDs.isEmpty { ListApplyProbe.shared.onValues?("workspaces", redrawnIDs, UIView.inheritedAnimationDuration > 0) }
-        }
-        #endif
         for id in ids {
             guard let indexPath = dataSource.indexPath(for: id),
-                  let cell = collectionView?.cellForItem(at: indexPath) as? WorkspacesListCell else { continue }
+                  let cell = collectionView.cellForItem(at: indexPath) as? WorkspacesListCell else { continue }
             configure(cell, id)
             reconfigureCount += 1
-            redrawn = true
-            #if DEBUG
             redrawnIDs.append(id)
-            #endif
         }
-        if redrawn, let anchor { restore(anchor, excluding: []) }
+        #if DEBUG
+        if !redrawnIDs.isEmpty { ListApplyProbe.shared.onValues?("workspaces", redrawnIDs, UIView.inheritedAnimationDuration > 0) }
+        #endif
+        return !redrawnIDs.isEmpty
     }
 
     /// The rows on screen and where each is laid out on screen (its top from the list's offset)
