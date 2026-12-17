@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "DNS name"
+            "state" : "translated",
+            "value" : "DNS 名"
           }
         },
         "km" : {

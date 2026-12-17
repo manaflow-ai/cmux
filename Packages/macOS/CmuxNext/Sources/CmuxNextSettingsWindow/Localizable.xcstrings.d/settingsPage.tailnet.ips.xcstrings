@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "IP addresses"
+            "state" : "translated",
+            "value" : "IP アドレス"
           }
         },
         "km" : {

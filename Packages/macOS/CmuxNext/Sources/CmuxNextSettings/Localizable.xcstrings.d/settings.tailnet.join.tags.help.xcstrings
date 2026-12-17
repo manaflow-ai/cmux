@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ACL tags to request for each joined Cloud machine."
+            "state" : "translated",
+            "value" : "参加する Cloud マシンごとに要求する ACL タグを指定します。"
           }
         },
         "km" : {

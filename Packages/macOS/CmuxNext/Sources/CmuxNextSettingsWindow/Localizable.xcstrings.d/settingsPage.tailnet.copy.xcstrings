@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Copy"
+            "state" : "translated",
+            "value" : "コピー"
           }
         },
         "km" : {

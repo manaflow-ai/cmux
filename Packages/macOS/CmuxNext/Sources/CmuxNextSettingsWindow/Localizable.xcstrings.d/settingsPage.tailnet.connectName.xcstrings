@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Device name (optional)"
+            "state" : "translated",
+            "value" : "デバイス名（任意）"
           }
         },
         "km" : {

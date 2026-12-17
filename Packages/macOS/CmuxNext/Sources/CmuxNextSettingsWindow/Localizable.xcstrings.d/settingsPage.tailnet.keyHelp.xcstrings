@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use an ephemeral, pre-approved, single-use auth key that expires soon. It is used once for this join, sent through stdin, and never saved."
+            "state" : "translated",
+            "value" : "有効期限が短く、事前承認済みで 1 回限りのエフェメラルな認証キーを使ってください。キーは今回の参加時に標準入力経由で一度だけ使用され、保存されません。"
           }
         },
         "km" : {

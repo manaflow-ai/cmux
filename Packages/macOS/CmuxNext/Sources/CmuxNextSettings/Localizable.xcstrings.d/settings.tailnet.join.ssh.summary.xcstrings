@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Enable Tailscale SSH"
+            "state" : "translated",
+            "value" : "Tailscale SSH を有効にする"
           }
         },
         "km" : {

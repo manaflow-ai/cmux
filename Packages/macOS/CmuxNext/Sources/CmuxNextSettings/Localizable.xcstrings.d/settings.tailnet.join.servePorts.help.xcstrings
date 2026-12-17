@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional ports to publish through Tailscale Serve, such as 3000 or 8080:8443."
+            "state" : "translated",
+            "value" : "Tailscale Serve で公開するポートを指定します（任意）。例: 3000、8080:8443"
           }
         },
         "km" : {

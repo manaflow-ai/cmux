@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tailscale or Headscale control server"
+            "state" : "translated",
+            "value" : "Tailscale または Headscale のコントロールサーバー"
           }
         },
         "km" : {

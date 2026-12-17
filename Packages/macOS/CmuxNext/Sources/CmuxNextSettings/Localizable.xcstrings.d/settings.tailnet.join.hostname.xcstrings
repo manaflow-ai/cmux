@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hostname Template"
+            "state" : "translated",
+            "value" : "ホスト名のテンプレート"
           }
         },
         "km" : {

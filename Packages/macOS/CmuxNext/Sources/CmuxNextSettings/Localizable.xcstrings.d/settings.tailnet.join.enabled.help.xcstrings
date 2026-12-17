@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Make Tailscale or Headscale available when you join a Cloud machine."
+            "state" : "translated",
+            "value" : "Cloud マシンを参加させるときに、Tailscale または Headscale を使えるようにします。"
           }
         },
         "km" : {
