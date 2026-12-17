@@ -88,7 +88,7 @@ export const TURN_FAILURES: readonly TurnFailureFixture[] = [
   {
     id: "tailscale",
     kind: "tailscale",
-    error: "peer build-box unreachable: dial tcp build-box.tail0e5a.ts.net:4717: i/o timeout",
+    error: "peer build-box unreachable: dial tcp build-box.tail5678.ts.net:4717: i/o timeout",
   },
   { id: "agent-exited", kind: "agent-exited", error: "agent process closed" },
   { id: "spawn-failed", kind: "spawn-failed", error: "failed to spawn agent: spawn claude-code-acp ENOENT" },

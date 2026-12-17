@@ -4,7 +4,7 @@
 # flow). Leo: "i feel like i shuold be able to disable session recaps" / "while im in the chat itself im not sure how
 # the cli does it".
 #   cmux-ci run --class exclusive --display --label measure --script scripts/measure/session-recap-row-shots.sh \
-#     --ref <sha> --arg=base_url=http://100.120.48.119:4016 [--arg=build=SHA] [--arg=model=claude-haiku-5-5] \
+#     --ref <sha> --arg=base_url=http://100.64.0.208:4016 [--arg=build=SHA] [--arg=model=claude-haiku-5-5] \
 #     [--arg=claude=2.1.325] --artifact .build/session-recap-row-shots/report.tgz --timeout 3600
 # base_url= is a Claude route that needs no credential (a router that signs requests itself, SR2), as
 # local-chat-first-reply.sh: Claude Code gets only that base URL and a placeholder key.

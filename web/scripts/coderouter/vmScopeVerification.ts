@@ -1,5 +1,5 @@
 const DEVELOPMENT_STACK_PROJECT = "454ecd03-1db2-4050-845e-4ce5b0cd9895";
-const BACKEND_HOST = "cmux-dev-backend-1.tail137216.ts.net";
+const BACKEND_HOST = "cmux-dev-backend-1.tail1234.ts.net";
 
 /** Validate both control planes before the E2E runner creates any resource. */
 export function vmScopeVerificationEnvironment(env: Record<string, string | undefined>) {

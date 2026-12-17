@@ -17,7 +17,7 @@ import Testing
         let tailscale = try CmxAttachRoute(
             id: "tailscale",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.82.214.112", port: 50906)
+            endpoint: .hostPort(host: "100.64.0.241", port: 50906)
         )
 
         let routes = CmxAttachRoute.addingIrohPrivatePaths(
@@ -32,7 +32,7 @@ import Testing
         }
         #expect(resultIdentity == identity)
         let hint = try #require(hints.first)
-        #expect(hint.value == "100.82.214.112:50906")
+        #expect(hint.value == "100.64.0.241:50906")
         #expect(hint.source == .tailscale)
         #expect(hint.privacyScope == .privateNetwork)
         #expect(hint.use == .fallbackOnly)
@@ -117,7 +117,7 @@ import Testing
         let expiredAt = now.addingTimeInterval(-1)
         let expiredHint = try CmxIrohPathHint(
             kind: .directAddress,
-            value: "100.82.214.111:50906",
+            value: "100.64.0.240:50906",
             source: .tailscale,
             privacyScope: .privateNetwork,
             observedAt: expiredAt.addingTimeInterval(-60),
@@ -140,7 +140,7 @@ import Testing
         let tailscale = try CmxAttachRoute(
             id: "tailscale",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.82.214.112", port: 50906)
+            endpoint: .hostPort(host: "100.64.0.241", port: 50906)
         )
 
         let routes = CmxAttachRoute.addingIrohPrivatePaths(
@@ -153,7 +153,7 @@ import Testing
             return
         }
         #expect(hints.count == 1)
-        #expect(hints[0].value == "100.82.214.112:50906")
+        #expect(hints[0].value == "100.64.0.241:50906")
         #expect(hints[0].isUsable(at: now))
     }
 }

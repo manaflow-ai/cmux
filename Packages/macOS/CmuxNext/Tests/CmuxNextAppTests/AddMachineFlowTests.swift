@@ -116,9 +116,9 @@ import Testing
     }
 
     @Test func theReportLineParsesWithItsSteps() throws {
-        let line = Self.report("hb", "huge-blue", ok: false, [Self.step("reach", "ok"), Self.step("daemon", "fail", "no answer", fix: "start it")])
+        let line = Self.report("hb", "build-box", ok: false, [Self.step("reach", "ok"), Self.step("daemon", "fail", "no answer", fix: "start it")])
         guard case let .report(report)? = HostLine.parse(line) else { Issue.record("not a report"); return }
-        #expect(report.name == "hb" && report.host == "huge-blue" && !report.ok)
+        #expect(report.name == "hb" && report.host == "build-box" && !report.ok)
         #expect(report.steps.map(\.step) == [.reach, .daemon])
         #expect(report.worstStep?.step == .daemon)
         #expect(report.health == .failing)
@@ -126,7 +126,7 @@ import Testing
 
     @Test func noiseLinesAreIgnored() {
         #expect(HostLine.parse("") == nil)
-        #expect(HostLine.parse("connecting to huge-blue…") == nil)
+        #expect(HostLine.parse("connecting to build-box…") == nil)
         #expect(HostLine.parse("{\"event\":\"progress\"}") == nil)
         #expect(HostLine.parse("{\"step\":\"reach\"") == nil)
     }
@@ -148,24 +148,24 @@ import Testing
     // MARK: - Runs
 
     @Test func addRunsEnrollAndEndsReady() async {
-        host.scripts = [Self.okSteps + [Self.report("huge-blue", "leo@huge-blue.ts.net", ok: true, Self.okSteps)]]
+        host.scripts = [Self.okSteps + [Self.report("build-box", "leo@build-box.tail1234.ts.net", ok: true, Self.okSteps)]]
         runs.begin()
         #expect(runs.run == nil, "the fields first")
-        runs.add(destination: "leo@huge-blue.ts.net", name: "")
+        runs.add(destination: "leo@build-box.tail1234.ts.net", name: "")
         #expect(outcome == .running)
         #expect(await runs.finished() == nil)
-        #expect(host.commands == [.enroll(host: "leo@huge-blue.ts.net", name: "huge-blue")])
+        #expect(host.commands == [.enroll(host: "leo@build-box.tail1234.ts.net", name: "build-box")])
         #expect(outcome == .ready)
-        #expect(runs.run?.name == "huge-blue")
-        #expect(runs.run?.destination == "leo@huge-blue.ts.net" && runs.run?.peer == nil, "Try Again sends this again")
+        #expect(runs.run?.name == "build-box")
+        #expect(runs.run?.destination == "leo@build-box.tail1234.ts.net" && runs.run?.peer == nil, "Try Again sends this again")
         #expect(runs.run?.events.first == .start(joined: false))
         #expect(runs.run?.events.count == 1 + Self.okSteps.count + 1, "every line reaches the card")
         // Not connected by an install: the add connects it, records its health, and Open Workspace opens on it.
-        #expect(host.connected == ["leo@huge-blue.ts.net"])
-        #expect(host.recorded.map(\.0) == ["ssh-leo@huge-blue.ts.net"])
-        #expect(runs.run?.machineID == "ssh-leo@huge-blue.ts.net")
+        #expect(host.connected == ["leo@build-box.tail1234.ts.net"])
+        #expect(host.recorded.map(\.0) == ["ssh-leo@build-box.tail1234.ts.net"])
+        #expect(runs.run?.machineID == "ssh-leo@build-box.tail1234.ts.net")
         runs.openWorkspace()
-        #expect(host.opened == ["ssh-leo@huge-blue.ts.net"])
+        #expect(host.opened == ["ssh-leo@build-box.tail1234.ts.net"])
     }
 
     /// The native card (Lawrence 2026-11-17: "most dialogs should have 0 react involved"): every phase has words and a
@@ -177,31 +177,31 @@ import Testing
         let panel = card.dialog.panel
         #expect(panel.dialogView?.spec.title == AddMachineStrings.title, "pick: the host field on the first frame")
         #expect(panel.dialogView?.buttonView("add")?.isEnabled == false, "Add waits for a host ssh takes")
-        host.scripts = [[Self.report("huge-blue", "leo@huge-blue.ts.net", ok: true, Self.okSteps)]]
-        panel.dialogView?.dialog.setValue(.text("leo@huge-blue.ts.net"), for: "destination")
+        host.scripts = [[Self.report("build-box", "leo@build-box.tail1234.ts.net", ok: true, Self.okSteps)]]
+        panel.dialogView?.dialog.setValue(.text("leo@build-box.tail1234.ts.net"), for: "destination")
         panel.dialogView?.dialog.handle(.return, modifiers: [])
         #expect(await runs(card).finished() == nil)
         let ready = try #require(panel.dialogView?.spec)
-        #expect(ready.title == AddMachineStrings.ready("huge-blue"))
+        #expect(ready.title == AddMachineStrings.ready("build-box"))
         #expect(ready.fields.contains { if case let .steps(steps) = $0 { steps.allSatisfy { $0.state == .done } } else { false } })
         #expect(CmuxFloatingDialogPanel.hasContent(ready))
         panel.dialogView?.dialog.handle(.return, modifiers: [])
-        #expect(host.opened == ["ssh-leo@huge-blue.ts.net"])
+        #expect(host.opened == ["ssh-leo@build-box.tail1234.ts.net"])
         #expect(!panel.isVisible, "Open Workspace closes the card")
     }
 
     private func runs(_ card: AddMachineCard) -> AddMachineRuns { card.runs }
 
     @Test func theNameFieldNamesTheMachine() async {
-        host.scripts = [[Self.report("lab", "huge-blue", ok: true, Self.okSteps)]]
+        host.scripts = [[Self.report("lab", "build-box", ok: true, Self.okSteps)]]
         runs.begin()
-        runs.add(destination: "huge-blue", name: "  lab ")
+        runs.add(destination: "build-box", name: "  lab ")
         _ = await runs.finished()
-        #expect(host.commands == [.enroll(host: "huge-blue", name: "lab")])
+        #expect(host.commands == [.enroll(host: "build-box", name: "lab")])
         #expect(host.names == ["lab"], "the app connects it under the Name field's name")
         // Setup does the whole job: this Mac's agent profiles and the host's way back, no skips.
-        #expect(HostCommand.enroll(host: "huge-blue", name: "lab").arguments
-            == ["acp", "host", "enroll", "huge-blue", "--name", "lab", "--accept-new-host-key", "--harness", "local", "--reverse", "--json"])
+        #expect(HostCommand.enroll(host: "build-box", name: "lab").arguments
+            == ["acp", "host", "enroll", "build-box", "--name", "lab", "--accept-new-host-key", "--harness", "local", "--reverse", "--json"])
     }
 
     @Test func aFailedStepFailsTheRunAndTryAgainRunsIt() async {
@@ -238,10 +238,10 @@ import Testing
         #expect(runs.run == nil, "the card shows its fields again")
         #expect(runs.request.seq == seq && runs.request.destination == "leo@huge-blu", "the same open: the fields keep what was typed")
         #expect(host.commands.count == 1, "editing runs nothing")
-        host.scripts = [[Self.report("lab", "leo@huge-blue", ok: true, Self.okSteps)]]
-        runs.add(destination: "leo@huge-blue", name: "lab")
+        host.scripts = [[Self.report("lab", "leo@build-box", ok: true, Self.okSteps)]]
+        runs.add(destination: "leo@build-box", name: "lab")
         _ = await runs.finished()
-        #expect(host.commands == [.enroll(host: "leo@huge-blu", name: "lab"), .enroll(host: "leo@huge-blue", name: "lab")])
+        #expect(host.commands == [.enroll(host: "leo@huge-blu", name: "lab"), .enroll(host: "leo@build-box", name: "lab")])
         #expect(outcome == .ready)
     }
 
@@ -425,18 +425,18 @@ import Testing
     }
 
     @Test func checkMachineRunsDoctorAndFixRunsItWithFix() async {
-        let warn = Self.step("peer-back", "fail", "huge-blue cannot ssh back", fix: "Add this Mac's key on huge-blue.")
-        host.scripts = [[Self.report("huge-blue", "huge-blue", ok: false, [Self.step("reach", "ok"), warn])],
-                        [Self.report("huge-blue", "huge-blue", ok: true, Self.okSteps)]]
-        runs.beginCheck(host: "leo@huge-blue", machineID: "ssh-abc")
+        let warn = Self.step("peer-back", "fail", "build-box cannot ssh back", fix: "Add this Mac's key on build-box.")
+        host.scripts = [[Self.report("build-box", "build-box", ok: false, [Self.step("reach", "ok"), warn])],
+                        [Self.report("build-box", "build-box", ok: true, Self.okSteps)]]
+        runs.beginCheck(host: "leo@build-box", machineID: "ssh-abc")
         _ = await runs.finished()
-        #expect(host.commands == [.doctor(host: "leo@huge-blue", fix: false)])
-        #expect(runs.run?.name == "huge-blue")
+        #expect(host.commands == [.doctor(host: "leo@build-box", fix: false)])
+        #expect(runs.run?.name == "build-box")
         #expect(outcome == .failed)
         #expect(host.recorded.map(\.0) == ["ssh-abc"])
         runs.fix()
         _ = await runs.finished()
-        #expect(host.commands.last == .doctor(host: "leo@huge-blue", fix: true))
+        #expect(host.commands.last == .doctor(host: "leo@build-box", fix: true))
         #expect(HostCommand.doctor(host: "hb", fix: true).arguments
             == ["acp", "host", "doctor", "hb", "--fix", "--harness", "local", "--reverse", "--json"])
         #expect(HostCommand.doctor(host: "hb", fix: false).arguments == ["acp", "host", "doctor", "hb", "--json"])
@@ -448,12 +448,12 @@ import Testing
     // MARK: - Candidates
 
     @Test func candidatesComeFromTheCLIWithTheProbeFlag() async {
-        let probed = HostCandidate(name: "huge-blue", dnsName: "huge-blue.tail1.ts.net.", ip: "100.64.0.2", os: "linux", online: true, alreadyPeer: false, sshOK: true)
+        let probed = HostCandidate(name: "build-box", dnsName: "build-box.tail1.ts.net.", ip: "100.64.0.2", os: "linux", online: true, alreadyPeer: false, sshOK: true)
         host.candidateAnswers = [[probed], nil]
         #expect(await runs.candidates(probe: false) == [probed])
         #expect(await runs.candidates(probe: true) == nil)
         #expect(host.probes == [false, true])
-        #expect(probed.destination == "huge-blue.tail1.ts.net")
+        #expect(probed.destination == "build-box.tail1.ts.net")
     }
 
     @Test func pickableFollowsOnlineInAppAndSSH() throws {
@@ -471,14 +471,14 @@ import Testing
     @Test func inAppPeerOnlyAndNewCandidatesPickApart() throws {
         let inApp = HostCandidate(name: "cmux16", dnsName: "cmux16.tail1.ts.net.", ip: "", os: "macOS", online: true, alreadyPeer: true,
                                   sshOK: true, peer: "cmux16", peerURL: "ssh://cmux16", inApp: true)
-        let peerOnly = HostCandidate(name: "huge-blue", dnsName: "huge-blue.tail1.ts.net.", ip: "", os: "linux", online: true, alreadyPeer: true,
-                                     sshOK: false, peer: "huge-blue", peerURL: "ssh://huge-blue:47822")
+        let peerOnly = HostCandidate(name: "build-box", dnsName: "build-box.tail1.ts.net.", ip: "", os: "linux", online: true, alreadyPeer: true,
+                                     sshOK: false, peer: "build-box", peerURL: "ssh://build-box:47822")
         let fresh = HostCandidate(name: "big-red", dnsName: "big-red.tail1.ts.net.", ip: "", os: "linux", online: true, alreadyPeer: false, sshOK: true)
         let offlinePeer = HostCandidate(name: "air-blue", dnsName: "", ip: "", os: "macOS", online: false, alreadyPeer: true, peer: "air-blue", peerURL: "ssh://air-blue")
         #expect(!inApp.isPickable)
         // The probe dialed port 22; the peer's own URL reaches it, so a failed probe does not grey it.
         #expect(peerOnly.isPickable)
-        #expect(peerOnly.destination == "huge-blue", "the URL's port is the daemon's, not ssh's")
+        #expect(peerOnly.destination == "build-box", "the URL's port is the daemon's, not ssh's")
         #expect(peerOnly.peerDaemonPort == 47822)
         #expect(fresh.isPickable && fresh.destination == "big-red.tail1.ts.net")
         #expect(!offlinePeer.isPickable)
@@ -489,19 +489,19 @@ import Testing
     }
 
     @Test func addingAPickedPeerConnectsAndChecksWithoutEnrolling() async throws {
-        host.scripts = [[Self.report("hb", "huge-blue", ok: true, Self.okSteps)]]
+        host.scripts = [[Self.report("hb", "build-box", ok: true, Self.okSteps)]]
         runs.begin()
         // The card passes the picked peer's name; the field holds its ssh destination.
-        runs.add(destination: "huge-blue", name: "", peer: "hb")
-        #expect(runs.run?.destination == "huge-blue" && runs.run?.peer == "hb", "Try Again retries the peer")
+        runs.add(destination: "build-box", name: "", peer: "hb")
+        #expect(runs.run?.destination == "build-box" && runs.run?.peer == "hb", "Try Again retries the peer")
         #expect(await runs.finished() == nil)
         // A picked peer gets the same setup an add does (approvals enrolled, profiles, peer-back),
         // not a check that leaves "run doctor --fix" warnings.
         #expect(host.commands == [.doctor(host: "hb", fix: true)], "no enroll for a peer")
-        #expect(host.connected == ["huge-blue"], "ssh to the host; the daemon port stays acpmux's")
+        #expect(host.connected == ["build-box"], "ssh to the host; the daemon port stays acpmux's")
         #expect(host.names == ["hb"], "an empty Name field names it by its peer name")
-        #expect(host.recorded.map(\.0) == ["ssh-huge-blue"])
-        #expect(runs.run?.machineID == "ssh-huge-blue")
+        #expect(host.recorded.map(\.0) == ["ssh-build-box"])
+        #expect(runs.run?.machineID == "ssh-build-box")
     }
 
     @Test func aPickedPeerThatCannotConnectFails() async throws {
@@ -525,10 +525,10 @@ import Testing
             return try SSHDestination(parsing: field.host)
         }
         // A daemon port: ssh stays on its own port (22 or ~/.ssh/config), the port is carried apart.
-        let hb = target("ssh://huge-blue:47822")
-        #expect(hb.peerSSHDestination == "huge-blue" && hb.peerDaemonPort == 47822)
+        let hb = target("ssh://build-box:47822")
+        #expect(hb.peerSSHDestination == "build-box" && hb.peerDaemonPort == 47822)
         let hbSSH = try connected(hb.destination)
-        #expect(hbSSH.host == "huge-blue" && hbSSH.port == nil && hbSSH.user == nil)
+        #expect(hbSSH.host == "build-box" && hbSSH.port == nil && hbSSH.user == nil)
         // No port: acpmux's default daemon port.
         #expect(target("ssh://cmux16").peerDaemonPort == HostCandidate.sshPeerDefaultDaemonPort)
         // user@.
@@ -551,35 +551,35 @@ import Testing
         // A typed IPv6 host the field reads (bare v6 is ambiguous with a port, so brackets it is).
         #expect(AddMachineServices.hostDestination("leo@[fd7a::2]")?.host == "leo@[fd7a::2]")
         // A typed port is still refused: enroll takes none.
-        #expect(AddMachineServices.hostDestination("huge-blue:2222") == nil)
+        #expect(AddMachineServices.hostDestination("build-box:2222") == nil)
         // URLs acpmux refuses are no target.
-        #expect(target("ssh://huge-blue:0").peerSSHTarget == nil)
-        #expect(target("ssh://huge-blue:x").peerSSHTarget == nil)
-        #expect(target("ssh://@huge-blue").peerSSHTarget == nil)
+        #expect(target("ssh://build-box:0").peerSSHTarget == nil)
+        #expect(target("ssh://build-box:x").peerSSHTarget == nil)
+        #expect(target("ssh://@build-box").peerSSHTarget == nil)
         #expect(target("ws://10.0.0.9:47811").peerSSHTarget == nil)
     }
 
     @Test func theCandidatesObjectOfTheCLIParses() throws {
         let json = """
-        {"tailnet":"Running","candidates":[{"name":"huge-blue","dns_name":"huge-blue.tail1.ts.net","ip":"100.64.0.2","os":"linux","online":true,"mine":true,"already_peer":false}]}
+        {"tailnet":"Running","candidates":[{"name":"build-box","dns_name":"build-box.tail1.ts.net","ip":"100.64.0.2","os":"linux","online":true,"mine":true,"already_peer":false}]}
         """
         let list = try HostCandidate.parseList(Data(json.utf8))
-        #expect(list.map(\.name) == ["huge-blue"])
+        #expect(list.map(\.name) == ["build-box"])
         #expect(list[0].sshOK == nil)
         #expect(throws: (any Error).self) { try HostCandidate.parseList(Data("{}".utf8)) }
     }
 
     @Test func theCandidatesArrayParses() throws {
         let json = """
-        [{"name":"huge-blue","dns_name":"huge-blue.tail1.ts.net.","ip":"100.64.0.2","os":"linux","online":true,"already_peer":false,"ssh_ok":true},
+        [{"name":"build-box","dns_name":"build-box.tail1.ts.net.","ip":"100.64.0.2","os":"linux","online":true,"already_peer":false,"ssh_ok":true},
          {"name":"air","dns_name":"air.tail1.ts.net.","ip":"100.64.0.3","os":"macOS","online":false,"already_peer":true,"peer":"air","peer_url":"ssh://air:2222"}]
         """
         let list = try HostCandidate.parseList(Data(json.utf8))
-        #expect(list.map(\.name) == ["huge-blue", "air"])
+        #expect(list.map(\.name) == ["build-box", "air"])
         #expect(list[0].sshOK == true && list[1].sshOK == nil)
         #expect(list[1].alreadyPeer && !list[1].online)
         #expect(list.allSatisfy { !$0.inApp }, "the app sets inApp, not the CLI")
-        #expect(list[0].destination == "huge-blue.tail1.ts.net")
+        #expect(list[0].destination == "build-box.tail1.ts.net")
         #expect(list[1].peer == "air" && list[1].peerURL == "ssh://air:2222" && list[1].destination == "air" && list[1].peerDaemonPort == 2222)
     }
 
@@ -598,14 +598,14 @@ import Testing
     // MARK: - The machine's name
 
     @Test func theNameFieldBecomesTheSidebarLabelAndSurvivesTheTransport() throws {
-        let host = try SSHHost(destination: SSHDestination(parsing: "leo@huge-blue.tail1.ts.net"))
-        #expect(host.label == "huge-blue")
+        let host = try SSHHost(destination: SSHDestination(parsing: "leo@build-box.tail1.ts.net"))
+        #expect(host.label == "build-box")
         let named = host.named(" lab \nsecond line")
         #expect(named.label == "lab")
         #expect(named.machineID == host.machineID, "a name never changes the route or the id")
         #expect(named.transportFields["name"] == "lab")
         #expect(SSHHost(transportFields: named.transportFields) == named)
-        #expect(named.named("  ").label == "huge-blue")
+        #expect(named.named("  ").label == "build-box")
         #expect(host.transportFields["name"] == nil)
     }
 

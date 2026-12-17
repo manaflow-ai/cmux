@@ -172,7 +172,7 @@ describe("Cloud Chief on the Claude Code route", { timeout: 120_000 }, () => {
       expect(JSON.parse((s.input as any).files[".claude/settings.json"]).hooks.SessionStart[0].hooks[0].command).toContain("chmod 700")
       expect((s.input as any).github_token).toBe("github-token-test-not-real")
       // The Chief is told about its tools on this route.
-      for (const word of ["chief-agents", "chief-vm", "mac --", "gh auth status", "100.127.110.65:8790"]) expect(s.input.system).toContain(word)
+      for (const word of ["chief-agents", "chief-vm", "mac --", "gh auth status", "100.64.0.211:8790"]) expect(s.input.system).toContain(word)
       const runs = (await http("GET", `/v1/chiefs/${chief.id}/runs?conversation=${chief.main_conversation}`, token)).json.value.runs as Array<any>
       const all = JSON.stringify([await history(token, chief.main_conversation), runs])
       for (const secret of [...Object.values(files), "github-token-test-not-real"]) expect(all).not.toContain(secret)

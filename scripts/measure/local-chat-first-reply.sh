@@ -5,7 +5,7 @@
 # before it ships. Driver: scripts/measure/local_chat_first_reply.py (its module text says the flow).
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/local-chat-first-reply.sh --ref <feat-cmux-next sha> \
-#     --arg=base_url=http://100.120.48.119:4016 [--arg=build=SHA] [--arg=rounds=5] [--arg=model=claude-haiku-5-5] \
+#     --arg=base_url=http://100.64.0.208:4016 [--arg=build=SHA] [--arg=rounds=5] [--arg=model=claude-haiku-5-5] \
 #     [--arg=claude=2.1.325] --artifact artifacts/local-chat-first-reply.json --timeout 5400
 # base_url= is a Claude route that needs no credential (a router that signs requests itself, SR2): Claude Code gets
 # only that base URL and a placeholder key, so no credential reaches the worker (as chief-latency.sh).

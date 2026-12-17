@@ -103,7 +103,7 @@ fn a_tailscale_lease_names_only_tailnet_origins() {
         for (origin, normalized) in [
             ("http://mini.tail1234.ts.net:7320", "http://mini.tail1234.ts.net:7320"),
             ("https://MINI.Tail1234.TS.NET", "https://mini.tail1234.ts.net"),
-            ("http://100.101.102.103:7320", "http://100.101.102.103:7320"),
+            ("http://100.64.0.201:7320", "http://100.64.0.201:7320"),
             ("http://100.64.0.1", "http://100.64.0.1"),
             ("http://100.127.255.254:7320", "http://100.127.255.254:7320"),
             ("http://[fd7a:115c:a1e0::1]:7320", "http://[fd7a:115c:a1e0::1]:7320"),

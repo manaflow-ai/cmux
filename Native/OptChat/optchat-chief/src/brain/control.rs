@@ -1373,10 +1373,13 @@ impl Brain {
                 }
             }
             crate::sub_watch::Alarm::Overdue { what, for_ms } => {
+                // The queue's address comes from this machine's fleet config, never from the source (cmux#85273).
+                let queue = crate::migrate_reach::fleet_controller()
+                    .map_or_else(|| "`cmux-ci status`".to_owned(), |c| format!("{c}/status"));
                 self.stuck_note(
                     id,
                     format!(
-                        "[{id}] has been {what} for {} (it is alive). The fleet queue: http://100.89.225.106:18765/status. Tell it to stop waiting, or leave it.",
+                        "[{id}] has been {what} for {} (it is alive). The fleet queue: {queue}. Tell it to stop waiting, or leave it.",
                         minutes(for_ms)
                     ),
                     &lines,

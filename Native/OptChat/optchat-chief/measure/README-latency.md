@@ -42,7 +42,7 @@ question and a close.
 ```sh
 cmux-ci run --class exclusive --measurement --label measure \
   --script scripts/measure/chief-latency.sh --ref HARNESS_SHA \
-  --arg=base_url=http://100.120.48.119:4016 \
+  --arg=base_url=http://100.64.0.208:4016 \
   --arg=before=BASE_SHA --arg=after=HEAD_SHA --timeout 10800
 ```
 

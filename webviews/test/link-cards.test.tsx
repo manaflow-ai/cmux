@@ -94,7 +94,7 @@ test("local and private addresses are recognized", async () => {
     "http://169.254.1.1/",
     "http://printer.local/",
     "http://[::1]:3000/",
-    "http://100.101.102.103:7000/",
+    "http://100.64.0.201:7000/",
     "http://localhost./",
     "http://[::ffff:127.0.0.1]:3000/",
     "http://host.docker.internal/",

@@ -90,7 +90,7 @@ import Testing
                 try CmxAttachRoute(
                     id: "tailscale",
                     kind: .tailscale,
-                    endpoint: .hostPort(host: "100.101.102.103", port: 52341),
+                    endpoint: .hostPort(host: "100.64.0.201", port: 52341),
                     priority: 10
                 ),
                 try CmxAttachRoute(

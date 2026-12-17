@@ -89,7 +89,7 @@ fn private_ranges_are_refused_only_for_remote_sessions() {
         "http://10.1.2.3/",
         "http://172.20.0.1/",
         "http://192.168.1.1/",
-        "http://100.89.225.106/",
+        "http://100.64.0.246/",
         "http://[::1]/",
         "http://[fd00::1]/",
         "http://localhost:3000/",

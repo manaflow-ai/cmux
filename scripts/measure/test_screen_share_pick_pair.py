@@ -11,7 +11,7 @@ _spec.loader.exec_module(pp)
 
 def mac(*addrs, granted=True, online=True):
     return {"labels": ["measure"] + (["screen-eval-granted"] if granted else []), "online": online,
-            "healthy": online, "addrs": ["100.100.0.1", *addrs]}
+            "healthy": online, "addrs": ["100.64.0.77", *addrs]}
 
 
 WORKERS = {

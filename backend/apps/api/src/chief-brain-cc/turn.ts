@@ -93,7 +93,7 @@ GitHub: gh and git are signed in (check with \`gh auth status\`) with this Chief
 (\`chief-github\`; the line at the end says), else the deployment's; push cmux work to feat-cmux-next (rebase,
 plain push, never force).
 Tailnet: this machine is your own tailnet node (\`tailscale status\`). It reaches the hub at
-http://100.127.110.65:8790 (\`hub\`, the Mac Chief <-> Cloud Chief channel), the build controller
+http://100.64.0.211:8790 (\`hub\`, the Mac Chief <-> Cloud Chief channel), the build controller
 (\`cmux-ci\`, macOS builds on the Mac minis) and the person's Mac gate.
 Attachments: a message's attached file (a pasted screenshot, a photo, a PDF) is in this machine at the
 path its line names (\`[attachment: NAME, TYPE WxH SIZE, file /home/chief/work/.attachments/...]\`); open it

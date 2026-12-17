@@ -65,7 +65,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CONTROLLER = os.environ.get("CMUX_CI_CONTROLLER_URL", "http://100.89.225.106:18765")
+# The build controller: these variables, else the fleet client's client.json (controller()); nothing names it: the
+# check fails open with a line that says what to set, never asks an address that answers nothing.
+CONTROLLER_ENV = ("CMUX_CI_CONTROLLER_URL", "CMUX_CI_CONTROLLER", "CMUX_FLEET_CONTROLLER")
+FLEET_CLIENT_CONFIG = Path(".local/share/cmux-fleet-client/client.json")  # under HOME
 CONTROLLER_TIMEOUT = 5.0  # seconds, retries included: the lead's bound; slower is "down" (fail open)
 JOB_CACHE = "cmux-compile-jobs.json"  # in the git common dir: finished jobs and receipts the controller gave this clone
 FAIL_OPEN_LOG = "cmux-compile-trailer-fail-open.log"  # in the git common dir: one row per push let through unchecked
@@ -115,10 +118,30 @@ class ControllerDown(Exception):
     """The build controller did not answer for the job within CONTROLLER_TIMEOUT (the message says how it failed)."""
 
 
+def controller(environ=os.environ) -> str:
+    """The build controller's URL from CONTROLLER_ENV, else the fleet client's client.json. Raises ControllerDown
+    naming what to set when neither names one (the push fails open with that reason, loudly)."""
+    for name in CONTROLLER_ENV:
+        value = (environ.get(name) or "").strip()
+        if value.startswith(("http://", "https://")):
+            return value.rstrip("/")
+    try:
+        home = Path(environ.get("HOME") or Path.home())
+        value = str(json.loads((home / FLEET_CLIENT_CONFIG).read_text()).get("controller") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        value = ""
+    if value.startswith(("http://", "https://")):
+        return value.rstrip("/")
+    raise ControllerDown("no build controller is configured on this host: set CMUX_CI_CONTROLLER_URL (or "
+                         "CMUX_CI_CONTROLLER) to its URL, or install the cmux fleet client (cmux-ci), which writes "
+                         "~/.local/share/cmux-fleet-client/client.json")
+
+
 def fetch_job(job_id: str, timeout: float = CONTROLLER_TIMEOUT, url: str | None = None) -> dict:
     """The controller's job; {} for a job the controller does not know (refused, not failed open). Raises
     ControllerDown when no attempt got an answer within TIMEOUT (retried while time is left: a refused connection or
     a 5xx is often one busy moment)."""
+    base = url or controller()
     deadline, tries, last = time.monotonic() + timeout, 0, "no attempt"
     while True:
         left = deadline - time.monotonic()
@@ -127,7 +150,7 @@ def fetch_job(job_id: str, timeout: float = CONTROLLER_TIMEOUT, url: str | None 
         tries += 1
         started = time.monotonic()
         try:
-            with urllib.request.urlopen(f"{url or CONTROLLER}/v1/jobs?id={job_id}", timeout=left) as r:
+            with urllib.request.urlopen(f"{base}/v1/jobs?id={job_id}", timeout=left) as r:
                 value = json.loads(r.read() or b"{}")
             return value if isinstance(value, dict) else {}
         except urllib.error.HTTPError as error:
@@ -226,7 +249,11 @@ def fetch_receipts(job: dict, timeout: float = RECEIPTS_TIMEOUT, url: str | None
     digest = str(job.get("artifact") or "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         return []
-    base, deadline = url or CONTROLLER, time.monotonic() + timeout
+    try:
+        base = url or controller()
+    except ControllerDown as error:
+        raise StoreDown(str(error)) from None
+    deadline = time.monotonic() + timeout
 
     def left() -> float:
         remaining = deadline - time.monotonic()

@@ -78,11 +78,11 @@ fn remote_api_port_opens_only_that_port_off_loopback() {
     let options = parse(argv(&["--api-remote-port", "4016"])).unwrap();
     assert_eq!(options.api, None);
     let policy = net_policy(&options);
-    assert!(proxy::allowed(&policy, "100.120.48.119:4016".parse().unwrap()));
+    assert!(proxy::allowed(&policy, "100.64.0.208:4016".parse().unwrap()));
     assert!(!proxy::allowed(&policy, "127.0.0.1:4016".parse().unwrap()));
-    assert!(!proxy::allowed(&policy, "100.120.48.119:4017".parse().unwrap()));
+    assert!(!proxy::allowed(&policy, "100.64.0.208:4017".parse().unwrap()));
     let closed = net_policy(&parse(argv(&[])).unwrap());
-    assert!(!proxy::allowed(&closed, "100.120.48.119:4016".parse().unwrap()));
+    assert!(!proxy::allowed(&closed, "100.64.0.208:4016".parse().unwrap()));
     for bad in [
         vec!["--api-remote-port", "0"],
         vec!["--api-remote-port", "3128"],

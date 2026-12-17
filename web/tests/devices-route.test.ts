@@ -44,7 +44,7 @@ const legacyTailscaleRoute = {
   id: "legacy",
   kind: "tailscale",
   priority: 0,
-  endpoint: { type: "host_port", host: "100.64.1.2", port: 51001 },
+  endpoint: { type: "host_port", host: "100.64.0.216", port: 51001 },
 };
 
 const privateIrohRoute = {
@@ -56,7 +56,7 @@ const privateIrohRoute = {
     id: IROH_ENDPOINT_ID,
     relay_hint: "legacy-private-relay-hint",
     relay_url: APPROVED_IROH_RELAY,
-    direct_addrs: ["192.168.1.20:49152", "100.64.1.2:49152"],
+    direct_addrs: ["192.168.1.20:49152", "100.64.0.216:49152"],
   },
 };
 
@@ -788,7 +788,7 @@ describe("device registry route", () => {
     }
     // Reachable Tailscale / LAN / public hosts.
     for (const host of [
-      "100.64.1.2",
+      "100.64.0.216",
       "192.168.1.50",
       "10.0.0.5",
       "8.8.8.8",
@@ -804,7 +804,7 @@ describe("device registry route", () => {
     for (const host of [
       "100.64.0.1",
       "100.127.255.255",
-      "100.100.5.7",
+      "100.64.0.99",
       "fd7a:115c:a1e0::1",
     ]) {
       expect(hostIsTailscaleAttachable(host)).toBe(true);
@@ -821,11 +821,11 @@ describe("device registry route", () => {
       "my-mac.tailnet.ts.net",
       "MY-MAC.TS.NET",
       // MagicDNS never crosses this persistence boundary, valid or malformed.
-      "bad host.ts.net",
-      "https://mac.ts.net",
-      "mac.ts.net:51001",
-      "mac_underscore.ts.net",
-      "-leading.ts.net",
+      "bad host.tail1234.ts.net",
+      "https://mac.tail1234.ts.net",
+      "mac.tail1234.ts.net:51001",
+      "mac_underscore.tail1234.ts.net",
+      "-leading.tail1234.ts.net",
       ".ts.net",
       // Leading-zero octets: inet_aton would read these as octal, so they are
       // not canonical CGNAT and must not be accepted as Tailscale-safe.
@@ -846,14 +846,14 @@ describe("device registry route", () => {
       {
         id: "m0",
         kind: "tailscale",
-        endpoint: { type: "host_port", host: "100.64.1.2", port: 51001, ...ep },
+        endpoint: { type: "host_port", host: "100.64.0.216", port: 51001, ...ep },
         ...overrides,
       },
     ];
     // Valid: id present, tailscale host:port, attachable host, in-range port.
     expect(manualRoutesAreValid(ok())).toBe(true);
     expect(manualRoutesAreValid(ok({}, { host: "fd7a:115c:a1e0::1", port: 1 }))).toBe(true);
-    expect(manualRoutesAreValid(ok({}, { host: "my-mac.ts.net", port: 1 }))).toBe(false);
+    expect(manualRoutesAreValid(ok({}, { host: "my-mac.tail1234.ts.net", port: 1 }))).toBe(false);
     expect(manualRoutesAreValid(ok({ priority: 0 }))).toBe(true); // integer priority ok
     expect(manualRoutesAreValid(ok({ priority: 5 }))).toBe(true);
     expect(manualRoutesAreValid(ok({ priority: "0" }))).toBe(false); // string priority (iOS drops it)
@@ -886,7 +886,7 @@ describe("device registry route", () => {
         deviceId: DEVICE_A,
         platform: "mac",
         manual: true,
-        routes: [{ kind: "tailscale", endpoint: { type: "host_port", host: "100.64.1.2", port: 0 } }],
+        routes: [{ kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.216", port: 0 } }],
       }),
     );
     expect(badPort.status).toBe(400);
@@ -1010,7 +1010,7 @@ describe("device registry route", () => {
         displayName: "my-studio",
         manual: true,
         routes: [
-          { id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.1.2", port: 51001 } },
+          { id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.216", port: 51001 } },
         ],
       }),
     );
@@ -1027,7 +1027,7 @@ describe("device registry route", () => {
     };
     expect(list.devices).toHaveLength(1);
     expect(list.devices[0].displayName).toBe("my-studio");
-    expect(list.devices[0].instances[0].routes[0].endpoint.host).toBe("100.64.1.2");
+    expect(list.devices[0].instances[0].routes[0].endpoint.host).toBe("100.64.0.216");
     expect(list.devices[0].instances[0].routes[0].endpoint.port).toBe(51001);
   });
 
@@ -1041,7 +1041,7 @@ describe("device registry route", () => {
         platform: "mac",
         displayName: "manual-remote",
         manual: true,
-        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.1.2", port: 51001 } }],
+        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.216", port: 51001 } }],
       }),
     );
     await POST(
@@ -1074,7 +1074,7 @@ describe("device registry route", () => {
         platform: "mac",
         displayName: "my-studio",
         manual: true,
-        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.1.2", port: 51001 } }],
+        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.216", port: 51001 } }],
       }),
     );
     await POST(
@@ -1083,7 +1083,7 @@ describe("device registry route", () => {
         platform: "mac",
         displayName: "my-studio",
         manual: true,
-        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.99.99.99", port: 52002 } }],
+        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.249", port: 52002 } }],
       }),
     );
 
@@ -1095,7 +1095,7 @@ describe("device registry route", () => {
     const list = (await (
       await GET(new Request("https://cmux.test/api/devices", { method: "GET", headers: authHeaders() }))
     ).json()) as { devices: Array<{ instances: Array<{ routes: Array<{ endpoint: { host: string } }> }> }> };
-    expect(list.devices[0].instances[0].routes[0].endpoint.host).toBe("100.99.99.99");
+    expect(list.devices[0].instances[0].routes[0].endpoint.host).toBe("100.64.0.249");
   });
 
   dbTest("a non-owner cannot overwrite or delete a manual remote", async () => {
@@ -1108,7 +1108,7 @@ describe("device registry route", () => {
         platform: "mac",
         displayName: "studio",
         manual: true,
-        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.1.2", port: 51001 } }],
+        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.216", port: 51001 } }],
       }),
     );
 
@@ -1122,7 +1122,7 @@ describe("device registry route", () => {
         manual: true,
         // CGNAT host so it passes attachability validation and reaches the
         // ownership guard (the behavior under test).
-        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.66.6.6", port: 51666 } }],
+        routes: [{ id: "m0", kind: "tailscale", endpoint: { type: "host_port", host: "100.64.0.222", port: 51666 } }],
       }),
     );
     expect(overwrite.status).toBe(403);
@@ -1143,7 +1143,7 @@ describe("device registry route", () => {
     const [{ routes }] = await sql<{ routes: Array<{ endpoint: { host: string } }> }[]>`
       select routes from device_app_instances where device_id in (select id from devices where device_uuid = ${DEVICE_A})
     `;
-    expect(routes[0].endpoint.host).toBe("100.64.1.2");
+    expect(routes[0].endpoint.host).toBe("100.64.0.216");
   });
 
   dbTest("a non-owner cannot delete another user's device", async () => {

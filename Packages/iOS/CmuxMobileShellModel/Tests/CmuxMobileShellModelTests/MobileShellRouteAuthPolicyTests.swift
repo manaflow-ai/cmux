@@ -27,7 +27,7 @@ import Testing
         // kind is still loopback, and a public host on the loopback kind is not.
         let loopbackOnNetworkKind = try hostPortRoute(kind: .tailscale, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
         let pretendLoopback = try hostPortRoute(kind: .debugLoopback, host: "127.attacker.example", port: CmxMobileDefaults.defaultHostPort)
-        let tailscaleIP = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+        let tailscaleIP = try hostPortRoute(kind: .tailscale, host: "100.64.0.234", port: CmxMobileDefaults.defaultHostPort)
         let irohPeer = try CmxAttachRoute(
             id: CmxAttachTransportKind.iroh.rawValue,
             kind: .iroh,
@@ -51,7 +51,7 @@ import Testing
 
     @Test func allowsStackAuthOnlyForLoopbackRoutes() throws {
         let loopback = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-        let tailscaleIP = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+        let tailscaleIP = try hostPortRoute(kind: .tailscale, host: "100.64.0.234", port: CmxMobileDefaults.defaultHostPort)
         let tailscaleIPv6 = try hostPortRoute(
             kind: .tailscale,
             host: "fd7a:115c:a1e0::1234",
@@ -71,7 +71,7 @@ import Testing
                 pathHints: [
                     try CmxIrohPathHint(
                         kind: .directAddress,
-                        value: "100.71.210.41:49152",
+                        value: "100.64.0.234:49152",
                         source: .tailscale,
                         privacyScope: .privateNetwork,
                         observedAt: Date(timeIntervalSince1970: 1_999_999_940),
@@ -112,7 +112,7 @@ import Testing
         #expect(!MobileShellRouteAuthPolicy.routeAllowsStackAuth(pretendLoopback))
 
         #expect(!MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("127.0.0.1"))
-        #expect(MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("100.71.210.41"))
+        #expect(MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("100.64.0.234"))
         #expect(MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("work-mac.tailnet.ts.net"))
         #expect(MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("192.168.1.77"))
         #expect(MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning("devbox.local"))
@@ -125,7 +125,7 @@ import Testing
         // Stack-auth trust would hand the bearer token to a local listener.
         let loopback = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: 56577)
         let loopbackUnderTailscaleKind = try hostPortRoute(kind: .tailscale, host: "127.0.0.1", port: 56577)
-        let tailscale = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: 56577)
+        let tailscale = try hostPortRoute(kind: .tailscale, host: "100.64.0.234", port: 56577)
 
         #expect(MobileShellRouteAuthPolicy.ticketRejectsLoopbackRoutes(
             [loopback], isPhysicalDevice: true

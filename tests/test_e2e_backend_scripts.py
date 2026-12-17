@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ENV = ROOT / "scripts/e2e/backend-env.sh"
 BACKEND_UP = ROOT / "scripts/e2e/backend-up.sh"
 IOS_E2E_RUN = ROOT / "scripts/e2e/ios-e2e-run.sh"
+IOS_E2E_WORKFLOW = ROOT / ".github/workflows/ios-e2e.yml"
+REQUIRE_NAME_STEP = "      - name: Require the CMUX_E2E_BACKEND_NAME repository variable"
 
 
 class BackendScriptContractTests(unittest.TestCase):
@@ -184,6 +186,42 @@ class BackendScriptContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("cat:", result.stderr)
         self.assertNotIn("backend crash: *", result.stderr)
+
+    def require_name_steps(self) -> dict[str, str]:
+        """The run script of the step that checks the repository variable, per job that needs the backend name."""
+        steps: dict[str, str] = {}
+        job = ""
+        lines = IOS_E2E_WORKFLOW.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+                job = line.strip()[:-1]
+            if line == REQUIRE_NAME_STEP:
+                self.assertEqual(lines[i + 1], "        run: |", job)
+                body = []
+                for row in lines[i + 2:]:
+                    if not row.startswith("          "):
+                        break
+                    body.append(row[10:])
+                steps[job] = "\n".join(body) + "\n"
+        return steps
+
+    def test_ios_e2e_fails_loudly_without_the_backend_name_variable(self) -> None:
+        steps = self.require_name_steps()
+        self.assertEqual(sorted(steps), ["backend", "mac-ios-e2e"])
+        for job, script in steps.items():
+            env = {k: v for k, v in os.environ.items() if k != "CMUX_E2E_BACKEND_NAME"}
+            empty = subprocess.run(["bash", "-c", script], env={**env, "CMUX_E2E_BACKEND_NAME": ""},
+                                   capture_output=True, text=True, check=False)
+            self.assertNotEqual(empty.returncode, 0, job)
+            self.assertIn("::error", empty.stdout, job)
+            self.assertIn("repository variable CMUX_E2E_BACKEND_NAME", empty.stdout, job)
+            self.assertIn("Settings > Secrets and variables > Actions > Variables", empty.stdout, job)
+            unset = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(unset.returncode, 0, job)
+            ok = subprocess.run(["bash", "-c", script], env={**env, "CMUX_E2E_BACKEND_NAME": "e2e.example.com"},
+                                capture_output=True, text=True, check=False)
+            self.assertEqual(ok.returncode, 0, job)
+            self.assertNotIn("::error", ok.stdout, job)
 
     def test_backend_up_rejects_unknown_commands(self) -> None:
         result = self.run_script(BACKEND_UP, "unknown", env={

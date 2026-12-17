@@ -86,7 +86,10 @@ fn already_peer_matches_any_name_or_address_in_a_peer_url() {
 
 #[test]
 fn url_hosts() {
-    assert_eq!(url_host("ssh://u@Host.ts.net.:22").as_deref(), Some("host.ts.net"));
+    assert_eq!(
+        url_host("ssh://u@Host.tail1234.ts.net.:22").as_deref(),
+        Some("host.tail1234.ts.net")
+    );
     assert_eq!(url_host("wss://[fd7a::1]:47811/x").as_deref(), Some("fd7a::1"));
     assert_eq!(url_host("ssh://"), None);
     assert_eq!(url_host("nonsense"), None);

@@ -108,7 +108,7 @@ private func profile(
     let tailscale = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831),
+        endpoint: .hostPort(host: "100.64.0.216", port: 49831),
         priority: 1
     )
     let ticket = try CmxAttachTicket(
@@ -144,7 +144,7 @@ private func profile(
     )
     let tailscale = try CmxIrohPathHint(
         kind: .directAddress,
-        value: "100.64.1.2:49152",
+        value: "100.64.0.216:49152",
         source: .tailscale,
         privacyScope: .privateNetwork,
         observedAt: now,
@@ -409,7 +409,7 @@ private func profile(
         "10.0.0.4:49152",
         "172.16.0.4:49152",
         "192.168.1.4:49152",
-        "100.64.1.4:49152",
+        "100.64.0.218:49152",
         "192.0.2.4:49152",
         "198.18.0.4:49152",
         "198.51.100.4:49152",

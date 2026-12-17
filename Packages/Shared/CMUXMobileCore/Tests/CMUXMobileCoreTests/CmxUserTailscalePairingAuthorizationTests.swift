@@ -28,7 +28,7 @@ import Testing
         }
         #expect(throws: CmxUserTailscalePairingAuthorizationError.invalidPort(0)) {
             _ = try CmxUserTailscalePairingAuthorization(
-                host: "100.71.210.41",
+                host: "100.64.0.234",
                 port: 0
             )
         }
@@ -36,12 +36,12 @@ import Testing
 
     @Test func refusesEveryDestinationSubstitution() throws {
         let authorization = try CmxUserTailscalePairingAuthorization(
-            host: "100.71.210.41",
+            host: "100.64.0.234",
             port: 58_465
         )
 
-        #expect(!authorization.authorizes(host: "100.71.210.42", port: 58_465))
-        #expect(!authorization.authorizes(host: "100.71.210.41", port: 58_466))
+        #expect(!authorization.authorizes(host: "100.64.0.235", port: 58_465))
+        #expect(!authorization.authorizes(host: "100.64.0.234", port: 58_466))
         #expect(!authorization.authorizes(host: "work-mac.tailnet.ts.net", port: 58_465))
     }
 }

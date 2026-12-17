@@ -3649,7 +3649,7 @@ mod tests {
     }
 
     /// A Mac on Ethernet and Wi-Fi with Tailscale (the user's laptop: en7
-    /// 172.20.21.166 primary, en0 10.88.184.154, utun 100.89.49.105) offered
+    /// 172.20.21.166 primary, en0 10.88.184.154, utun 100.64.0.247) offered
     /// only its primary address, so a phone on the Wi-Fi or on Tailscale had
     /// no direct route, while WebRTC's host candidates cover every interface.
     /// Every usable IPv4 address is offered, the primary one first.
@@ -3661,7 +3661,7 @@ mod tests {
             ip("10.88.184.154"),
             ip("172.20.21.166"),
             ip("169.254.12.3"),
-            ip("100.89.49.105"),
+            ip("100.64.0.247"),
             ip("fe80::1"),
             ip("2001:db8::7"),
             ip("10.88.184.154"),
@@ -3669,7 +3669,7 @@ mod tests {
         let options = DialOptions::default();
         assert_eq!(
             host_ips(Some(ip("172.20.21.166")), &interfaces, &options),
-            vec![ip("172.20.21.166"), ip("10.88.184.154"), ip("100.89.49.105")],
+            vec![ip("172.20.21.166"), ip("10.88.184.154"), ip("100.64.0.247")],
         );
         // Tailscale addresses stay out when CGNAT is excluded; no primary
         // (no default route) still offers the others.
@@ -3684,10 +3684,11 @@ mod tests {
     fn a_dual_homed_mac_offers_one_address_per_subnet_the_one_it_answers_from() {
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
         // Wired en10 .222/22, Wi-Fi en0 .225/22, a tailnet utun /32, another LAN /24.
-        let networks = [("172.20.20.222", 22u8), ("172.20.20.225", 22), ("100.70.1.2", 32), ("10.0.0.4", 24)];
+        let networks =
+            [("172.20.20.222", 22u8), ("172.20.20.225", 22), ("100.64.0.232", 32), ("10.0.0.4", 24)];
         let networks =
             |target: IpAddr| networks.iter().find(|(address, _)| ip(address) == target).map(|(_, p)| *p);
-        let ips = vec![ip("172.20.20.222"), ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")];
+        let ips = vec![ip("172.20.20.222"), ip("172.20.20.225"), ip("100.64.0.232"), ip("10.0.0.4")];
         // The kernel routes the /22 through the wired interface.
         let wired = |target: IpAddr| match target {
             IpAddr::V4(v4) if v4.octets()[..2] == [172, 20] => Some(ip("172.20.20.222")),
@@ -3695,13 +3696,13 @@ mod tests {
         };
         assert_eq!(
             one_per_subnet(ips.clone(), networks, wired),
-            vec![ip("172.20.20.222"), ip("100.70.1.2"), ip("10.0.0.4")],
+            vec![ip("172.20.20.222"), ip("100.64.0.232"), ip("10.0.0.4")],
         );
         // Through the Wi-Fi: that one, in its place.
         let wifi = |_: IpAddr| Some(ip("172.20.20.225"));
         assert_eq!(
             one_per_subnet(ips.clone(), networks, wifi),
-            vec![ip("172.20.20.225"), ip("100.70.1.2"), ip("10.0.0.4")],
+            vec![ip("172.20.20.225"), ip("100.64.0.232"), ip("10.0.0.4")],
         );
         // The kernel will not say, or names an address not on the subnet: all stay.
         assert_eq!(one_per_subnet(ips.clone(), networks, |_| None), ips);

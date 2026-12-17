@@ -53,7 +53,7 @@ export default settingsPageEntry({
       "Signed in, waiting for the tailnet's admin to approve this Mac.",
     ),
     "signed-in": variant(
-      { state: "running", dns_name: "studio-mac.tail1234.ts.net", ips: ["100.101.102.103", "fd7a:115c:a1e0::1"] },
+      { state: "running", dns_name: "studio-mac.tail1234.ts.net", ips: ["100.64.0.201", "fd7a:115c:a1e0::1"] },
       "Signed in: this Mac's name and address on the tailnet, and Sign Out.",
     ),
     error: variant(

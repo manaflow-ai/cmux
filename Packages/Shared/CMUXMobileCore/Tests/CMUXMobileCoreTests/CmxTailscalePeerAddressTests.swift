@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct CmxTailscalePeerAddressTests {
     @Test func acceptsCanonicalTailscalePeerIPv4() {
-        #expect(CmxTailscalePeerAddress("100.64.1.2")?.value == "100.64.1.2")
+        #expect(CmxTailscalePeerAddress("100.64.0.216")?.value == "100.64.0.216")
     }
 
     @Test func rejectsLeadingZeroIPv4Spellings() {

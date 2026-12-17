@@ -6,7 +6,7 @@
 //! Config: `$MUX_HOME/optchat/peer-chiefs.json` (or `OPTCHAT_PEER_CHIEFS`):
 //!
 //! ```json
-//! {"hub": "http://100.127.110.65:8790",
+//! {"hub": "http://100.64.0.211:8790",
 //!  "token_file": "~/.config/agent-hub/mac-chief.token",
 //!  "me": "mac-chief",
 //!  "peers": [{"name": "cloud-chief", "label": "Cloud Chief", "place": "cloud"}]}

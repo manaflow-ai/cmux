@@ -17,7 +17,7 @@ private let pairingScheme = CmxPairingURLScheme(
     let payload = try MobileSyncPairingPayload(
         macDeviceID: "mac-1",
         macDisplayName: "Studio",
-        host: "100.64.1.2",
+        host: "100.64.0.216",
         port: 49831,
         expiresAt: expiresAt,
         transport: .tailscale
@@ -37,7 +37,7 @@ private let pairingScheme = CmxPairingURLScheme(
       "version": 1,
       "mac_device_id": "mac-1",
       "mac_display_name": "Studio",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "2033-05-18T03:33:20Z",
       "transport": "tailscale",
@@ -61,7 +61,7 @@ private let pairingScheme = CmxPairingURLScheme(
       "version": 1,
       "mac_device_id": "mac-1",
       "mac_display_name": "Studio",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "2033-05-18T03:33:20Z",
       "transport": "tailscale",
@@ -84,7 +84,7 @@ private let pairingScheme = CmxPairingURLScheme(
     {
       "version": 1,
       "mac_device_id": "mac-1",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "1970-01-01T00:16:40Z",
       "transport": "tailscale"
@@ -111,7 +111,7 @@ private let pairingScheme = CmxPairingURLScheme(
     {
       "version": 1,
       "mac_device_id": "mac-1",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "1970-01-01T00:16:40Z",
       "transport": "tailscale"
@@ -129,7 +129,7 @@ private let pairingScheme = CmxPairingURLScheme(
     {
       "version": 1,
       "mac_device_id": "mac-1",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "2001-01-01T00:00:00Z",
       "transport": "tailscale"
@@ -148,7 +148,7 @@ private let pairingScheme = CmxPairingURLScheme(
         _ = try MobileSyncPairingPayload(
             macDeviceID: "mac-1",
             macDisplayName: nil,
-            host: "100.64.1.2",
+            host: "100.64.0.216",
             port: 49831,
             expiresAt: Date(timeIntervalSince1970: 1_000),
             transport: .tailscale
@@ -166,7 +166,7 @@ private let pairingScheme = CmxPairingURLScheme(
     {
       "version": 1,
       "mac_device_id": "mac-1",
-      "host": "100.64.1.2",
+      "host": "100.64.0.216",
       "port": 49831,
       "expires_at": "1970-01-01T00:16:40Z",
       "transport": "tailscale"
@@ -179,7 +179,7 @@ private let pairingScheme = CmxPairingURLScheme(
         now: Date(timeIntervalSince1970: 999)
     )
 
-    #expect(decoded.host == "100.64.1.2")
+    #expect(decoded.host == "100.64.0.216")
 }
 
 @Test func pairingPayloadSupportsDebugLoopbackWithoutChangingProductionTransport() throws {

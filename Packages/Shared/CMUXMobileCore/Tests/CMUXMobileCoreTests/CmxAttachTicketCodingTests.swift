@@ -14,7 +14,7 @@ private func makeRoutes() throws -> [CmxAttachRoute] {
         try CmxAttachRoute(
             id: "tailscale",
             kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.1.2", port: 49831),
+            endpoint: .hostPort(host: "100.64.0.216", port: 49831),
             priority: 1
         ),
     ]
@@ -89,7 +89,7 @@ private func canonicalDecoder() -> JSONDecoder {
       "macDisplayName": "Studio",
       "routes": [
         { "id": "tailscale", "kind": "tailscale",
-          "endpoint": { "type": "host_port", "host": "100.64.1.2", "port": 49831 },
+          "endpoint": { "type": "host_port", "host": "100.64.0.216", "port": 49831 },
           "priority": 1 }
       ],
       "expiresAt": "2096-10-02T07:06:40Z",
@@ -118,7 +118,7 @@ private func canonicalDecoder() -> JSONDecoder {
       "macDisplayName": null,
       "routes": [
         { "id": "tailscale", "kind": "tailscale",
-          "endpoint": { "type": "host_port", "host": "100.64.1.2", "port": 49831 },
+          "endpoint": { "type": "host_port", "host": "100.64.0.216", "port": 49831 },
           "priority": 1 }
       ],
       "expiresAt": "2096-10-02T07:06:40Z",
@@ -143,7 +143,7 @@ private func canonicalDecoder() -> JSONDecoder {
       "macDisplayName": null,
       "routes": [
         { "id": "tailscale", "kind": "tailscale",
-          "endpoint": { "type": "host_port", "host": "100.64.1.2", "port": 49831 },
+          "endpoint": { "type": "host_port", "host": "100.64.0.216", "port": 49831 },
           "priority": 1 }
       ],
       "expiresAt": "2096-10-02T07:06:40Z",
@@ -169,7 +169,7 @@ private func canonicalDecoder() -> JSONDecoder {
       "macDisplayName": null,
       "routes": [
         { "id": "tailscale", "kind": "tailscale",
-          "endpoint": { "type": "host_port", "host": "100.64.1.2", "port": 49831 },
+          "endpoint": { "type": "host_port", "host": "100.64.0.216", "port": 49831 },
           "priority": 1 }
       ],
       "expiresAt": "2096-10-02T07:06:40Z"

@@ -12,7 +12,7 @@ import ios_verify  # noqa: E402
 
 class ScrubTailnetTest(unittest.TestCase):
     def test_controller_url_is_scrubbed(self) -> None:
-        body = "check a job with `cmux-ci status ID` and the queue at http://100.89.225.106:18765/status before"
+        body = "check a job with `cmux-ci status ID` and the queue at http://100.64.0.246:18765/status before"
         out = ios_verify.scrub_hosts(body, [])
         self.assertNotIn("100.89", out)
         self.assertIn("the queue at a fleet host before", out)

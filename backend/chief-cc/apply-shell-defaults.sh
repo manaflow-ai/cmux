@@ -3,7 +3,7 @@
 # the same step bake.sh bakes into new snapshots. Idempotent; deletes nothing; SSH host keys and the tailnet
 # name are left alone (tailscale runs with --hostname).
 #
-#   backend/chief-cc/apply-shell-defaults.sh ssh root@100.74.134.48
+#   backend/chief-cc/apply-shell-defaults.sh ssh root@100.64.0.236
 #   FREESTYLE_KEY_FILE=~/.secrets/freestyle-...key backend/chief-cc/apply-shell-defaults.sh freestyle vm-...
 set -euo pipefail
 mode="${1:?ssh|freestyle}"; target="${2:?target}"

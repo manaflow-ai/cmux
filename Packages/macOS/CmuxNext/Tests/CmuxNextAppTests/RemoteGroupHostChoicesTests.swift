@@ -38,10 +38,10 @@ struct RemoteGroupHostChoicesTests {
 
     /// The palette asks synchronously: the catalog answers from its cache and refreshes it once a minute.
     @MainActor @Test func theCatalogListsPeersAndAliasesAfterItsRefresh() async {
-        let peer = HostCandidate(name: "studio", dnsName: "studio.ts.net.", ip: "100.2.2.2", os: "macOS", online: true, alreadyPeer: false)
+        let peer = HostCandidate(name: "studio", dnsName: "studio.tail1234.ts.net.", ip: "100.2.2.2", os: "macOS", online: true, alreadyPeer: false)
         let catalog = RemoteHostCatalog(connected: { ["mini"] }, peers: { [peer] }, aliases: { ["linux-vm"] })
         await catalog.reload()
-        #expect(catalog.choices().map(\.destination) == ["mini", "studio.ts.net", "linux-vm"])
+        #expect(catalog.choices().map(\.destination) == ["mini", "studio.tail1234.ts.net", "linux-vm"])
         #expect(catalog.choices().map(\.title).allSatisfy { !$0.isEmpty })
     }
 

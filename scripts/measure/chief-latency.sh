@@ -12,14 +12,14 @@
 # from the refs. Run alone on a worker:
 #   cmux-ci run --class exclusive --measurement --label measure \
 #     --script scripts/measure/chief-latency.sh --ref HARNESS_SHA \
-#     --arg=base_url=http://100.120.48.119:4016 --arg=before=BASE_SHA --arg=after=HEAD_SHA \
+#     --arg=base_url=http://100.64.0.208:4016 --arg=before=BASE_SHA --arg=after=HEAD_SHA \
 #     [--arg=rounds=1] [--arg=model=claude-opus-5-5] [--arg=effort=high] [--arg=only=l01,l02] \
 #     [--arg=env=KEY=VALUE ...] [--arg=claude=2.1.325] --timeout 10800
 # before= and after= are full commit SHAs; after= may be left out for one
 # ref's numbers (a baseline). after= equal to before= is an A/A run: the
 # noise floor of this harness.
 # base_url= is a Claude route that needs no credential (a router that signs
-# requests itself, SR2 http://100.120.48.119:4016); Claude Code gets only that
+# requests itself, SR2 http://100.64.0.208:4016); Claude Code gets only that
 # base URL and a placeholder key, so no credential reaches the worker.
 # env=KEY=VALUE (repeatable; KEY is OPTCHAT_*, CHIEF_* or MUX_*) goes to the
 # host on both sides.

@@ -109,7 +109,7 @@ fn only_private_and_loopback_addresses_take_the_direct_path() {
     ] {
         assert!(private_address(yes.parse().unwrap()), "{yes}");
     }
-    for no in ["8.8.8.8", "100.127.178.43", "fd7a:115c:a1e0::1", "2600::1", "::ffff:1.1.1.1"] {
+    for no in ["8.8.8.8", "100.64.0.212", "fd7a:115c:a1e0::1", "2600::1", "::ffff:1.1.1.1"] {
         assert!(!private_address(no.parse().unwrap()), "{no}");
     }
 }

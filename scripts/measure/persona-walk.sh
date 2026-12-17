@@ -33,7 +33,7 @@ cd "$(git rev-parse --show-toplevel)"
 mode=probe
 appcast=https://files-next.cmux.com/nightly-next/appcast-arm64.xml
 signin=none
-base_url=http://100.120.48.119:4016
+base_url=http://100.64.0.208:4016
 for a in "$@"; do
   case "$a" in
     mode=*) mode=${a#mode=} ;;
