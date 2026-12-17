@@ -92,6 +92,17 @@ def patch(client, release_id: int, fields: dict) -> dict:
                           body=json.dumps(fields).encode())
 
 
+def verify_published_tag(client, release_id: int, tag: str, prerelease: str | None) -> None:
+    published = tag_release(client, tag)
+    if int(published.get("id", 0)) != release_id or published.get("draft"):
+        raise RuntimeError(
+            f"Tag {tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
+            f"not the published staged release {release_id}")
+    check_release(published, release_id, tag)
+    if prerelease is not None and bool(published.get("prerelease")) != (prerelease == "true"):
+        raise RuntimeError(f"Release {release_id} prerelease flag is {published.get('prerelease')}")
+
+
 def publish(client, args, deleted: frozenset = frozenset()) -> None:
     staged = release(client, args.release_id)
     check_release(staged, args.release_id, args.tag)
@@ -121,13 +132,7 @@ def publish(client, args, deleted: frozenset = frozenset()) -> None:
     patch(client, args.release_id, final)
     print(f"Published release {args.release_id} for {args.tag}", flush=True)
 
-    published = tag_release(client, args.tag)
-    if int(published.get("id", 0)) != args.release_id or published.get("draft"):
-        raise RuntimeError(
-            f"Tag {args.tag} resolves to release {published.get('id')} (draft={published.get('draft')}), "
-            f"not the published staged release {args.release_id}")
-    if args.prerelease is not None and bool(published.get("prerelease")) != (args.prerelease == "true"):
-        raise RuntimeError(f"Release {args.release_id} prerelease flag is {published.get('prerelease')}")
+    verify_published_tag(client, args.release_id, args.tag, args.prerelease)
     assets = check_assets(client, "Published", args.release_id, args.expect_asset, args.expect_count)
     print(f"Verified {args.tag}: release {args.release_id} with {len(assets)} assets", flush=True)
 

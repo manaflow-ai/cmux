@@ -1,0 +1,226 @@
+{
+ "about": "Pull request label rules for this repository, run by .github/workflows/pr-labels.yml (scripts/ci/pr_labels.py) on the workflow's own GITHUB_TOKEN, so a label it writes starts no workflow run. area from changed paths, kind from the title, harness and model from the footer. Kept in step with the labels-as-code rules this repository was labeled by before.",
+ "colors": {
+  "kind": "5319e7",
+  "harness": "006b75",
+  "model": "c2e0c6",
+  "cap": "e99695"
+ },
+ "kinds": {
+  "bug": "Something is broken or wrong today; a PR that fixes it",
+  "feature": "New capability, change or improvement",
+  "perf": "Makes something faster, smaller or cheaper",
+  "docs": "Documentation, handbook pages, notes and READMEs only",
+  "chore": "Refactor, tests, CI, dependencies, cleanup: no change in behavior",
+  "research": "Investigation, proposal, think tank or R&D output",
+  "tracking": "Tracks other issues, a wave, a plan or a running log",
+  "follow-up": "Deferred work from a review or a merged PR"
+ },
+ "pr_kinds": [
+  [
+   "bug",
+   "^\\s*(\\[?(fix|fixes|fixed|bugfix|hotfix|revert|repair)\\b|\\w[\\w./ -]{0,40}?(\\([^)]*\\))?:\\s*(fix|fixes|stop|revert|repair|restore|unbreak)\\b)"
+  ],
+  [
+   "perf",
+   "^\\s*(perf\\b|\\w[\\w./ -]{0,40}?(\\([^)]*\\))?:\\s*perf\\b)|\\b(faster|speed ?up|latency|cut \\w+ (time|cost)|cheaper|fewer (calls|requests|reads))\\b"
+  ],
+  [
+   "docs",
+   "^\\s*(docs?|handbook|readme|notes?|wiki|compendium|reading|findings)(\\([^)]*\\))?:"
+  ],
+  [
+   "research",
+   "^\\s*(research|rfd|rfc|proposal|survey|investigat\\w*|think ?tank|bench(mark)?s?)(\\([^)]*\\))?:"
+  ],
+  [
+   "chore",
+   "^\\s*(chore|ci|build|refactor|test|tests|style|deps?|bump|cleanup|lint)(\\([^)]*\\))?!?:"
+  ],
+  [
+   "feature",
+   "^\\s*(feat|feature)(\\([^)]*\\))?!?:|^\\s*\\w[\\w./ -]{0,40}?(\\([^)]*\\))?:\\s*(add|adds|new|support|introduce|let|allow|show|enable)\\b"
+  ]
+ ],
+ "doc_paths": [
+  "**/*.md",
+  "docs/**",
+  "research/**",
+  "goals/**",
+  "plans/**",
+  "lenses/**",
+  "decisions/**",
+  "release-notes/**"
+ ],
+ "harnesses": {
+  "claude": {
+   "description": "Written by a Claude Code agent session",
+   "patterns": [
+    "[?&]harness=claude\\b",
+    "Generated with \\[?Claude Code",
+    "Co-Authored-By: Claude\\b"
+   ]
+  },
+  "codex": {
+   "description": "Written by a Codex agent session",
+   "patterns": [
+    "[?&]harness=codex\\b",
+    "Generated with \\[?Codex",
+    "Co-Authored-By: Codex\\b"
+   ]
+  },
+  "opencode": {
+   "description": "Written by an OpenCode agent session",
+   "patterns": [
+    "[?&]harness=opencode\\b",
+    "Generated with \\[?OpenCode"
+   ]
+  },
+  "gemini": {
+   "description": "Written by a Gemini CLI agent session",
+   "patterns": [
+    "[?&]harness=gemini\\b",
+    "Co-Authored-By: Gemini\\b"
+   ]
+  },
+  "pi": {
+   "description": "Written by a pi agent session",
+   "patterns": [
+    "[?&]harness=pi\\b"
+   ]
+  }
+ },
+ "model": {
+  "about": "model:<slug> from the Agent session link's model= parameter, else the Co-Authored-By line. Only slugs matching allowed become labels, so free text never mints one.",
+  "allowed": "^(claude-(opus|sonnet|haiku|fable)-\\d+(-\\d+)?|gpt-\\d+(-\\d+)?(-[a-z]+)?)$",
+  "description": "The model that wrote it (Agent session link or Co-Authored-By)"
+ },
+ "label_pr_bases": [
+  "feat-cmux-next"
+ ],
+ "label_pr_authors_about": "User accounts the agent lanes open PRs as; their PRs are labeled like a bot's. Any other person's PR is never touched.",
+ "label_pr_authors": [
+  "teamleaderleo"
+ ],
+ "area_format": "area: {}",
+ "max_areas": 2,
+ "area_paths": [
+  [
+   "build-and-ci",
+   [
+    ".github/**",
+    "ci/**",
+    "scripts/ci/**",
+    "scripts/cmux-next/**"
+   ]
+  ],
+  [
+   "localization",
+   [
+    "**/*.xcstrings",
+    "**/*.lproj/**",
+    "README.*.md"
+   ]
+  ],
+  [
+   "docs",
+   [
+    "docs/**",
+    "README.md",
+    "CONTRIBUTING.md",
+    "release-notes/**",
+    "CHANGELOG.md"
+   ]
+  ],
+  [
+   "terminal",
+   [
+    "ghostty/**",
+    "ghostty-next/**",
+    "ghostty.h",
+    "**/Terminal/**",
+    "**/terminal/**"
+   ]
+  ],
+  [
+   "ios",
+   [
+    "ios/**",
+    "cmux-next-ios/**"
+   ]
+  ],
+  [
+   "browser",
+   [
+    "cmux-browser/**",
+    "**/Browser/**",
+    "**/browser/**"
+   ]
+  ],
+  [
+   "agents",
+   [
+    "agent-chat/**",
+    "webviews/src/agent*/**",
+    "**/acpmux/**",
+    "**/agents/**"
+   ]
+  ],
+  [
+   "cloud",
+   [
+    "backend/**",
+    "server/**",
+    "workers/**",
+    "services/**",
+    "**/cloud/**"
+   ]
+  ],
+  [
+   "settings",
+   [
+    "**/Settings/**",
+    "**/settings/**"
+   ]
+  ],
+  [
+   "sidebar",
+   [
+    "**/Sidebar/**",
+    "**/sidebar/**"
+   ]
+  ],
+  [
+   "command-palette",
+   [
+    "**/CommandPalette/**",
+    "**/command-palette/**"
+   ]
+  ],
+  [
+   "notifications",
+   [
+    "**/Notifications/**",
+    "**/notifications/**"
+   ]
+  ],
+  [
+   "updates",
+   [
+    "homebrew-cmux/**",
+    "**/Update/**",
+    "**/Sparkle/**",
+    "**/updates/**"
+   ]
+  ],
+  [
+   "cli",
+   [
+    "cmux-tui/**",
+    "clients/**",
+    "**/CLI/**",
+    "**/cli/**"
+   ]
+  ]
+ ]
+}

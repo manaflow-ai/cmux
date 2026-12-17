@@ -41,6 +41,16 @@ size), waits for them:
   4 vCPU started 47 of 209. A required check (`clippy (changed cmux-tui
   packages)`, size 8, overflow route RUNNER_POOLS.linux_16, then 32 vCPU) sat
   in that queue.
+- Whatever the outcome, each size moves on its own (plan_sizes()): a
+  CI_OVERFLOW_LINUX* variable on a Blacksmith size whose probe stalled in this
+  pass moves to the first size of its OVERFLOW_FAILOVER_CHAIN that started
+  (Namespace), recorded in CI_CLOUD_SIZE_FAILOVER, and goes back once that
+  size starts again and has been away SIZE_HOLD_MINUTES. RUNNER_POOLS moves
+  the pools, but no pool holds these raw labels: on 2026-12-14 from about
+  22:40Z blacksmith-16vcpu-ubuntu-2404 held 33 to 44 queued jobs (19 started
+  an hour) and blacksmith-32vcpu-ubuntu-2404 6, while CI_OVERFLOW_LINUX_L and
+  _XL kept sending jobs there and Namespace had 144 vCPU free, because the
+  4 vCPU probe started and the pass ended partial.
 
 One probe, one switch: the only state is the variables and the record. The
 failover of each variable (failover_values()) is derived from the lane's
@@ -116,8 +126,17 @@ PROBE_LABELS = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404")
 # CI_CLOUD_LABEL_HEALTH only and never decide overflow: on 2026-11-18 linux_16 and linux_32 sat on
 # blacksmith-32vcpu-ubuntu-2404 from about 23:12Z with nothing starting there, because no probe asked for it
 # and the janitor's snapshot (truncated at 2,500 queued runs) said nothing either.
+# The Namespace sizes after them are the second sponsor's (runner_pools.NAMESPACE_LINUX): pools list them after their
+# Blacksmith members, so their health is what lets a pool whose Blacksmith sizes start nothing move there.
 HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404",
-                 "blacksmith-32vcpu-ubuntu-2404")
+                 "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x8",
+                 "nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64",
+                 # The size-class overflow pools' Namespace shapes (.github/runner-vocabulary.json).
+                 "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32",
+                 "nscloud-ubuntu-24.04-amd64-32x64")
+# No Namespace macOS label is a pool member: its Tahoe image carries Xcode 26.3 at most, and every macOS 26 job
+# selects the Xcode scripts/ci/xcode-pins.txt pins (27.2), so a job that starts there fails at "Select Xcode"
+# (run 49479338595, runner nsc-runner-bst5ha95ofprs, 2026-12-15).
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it
@@ -140,14 +159,20 @@ TRUSTED_BLACKSMITH_LABELS = frozenset({"blacksmith-2vcpu-ubuntu-2404", "blacksmi
 # and Blacksmith VMs, so for them it falls back to Blacksmith 4 vCPU. No probe asks for it and Blacksmith being
 # down does not stall it, so the switch never moves CI_TRUSTED_RUNNER off it (plan_off: it is not a blacksmith-*
 # label) and keeps it where an override or a recorded value puts it (toward_started, plan_on, plan_resume).
-TRUSTED_JIT_LABELS = frozenset({"cmux-gcp-secret-jit-x64"})
+TRUSTED_JIT_LABELS = frozenset({"cmux-need-secret"})
 TRUSTED_ACCEPTED_LABELS = TRUSTED_BLACKSMITH_LABELS | TRUSTED_JIT_LABELS
 HOSTED_LINUX_LABEL = re.compile(r"^ubuntu-")
 LINUX_VARIABLE = "LINUX_RUNNER"
 # The merge-gating checks (CLA, backend migrations) read this; it falls back to
 # Blacksmith, so it leaves with the rest of Linux and comes back with it.
 TRUSTED_VARIABLE = "CI_TRUSTED_RUNNER"
-LINUX_VARIABLES = (LINUX_VARIABLE, TRUSTED_VARIABLE)
+# The size-class overflow variables most Linux jobs' runs-on read (about 100 reads across the workflows), set by hand
+# to Blacksmith sizes. The switch never moved them, so when Blacksmith started nothing they stayed on it, and Linux
+# never fell back to Namespace, the second sponsor (Leo, 2026-12-11: "i already said let's fall back to them and we
+# have already been using them for a while ... we can use their linux runners"). While Blacksmith is down each goes
+# to the Namespace size of its class that started a probe (OVERFLOW_FAILOVER_CHAIN), and back when Blacksmith serves.
+OVERFLOW_VARIABLES = ("CI_OVERFLOW_LINUX", "CI_OVERFLOW_LINUX_L", "CI_OVERFLOW_LINUX_XL")
+LINUX_VARIABLES = (LINUX_VARIABLE, TRUSTED_VARIABLE, *OVERFLOW_VARIABLES)
 # The runner variables whose unset fallback is a Blacksmith label, and so the
 # ones that carry overflow. MACOS_RUNNER_TESTS falls back per lane (the E2E
 # lane goes through e2e_runner_pool.py, the iOS lane through
@@ -205,6 +230,9 @@ DEAD_MAX_RESCUES = 10
 DEAD_NON_PUSH_LISTINGS = 20
 # A run with one of these jobs in progress is mid-publish or mid-sign: a force-cancel would cut it.
 DEAD_BUSY_JOB = re.compile(r"publish|upload|sign|notar|deploy|promot|release", re.IGNORECASE)
+# Pages of 100 GitHub.jobs() reads. A run with more jobs than these hold is an incomplete listing: it raises, so a
+# rescue leaves the run alone rather than cancel it past a running job it never saw.
+MAX_JOB_PAGES = 5
 DEAD_CANCEL_WAIT_SECONDS = 120
 # A label some pool named and none names now, with no dead mark: linux_pool_spill.py moved a pool off a backed-up
 # size and back, or a pool was moved by hand. GitHub never re-routes a queued job, so a job bound there while a pool
@@ -285,7 +313,8 @@ def failover_values(xcode_app_pr: str | None, overrides: str | None) -> tuple[di
     macOS variables are left alone (named in the problems).
     """
     problems: list[str] = []
-    values: dict[str, str] = {LINUX_VARIABLE: LINUX_FAILOVER, TRUSTED_VARIABLE: TRUSTED_FAILOVER}
+    values: dict[str, str] = {LINUX_VARIABLE: LINUX_FAILOVER, TRUSTED_VARIABLE: TRUSTED_FAILOVER,
+                              **{name: chain[0] for name, chain in OVERFLOW_FAILOVER_CHAIN.items()}}
     owned = pr_runner_pool.owned_pools(xcode_app_pr)
     if owned:
         std = owned[0]
@@ -325,7 +354,7 @@ def failover_values(xcode_app_pr: str | None, overrides: str | None) -> tuple[di
                                     "ignored")
                 elif not signing_safe(name, value):
                     problems.append(f"{OVERRIDES_VARIABLE} points {name} at {value.strip()}; signing jobs run on "
-                                    f"{name}, so it may only name blacksmith-* or ubuntu-*; ignored")
+                                    f"{name}, so it may only name blacksmith-*, nscloud-ubuntu-*, or ubuntu-*; ignored")
                 else:
                     values[name] = value.strip()
     for name in [name for name, value in values.items() if not signing_safe(name, value)]:
@@ -346,12 +375,16 @@ def plan_off(current: Mapping[str, str | None], failover: Mapping[str, str]) -> 
     CI_PAID_MACOS_OVERFLOW changes when it is not already 1. A variable
     already at its failover is not recorded, so turning overflow back on
     never "restores" a value this switch did not set. A variable signing jobs
-    read never gets a label other than blacksmith-* or ubuntu-*.
+    read never gets a label other than blacksmith-*, nscloud-ubuntu-*, or ubuntu-*.
     """
     changed: dict[str, dict[str, str | None]] = {}
     for name, after in failover.items():
         before = (current.get(name) or "").strip() or None
         if before == after or not signing_safe(name, after):
+            continue
+        if name in OVERFLOW_VARIABLES and before is None:
+            # Unset, a CI_OVERFLOW_LINUX* reader falls back to the owned cmux-linux, not to Blacksmith: overflow
+            # is off, and a Blacksmith stall is no reason to turn it on.
             continue
         if name != PAID_OVERFLOW_VARIABLE and before is not None and not cloud_label(before):
             continue
@@ -470,13 +503,23 @@ def plan_resume(record: Mapping[str, Any], current: Mapping[str, str | None],
     return resumes
 
 
-# Where each Linux variable may go, in order.
-LINUX_FAILOVER_CHAIN = {LINUX_VARIABLE: (LINUX_FAILOVER, ALTERNATE_FAILOVERS[LINUX_FAILOVER]),
-                        TRUSTED_VARIABLE: (TRUSTED_FAILOVER, ALTERNATE_FAILOVERS[TRUSTED_FAILOVER])}
+# Where each Linux variable may go, in order. The switch turns overflow off only when no Blacksmith probe starts, so
+# LINUX_RUNNER's Blacksmith members alone left it nowhere to go (toward_started dropped it) exactly when it had to
+# move: Namespace follows them, the same sizes runner_pools lists after Blacksmith (NAMESPACE_LINUX).
+NAMESPACE_16 = ("nscloud-ubuntu-24.04-amd64-16x32", "nscloud-ubuntu-24.04-amd64-16x64")
+NAMESPACE_32 = ("nscloud-ubuntu-24.04-amd64-32x64",)
+NAMESPACE_4 = ("nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-4x8", "nscloud-ubuntu-24.04-amd64-8x32")
+OVERFLOW_FAILOVER_CHAIN = {"CI_OVERFLOW_LINUX": (*NAMESPACE_4, *NAMESPACE_16),
+                           "CI_OVERFLOW_LINUX_L": (*NAMESPACE_16, *NAMESPACE_32),
+                           "CI_OVERFLOW_LINUX_XL": (*NAMESPACE_32, *NAMESPACE_16)}
+LINUX_FAILOVER_CHAIN = {LINUX_VARIABLE: (LINUX_FAILOVER, ALTERNATE_FAILOVERS[LINUX_FAILOVER], *NAMESPACE_16,
+                                         *NAMESPACE_32),
+                        TRUSTED_VARIABLE: (TRUSTED_FAILOVER, ALTERNATE_FAILOVERS[TRUSTED_FAILOVER]),
+                        **OVERFLOW_FAILOVER_CHAIN}
 
 
 def toward_started(failover: Mapping[str, str], started: Iterable[str]) -> dict[str, str]:
-    """Linux failovers, overrides included, name only a Blacksmith label whose probe started.
+    """Linux failovers, overrides included, name only a Blacksmith or Namespace label whose probe started.
 
     A Linux variable whose failover (and every other label in its chain) did
     not start in this run is left alone: moving it onto a size not seen
@@ -494,6 +537,85 @@ def toward_started(failover: Mapping[str, str], started: Iterable[str]) -> dict[
         else:
             values[name] = other
     return values
+
+
+# Per-size failover of the overflow variables, apart from the all-sizes record (RECORD_VARIABLE), whose presence
+# means "Blacksmith is down" and which a partial pass with SERVING_PROBE started deletes. {"changed": {name:
+# {"before", "after", "since"}}}; deleted when empty. Read live through the switch token, so the workflow needs no
+# new input.
+SIZE_VARIABLE = "CI_CLOUD_SIZE_FAILOVER"
+# A size moved off stays off at least this long before a started probe brings it back: one probe starting on a
+# size that starts 19 jobs an hour under 40 queued is no proof it serves, and moving back and forth each pass
+# would send each pass's new jobs to the stalled size again.
+SIZE_HOLD_MINUTES = 30
+
+
+def parse_size_record(raw: str | None) -> dict[str, dict[str, str]]:
+    """The per-size record's `changed`, keeping only well-formed entries of the overflow variables."""
+    try:
+        value = json.loads(raw) if (raw or "").strip() else {}
+    except ValueError:
+        return {}
+    changed = value.get("changed") if isinstance(value, dict) else None
+    if not isinstance(changed, dict):
+        return {}
+    return {name: {key: str(entry[key]) for key in ("before", "after", "since") if isinstance(entry.get(key), str)}
+            for name, entry in changed.items()
+            if name in OVERFLOW_VARIABLES and isinstance(entry, dict)
+            and isinstance(entry.get("before"), str) and isinstance(entry.get("after"), str)}
+
+
+def plan_sizes(size_record: Mapping[str, Mapping[str, str]], current: Mapping[str, str | None],
+               healthy: Iterable[str], stalled: Iterable[str], held: Iterable[str], *,
+               now: dt.datetime) -> tuple[dict[str, dict[str, str]], list[Restore], list[str]]:
+    """(the new per-size record, the writes, why each is made) for the overflow variables, one size at a time.
+
+    A CI_OVERFLOW_LINUX* variable on a Blacksmith size whose probe stalled moves to the first label of its
+    OVERFLOW_FAILOVER_CHAIN that started. One already moved goes back to its size once that size's probe started
+    and SIZE_HOLD_MINUTES passed, moves on if its destination stalled since, and is dropped from the record when
+    someone changed it. `held` (the all-sizes record's variables) are that record's and are left alone. A value
+    the record value of none of these is unset or not Blacksmith (owned, Namespace) and is left alone too.
+    """
+    started, stalls = set(healthy), set(stalled)
+    record = {name: dict(entry) for name, entry in size_record.items()}
+    writes: list[Restore] = []
+    notes: list[str] = []
+    for name in OVERFLOW_VARIABLES:
+        if name in set(held):
+            continue
+        now_value = (current.get(name) or "").strip() or None
+        entry = record.get(name)
+        if entry is not None:
+            if now_value != entry["after"]:
+                record.pop(name)
+                notes.append(f"{name}: now {now_value or 'unset'}, not the per-size failover {entry['after']}; "
+                             "someone changed it, so it is left alone")
+                continue
+            since = parse_time(entry.get("since"))
+            away = (now - since).total_seconds() / 60 if since is not None else SIZE_HOLD_MINUTES
+            if entry["before"] in started and away >= SIZE_HOLD_MINUTES:
+                record.pop(name)
+                writes.append(Restore(name, entry["before"]))
+                notes.append(f"{name}: {entry['before']} started again; back from {entry['after']}")
+                continue
+            if entry["after"] in stalls:
+                other = next((label for label in OVERFLOW_FAILOVER_CHAIN[name]
+                              if label in started and label != entry["after"]), None)
+                if other is not None:
+                    record[name] = {**entry, "after": other}
+                    writes.append(Restore(name, other))
+                    notes.append(f"{name}: {entry['after']} stalled too; {entry['after']} -> {other}")
+            continue
+        if not (now_value and cloud_label(now_value) and now_value in stalls):
+            continue
+        target = next((label for label in OVERFLOW_FAILOVER_CHAIN[name] if label in started), None)
+        if target is None:
+            notes.append(f"{name}: {now_value} stalled and no size of its failover started; left alone")
+            continue
+        record[name] = {"before": now_value, "after": target, "since": iso(now)}
+        writes.append(Restore(name, target))
+        notes.append(f"{name}: {now_value} stalled while {target} started; {now_value} -> {target}")
+    return dict(sorted(record.items())), writes, notes
 
 
 # Per-label probe health, rewritten by every deciding run: {"checked", "run", "minutes",
@@ -578,6 +700,8 @@ def protected_reason(run: Mapping[str, Any], dead: bool = False) -> str:
         return "release/publish/TestFlight/App Store workflow"
     if dead and DEAD_PROTECTED_WORKFLOW.search(f"{run.get('name') or ''} {run.get('path') or ''}"):
         return "signing/deploy/promotion/rollback/nightly workflow"
+    if dead and run.get("event") == "schedule" and re.search(r"\bdev\b", f"{run.get('name')} {run.get('path')}", re.I):
+        return "scheduled dev build"
     if dead and int(run.get("run_attempt") or 1) >= 2:
         return f"already re-run (attempt {run.get('run_attempt')}); a dead-label rescue tries a run once"
     if int(run.get("run_attempt") or 1) >= MAX_ATTEMPT:
@@ -623,9 +747,22 @@ def stuck_job(jobs: Iterable[Mapping[str, Any]], now: dt.datetime, minutes: int,
 class GitHubError(RuntimeError):
     """A refused call, with GitHub's own words: `status` is the HTTP code (None for a network error)."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, spent_until: dt.datetime | None = None) -> None:
         super().__init__(message)
         self.status = status
+        # When the token's hourly pool is spent (a 403 or 429 with x-ratelimit-remaining: 0): its reset time. Every
+        # read before then is refused the same way, so a watch waits for it, or stops, instead of asking again.
+        self.spent_until = spent_until
+
+
+def spent_until(error: urllib.error.HTTPError) -> dt.datetime | None:
+    """The reset time of a refusal from a spent pool (403/429 with x-ratelimit-remaining 0), else None."""
+    if error.code not in (403, 429) or error.headers is None:
+        return None
+    remaining, reset = error.headers.get("x-ratelimit-remaining"), error.headers.get("x-ratelimit-reset")
+    if str(remaining).strip() != "0" or not str(reset or "").strip().isdigit():
+        return None
+    return dt.datetime.fromtimestamp(int(str(reset).strip()), dt.timezone.utc)
 
 
 def http_error_text(error: urllib.error.HTTPError) -> str:
@@ -715,7 +852,7 @@ class GitHub:
         try:
             return self._send(method, path, data, token)
         except urllib.error.HTTPError as error:
-            raise GitHubError(f"{where} failed ({http_error_text(error)})", error.code) from error
+            raise GitHubError(f"{where} failed ({http_error_text(error)})", error.code, spent_until(error)) from error
         except urllib.error.URLError as error:
             raise GitHubError(f"{where} failed ({error.reason})") from error
         except (OSError, ValueError, http.client.HTTPException) as error:
@@ -724,8 +861,25 @@ class GitHub:
             raise GitHubError(f"{where} failed ({type(error).__name__})") from error
 
     def jobs(self, run_id: int, attempt: int | None = None) -> list[dict[str, Any]]:
+        """Every job of the run (its latest attempt, or `attempt`), or GitHubError when the listing is not complete.
+
+        One page of 100 hid the rest of a bigger run, so a rescue could force-cancel it while a job it never saw was
+        running. Only a listing that ends on a short page, with no total_count above what it holds, is complete.
+        """
         where = f"/actions/runs/{run_id}/attempts/{attempt}/jobs" if attempt else f"/actions/runs/{run_id}/jobs"
-        return list(self.request("GET", f"{where}?per_page=100").get("jobs") or [])
+        found: list[dict[str, Any]] = []
+        total = 0
+        for page in range(1, MAX_JOB_PAGES + 1):
+            payload = self.request("GET", f"{where}?per_page=100&page={page}") or {}
+            batch = list(payload.get("jobs") or [])
+            found.extend(batch)
+            if isinstance(payload.get("total_count"), int):
+                total = max(total, payload["total_count"])
+            if len(batch) < 100:
+                if total > len(found):
+                    raise GitHubError(f"GET {where} incomplete ({len(found)} of {total} jobs)")
+                return found
+        raise GitHubError(f"GET {where} incomplete (more than {MAX_JOB_PAGES * 100} jobs)")
 
     def runs(self, status: str, event: str | None = None, *,
              created_before: dt.datetime | None = None) -> list[dict[str, Any]]:
@@ -796,18 +950,39 @@ def wait_for_probe(api: GitHub, run_id: int, attempt: int, minutes: int, labels:
     """Watch this run's probe jobs until every one has started or waited `minutes`."""
     deadline = now() + dt.timedelta(minutes=minutes + 5)
     while True:
+        pause: float = POLL_SECONDS
         try:
             jobs = api.jobs(run_id, attempt)
         except RuntimeError as error:
-            log(f"could not list this run's jobs ({error}); trying again")
             jobs = []
+            pause, done = _spent_pause(error, deadline, now)
+            if done:
+                # On 2026-11-28 15:37Z (run 46160799649) the cmux-bot pool was spent until after the deadline and
+                # this loop sent 42 refused reads in 10 min, every one a 403, then decided nothing anyway.
+                log(f"could not list this run's jobs ({error}); its pool stays spent past this watch's deadline, "
+                    "so nothing is asked again and nothing is decided")
+                return "unknown", []
+            log(f"could not list this run's jobs ({error}); trying again" +
+                (f" when its pool resets, in {pause:.0f} s" if pause > POLL_SECONDS else ""))
         outcome, stalled = probe_set_outcome(jobs, labels, now(), minutes)
         if outcome != "waiting":
             return outcome, stalled
         if now() >= deadline:
             # Never saw every probe decide: nothing measured, so nothing is decided.
             return "unknown", stalled
-        sleep(POLL_SECONDS)
+        sleep(pause)
+
+
+def _spent_pause(error: BaseException, deadline: dt.datetime,
+                 now: Callable[[], dt.datetime]) -> tuple[float, bool]:
+    """(seconds to wait, give up) after a failed read: a spent pool waits for its reset, and gives up when that
+    reset is past `deadline`; any other failure retries after POLL_SECONDS."""
+    until = getattr(error, "spent_until", None)
+    if until is None:
+        return POLL_SECONDS, False
+    if until >= deadline:
+        return 0.0, True
+    return max(POLL_SECONDS, (until - now()).total_seconds() + 1), False
 
 
 def wait_for_health(api: GitHub, run_id: int, attempt: int, minutes: int, labels: Sequence[str], *,
@@ -819,23 +994,29 @@ def wait_for_health(api: GitHub, run_id: int, attempt: int, minutes: int, labels
     if not labels:
         return [], []
     while True:
+        pause: float = POLL_SECONDS
         try:
             jobs = api.jobs(run_id, attempt)
         except RuntimeError as error:
-            log(f"could not list this run's jobs ({error}); trying again")
             jobs = []
+            pause, done = _spent_pause(error, deadline, now)
+            if done:
+                log(f"could not list this run's jobs ({error}); its pool stays spent past the health deadline")
+                return [], []
+            log(f"could not list this run's jobs ({error}); trying again")
         by_name = {str(job.get("name")): job for job in jobs}
         outcomes = {label: probe_outcome(by_name.get(probe_job_name(label)), now(), minutes) for label in labels}
         decided = [label for label in labels if outcomes[label] != "waiting"]
         if len(decided) == len(labels) or now() >= deadline:
             return decided, [label for label in decided if outcomes[label] == "stalled"]
-        sleep(POLL_SECONDS)
+        sleep(pause)
 
 
 def rescue_stuck_runs(api: GitHub, *, own_run_id: int, minutes: int, now: Callable[[], dt.datetime],
                       sleep: Callable[[float], None], log: Callable[[str], None], dry_run: bool,
                       failovers: Iterable[str] = (), linux_moves: bool = True,
-                      only: Iterable[str] | Mapping[str, int] | None = None) -> list[str]:
+                      only: Iterable[str] | Mapping[str, int] | None = None,
+                      scheduled: Mapping[str, int] | None = None) -> list[str]:
     """Force-cancel and re-run runs holding a job queued on Blacksmith; one line per run touched.
 
     With `only` (--rescue-dead), push runs are listed and looked at first: one listing holds
@@ -891,10 +1072,10 @@ def rescue_stuck_runs(api: GitHub, *, own_run_id: int, minutes: int, now: Callab
         except RuntimeError as error:
             lines.append(f"run {run['id']}: could not list jobs ({error})")
             continue
-        job = stuck_job(jobs, now(), minutes, failovers, linux_moves, only)
+        job = stuck_job(jobs, now(), minutes, failovers, linux_moves, run_only(run, only, scheduled))
         if job is None:
             continue
-        why = protected_reason(run, dead) or (dead and busy_reason(jobs))
+        why = protected_reason(run, dead) or busy_reason(jobs)
         label = ",".join(str(label) for label in job.get("labels") or ())
         if why:
             lines.append(f"run {run['id']} ({run.get('name')}): `{job.get('name')}` stuck on {label}; left "
@@ -909,7 +1090,7 @@ def rescue_stuck_runs(api: GitHub, *, own_run_id: int, minutes: int, now: Callab
         return lines
     if dead:
         return lines + _cancel_and_rerun_once(api, chosen, minutes=minutes, now=now, sleep=sleep, log=log,
-                                              only=only if only is not None else ())
+                                              only=only if only is not None else (), scheduled=scheduled)
     cancelled: list[int] = []
     for run, _ in chosen:
         try:
@@ -946,10 +1127,15 @@ def rescue_stuck_runs(api: GitHub, *, own_run_id: int, minutes: int, now: Callab
 
 
 def busy_reason(jobs: Iterable[Mapping[str, Any]]) -> str:
-    """Why a run must not be cut now: a publish, upload, signing or deploy job of it is running."""
-    for job in jobs:
-        if job.get("status") == "in_progress" and DEAD_BUSY_JOB.search(str(job.get("name") or "")):
-            return f"`{job.get('name')}` is running"
+    """Why a run must not be cut now: a job of it is running (a runner took it and it has not finished).
+
+    A force-cancel ends every job of the run, so a running one would lose its work and its re-run would start it
+    over: the run waits for a later pass. A publish, upload, signing or deploy job is named first.
+    """
+    running = [job for job in jobs if job.get("status") == "in_progress"
+               or (job.get("runner_name") and job.get("status") not in {"completed", "queued"})]
+    for job in sorted(running, key=lambda job: not DEAD_BUSY_JOB.search(str(job.get("name") or ""))):
+        return f"`{job.get('name')}` is running"
     return ""
 
 
@@ -958,9 +1144,18 @@ def _http_code(error: RuntimeError) -> int | None:
     return int(found.group(1)) if found else None
 
 
+def run_only(run: Mapping[str, Any], only: Any, scheduled: Mapping[str, int] | None) -> Any:
+    """`only`, plus the `scheduled` labels when the run is a scheduled one (scheduled_dead_labels())."""
+    if not scheduled or only is None or run.get("event") != "schedule":
+        return only
+    return {**(dict(only) if isinstance(only, Mapping) else {str(label): 0 for label in only}),
+            **{str(label): int(wait) for label, wait in scheduled.items()}}
+
+
 def _cancel_and_rerun_once(api: GitHub, chosen: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], *,
                            minutes: int, now: Callable[[], dt.datetime], sleep: Callable[[float], None],
-                           log: Callable[[str], None], only: Iterable[str] | Mapping[str, int]) -> list[str]:
+                           log: Callable[[str], None], only: Iterable[str] | Mapping[str, int],
+                           scheduled: Mapping[str, int] | None = None) -> list[str]:
     """--rescue-dead's cancel and re-run.
 
     - Each run is read again first: one re-run or started since the listing is left alone.
@@ -976,9 +1171,11 @@ def _cancel_and_rerun_once(api: GitHub, chosen: Sequence[tuple[Mapping[str, Any]
         run_id = int(run["id"])
         try:
             current = api.run(run_id)
+            jobs = api.jobs(run_id)
             still = (current.get("status") != "completed"
                      and int(current.get("run_attempt") or 1) == int(run.get("run_attempt") or 1)
-                     and stuck_job(api.jobs(run_id), now(), minutes, only=only) is not None)
+                     and stuck_job(jobs, now(), minutes, only=run_only(run, only, scheduled)) is not None
+                     and not busy_reason(jobs))
         except RuntimeError as error:
             lines.append(f"run {run_id}: could not read it again ({error}); left alone")
             continue
@@ -1059,15 +1256,27 @@ def raw_named(env: Mapping[str, str]) -> set[str]:
     return named
 
 
+# The Blacksmith macOS labels a pool or a picker may have sent jobs to. No probe marks one dead, so one is stranded only
+# when a pool move left it (stranded_labels()) and no runner variable names it. 2026-11-27 23:4xZ:
+# blacksmith-12vcpu-macos-26 held 18 queued jobs, oldest 238 min, 0 started in 1 h, while every pool and variable
+# named another label, and this rescue looked only at Linux sizes.
+MACOS_CLOUD_LABELS = ("blacksmith-6vcpu-macos-15", "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26",
+                      "blacksmith-6vcpu-macos-latest")
+MACOS_RUNNER_VARIABLES_ENV = "MACOS_RUNNER_VARIABLES"
+
+
 def stranded_labels(pools_value: Mapping[str, Any], named: Iterable[str] = (), *,
                     minutes: int = DEFAULT_PROBE_MINUTES) -> dict[str, int]:
-    """Each x64 Blacksmith Linux label a job may be stranded on, with how long its jobs wait before a re-run.
+    """Each Blacksmith label a job may be stranded on, with how long its jobs wait before a re-run.
 
     A label is stranded when no pool names it now (and no raw runner variable, `named`), so a re-run picks another:
     - marked dead (dead_labels()): after `minutes`, the probe's wait, as before;
     - otherwise a label a pool can point at (HEALTH_LABELS, a `_spill` record's `from`) that no pool names: a move
       left it, by runner_pools.py, linux_pool_spill.py or a hand edit of RUNNER_POOLS. It may still start jobs, so
       after MOVED_MINUTES.
+    - a Blacksmith macOS label (MACOS_CLOUD_LABELS) no pool names, after MOVED_MINUTES: a macOS pool member a
+      pool moved off, or one a picker names literally. `named` must then carry the MACOS_RUNNER_* values
+      (rescue_dead() reads MACOS_RUNNER_VARIABLES_ENV), since a re-run would go back to a label one names.
     Reading the state after the move, not each writer's move, covers every writer, a hand edit included.
     """
     pooled = {str(value) for key, value in pools_value.items() if not str(key).startswith("_")}
@@ -1083,7 +1292,30 @@ def stranded_labels(pools_value: Mapping[str, Any], named: Iterable[str] = (), *
     for label in candidates:
         if linux_cloud_label(label) and label not in routed and label not in out:
             out[label] = max(minutes, MOVED_MINUTES)
+    if any(str(value) in MACOS_CLOUD_LABELS for value in pooled):
+        # Only once RUNNER_POOLS carries the macOS pools: a value written before them names no macOS label at all.
+        for label in MACOS_CLOUD_LABELS:
+            if label not in routed and label not in out:
+                out[label] = max(minutes, MOVED_MINUTES)
     return dict(sorted(out.items()))
+
+
+def scheduled_dead_labels(pools_value: Mapping[str, Any], named: Iterable[str] = (), *,
+                          minutes: int = DEFAULT_PROBE_MINUTES) -> dict[str, int]:
+    """Blacksmith macOS labels marked dead that a pool still names, each with its wait: where a SCHEDULED run strands.
+
+    stranded_labels() leaves these out: a pool names the label, a macOS pool has no other member to move to, and a
+    re-run of a PR run reads the same pool and queues on the same dead label. A scheduled run (a cache seed, a
+    sweep) is different: nothing waits on it, the next tick makes a new one, and its workflow can skip itself while
+    its label is marked dead (seed-swiftpm-manifests.yml does), so the re-run ends instead of queueing again.
+    2026-11-28: run 46145996688 (Seed SwiftPM manifests, schedule) sat queued 70+ min on blacksmith-6vcpu-macos-15,
+    which had no runner since about 12:55Z. A label a MACOS_RUNNER_* variable names (`named`) is left out.
+    """
+    marks = pools_value.get(POOLS_DEAD_KEY)
+    if not isinstance(marks, Mapping):
+        return {}
+    return {str(label): minutes for label in sorted(marks)
+            if str(label) in MACOS_CLOUD_LABELS and str(label) not in set(named)}
 
 
 def rescue_dead(api: GitHub, switch: GitHub | None, env: Mapping[str, str], *, own_run_id: int, minutes: int,
@@ -1110,14 +1342,19 @@ def rescue_dead(api: GitHub, switch: GitHub | None, env: Mapping[str, str], *, o
     except ValueError:
         log(f"::warning title=Dead label rescue::{POOLS_VARIABLE} is not JSON; nothing to rescue")
         return 0
-    labels = stranded_labels(value if isinstance(value, Mapping) else {}, raw_named(env), minutes=minutes)
-    if not labels:
+    named = raw_named(env) | raw_named({RAW_RUNNER_VARIABLES_ENV: env.get(MACOS_RUNNER_VARIABLES_ENV) or ""})
+    labels = stranded_labels(value if isinstance(value, Mapping) else {}, named, minutes=minutes)
+    scheduled = scheduled_dead_labels(value if isinstance(value, Mapping) else {}, named, minutes=minutes)
+    scheduled = {label: wait for label, wait in scheduled.items() if label not in labels}
+    if not labels and not scheduled:
         log(f"no Blacksmith label off every pool in {POOLS_VARIABLE}; nothing to rescue")
         return 0
+    if scheduled:
+        log("dead macOS labels a pool still names: " + ", ".join(scheduled) + "; scheduled runs queued there are re-run")
     log("labels no pool names: " + ", ".join(f"{label} ({wait}+ min)" for label, wait in labels.items())
         + "; re-running runs queued there that long")
     for line in rescue_stuck_runs(api, own_run_id=own_run_id, minutes=minutes, now=now, sleep=sleep, log=log,
-                                  dry_run=dry_run, only=labels):
+                                  dry_run=dry_run, only=labels, scheduled=scheduled):
         log(f"- {line}")
     return 0
 
@@ -1204,7 +1441,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     stamp = iso(now())
     code = 0
     started = [item for item in labels if item not in stalled] if outcome != "unknown" else []
-    failover = toward_started(failover, started)
+    # Where a Linux variable may go: the decision probes that started and the health-only sizes that started.
+    # The health probes still decide nothing about overflow (outcome reads PROBE_LABELS alone), but the Namespace
+    # sizes of LINUX_FAILOVER_CHAIN are only ever probed among them. Fed `started` alone, a Blacksmith stall left
+    # every Linux variable nowhere to go: on 2026-12-14 21:00Z overflow went "off" with `changed: {}` while every
+    # Namespace size had started at 20:55Z, and Blacksmith Linux sat at about 200 queued, 3 running.
+    healthy = ([*started, *(item for item in extra_decided if item not in extra_stalled)]
+               if outcome != "unknown" else [])
+    failover = toward_started(failover, healthy)
     if outcome != "unknown" and not args.dry_run and switch is not None:
         health = label_health([*labels, *extra_decided], [*stalled, *extra_stalled], checked=stamp,
                               run=f"https://github.com/{repo}/actions/runs/{run_id}", minutes=minutes)
@@ -1249,6 +1493,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                         log(f"- {item.name}: restored {item.value or 'unset'}")
                 switch.delete_variable(RECORD_VARIABLE)
                 log(f"overflow back on; {RECORD_VARIABLE} deleted (it was off since {record.get('since')})")
+                record = None
     else:
         log(f"{stamp}: every probe waited {minutes} min on {label} with no runner; Blacksmith is not serving")
         if not record:
@@ -1273,6 +1518,27 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                 log(f"overflow off; {RECORD_VARIABLE} holds the values to put back")
                 record = new_record
         else:
+            # A Linux variable the record does not hold that this run can move (a size that started since, or a
+            # record written before Namespace was reachable): the record first, then the variable, as for a new
+            # switch. Without this, a record with nothing Linux in it held Linux overflow on the stalled size
+            # until Blacksmith served again.
+            late = {name: change for name, change in plan_off(current, failover).items()
+                    if name in LINUX_VARIABLES and name not in (record.get("changed") or {})}
+            if late and args.dry_run:
+                for name, change in late.items():
+                    log(f"- {name}: would set {change['after']} (was {change['before'] or 'unset'}; dry run)")
+            elif late and switch is None:
+                log("::error title=Cloud overflow switch::no switch token (GLAEDA_ROUTE_APP_ID); Linux overflow "
+                    "stays on the stalled size. Move it by hand: " + "; ".join(
+                        f"{name} -> {change['after']}" for name, change in late.items()))
+                code = 1
+            elif late:
+                record = {**record, "changed": {**(record.get("changed") or {}), **late}}
+                switch.set_variable(RECORD_VARIABLE, json.dumps(record, sort_keys=True))
+                for name, change in late.items():
+                    switch.set_variable(name, str(change["after"]))
+                    log(f"- {name}: {change['before'] or 'unset'} -> {change['after']}")
+                current = {**current, **{name: str(change["after"]) for name, change in late.items()}}
             migrated, moves = migrate_hosted_linux(record, current, failover)
             if migrated != record:
                 if args.dry_run:
@@ -1312,10 +1578,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         if record or args.dry_run:
             for line in rescue_stuck_runs(api, own_run_id=run_id, minutes=minutes, now=now, sleep=sleep,
                                           log=log, dry_run=args.dry_run,
-                                          linux_moves=bool(started),
+                                          linux_moves=bool(healthy),
                                           failovers=failover_destinations(
                                               record or {"changed": plan_off(current, failover)}, labels)):
                 log(f"- {line}")
+    if outcome != "unknown" and not drill:
+        code = max(code, switch_sizes(api, switch, env, record=record, healthy=healthy,
+                                      stalled=[*stalled, *extra_stalled], outcome=outcome, own_run_id=run_id,
+                                      minutes=minutes, now=now, sleep=sleep, log=log, dry_run=args.dry_run))
     out = env.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as handle:
@@ -1326,6 +1596,49 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             handle.write(f"all_started={'true' if every else 'false'}\n")
     write_summary(env, lines)
     return code
+
+
+def switch_sizes(api: GitHub, switch: GitHub | None, env: Mapping[str, str], *, record: Mapping[str, Any] | None,
+                 healthy: Sequence[str], stalled: Sequence[str], outcome: str, own_run_id: int, minutes: int,
+                 now: Callable[[], dt.datetime], sleep: Callable[[float], None], log: Callable[[str], None],
+                 dry_run: bool) -> int:
+    """Move each stalled size's overflow variable on its own (plan_sizes()), then re-run the runs stuck there."""
+    current = current_values(env, OVERFLOW_VARIABLES)
+    if switch is None:
+        if any((current[name] or "") in set(stalled) for name in OVERFLOW_VARIABLES):
+            log("::warning title=Cloud overflow switch::no switch token (GLAEDA_ROUTE_APP_ID); a stalled size's "
+                "overflow variable stays where it is")
+        return 0
+    try:
+        raw = switch.get_variable(SIZE_VARIABLE)
+    except RuntimeError as error:
+        log(f"::warning title=Cloud overflow switch::could not read {SIZE_VARIABLE} ({error}); no size moves")
+        return 0
+    before = parse_size_record(raw)
+    held = set(((record or {}).get("changed") or {}))
+    after, writes, notes = plan_sizes(before, current, healthy, stalled, held, now=now())
+    for note in notes:
+        log(f"- {note}" + (" (dry run)" if dry_run else ""))
+    if dry_run or (after == before and not writes):
+        return 0
+    # The record first, as for the all-sizes switch: a failure halfway still knows the way back.
+    if after:
+        switch.set_variable(SIZE_VARIABLE, json.dumps({"changed": after}, sort_keys=True))
+    for item in writes:
+        switch.set_variable(item.name, str(item.value))
+    if not after:
+        switch.delete_variable(SIZE_VARIABLE)
+    left = {current[item.name] or "" for item in writes if item.name not in before and item.name in after}
+    left |= {before[item.name]["after"] for item in writes if item.name in before and item.name in after}
+    left = {label for label in left if cloud_label(label)}
+    if left and outcome != "stalled":
+        # The all-sizes stall rescues on its own (above); a partial pass re-runs only the runs stuck on the sizes
+        # just left, once each (the dead-label rules: no nightly, signing, deploy or already re-run run is cut).
+        wait = max(minutes, MOVED_MINUTES)
+        for line in rescue_stuck_runs(api, own_run_id=own_run_id, minutes=minutes, now=now, sleep=sleep, log=log,
+                                      dry_run=False, only={label: wait for label in sorted(left)}):
+            log(f"- {line}")
+    return 0
 
 
 def write_summary(env: Mapping[str, str], lines: Sequence[str]) -> None:

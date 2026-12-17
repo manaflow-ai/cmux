@@ -36,16 +36,26 @@ text = WORKFLOW.read_text()
 schedule = re.findall(r'^    - cron: "([^"]+)"$', text, re.MULTILINE)
 check(schedule == ["2-59/5 * * * *"],
       f"the dev dispatcher must run every five minutes, got {schedule}")
-# The dispatcher failed on its first read whenever the shared GITHUB_TOKEN
-# budget was spent (2026-10-26 15:47Z, 16:03Z): reads and the publisher dispatch
-# take the manaflow-glaeda-route App's budget, the DEV build dispatch stays on
-# GITHUB_TOKEN (cmux-next.yml routes re-runs on its triggering actor).
+# The dispatcher failed when the shared GITHUB_TOKEN budget was spent
+# (run 48053007278, 2026-12-08 11:46Z): reads and the publisher dispatch take
+# the manaflow-glaeda-route App's budget, and the source dispatch now falls back
+# to that App only when GITHUB_TOKEN is rate limited.
 check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in text and "APP_TOKEN: ${{ steps.app-token.outputs.token }}" in text,
       "the dispatcher must read with the manaflow-glaeda-route App token when it can mint one")
+check("SPARE_READ_TOKEN: ${{ steps.pool-read.outputs.token }}" in text,
+      "the dispatcher must give gh_budget_wait the CI pool token as a read-only spare")
+check("spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined" in text,
+      "the dispatcher must move rate-limited GITHUB_TOKEN reads to the CI pool token")
 check("github.rest.git.getRef" not in text and "github.rest.actions.list" not in text,
       "every dispatcher read must go through the App token client")
-check(re.search(r"await github\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: workflow,", text) is not None,
-      "the DEV build dispatch must stay on GITHUB_TOKEN")
+check("dispatchSource" in text and re.search(r"request\(github\).*DEV source dispatch", text, re.DOTALL) is not None,
+      "the DEV build dispatch must start on GITHUB_TOKEN")
+check("the dispatcher App takes the source dispatch" in text,
+      "a rate-limited GITHUB_TOKEN must fall back to the dispatcher App for the DEV build dispatch")
+check("listJobsForWorkflowRun" not in text and "listArtifactsForRepo" in text,
+      "the dispatcher must reconcile exact-SHA app artifacts instead of fanning out over source-run jobs")
+check(re.search(r"await dispatchSource\(\(client\) => client\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: workflow,", text) is not None,
+      "the DEV build dispatch must stay on GITHUB_TOKEN, with the App fallback isolated to rate limits")
 check(re.search(r"await call\(\(client\) => client\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: 'cmux-next-dev-daily.yml'", text) is not None,
       "the publisher dispatch must use the App token client")
 check("api.rest." not in text,
@@ -55,6 +65,64 @@ check("run.head_sha === sha" in text and "activeOrSucceeded" in text,
 check("run.conclusion === 'success'" in text and "run.status" in text,
       "a skipped or failed publisher run must not suppress a retry")
 publish_text = PUBLISH_WORKFLOW.read_text()
+admission = re.search(
+    r"id: publication\n.*?^ {10}script: \|\n(.*?)(?=^ {6}- name:)",
+    publish_text, re.MULTILINE | re.DOTALL,
+)
+check(admission is not None, "the publisher must check for a completed publication before building its signer")
+if admission:
+    receipt_cases = """
+const assert = require('node:assert/strict');
+const title = 'cmux NEXT DEV daily · publish 42';
+const release = {name: 'Publish cmux NEXT DEV', conclusion: 'success'};
+const tip = {name: 'Publish the cmux NEXT DEV tip feed', conclusion: 'success'};
+const prior = {id: 10, display_title: title, conclusion: 'failure'};
+process.env.SOURCE_RUN_ID = '42';
+
+async function decide(runs, receipts) {
+  let published = false;
+  const context = {repo: {owner: 'manaflow-ai', repo: 'cmux'}, runId: 11};
+  const core = {
+    notice() {},
+    setOutput(key, value) { assert.equal(key, 'published'); published = value === 'true'; },
+  };
+  const github = {rest: {actions: {
+    async listWorkflowRuns(query) {
+      assert.equal(query.workflow_id, 'cmux-next-dev-daily.yml');
+      assert.equal(query.branch, 'main');
+      assert.equal(query.event, 'workflow_dispatch');
+      assert.equal(query.status, 'completed');
+      return {data: {workflow_runs: runs}};
+    },
+    async listJobsForWorkflowRun(query) {
+      assert.equal(query.filter, 'latest');
+      assert.ok(receipts.has(query.run_id), `unexpected jobs request for ${query.run_id}`);
+      return {data: {jobs: receipts.get(query.run_id)}};
+    },
+  }}};
+  await (async () => {
+ADMISSION
+  })();
+  return published;
+}
+
+(async () => {
+  assert.equal(await decide([prior], new Map([[10, [release, tip]]])), true);
+  assert.equal(await decide([prior], new Map([[10, [release]]])), false);
+  assert.equal(await decide([prior], new Map([[10, [release, {...tip, conclusion: 'failure'}]]])), false);
+  assert.equal(await decide([prior, {id: 9, name: title}], new Map([[10, [release]], [9, [tip]]])), false);
+  assert.equal(await decide([
+    {...prior, id: 11}, {...prior, id: 12, display_title: 'cmux NEXT DEV daily · publish 420'},
+    {...prior, id: 13, display_title: 'cmux NEXT DEV candidate · head · source 42'},
+  ], new Map()), false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run(
+        ["node", "-"], input=receipt_cases.replace("ADMISSION", admission.group(1)),
+        text=True, capture_output=True, check=False,
+    )
+    check(result.returncode == 0, f"same-source publication receipt cases failed: {result.stderr}")
+
 # The shared GITHUB_TOKEN budget was spent when the publishers started on
 # 2026-10-26 ("Resolve the source run" failed with the installation rate limit).
 sign_job = re.search(r"^  sign:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", publish_text, re.MULTILINE | re.DOTALL)
@@ -115,6 +183,8 @@ check(re.search(r"select\(\.conclusion == \"success\"\) \| \.name' \|\| true", p
       "a failed source-job read must fail the publisher run, not succeed with nothing published")
 check("finishedRuns.slice(0, 10)" not in text,
       "the dispatcher must not hide an older app behind ten failed source runs")
+check("appArtifactPrefix = 'cmux-next-dev-daily-unsigned-'" in text and "page <= 5" in text,
+      "the dispatcher artifact reconciliation must have a bounded page scan")
 # verify is the admission gate since the signer moved to Linux (Apple's codesign runs only
 # there): a red verify fails the run on purpose, so the dispatcher hands the source run over
 # again instead of counting a build that never published as handled.
@@ -205,15 +275,29 @@ HARNESS = r"""
 const fixture = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const calls = [];
 const github = { rest: {
-  git: { getRef: async () => ({ data: { object: { sha: fixture.tip } } }) },
+  // fixture.tips: successive answers (the tip moving during the tick); the last one repeats.
+  git: { getRef: async () => {
+    calls.push(['getRef']);
+    const sha = fixture.tips ? (fixture.tips.length > 1 ? fixture.tips.shift() : fixture.tips[0]) : fixture.tip;
+    return { data: { object: { sha } } };
+  } },
   actions: {
     listWorkflowRuns: async ({ workflow_id }) => ({ data: { workflow_runs:
       workflow_id === 'cmux-next.yml' ? fixture.sourceRuns : fixture.publishRuns } }),
-    listJobsForWorkflowRun: async ({ run_id }) => {
-      calls.push(['jobs', run_id]);
-      return { data: { jobs: fixture.jobs[String(run_id)] || [] } };
+    listArtifactsForRepo: async ({ page }) => {
+      calls.push(['artifacts', page]);
+      const start = (page - 1) * 100;
+      return { data: { artifacts: fixture.artifacts.slice(start, start + 100) } };
     },
-    createWorkflowDispatch: async (args) => { calls.push(['dispatch', args.workflow_id, args.inputs]); },
+    createWorkflowDispatch: async (args) => {
+      if (!args._app && fixture.sourceDispatch === 'limited' && args.workflow_id === 'cmux-next.yml') {
+        const error = new Error('API rate limit exceeded for installation.');
+        error.status = 403;
+        error.response = { headers: { 'x-ratelimit-remaining': '0' } };
+        throw error;
+      }
+      calls.push(['dispatch', args.workflow_id, args.inputs]);
+    },
   },
 } };
 // fixture.app: 'ok' (an App client that answers like github), 'limited' (every
@@ -221,7 +305,7 @@ const github = { rest: {
 const appClient = { rest: {
   git: { getRef: async (args) => app('getRef', () => github.rest.git.getRef(args)) },
   actions: Object.fromEntries(Object.entries(github.rest.actions).map(([name, fn]) =>
-    [name, async (args) => app(name, () => fn(args))])),
+    [name, async (args) => app(name, () => fn(name === 'createWorkflowDispatch' ? {...args, _app: true} : args))])),
 } };
 async function app(name, answer) {
   calls.push(['app', name]);
@@ -260,9 +344,21 @@ def app_job(conclusion):
             {"name": "cmux-next path routing", "conclusion": "success"}]
 
 
-def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False):
+def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False, tips=None, source_dispatch=None):
+    artifacts = []
+    source_by_id = {str(run["id"]): run for run in source_runs}
+    for run_id, run_jobs in jobs.items():
+        if any(job.get("name") == "cmux NEXT DEV Release compile" and job.get("conclusion") == "success"
+               for job in run_jobs):
+            source = source_by_id.get(str(run_id))
+            if source:
+                artifacts.append({"name": "cmux-next-dev-daily-unsigned-" + source["head_sha"],
+                                  "expired": False, "created_at": "2026-11-24T00:00:00Z",
+                                  "workflow_run": {"id": run_id}})
     fixture = {"tip": TIP, "sourceRuns": list(source_runs), "publishRuns": list(publish_runs),
-               "jobs": {str(k): v for k, v in jobs.items()}, "app": app}
+               "jobs": {str(k): v for k, v in jobs.items()}, "artifacts": artifacts, "app": app,
+               "sourceDispatch": source_dispatch}
+    fixture["tips"] = tips
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
@@ -306,8 +402,9 @@ calls = run([dev_run(8, "8" * 40, "success")], {8: app_job("success")},
               "status": "completed", "conclusion": "skipped"}])
 check(published(calls) == ["8"], f"a skipped publisher must be retried, got {published(calls)}")
 
-# A DEV build started under five minutes ago is still running: a push kick
-# for a newer tip waits for the next push or tick instead of starting another.
+# One DEV build in flight (2026-11-28: the old five-minute rule let up to four 20-minute Release
+# builds run side by side, about 22 runner-minutes per merged PR): a push kick for a newer tip
+# waits for the next push or tick after the running build instead of starting another.
 def built(calls):
     return [c[2]["dev_daily_sha"] for c in calls if c[0] == "dispatch" and c[1] == "cmux-next.yml"]
 
@@ -321,19 +418,53 @@ def active_run(run_id, sha, age_s, status="in_progress", title=None, name="cmux-
 
 for status in ("queued", "requested", "waiting", "pending", "in_progress"):
     calls = run([active_run(20, "2" * 40, 60, status=status)], {})
-    check(built(calls) == [], f"a {status} DEV build under five minutes old must space the next one, got {built(calls)}")
+    check(built(calls) == [], f"a {status} DEV build must space the next one, got {built(calls)}")
 calls = run([active_run(20, "2" * 40, 60, title="cmux-next", name=f"cmux NEXT DEV daily · {'2' * 40}")], {})
 check(built(calls) == [], f"a DEV build named by run.name must space the next one, got {built(calls)}")
 for title in ("cmux NEXT DEV daily · publish 123", "cmux NEXT DEV daily · abc", f"cmux NEXT DEV daily · {'2' * 40} extra"):
     calls = run([active_run(20, "2" * 40, 60, title=title)], {})
     check(built(calls) == [TIP], f"{title!r} is not a dispatched DEV build and must not space the tip, got {built(calls)}")
-calls = run([active_run(21, "2" * 40, 6 * 60)], {})
-check(built(calls) == [TIP], f"a DEV build over five minutes old must not hold the tip, got {built(calls)}")
+calls = run([active_run(21, "2" * 40, 25 * 60)], {})
+check(built(calls) == [], f"a DEV build still running after 25 minutes must hold the tip, got {built(calls)}")
+calls = run([active_run(21, "2" * 40, 4 * 60 * 60)], {})
+check(built(calls) == [TIP], f"a DEV build in flight past 3 hours is stuck and must not hold the tip, got {built(calls)}")
+
+
+def done_run(run_id, sha, age_s, conclusion="success", head=None):
+    r = active_run(run_id, head or sha, age_s, status="completed", title=f"cmux NEXT DEV daily · {sha}")
+    r["conclusion"] = conclusion
+    return r
+
+
+# At most one new DEV build per interval (vars.CI_DEV_BUILD_MIN_INTERVAL_MIN, default 30 minutes).
+calls = run([done_run(23, "2" * 40, 10 * 60)], {23: app_job("success")})
+check(built(calls) == [], f"a DEV build that succeeded 10 minutes ago must space the next one, got {built(calls)}")
+calls = run([done_run(24, "2" * 40, 31 * 60)], {24: app_job("success")})
+check(built(calls) == [TIP], f"a DEV build that succeeded over 30 minutes ago must not hold the tip, got {built(calls)}")
+calls = run([done_run(25, "2" * 40, 10 * 60, head="3" * 40)], {25: app_job("skipped")})
+check(built(calls) == [TIP], f"a green superseded DEV run (built nothing) must not space the tip, got {built(calls)}")
+calls = run([done_run(26, "2" * 40, 10 * 60, conclusion="failure")], {26: app_job("failure")})
+check(built(calls) == [TIP], f"a red DEV run must not space the tip, got {built(calls)}")
+wf_text = WORKFLOW.read_text()
+check("DEV_BUILD_MIN_INTERVAL_MIN: ${{ vars.CI_DEV_BUILD_MIN_INTERVAL_MIN || '30' }}" in wf_text,
+      "the interval must come from vars.CI_DEV_BUILD_MIN_INTERVAL_MIN, default 30 minutes")
 finished = dev_run(22, "2" * 40, "failure")
 finished["created_at"] = active_run(22, "2" * 40, 60)["created_at"]
 calls = run([finished], {22: app_job("failure")})
 check(built(calls) == [TIP], f"a finished DEV build must not space the next one, got {built(calls)}")
 check(run([], {}) and built(run([], {})) == [TIP], "with no DEV build running the tip is built")
+
+# 2026-11-27: the reads before the dispatch took about 20 s (tick 45958399125), a
+# merge landed meanwhile, and the run was superseded (dev_daily_sha != github.sha)
+# and built nothing; about half that day's DEV runs were. The tip is read again
+# right before the dispatch, and the run asks for the new one.
+moved = "4" * 40
+calls = run([], {}, tips=[TIP, moved])
+check(built(calls) == [moved], f"a tip that moved during the tick must be the one asked for, got {built(calls)}")
+check([c for c in calls if c[0] in ("getRef", "dispatch")][-2][0] == "getRef",
+      f"the last read before the dispatch must be the tip, got {calls}")
+calls = run([], {}, tips=[TIP, TIP])
+check(built(calls) == [TIP], f"an unmoved tip is asked for as before, got {built(calls)}")
 
 # The App token reads and hands over the publisher when its budget lasts.
 calls = run([dev_run(9, "9" * 40, "success")], {9: app_job("success")}, app="ok")
@@ -348,6 +479,13 @@ check(published(calls) == ["10"] and built(calls) == [TIP],
       f"a rate-limited App token must fall back to GITHUB_TOKEN, got {calls}")
 check([c for c in calls if c[0] == "app"] == [["app", "getRef"]],
       f"after one rate-limited call the rest of the tick must skip the App token, got {calls}")
+
+# The scheduled tick's shared installation token can be spent after its reads
+# succeed. The source dispatch must then use the still-available dispatcher App
+# token, keeping the DEV build request alive for this tip.
+calls = run([], {}, app="ok", source_dispatch="limited")
+check(built(calls) == [TIP],
+      f"a rate-limited source dispatch must fall back to the dispatcher App, got {calls}")
 
 # A 403 that is not a rate limit (a permission problem) still fails the tick.
 check(run([], {}, app="broken", expect_failure=True) is True,

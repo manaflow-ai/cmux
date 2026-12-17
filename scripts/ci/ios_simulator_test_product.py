@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -178,9 +179,43 @@ def relocate_manifest(
     manifest.write_bytes(plistlib.dumps(value))
 
 
+def intermediates(products: Path) -> list[Path]:
+    """Link and compile inputs Xcode leaves beside each configuration's products.
+
+    The *.o and *.a files were linked into the binaries, and the *.swiftmodule
+    and include dirs only serve compiling against them; test-without-building
+    reads none of them. They were 465 MB of the 2.04 GB product, so leaving
+    them out shortens every consumer's download. Only the configuration dir's
+    own entries go: a module inside a bundle stays."""
+    found = []
+    for config in sorted(path for path in products.iterdir() if path.is_dir() and not path.is_symlink()):
+        for entry in sorted(config.iterdir()):
+            if entry.is_symlink():
+                continue
+            if entry.is_file() and entry.suffix in {".o", ".a"}:
+                found.append(entry)
+            elif entry.is_dir() and (entry.suffix == ".swiftmodule" or entry.name == "include"):
+                found.append(entry)
+    return found
+
+
+def prune(products: Path) -> int:
+    freed = 0
+    for entry in intermediates(products):
+        if entry.is_dir():
+            freed += sum(path.lstat().st_size for path in entry.rglob("*") if path.is_file())
+            shutil.rmtree(entry)
+        else:
+            freed += entry.lstat().st_size
+            entry.unlink()
+    return freed
+
+
 def stamp(derived: Path, source_derived: Path) -> None:
     products = derived / "Build" / "Products"
     current = identity()
+    freed = prune(products)
+    print(f"Left build intermediates out of the iOS simulator product: {freed} bytes")
     manifest = manifests(products)[0]
     relocate_manifest(
         manifest, products, [(str(source_derived.resolve()), str(derived.resolve()))],

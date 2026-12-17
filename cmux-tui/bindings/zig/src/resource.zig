@@ -17267,7 +17267,8 @@ test "timed out wait exit cancels once and reuses its control connection" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        .timeout_ms = 2,
+        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
+        .timeout_ms = 50,
     });
     defer client.deinit();
     const session_id = try SessionId.parse(
@@ -17959,7 +17960,8 @@ test "wait cancel false rejects a malformed raced result" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        .timeout_ms = 2,
+        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
+        .timeout_ms = 50,
     });
     defer client.deinit();
     const terminal_id = try TerminalId.parse(
@@ -17988,7 +17990,8 @@ test "malformed wait cleanup preserves timeout and fail closes once" {
     defer shared.deinit();
     const connection = try fakeConnection(std.testing.allocator, &shared);
     var client = Client.init(std.testing.allocator, connection, .{
-        .timeout_ms = 2,
+        // The cancel after the timed-out wait gets this same budget; at 2 ms a loaded runner overran it and closed the client.
+        .timeout_ms = 50,
     });
     defer client.deinit();
     const terminal_id = try TerminalId.parse(
@@ -20888,7 +20891,7 @@ test "cancel has one total deadline across stale and fragmented reads" {
             .allocator = std.testing.allocator,
             .mode = .success,
             .cancel_delivery = delivery,
-            .cancel_read_delay_ms = 12,
+            .cancel_read_delay_ms = 30,
         };
         defer stream_shared.deinit();
         var factory_state = StreamFactoryState{
@@ -20899,7 +20902,9 @@ test "cancel has one total deadline across stale and fragmented reads" {
             &control_shared,
         );
         var client = Client.init(std.testing.allocator, connection, .{
-            .timeout_ms = 40,
+            // Four 30 ms reads fit the budget; at 40/12 a loaded runner spent it all
+            // on the first read and never made a second.
+            .timeout_ms = 120,
             .stream_factory = .{
                 .context = &factory_state,
                 .openFn = StreamFactoryState.open,
