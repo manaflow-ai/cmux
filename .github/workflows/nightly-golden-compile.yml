@@ -13,7 +13,7 @@ name: nightly golden compile
 # never published broken. A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
 # the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
 # coordinator's inbox and on NOW).
-# Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking hours later".
+# Leo, 2026-12-08: "if it built at 00:26, there's no reason why im getting it 2 hours later".
 #
 # Each push compiles in its own concurrency group, keyed by its commit (the MAIN_VERDICT_PER_COMMIT rule,
 # cmuxterm-hq docs/handbook/stuck-run-holds-concurrency-group.md). In one shared group, run 50056557024 sat queued
