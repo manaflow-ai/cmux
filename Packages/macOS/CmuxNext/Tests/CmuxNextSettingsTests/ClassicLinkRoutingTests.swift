@@ -85,7 +85,7 @@ import Testing
     /// preferences) updates: every choice lands on the next setting with the same effect,
     /// with the bools classic stored as NSNumbers read as switches, not numbers.
     @Test func classicSettingsWindowChoicesComeOver() async throws {
-        let (settings, home) = try Self.settings(#"{ "workspaces": { "autoName": true } }"#)
+        let (settings, home) = try Self.settings(#"{ "notifications": { "dockBadge": true } }"#)
         defer { try? FileManager.default.removeItem(at: home) }
         let (own, stable, names) = try Self.domains()
         defer { names.forEach(UserDefaults().removePersistentDomain(forName:)) }
@@ -99,7 +99,11 @@ import Testing
         own.set("https://s.example/?q={query}", forKey: "browserCustomSearchEngineURLTemplate")
         own.set(true, forKey: "sendAnonymousTelemetry")
         // Set here already: the person's own value wins over classic's.
-        own.set(false, forKey: "workspaceAutoNamingEnabled")
+        own.set(false, forKey: "notificationDockBadgeEnabled")
+        // As classic stores them: reorder off is a bool, a custom sound is `custom_file` and its file.
+        own.set(false, forKey: "workspaceAutoReorderOnNotification")
+        own.set("custom_file", forKey: "notificationSound")
+        own.set("/Users/me/Sounds/ding.aiff", forKey: "notificationSoundCustomFilePath")
         stable.set("rail", forKey: "sidebarActiveTabIndicatorStyle")
         await settings.reload()
 
@@ -114,7 +118,9 @@ import Testing
             (["browser", "searchEngine"], .string("custom")),
             (["browser", "customSearchEngine", "search"], .string("https://s.example/?q=%s")),
             (["workspaceColors", "indicatorStyle"], .string("leftRail")),
-            (["workspaces", "autoName"], .bool(true)),
+            (["notifications", "dockBadge"], .bool(true)),
+            (["notifications", "attention", "moveToTop"], .bool(false)),
+            (["notifications", "sound"], .string("/Users/me/Sounds/ding.aiff")),
         ]
         for (path, value) in expected {
             #expect(try await settings.file.value(at: path) == value, "\(path)")

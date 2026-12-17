@@ -37,9 +37,6 @@ enum Map {
     Table(&'static [(&'static str, To)]),
     /// A search URL template: classic's `{query}` is next's `%s`.
     SearchTemplate,
-    /// A search engine; `custom` only when its template comes over too
-    /// (without one next would search with Google).
-    SearchEngine,
 }
 
 /// One classic key and the next key it moves to.
@@ -138,11 +135,7 @@ const RENAMES: &[Rename] = &[
         map: Map::SearchTemplate,
     },
     // Engines next doesn't offer stay unmapped (the row refuses them).
-    Rename {
-        classic: &["browser", "defaultSearchEngine"],
-        next: &["browser", "searchEngine"],
-        map: Map::SearchEngine,
-    },
+    rename(&["browser", "defaultSearchEngine"], &["browser", "searchEngine"]),
     mapped(&["browser", "discardHiddenWebViews"], &["browser", "hibernation"], DISCARD),
     mapped(&["notifications", "suppressWhenAppFocused"], &["notifications", "desktop"], SUPPRESS),
     rename(&["sidebar", "showPorts"], &["sidebar", "workspaceRow", "ports"]),
@@ -160,7 +153,6 @@ const RENAMES: &[Rename] = &[
         REORDER,
     ),
     rename(&["app", "appearance"], &["appearance", "mode"]),
-    rename(&["app", "preferredEditor"], &["files", "textEditor"]),
     rename(&["app", "warnBeforeQuit"], &["app", "warnBeforeQuitShortcut"]),
     rename(&["app", "systemWideHotkeyEnabled"], &["app", "globalHotKey"]),
     rename(&["notifications", "showInMenuBar"], &["app", "showMenuBarIcon"]),
@@ -169,8 +161,6 @@ const RENAMES: &[Rename] = &[
         &["agents", "providers", "claude", "path"],
     ),
     rename(&["automation", "claudeBinaryPath"], &["agents", "providers", "claude", "path"]),
-    rename(&["automation", "workspaceAutoNaming"], &["workspaces", "autoName"]),
-    rename(&["automation", "agentAutoResume"], &["sessions", "resumeAgents"]),
     rename(&["terminal", "autoResumeAgentSessions"], &["sessions", "resumeAgents"]),
     mapped(
         &["sidebar", "activeTabIndicatorStyle"],
@@ -208,9 +198,8 @@ fn search_template(value: &Value) -> Option<Value> {
     Some(json!(text.replace("{query}", "%s")))
 }
 
-/// The next value for `value` through `map`; `has_template` says whether a
-/// custom engine's template comes over (or is there already).
-fn transformed(map: Map, value: &Value, has_template: bool) -> Option<Value> {
+/// The next value for `value` through `map`.
+fn transformed(map: Map, value: &Value) -> Option<Value> {
     match map {
         Map::Same => Some(value.clone()),
         Map::Table(table) => {
@@ -222,11 +211,6 @@ fn transformed(map: Map, value: &Value, has_template: bool) -> Option<Value> {
             })
         }
         Map::SearchTemplate => search_template(value),
-        Map::SearchEngine => match value.as_str() {
-            Some("custom") if !has_template => None,
-            Some(_) => Some(value.clone()),
-            None => None,
-        },
     }
 }
 
@@ -250,19 +234,20 @@ pub fn rename_edits(file: &Value) -> Vec<PathEdit> {
     let file = canonical(file.clone());
     let schema = Schema::embedded();
     let domains = Domains::default();
-    let has_template = value_at(&file, &["browser", "customSearchEngine", "search"])
-        .and_then(Value::as_str)
-        .is_some_and(|text| !crate::text::trim_whitespaces(text).is_empty())
-        || value_at(&file, &["browser", "customSearchEngineURLTemplate"])
-            .and_then(search_template)
-            .is_some();
-    let mut edits = Vec::new();
+    let mut edits: Vec<PathEdit> = Vec::new();
     for rename in RENAMES {
         let Some(old) = value_at(&file, rename.classic) else { continue };
         if value_at(&file, rename.next).is_none() {
             let next = owned(rename.next);
-            let Some(value) = transformed(rename.map, old, has_template) else { continue };
+            let Some(value) = transformed(rename.map, old) else { continue };
             if !accepted(schema, &domains, &next, &value) {
+                continue;
+            }
+            // A custom engine without a template next can use would search with Google: it stays.
+            if rename.next == ENGINE
+                && value.as_str() == Some("custom")
+                && !has_template(&file, &edits)
+            {
                 continue;
             }
             // Two classic keys for one next key: the first one present wins.
@@ -273,6 +258,22 @@ pub fn rename_edits(file: &Value) -> Vec<PathEdit> {
         edits.push((owned(rename.classic), None));
     }
     edits
+}
+
+const ENGINE: &[&str] = &["browser", "searchEngine"];
+const TEMPLATE: &[&str] = &["browser", "customSearchEngine", "search"];
+
+/// Whether next's custom engine has a template once `edits` (made before the
+/// engine's, as both tables order them) are written over `file`.
+fn has_template(file: &Value, edits: &[PathEdit]) -> bool {
+    let written = edits.iter().rev().find(|(path, _)| path.as_slice() == TEMPLATE);
+    let template = match written {
+        Some((_, value)) => value.as_ref(),
+        None => value_at(file, TEMPLATE),
+    };
+    template
+        .and_then(Value::as_str)
+        .is_some_and(|text| !crate::text::trim_whitespaces(text).is_empty())
 }
 
 // MARK: Preferences
@@ -291,7 +292,8 @@ enum Read {
     Lines(&'static str),
     /// A switch under this key (`object(forKey:) as? Bool`), through the map.
     Bool(&'static str, Map),
-    /// Text under this key, through the map; empty text is no value.
+    /// Text under this key, or a bool classic stores for some of its choices,
+    /// through the map; empty text is no value.
     Text(&'static str, Map),
     /// A number under this key.
     Number(&'static str),
@@ -341,8 +343,11 @@ const fn pref(next: &'static [&'static str], read: Read) -> Preference {
 /// Classic's Settings window kept these in its preferences (UserDefaults);
 /// `cmux.json` had them only when the person wrote them there by hand. Each
 /// comes over once, to the next setting with the same effect. Classic
-/// settings next has no setting for (or one that differs in effect) are not
-/// listed: anonymous telemetry stays off until the person turns it on here.
+/// settings next has no setting for, or one that differs in effect, are not
+/// listed: anonymous telemetry stays off until the person turns it on here;
+/// classic's AI workspace naming is not next's naming from tabs; classic's
+/// editor command (`code --wait`) is not next's app name; classic's resume
+/// after errors is not next's resume after a restart.
 const PREFERENCES: &[Preference] = &[
     Preference {
         next: &["browser", "openLinksInCmuxBrowser"],
@@ -376,7 +381,6 @@ const PREFERENCES: &[Preference] = &[
         Read::Bool("focusHistoryIncludesPanesAndTabs", Map::Table(HISTORY)),
     ),
     pref(&["layout", "splitSizing"], Read::Bool("equalizeSplitsOnCreate", Map::Table(EQUALIZE))),
-    pref(&["files", "textEditor"], Read::Text("preferredEditorCommand", Map::Same)),
     pref(
         &["notifications", "attention", "moveToTop"],
         Read::Text("workspaceAutoReorderOnNotification", Map::Table(REORDER)),
@@ -396,8 +400,7 @@ const PREFERENCES: &[Preference] = &[
         &["agents", "providers", "claude", "path"],
         Read::Text("claudeCodeCustomClaudePath", Map::Same),
     ),
-    pref(&["workspaces", "autoName"], Read::Bool("workspaceAutoNamingEnabled", Map::Same)),
-    pref(&["sessions", "resumeAgents"], Read::Bool("agentAutoResumeEnabled", Map::Same)),
+    pref(&["sessions", "resumeAgents"], Read::Bool("terminal.autoResumeAgentSessions", Map::Same)),
     // Notifications
     pref(&["notifications", "dockBadge"], Read::Bool("notificationDockBadgeEnabled", Map::Same)),
     pref(&["notifications", "sound"], Read::Sound),
@@ -565,14 +568,19 @@ fn read_source(read: Read, source: &Value) -> Option<Value> {
             };
             lines(&raw).map(|lines| json!(lines))
         }
-        Read::Bool(key, map) => transformed(map, &Value::Bool(object_bool(get(key))?), false),
-        Read::Text(key, map) => {
-            let text = crate::text::trim_whitespaces(get(key)?.as_str()?);
-            if text.is_empty() {
-                return None;
+        Read::Bool(key, map) => transformed(map, &Value::Bool(object_bool(get(key))?)),
+        Read::Text(key, map) => match get(key)? {
+            Value::String(text) => {
+                let text = crate::text::trim_whitespaces(text);
+                if text.is_empty() {
+                    return None;
+                }
+                transformed(map, &json!(text))
             }
-            transformed(map, &json!(text), false)
-        }
+            // A choice classic stores as a bool for its older values (reorder: off/notifications).
+            Value::Bool(flag) => transformed(map, &Value::Bool(*flag)),
+            _ => None,
+        },
         Read::Number(key) => get(key).filter(|value| value.is_number()).cloned(),
         Read::SearchTemplate => {
             if get(SEARCH_ENGINE_KEY)?.as_str()? != "custom" {
@@ -580,12 +588,10 @@ fn read_source(read: Read, source: &Value) -> Option<Value> {
             }
             search_template(get(SEARCH_TEMPLATE_KEY)?)
         }
-        Read::SearchEngine => {
-            let has_template = get(SEARCH_TEMPLATE_KEY).and_then(search_template).is_some();
-            transformed(Map::SearchEngine, get(SEARCH_ENGINE_KEY)?, has_template)
-        }
+        Read::SearchEngine => get(SEARCH_ENGINE_KEY).filter(|value| value.is_string()).cloned(),
         Read::Sound => match get(SOUND_KEY)?.as_str()? {
-            "custom" => {
+            // Classic's custom sound is `custom_file` (`custom` in older builds) and its file.
+            "custom_file" | "custom" => {
                 let path = crate::text::trim_whitespaces(get(SOUND_FILE_KEY)?.as_str()?);
                 (!path.is_empty()).then(|| json!(path))
             }
@@ -642,6 +648,15 @@ pub fn preference_edits(
         let Some(row) = schema.row_at(&next) else { continue };
         if schema::accepts(row, &value, &domains).is_err() || row.default.as_ref() == Some(&value) {
             continue;
+        }
+        if preference.next == ENGINE && value.as_str() == Some("custom") {
+            let written: Vec<PathEdit> = edits
+                .iter()
+                .map(|(path, value): &(Vec<String>, Value)| (path.clone(), Some(value.clone())))
+                .collect();
+            if !has_template(&file, &written) {
+                continue;
+            }
         }
         edits.push((next, value));
     }

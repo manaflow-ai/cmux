@@ -256,9 +256,11 @@ fn a_custom_engine_without_a_template_stays() {
 #[test]
 fn more_classic_file_keys_come_over() {
     let file = json!({
-      "app": { "appearance": "dark", "preferredEditor": "zed", "warnBeforeQuit": false,
+      "app": { "appearance": "dark", "preferredEditor": "code --wait", "warnBeforeQuit": false,
                "systemWideHotkeyEnabled": true },
-      "automation": { "claudeBinaryPath": "/opt/claude", "workspaceAutoNaming": false },
+      "automation": { "claudeBinaryPath": "/opt/claude", "workspaceAutoNaming": false,
+                      "agentAutoResume": false },
+      "terminal": { "autoResumeAgentSessions": false },
       "integrations": { "claudeCode": { "customClaudePath": "/usr/local/bin/claude" } },
       "sidebar": { "activeTabIndicatorStyle": "solidFill" },
       "markdown": { "fontSize": 18 },
@@ -267,12 +269,11 @@ fn more_classic_file_keys_come_over() {
     let root = applied(&file, &rename_edits(&file));
     let expected = [
         ("appearance.mode", json!("dark")),
-        ("files.textEditor", json!("zed")),
         ("app.warnBeforeQuitShortcut", json!(false)),
         ("app.globalHotKey", json!(true)),
         // The first classic key for a next key wins.
         ("agents.providers.claude.path", json!("/usr/local/bin/claude")),
-        ("workspaces.autoName", json!(false)),
+        ("sessions.resumeAgents", json!(false)),
         ("workspaceColors.indicatorStyle", json!("fill")),
         ("markdown.font.size", json!(18)),
         ("editor.wordWrap", json!("on")),
@@ -288,9 +289,16 @@ fn more_classic_file_keys_come_over() {
         "automation.claudeBinaryPath",
         "fileEditor.wordWrap",
         "markdown.fontSize",
+        "terminal.autoResumeAgentSessions",
     ] {
         assert_eq!(at(&root, gone), None, "{gone}");
     }
+    // Different in effect, so they stay classic's: an editor command is not an app name,
+    // AI naming is not naming from tabs, resume after errors is not resume after a restart.
+    assert_eq!(at(&root, "files.textEditor"), None);
+    assert_eq!(at(&root, "app.preferredEditor"), Some(&json!("code --wait")));
+    assert_eq!(at(&root, "workspaces.autoName"), None);
+    assert_eq!(at(&root, "automation.agentAutoResume"), Some(&json!(false)));
 }
 
 /// A classic user who changed settings in classic's Settings window: every
@@ -304,7 +312,8 @@ fn classic_settings_window_choices_come_over() {
         "focusHistoryIncludesPanesAndTabs": true,
         "equalizeSplitsOnCreate": false,
         "preferredEditorCommand": "code",
-        "workspaceAutoReorderOnNotification": "off",
+        // As classic stores it: off and notifications are bools, agentActivity a string.
+        "workspaceAutoReorderOnNotification": false,
         "confirmQuit": "never",
         "warnBeforeQuitShortcut": false,
         "warnBeforeClosingTabShortcut": false,
@@ -315,6 +324,9 @@ fn classic_settings_window_choices_come_over() {
         "claudeCodeCustomClaudePath": "/opt/bin/claude",
         "workspaceAutoNamingEnabled": false,
         "agentAutoResumeEnabled": false,
+        "terminal.autoResumeAgentSessions": false,
+        "notificationSound": "custom_file",
+        "notificationSoundCustomFilePath": "/Users/me/Sounds/ding.aiff",
         "browserSearchEngine": "custom",
         "browserCustomSearchEngineURLTemplate": "https://s.example/?q={query}",
         "browserSearchSuggestionsEnabled": false,
@@ -348,7 +360,6 @@ fn classic_settings_window_choices_come_over() {
         ("workspaces.newPlacement", json!("bottom")),
         ("navigation.history.scope", json!("everything")),
         ("layout.splitSizing", json!("halve")),
-        ("files.textEditor", json!("code")),
         ("notifications.attention.moveToTop", json!(false)),
         ("app.confirmQuit", json!(false)),
         ("app.warnBeforeQuitShortcut", json!(false)),
@@ -358,8 +369,8 @@ fn classic_settings_window_choices_come_over() {
         ("app.showMenuBarIcon", json!(false)),
         ("shortcuts.showModifierHoldHints", json!(false)),
         ("agents.providers.claude.path", json!("/opt/bin/claude")),
-        ("workspaces.autoName", json!(false)),
         ("sessions.resumeAgents", json!(false)),
+        ("notifications.sound", json!("/Users/me/Sounds/ding.aiff")),
         ("browser.searchEngine", json!("custom")),
         ("browser.customSearchEngine.search", json!("https://s.example/?q=%s")),
         ("browser.omnibar.remoteSuggestions", json!(false)),
@@ -390,10 +401,19 @@ fn classic_settings_window_choices_come_over() {
     assert_eq!(at(&root, "window.titlebar"), None);
     // Consent is never carried: telemetry stays off until the person turns it on here.
     assert_eq!(at(&root, "app.sendAnonymousTelemetry"), None);
+    // Different in effect: not read.
+    assert_eq!(at(&root, "files.textEditor"), None);
+    assert_eq!(at(&root, "workspaces.autoName"), None);
+    let unread = [
+        "sendAnonymousTelemetry",
+        "preferredEditorCommand",
+        "workspaceAutoNamingEnabled",
+        "agentAutoResumeEnabled",
+    ];
     // Every key the table reads is one the app is told to read.
     let keys = preference_keys();
     for key in own.as_object().into_iter().flat_map(|members| members.keys()) {
-        assert!(key == "sendAnonymousTelemetry" || keys.contains(&key.as_str()), "{key}");
+        assert!(unread.contains(&key.as_str()) || keys.contains(&key.as_str()), "{key}");
     }
     // Once: the next run writes nothing.
     let recorded: BTreeSet<String> = import.done.iter().cloned().collect();
@@ -402,17 +422,59 @@ fn classic_settings_window_choices_come_over() {
 }
 
 #[test]
-fn a_custom_sound_is_its_file_and_values_next_refuses_stay() {
+fn values_next_refuses_or_cannot_use_stay() {
     let import = preference_edits(
         &BTreeSet::new(),
         &json!({}),
         &[json!({
-            "notificationSound": "custom",
+            // A custom sound with no file.
+            "notificationSound": "custom_file",
             "notificationSoundCustomFilePath": "",
             "appearanceMode": "sepia",
+            // A custom engine whose template is not a URL next takes.
             "browserSearchEngine": "custom",
+            "browserCustomSearchEngineURLTemplate": "search?q={query}",
             "confirmQuit": "maybe",
         })],
     );
     assert!(import.edits.is_empty(), "{:?}", import.edits);
+}
+
+#[test]
+fn a_custom_engine_needs_a_template_in_the_end() {
+    let source = json!({
+        "browserSearchEngine": "custom",
+        "browserCustomSearchEngineURLTemplate": "https://s.example/?q={query}",
+    });
+    // The file's own empty template wins, so the engine would search with Google: it stays unset.
+    let file = json!({ "browser": { "customSearchEngine": { "search": "" } } });
+    assert!(preference_edits(&BTreeSet::new(), &file, &[source.clone()]).edits.is_empty());
+    // The file's own template serves the classic engine.
+    let file =
+        json!({ "browser": { "customSearchEngine": { "search": "https://mine.example/?q=%s" } } });
+    let import = preference_edits(&BTreeSet::new(), &file, &[source]);
+    assert_eq!(import.edits, vec![(owned(&["browser", "searchEngine"]), json!("custom"))]);
+    // In cmux.json: a template next refuses keeps both classic keys.
+    let file = json!({ "browser": { "defaultSearchEngine": "custom",
+                                    "customSearchEngineURLTemplate": "search?q={query}" } });
+    let root = applied(&file, &rename_edits(&file));
+    assert_eq!(at(&root, "browser.searchEngine"), None);
+    assert_eq!(at(&root, "browser.defaultSearchEngine"), Some(&json!("custom")));
+}
+
+#[test]
+fn reorder_reads_classics_bool_and_string() {
+    let read = |stored: Value| {
+        preference_edits(
+            &BTreeSet::new(),
+            &json!({}),
+            &[json!({ "workspaceAutoReorderOnNotification": stored })],
+        )
+        .edits
+    };
+    let off = vec![(owned(&["notifications", "attention", "moveToTop"]), json!(false))];
+    assert_eq!(read(json!(false)), off);
+    // On is next's default: nothing to write.
+    assert!(read(json!(true)).is_empty());
+    assert!(read(json!("agentActivity")).is_empty());
 }
