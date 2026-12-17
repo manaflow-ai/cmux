@@ -2,7 +2,7 @@
 // "Set Up cmux" on Home (goal next-first-run-setup): the card in each look, on a stage shaped like
 // Home's chat column with the composer under it, in three states: a fresh Mac (nothing installed), a
 // Mac with classic cmux's session, and one row left; and the cmux Classic row's own states (the launch's
-// classic import asks there: still open, answered).
+// classic import brings every workspace over without asking; the row reports it).
 import { componentEntry } from "../../gallery/format";
 import { cardStrings } from "./strings";
 import { SetupCard, type SetupLook } from "./SetupCard";
@@ -173,18 +173,18 @@ export default componentEntry<Props>({
       fresh:
         "Recommended (ships): every row in one card, a Settings list. Everything visible at once, one card, nothing hidden behind earlier steps.",
       classic:
-        "Ships: a Classic user's first run is this same card; the launch's classic import asks on its cmux Classic row (app, save time, what Import also does), not in a dialog beside it.",
+        "A Classic user's first run is this same card. The launch now imports without asking, so the row shows Importing, never this unanswered state.",
     }),
     "rows-classic-open": {
       note: "The classic app that saved is still open: the row says this is its autosave and to quit it first, as the import dialog did.",
       props: { look: "rows", fixture: "classicOpen" },
     },
     "rows-classic-declined": {
-      note: "Skip is a No the migration keeps: the row says where to import later, and its slot swaps to the done mark in place.",
+      note: "An earlier launch's Skip, kept by the migration: the row says where to import later. A launch no longer asks, so no new Skip is made.",
       props: { look: "rows", fixture: "classicDeclined" },
     },
     "rows-classic-importing": {
-      note: "After Import, the row reads Importing with its busy mark until the import finishes: Imported never shows before the workspaces exist.",
+      note: "Ships: the launch brings every classic workspace over without asking; the row reads Importing with its busy mark until the import finishes, and Imported never shows before the workspaces exist.",
       props: { look: "rows", fixture: "classicImporting" },
     },
     "checklist-classic-open": {

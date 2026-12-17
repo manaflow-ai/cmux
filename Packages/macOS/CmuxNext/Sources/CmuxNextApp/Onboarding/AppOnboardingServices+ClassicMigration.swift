@@ -38,8 +38,7 @@ extension AppOnboardingServices {
         }
     }
 
-    /// The launch's run: after restore, once per classic save, without asking: every classic workspace comes over by
-    /// default (``FirstRunSetup/classicMigration(seam:offer:imported:_:)``). Never throws: a failure is logged, and when classic left a session
+    /// The launch's run: after restore, once per classic save, without asking (``FirstRunSetup/classicMigration(seam:offer:imported:_:)``). Never throws: a failure is logged, and when classic left a session
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
     /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
