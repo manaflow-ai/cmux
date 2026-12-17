@@ -105,14 +105,17 @@ nonisolated enum GhosttyInput {
 
     /// Arrow keys still move the cursor after an IME commits on them.
     /// Plain Left is excluded because Korean IMEs already leave the caret.
-    static func shouldReplayAfterCommit(_ event: NSEvent) -> Bool {
+    /// Any other key is replayed only when the input method passed it on
+    /// (`doCommand(by:)`): Korean commits, then passes Return, Backspace and
+    /// Escape on; Japanese keeps the Return that confirms a conversion.
+    static func shouldReplayAfterCommit(_ event: NSEvent, passedOn: Bool) -> Bool {
         switch Int(event.keyCode) {
         case kVK_DownArrow, kVK_RightArrow, kVK_UpArrow:
             return true
         case kVK_LeftArrow:
             return !event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command])
         default:
-            return false
+            return passedOn
         }
     }
 
