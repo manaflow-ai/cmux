@@ -1,4 +1,53 @@
 {
-  "_comment": "Fast-tier entries that failed then passed (FLAKY). They still run and report but do not gate. Add {name, owner, bead, since} in the owner's PR; remove the entry in the PR that fixes it, after 20 passing runs (fast-tier.py --only NAME --repeat 20).",
-  "entries": []
+  "_comment": "Fast-tier entries that failed then passed (FLAKY). They still run and report but do not gate. Add {name, owner, bead, since} in the owner's PR; remove the entry in the PR that fixes it, after 20 passing runs (fast-tier.py --only NAME --repeat 20). CmuxMobileKit simulator tests are `ios-kit:TARGET/SUITE/test()` entries (a suite or target holds all of its tests) and also need `expires` (YYYY-MM-DD, UTC; past it the test gates again) and a root-cause `note`: ci/steps.toml's ios-kit step reads them through scripts/cmux-next/kit_quarantine.py.",
+  "entries": [
+    {
+      "name": "ios-kit:CmuxMobileWorkspacesTests/WorkspacesMinuteTickTests/aMinuteTickRebuildsNoRowOfAListInATabThatIsNotSelected()",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "Read isShowing after a fixed 5 x 30 ms settle() following a tab switch; on a slow runner the switch had not landed. Fixed here: it waits on the clock's state (settle(showing:)). Remove after 20 passing runs."
+    },
+    {
+      "name": "ios-kit:CmuxMobileWorkspacesTests/QuickSlideStillPaceTests/theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged()",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "until(10) for the other tab's still, then 3 s and 4 x 700 ms wall-clock windows count draws; a loaded runner misses the still or draws in the window. Follow-up: wait on the store's render event."
+    },
+    {
+      "name": "ios-kit:CmuxMobileShellTests/WorkspaceOverPageTests/theStackShowsTheLinkedPageWhenSwiftUIAppliesEachChangeAtOnce()",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "drain(1) then drain(3) for the navigation stack to reach 2 view controllers; SwiftUI applied the push later than 3 s on a slow runner. Follow-up: wait on the hosted stack appearing."
+    },
+    {
+      "name": "ios-kit:CmuxMobileLiveTests/PushRegistrationTests/failedWriteStillReconcilesNewerPreferences()",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "Exceeded Swift Testing's 1-minute allowance: an await after server.release(failing: true) (waitUntilHeld or pending?.value) never resumed. Follow-up: find the await that is not resumed."
+    },
+    {
+      "name": "ios-kit:CmuxMobileLiveTests/FeedReaderPlaceTests/aReplysLinesNeverShowItsFieldUnderTheKeyboard(_:)",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "Layout settled on a run-loop turn count; on a slow runner the reveal had not committed (field bottom 840 pt against 564 pt). Follow-up: wait on the reveal's committed layout."
+    },
+    {
+      "name": "ios-kit:CmuxMobileLiveTests/FeedWebEngineBoundTests/aRowThatScrollsInAndMeasuresCostsTheMovingFeedNoFrame()",
+      "owner": "rfd-lead-ci-reliability",
+      "bead": "https://github.com/manaflow-ai/cmux/issues/86106",
+      "since": "2026-12-16",
+      "expires": "2026-12-30",
+      "note": "Measured alone: a fixed 16.7 ms frame CPU budget fails on a loaded runner. Follow-up: a budget relative to the runner's measured baseline."
+    }
+  ]
 }
