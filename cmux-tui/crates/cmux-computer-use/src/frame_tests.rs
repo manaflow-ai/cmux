@@ -79,9 +79,8 @@ fn native_size_encoded_png_preserves_pixels_and_geometry() {
     assert_eq!(encoded.geometry.height, 30);
     assert_eq!(encoded.geometry.points_per_pixel, 0.5);
     assert_eq!(encoded.digest, fnv(&expected.rgba));
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.png_base64.unwrap())
-        .unwrap();
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(encoded.png_base64.unwrap()).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder.read_info().unwrap();
     let mut decoded = vec![0; expected.rgba.len()];
@@ -105,7 +104,7 @@ fn profile_frame_stages() {
             pixel.copy_from_slice(&[
                 ((x / 8 + y / 4) % 256) as u8,
                 ((x / 3 + y / 16) % 256) as u8,
-                if (x / 12 + y / 20) % 2 == 0 { 32 } else { 224 },
+                if (x / 12 + y / 20).is_multiple_of(2) { 32 } else { 224 },
                 255,
             ]);
         }
@@ -115,44 +114,45 @@ fn profile_frame_stages() {
             width: f64::from(width) / 8.0,
             height: f64::from(height) / 8.0,
         }];
-        let mut timings = [[0.0_f64; 7]; 7];
-        for run in 0..7 {
+        let mut runs = [[0.0_f64; 7]; 7];
+        for run in &mut runs {
             let mut raw = source.clone();
             let start = Instant::now();
             let cloned = black_box(raw.rgba.clone());
-            timings[0][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[0] = start.elapsed().as_secs_f64() * 1000.0;
             drop(cloned);
 
             let start = Instant::now();
             black_box(redact(&mut raw, &rects));
-            timings[1][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[1] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let (w, h, pixels) = black_box(downscale_pixels(&raw, DEFAULT_MAX_EDGE));
-            timings[2][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[2] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let digest = black_box(fnv(&pixels));
-            timings[3][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[3] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let png = black_box(encode_png(w, h, &pixels).unwrap());
-            timings[4][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[4] = start.elapsed().as_secs_f64() * 1000.0;
 
             let start = Instant::now();
             let b64 = black_box(base64::engine::general_purpose::STANDARD.encode(&png));
-            timings[5][run] = start.elapsed().as_secs_f64() * 1000.0;
+            run[5] = start.elapsed().as_secs_f64() * 1000.0;
             drop(pixels);
             drop((png, b64, raw));
 
             let input = source.clone();
             let start = Instant::now();
-            let unchanged = black_box(
-                process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap(),
-            );
-            timings[6][run] = start.elapsed().as_secs_f64() * 1000.0;
+            let unchanged =
+                black_box(process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap());
+            run[6] = start.elapsed().as_secs_f64() * 1000.0;
             assert!(unchanged.unchanged && unchanged.png_base64.is_none());
         }
+        let mut timings: [[f64; 7]; 7] =
+            std::array::from_fn(|stage| std::array::from_fn(|r| runs[r][stage]));
         let names = ["clone", "redact", "resize", "hash", "png", "base64", "unchanged_pipeline"];
         for (name, samples) in names.into_iter().zip(&mut timings) {
             samples.sort_by(f64::total_cmp);
@@ -225,8 +225,7 @@ fn metadata_observations_preserve_redacted_digest_and_mapping() {
     for max_edge in [20, 100] {
         let full = process_observation(raw.clone(), &rects, max_edge, None, true).unwrap();
         let before = png_encodes();
-        let metadata =
-            process_observation_metadata(raw.clone(), &rects, max_edge, None).unwrap();
+        let metadata = process_observation_metadata(raw.clone(), &rects, max_edge, None).unwrap();
         assert_eq!(metadata.geometry, full.geometry);
         assert_eq!(metadata.digest, full.digest);
         assert_eq!(metadata.redacted, full.redacted);
@@ -257,12 +256,7 @@ fn rounded_resize_preserves_both_axes_at_negative_origins() {
     let edge = g.to_global(37.0, 28.0);
     assert!((edge.x - (-150.0 + 103.0 / 1.25)).abs() < 1e-9);
     assert!((edge.y - (-80.0 + 77.0 / 1.25)).abs() < 1e-9);
-    let r = Rect {
-        x: -150.0,
-        y: -80.0,
-        width: 103.0 / 1.25,
-        height: 77.0 / 1.25,
-    };
+    let r = Rect { x: -150.0, y: -80.0, width: 103.0 / 1.25, height: 77.0 / 1.25 };
     assert_eq!(g.to_pixels(&r), Rect { x: 0.0, y: 0.0, width: 37.0, height: 28.0 });
 }
 
@@ -279,10 +273,7 @@ fn seeded_resize_geometry_preserves_target_positions() {
         let h = 25 + next() % 99;
         let scale = [1.0, 1.25, 1.5, 2.0][(next() >> 16) as usize % 4];
         let max_edge = 17 + next() % 31;
-        let origin = Point {
-            x: (next() % 400) as f64 - 200.0,
-            y: (next() % 400) as f64 - 200.0,
-        };
+        let origin = Point { x: (next() % 400) as f64 - 200.0, y: (next() % 400) as f64 - 200.0 };
         let mut raw = frame(w, h, scale);
         raw.origin = origin;
         let g = process(raw, &[], max_edge, None, false).unwrap().geometry;

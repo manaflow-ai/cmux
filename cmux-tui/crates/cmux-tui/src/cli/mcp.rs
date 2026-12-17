@@ -2037,11 +2037,7 @@ fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
         "protocolVersion": acpmux::secret_mcp::protocol_version(params),
         "capabilities": {"tools": {"listChanged": list_changed}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": format!(
-            "{} {}",
-            if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
-            acpmux::agent_tools::ASKING_RULE,
-        ),
+        "instructions": if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
     })
 }
 

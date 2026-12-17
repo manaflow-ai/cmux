@@ -8,8 +8,8 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
 - **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
-  defaults to on for new installations and upgrades without a saved choice. An explicit choice survives an update
-  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings → Help → Diagnostics.
+  defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
+  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
   Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
   Here, `TestFlight` in a build configuration means cmux INTERNAL.
 - **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
@@ -429,7 +429,7 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
