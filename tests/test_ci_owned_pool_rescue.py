@@ -4974,6 +4974,7 @@ class Nightly(unittest.TestCase):
         self.assertEqual(rescue.assess([plain], now=now, budget_seconds=90, reserved=True).action, "rescue")
         self.assertEqual(rescue.reserved_runner({"labels": [TRUSTED, "glaeda-runner-x"]}), "glaeda-runner-x")
         self.assertIsNone(rescue.reserved_runner({"labels": [TRUSTED]}))
+        self.assertEqual(rescue.reserved_runner({"labels": [TRUSTED, "cmux-runner-x"]}), "cmux-runner-x")
 
     def test_a_superseded_main_commit_is_never_rerun(self):
         # On main: a newer push run that is already running or done, not pending.
