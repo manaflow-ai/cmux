@@ -85,13 +85,9 @@ extension HomeService {
                                   prefersLocal: prefersLocalChief)
     }
 
-    /// Chief off (Work Style: Terminals): no brain host; nothing opens Home or Chief for the person (launch, Meet Chief, Cmd-I).
-    var chiefOff: Bool { services.settings?.snapshot.terminalFirst ?? false }
-
     /// A change of the Engine row re-runs the Chief tab check. The stream emits only the engine id
     /// (a `String`, so repeats drop), not every cmux.json change that replaces the snapshot.
     func observeChiefEngine() {
-        brain.followOff { [weak self] in self?.chiefOff ?? false } // a Chief turned off never starts (ChiefBrainKeeper.followOff)
         let local = services.machines.local
         // task-owner: lives as long as the service; event-driven (Observation)
         chiefEngineObservation = Task { [weak self] in

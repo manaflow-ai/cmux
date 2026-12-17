@@ -18,7 +18,6 @@ extension AppServices: WindowDockHost {
     var dockFrames: [any WindowDockFrame] { windows.controllers }
     var chiefDockOpensBeside: Bool { (settings?.snapshot.chiefDockOpenBeside ?? ChiefDockSetting.openBesideDefault) && !home.dock.isClassic }
     var chiefHomeIsClassic: Bool { home.dock.isClassic }
-    var chiefOff: Bool { home.chiefOff }
     func chiefHome(in windowID: String) -> String? { windowHomes.home(in: windowID)?.id }
     func chiefMakeHome(in windowID: String) async -> String? { await windowHomes.show(in: windowID)?.id }
     func chiefShowHome() -> Bool { AppActions.showHome(self) }

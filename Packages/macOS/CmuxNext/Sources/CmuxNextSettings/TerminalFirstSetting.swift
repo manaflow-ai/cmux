@@ -4,14 +4,12 @@
 /// - Chief does not run: no Chief host, no Home or Chief chat opened for the person, no Meet Chief;
 /// - every new workspace, window and space a person opens starts with a terminal, never the New Tab page;
 /// - Cmd-T opens a terminal and splits keep the terminal.
-/// Every create path reads ``CmuxConfigSnapshot/terminalFirst``, so a new entry point cannot forget it. The launch asks
+/// Every create path reads ``isOn(_:)``, so a new entry point cannot forget it. The launch asks
 /// Agents First or Terminal First once (`WorkStyleAsk`), and Make cmux Yours writes the same value.
 public nonisolated enum TerminalFirstSetting {
     /// UserDefaults: the launch asked Agents First or Terminal First on this install (first run or update).
     public static let askedKey = "workStyle.asked"
-}
 
-extension CmuxConfigSnapshot {
-    /// Work Style is Terminals (`tabs.newTabTemplate` `terminal`).
-    public var terminalFirst: Bool { newTabTemplate == .terminal }
+    /// Work Style is Terminals (`tabs.newTabTemplate` `terminal`) in `snapshot`; off with no settings yet.
+    public static func isOn(_ snapshot: CmuxConfigSnapshot?) -> Bool { snapshot?.newTabTemplate == .terminal }
 }

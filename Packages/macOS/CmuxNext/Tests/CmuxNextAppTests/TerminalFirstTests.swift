@@ -97,7 +97,7 @@ struct TerminalFirstTests {
         let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
         #expect(file.value(at: ["tabs", "newTabTemplate"])?.stringValue == "terminal")
         #expect(file.value(at: ["appearance", "density"])?.stringValue == "compact", "the person's other settings stay")
-        #expect(settings.snapshot.terminalFirst)
+        #expect(TerminalFirstSetting.isOn(settings.snapshot))
 
         // Answered: the next launch does not ask again.
         #expect(await WorkStyleAsk.askOnce(settings: settings, launchAsks: true, in: nil, defaults: defaults, present: answer(WorkStyleAsk.agentFirstButton)) == nil)
@@ -113,7 +113,7 @@ struct TerminalFirstTests {
         }
         #expect(dismissed == nil)
         #expect(WorkStyleAsk.shouldAsk(fresh.snapshot, launchAsks: true, defaults: defaults), "nobody answered: ask on the next launch")
-        #expect(!fresh.snapshot.terminalFirst)
+        #expect(!TerminalFirstSetting.isOn(fresh.snapshot))
 
         let (set, setURL) = try await Self.settings(#"{"tabs":{"newTabTemplate":"minimal"}}"#)
         defer { try? FileManager.default.removeItem(at: setURL.deletingLastPathComponent()) }

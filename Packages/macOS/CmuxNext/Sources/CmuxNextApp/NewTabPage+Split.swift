@@ -7,6 +7,7 @@ import CmuxNextDaemonService
 import CmuxNextTabs
 import Foundation
 import enum CmuxNextLayout.NewChatPlacement
+import CmuxNextSettings
 
 /// Split Right/Down from a browser tab, the New Tab page or an agent chat (cx-jfo7): the new pane
 /// opens on the New Tab page instead of a terminal. One daemon commit makes the page in the new pane
@@ -21,7 +22,7 @@ extension NewTabPage {
 
     /// Whether a person's split or new column opens the New Tab page (browser, page, chat, Home; terminal stays terminal).
     static func opensPage(for pane: PaneController?, byPerson: Bool) -> Bool {
-        guard byPerson, let pane, pane.services.settings?.snapshot.terminalFirst != true,
+        guard byPerson, let pane, !TerminalFirstSetting.isOn(pane.services.settings?.snapshot),
               let (key, tab) = currentTab(in: pane) else { return false }
         return tab.map { HomeService.isHomeTab(page: $0.page, app: $0.appTab?.app) } == true || NewTabKind.of(key, tab: tab, services: pane.services, machine: pane.daemon.machineID) != .terminal
     }

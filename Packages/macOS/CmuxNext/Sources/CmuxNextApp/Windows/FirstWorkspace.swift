@@ -1,6 +1,7 @@
 import CmuxNextDaemon
 import CmuxNextHome
 import CmuxNextHomeEngine
+import CmuxNextSettings
 
 /// The launch's first workspace (`WindowManager.restore`) when the tree has no workspace of
 /// the user's own. The launch rule decides (cmux-window-rules `launch::fresh_landing`, through
@@ -19,7 +20,7 @@ struct FirstWorkspaceLaunch {
         let home = manager.services.home, store = manager.services.daemon.store, local = manager.services.machines.local
         let opens = await FirstWorkspaceLanding().opens({
             home.ensure.freshFacts(emptyTree: store.workspaces.needsFirstWorkspace(leftover: leftover, home: home.homeWorkspaceID),
-                                   classicHome: home.dock.isClassic || home.chiefOff, homeEnsured: home.homeWorkspaceID != nil,
+                                   classicHome: home.dock.isClassic || TerminalFirstSetting.isOn(manager.services.settings?.snapshot), homeEnsured: home.homeWorkspaceID != nil,
                                    homeListed: home.homeWorkspace != nil, canEnsure: local.supports(DaemonCapability.workspaceKind.rawValue))
         }, listed: { home.homeWorkspace?.id })
         switch opens {

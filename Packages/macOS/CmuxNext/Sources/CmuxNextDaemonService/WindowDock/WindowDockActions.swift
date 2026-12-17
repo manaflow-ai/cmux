@@ -27,7 +27,9 @@ public struct WindowDockActions {
     ]
 
     /// - Parameter host: The app's windows, Home and tab moves (`AppServices`).
-    public init(host: any WindowDockHost) { self.host = host }
+    /// Chief is off (Settings > General > Work Style: Terminals): Show/Hide Chief and the any-app Chief key refuse.
+    let chiefOff: @MainActor () -> Bool
+    public init(host: any WindowDockHost, chiefOff: @escaping @MainActor () -> Bool = { false }) { self.host = host; self.chiefOff = chiefOff }
 
     /// Binds every dock action into `registry`.
     public func bind(into registry: ActionRegistry) {
@@ -91,10 +93,10 @@ public struct WindowDockActions {
     }
 
     private func bindWindowDock(into registry: ActionRegistry) {
-        let host = host
+        let host = host, chiefOff = chiefOff
         registry.bindEffect("home.openChiefDock") { invocation in
             guard let frame = host.dockFrame(invocation) else { return .refused(RefusalStrings.noWindowOpen) }
-            return Self.openChiefDock(in: frame, host, registry, origin: invocation.origin)
+            return Self.openChiefDock(in: frame, host, registry, origin: invocation.origin, chiefOff: chiefOff())
         }
         // Undock Chief (cmux#37372): a docked Chief panel floats again over the stage, shown.
         registry.bindEffect("home.undockChief") { invocation in
@@ -105,7 +107,7 @@ public struct WindowDockActions {
         // or hides where the person is, cmux staying behind. Else cmux comes forward; a Chief already showing there
         // takes the keys, else Show/Hide Chief runs (it hides the panel only when cmux was in front).
         registry.bindEffect("home.showHideChiefFromAnyApp") { invocation in
-            if host.chiefOff { return .refused(RefusalStrings.chiefOff) } // Terminal-First: the global key never brings Chief back
+            if chiefOff() { return .refused(RefusalStrings.chiefOff) } // Terminal-First: the global key never brings Chief back
             if !host.chiefHomeIsClassic, let frame = host.dockFrame(invocation), frame.frameChiefPanel.dockedEdge == nil,
                frame.toggleChiefPanel() { return .done }
             let wasBehind = host.chiefBringAppForward()
@@ -150,8 +152,8 @@ public struct WindowDockActions {
     /// Chief opens over the workspace the window shows (its page only in a window that shows nothing). Classic Home
     /// has no Home workspace: Go to Home runs instead.
     private static func openChiefDock(in frame: any WindowDockFrame, _ host: any WindowDockHost, _ registry: ActionRegistry,
-                                      origin: ActionOrigin) -> ActionEffect {
-        guard !host.chiefOff else { return .refused(RefusalStrings.chiefOff) } // Terminal-First (Work Style: Terminals)
+                                      origin: ActionOrigin, chiefOff: Bool = false) -> ActionEffect {
+        guard !chiefOff else { return .refused(RefusalStrings.chiefOff) } // Terminal-First (Work Style: Terminals)
         guard !host.chiefHomeIsClassic else {
             return host.chiefShowHome() ? .done : .refused(RefusalStrings.chiefDockUnavailable, quiet: true)
         }

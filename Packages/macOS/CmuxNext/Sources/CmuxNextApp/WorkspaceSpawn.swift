@@ -20,11 +20,8 @@ extension WindowManager {
     /// the workspace id (`WorkspaceSpawner.start`).
     func startWorkspace(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String? = nil,
                         frame: CGRect? = nil) -> () async throws -> String {
-        WorkspaceSpawner(windows: self, spawn: terminalFirst(spawn), daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
+        WorkspaceSpawner(windows: self, spawn: spawn.terminalFirst(TerminalFirstSetting.isOn(services.settings?.snapshot)), daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
     }
-
-    /// Every create passes here, so Terminal-First (Work Style: Terminals) reaches each entry point (``WorkspaceSpawn/terminalFirst(_:)``).
-    func terminalFirst(_ spawn: WorkspaceSpawn) -> WorkspaceSpawn { spawn.terminalFirst(services.settings?.snapshot.terminalFirst == true) }
 }
 
 /// One workspace create: one terminal, or the New Tab page

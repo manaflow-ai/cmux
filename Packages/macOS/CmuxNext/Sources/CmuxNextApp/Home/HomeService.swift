@@ -263,7 +263,7 @@ final class HomeService {
             }
         }
         observeActivation()
-        observeChiefEngine() // and Chief off (Work Style: Terminals), before the owner connects
+        observeChiefEngine()
         observeChiefTeleport()
         observeFeedRows()
         // The active team behind the list's teammate rows and New Message's To:, read again once
