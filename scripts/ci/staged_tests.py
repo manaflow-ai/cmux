@@ -42,9 +42,11 @@ its own test: it can only match bytes cmux-infra already merged.
       (2026-12-15) could not push its tests/test_ci_runner_set.py edit, and its land gates ran feat-cmux-next's copy
       against its moved runs-on. Staging the local bytes is no wider: the staged copy is reviewed in the cmux-infra
       pull request either way, and the land gate keeps the tree's copy only when it is those exact bytes (RFD 0284).
-  staged_tests.py promote --cmux DIR [--infra DIR]
+  staged_tests.py promote --cmux DIR [--infra DIR] [--no-lints]
       Once cmux holds a staged copy's bytes (the cmux PR landed), move it over cmux/tests/X and drop every staged
-      copy of X with those bytes; other pull requests' copies of X stay.
+      copy of X with those bytes; other pull requests' copies of X stay. Infra's lints (tools/ws_check_lints.py) judge
+      the result: a copy that fails them is undone, stays staged and exits 1 naming it (cmux-infra#9735 promoted 58
+      copies and left main's `lints 2 of 4` red).
 
 Several cmux pull requests may edit the same guarded test: cmux/staged/tests/X is the first copy and each further one
 is cmux/staged/tests/X.pr-N.staged (`stage --pr N`). A tree keeps its tests/X when it equals ANY staged copy.
@@ -688,21 +690,79 @@ def stage(infra: Path, versions: dict[str, bytes], pr: int | None = None, base: 
     return wrote
 
 
-def promote(infra: Path, cmux: Path) -> list[str]:
+LINTS = "tools/ws_check_lints.py"  # the infra lints a promoted copy must pass: ws-check's, run on the checkout's change
+LINT_BUDGET_S = 900
+
+
+def infra_lints(infra: Path) -> str | None:
+    """None when the infra lints (tools/ws_check_lints.py, run on INFRA's uncommitted change) pass or INFRA has none;
+    else their output's tail. Any non-zero exit refuses: a run that finished nothing is not a pass."""
+    script = infra / LINTS
+    if not script.is_file():
+        return None
+    try:
+        p = run_bounded([sys.executable, "-I", str(script), "--base", "origin/main"], cwd=infra, capture_output=True,
+                        text=True, timeout=LINT_BUDGET_S)
+    except subprocess.TimeoutExpired:
+        return f"infra lints did not finish in {LINT_BUDGET_S} s"
+    return None if p.returncode == 0 else ((p.stdout or "") + (p.stderr or ""))[-3000:]
+
+
+def promote(infra: Path, cmux: Path, lints=None, refused: list | None = None) -> list[str]:
     """Move each staged copy whose bytes cmux now holds over cmux/tests and drop every staged copy of that test with
-    those bytes; copies with other bytes stay for their pull requests (they restage after rebasing)."""
+    those bytes; copies with other bytes stay for their pull requests (they restage after rebasing).
+
+    cmux/tests/X is judged by infra's lints, and cmux's bytes were written for cmux's contract: cmux-infra#9735
+    promoted 58 copies at once and main's `lints 2 of 4` went red on test_serve_forever_poll (four copies with a
+    default serve_forever poll; cmux-infra#9758 fixed one more for test_isolated_imports). So with LINTS (a callable
+    (infra) -> None or the failure text; main passes infra_lints) the promotion is written and judged; a red one is
+    undone and its copy stays staged: all of it when the batch is green, else file by file, each refused one appended
+    to REFUSED as (rel, why). A copy that fails infra's lints stays staged until its bytes pass them."""
     root = infra / "cmux" / STAGED
     read = tree_reader(cmux)
-    done = []
-    for rel in kept(root, read):
+
+    def apply(rel: str):
+        """Write cmux's REL over infra's and drop the landed staged copies; return the undo."""
         data = read(rel)
         digest = sha256(data)
-        (infra / "cmux" / rel).write_bytes(data)
+        target = infra / "cmux" / rel
+        was = target.read_bytes() if target.is_file() else None
+        dropped = []
         for f, d in staged_copies(root)[rel].items():
             if d == digest:
-                f.unlink()
-                base_path(f).unlink(missing_ok=True)
-        done.append(rel)
+                dropped.append((f, f.read_bytes(), base_path(f).read_bytes() if base_path(f).is_file() else None))
+        target.write_bytes(data)
+        for f, _, _ in dropped:
+            f.unlink()
+            base_path(f).unlink(missing_ok=True)
+
+        def undo() -> None:
+            if was is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.write_bytes(was)
+            for f, blob, base in dropped:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(blob)
+                if base is not None:
+                    base_path(f).write_bytes(base)
+        return undo
+
+    undos = {rel: apply(rel) for rel in kept(root, read)}
+    done = list(undos)
+    if lints is not None and done and lints(infra) is not None:
+        for undo in undos.values():
+            undo()
+        done = []
+        for rel in undos:
+            undos[rel] = apply(rel)
+            why = lints(infra)
+            if why is None:
+                done.append(rel)
+            else:
+                undos[rel]()
+                if refused is not None:
+                    refused.append((rel, why))
     for d in sorted([*(p for p in root.rglob("*") if p.is_dir()), root], reverse=True) if root.is_dir() else []:
         if not any(d.iterdir()):
             d.rmdir()
@@ -757,6 +817,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("promote")
     p.add_argument("--cmux", type=Path, required=True)
     p.add_argument("--infra", type=Path, default=Path("."))
+    p.add_argument("--no-lints", action="store_true", help="skip infra's lints on the promoted copies (not for landing)")
     a = ap.parse_args(argv)
     if a.cmd == "overlay":
         overlay(a.root, a.tree, a.base)
@@ -784,9 +845,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"staged_tests: {infra} is not a cmux-infra checkout (no cmux/guards.txt)", file=sys.stderr)
         return 2
     if a.cmd == "promote":
-        done = promote(infra, a.cmux.resolve())
+        refused: list[tuple[str, str]] = []
+        done = promote(infra, a.cmux.resolve(), None if a.no_lints else infra_lints, refused)
         print(f"staged_tests: promoted {len(done)}: {done}")
-        return 0
+        for rel, why in refused:
+            print(f"::error file={rel}::not promoted: infra's lints fail on cmux's bytes of it; it stays staged. "
+                  f"Make the bytes pass them (in cmux, then restage).\n{why}")
+        return 1 if refused else 0
     if a.from_checkout is not None:
         head, base, versions = local_test_versions(a.from_checkout.resolve(), a.rev, a.base_ref, infra)
     else:
