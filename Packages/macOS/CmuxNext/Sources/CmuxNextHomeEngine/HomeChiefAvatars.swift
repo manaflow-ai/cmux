@@ -10,7 +10,8 @@ public import Foundation
 /// A text avatar (letters or an emoji) has no registry field and stays in that Chief's own
 /// `optchat/profile.json`. A picture profile.json still names (from before) moves to the
 /// registry once, after a copy of it and of profile.json goes to ``backupFolder``. Without a
-/// registry (a cloud Chief), or while the daemon cannot be reached, the Chief's files are read.
+/// registry (a cloud Chief) the Chief's files are read; while the daemon cannot be reached (a launch,
+/// before the Chief owner answers), the picture the registry gave last, else the Chief's files.
 ///
 /// ```swift
 /// let avatars = HomeChiefAvatars(muxHome: home, registry: DaemonChiefAvatarRegistry(connection: connection))
@@ -87,17 +88,47 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         let files = files(chief)
         if let registry, let refs {
             if let sha = refs[chief] {
-                // The registry's picture wins; one profile.json still names is out of date (a picture set
-                // in Settings > Chief, a tool or the CLI writes the registry alone). Retired here, it can
-                // no longer come back as the Chief's face while the daemon is unreachable (a launch).
-                await Task.detached(priority: .utility) { Self.retire(files) }.value
+                await remember(sha, of: chief)
                 if let cached = await cached(sha) { return cached }
                 if let picture = try? await registry.picture(of: chief) { return await show(picture) }
             } else if let moved = await move(files, chief: chief, to: registry) {
+                await remember(moved.sha256, of: chief)
                 return await show(moved)
+            } else {
+                await remember(nil, of: chief)
             }
+        } else if registry != nil, let known = await knownPicture(of: chief) {
+            // The registry is out of reach (a launch, before the Chief owner answers): the picture it gave
+            // last, never one profile.json still names from before (Settings > Chief writes the registry alone).
+            return known
         }
         return await Task.detached { files.tileAvatar() }.value
+    }
+
+    /// The file that keeps the SHA-256 of Chief `chief`'s last registry picture; nil for an id that is no file name.
+    private func knownFile(_ chief: String) -> URL? {
+        guard !chief.isEmpty, chief.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return nil }
+        return cache.appendingPathComponent("chief-\(chief).sha256")
+    }
+
+    /// Records `sha` as Chief `chief`'s registry picture (nil: it has none), for ``knownPicture(of:)``.
+    private func remember(_ sha: String?, of chief: String) async {
+        guard let file = knownFile(chief) else { return }
+        let cache = cache
+        await Task.detached(priority: .utility) {
+            guard let sha else { try? FileManager.default.removeItem(at: file); return }
+            guard (try? String(contentsOf: file, encoding: .utf8)) != sha else { return }
+            try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            try? Data(sha.utf8).write(to: file, options: .atomic)
+        }.value
+    }
+
+    /// Chief `chief`'s last registry picture, from the cache; nil when none was recorded or it is not cached.
+    private func knownPicture(of chief: String) async -> HomeChiefAvatar? {
+        guard let file = knownFile(chief) else { return nil }
+        guard let sha = await Task.detached(priority: .utility, operation: { try? String(contentsOf: file, encoding: .utf8) }).value,
+              !sha.isEmpty else { return nil }
+        return await cached(sha)
     }
 
     /// The cached file of the picture named `sha`, squared as the list draws it; nil when not cached.
@@ -134,24 +165,19 @@ public nonisolated struct HomeChiefAvatars: Sendable {
             return ChiefAvatarPicture(mediaType: type, data: data)
         }.value
         guard let found, (try? await registry.setPicture(found, of: chief)) != nil else { return nil }
-        await Task.detached(priority: .utility) { Self.retire(files) }.value
-        return found
-    }
-
-    /// Makes profile.json forget a picture it names, after a copy of it and of profile.json goes to
-    /// ``backupFolder``; a text avatar, or none, is left as it is. Runs off the main actor.
-    private static func retire(_ files: HomeChiefFiles) {
-        guard let name = files.avatar(), HomeChiefFiles.namesPicture(name) else { return }
-        let folder = files.profileFile.deletingLastPathComponent()
-        let backup = folder.appendingPathComponent(Self.backupFolder, isDirectory: true)
-        try? FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
-        for name in [files.profileFile.lastPathComponent] + HomeChiefFiles.pictureFiles + [name] {
-            let from = folder.appendingPathComponent(name), to = backup.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: from.path), !FileManager.default.fileExists(atPath: to.path) {
-                try? FileManager.default.copyItem(at: from, to: to)
+        await Task.detached {
+            let folder = files.profileFile.deletingLastPathComponent()
+            let backup = folder.appendingPathComponent(Self.backupFolder, isDirectory: true)
+            try? FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+            for name in [files.profileFile.lastPathComponent] + HomeChiefFiles.pictureFiles + [files.avatar() ?? ""] where !name.isEmpty {
+                let from = folder.appendingPathComponent(name), to = backup.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: from.path), !FileManager.default.fileExists(atPath: to.path) {
+                    try? FileManager.default.copyItem(at: from, to: to)
+                }
             }
-        }
-        files.clearPicture()
+            files.clearPicture()
+        }.value
+        return found
     }
 
     /// Makes the picture `source` makes (``HomeChiefFiles/pictureData(from:)``) Chief `chief`'s:

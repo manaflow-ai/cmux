@@ -191,7 +191,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             for await (avatars, own, connected) in ObservationStream({ [weak self] () -> ([String: HomeChiefAvatar], HomeChiefAvatar?, Bool) in
                 guard let service, let control = self?.control else { return ([:], nil, false) }
                 let participants = store.rows.first { $0.summary.id == id }?.summary.participants ?? []
-                return (HomeChiefAvatar.bubbleAvatars(for: participants, own: service.chiefFaces, fallback: .chiefDefault), service.chiefFace(of: HomeChiefAvatars.chiefID(named: control.named)), control.connection != nil)
+                return (HomeChiefAvatar.bubbleAvatars(for: participants, own: service.chiefFaces, fallback: .chiefDefault), control.isCloud ? nil : service.chiefFace(of: HomeChiefAvatars.chiefID(named: control.named)), control.connection != nil)
             }) {
                 self?.transcript.setChiefBubbleAvatars(avatars)
                 if let face, face != (own, connected) { self?.loadAvatar() }; face = (own, connected)

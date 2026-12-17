@@ -156,9 +156,8 @@ extension HomeService {
     }
 
     /// Reads each listed local Chief's own avatar for its tile (its registry picture, else its profile.json
-    /// text; none: its monogram), as its header does; never another's. Without the owner (a launch) nothing changes.
+    /// text; none: its monogram), as its header does; never another's. Without the owner, the registry's last pictures.
     func refreshChiefAvatars() {
-        guard let connection else { return }
         let chiefs = Set(homeStore.rows.filter { !isCloudConversation($0.id) }
             .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
         let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
