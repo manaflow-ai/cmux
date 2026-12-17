@@ -156,9 +156,8 @@ extension SidebarBridge {
         let isChief = item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true
         var removed = ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: isChief, isTile: tile != nil)
         // Pending items cannot be edited. A Chief with an old hidden label can still use Show Label.
-        if services.sidebarDoc.store?.isPending(id) == true || (isChief && item?.showsLabel == true) {
-            removed.insert("sidebar.item.toggleLabel")
-        }
+        let pending = services.sidebarDoc.store?.isPending(id) == true
+        if pending || (isChief && item?.showsLabel == true) { removed.insert("sidebar.item.toggleLabel") }
         if pinned || services.sidebarLayout.document.isTopRow(id) { removed.insert("sidebar.item.remove") }
         let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: removed)
         let menu = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: entries, customize: true)

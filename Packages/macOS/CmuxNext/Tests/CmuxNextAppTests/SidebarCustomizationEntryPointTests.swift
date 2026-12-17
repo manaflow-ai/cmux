@@ -12,12 +12,15 @@ struct SidebarCustomizationEntryPointTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
-        let chief = LayoutItem(id: LayoutItemID("itm_home"), ref: SidebarLayoutDocument.homeRef)
+        let home = LayoutItem(id: LayoutItemID("itm_home"), ref: SidebarLayoutDocument.homeRef)
+        let chief = LayoutItem(id: SidebarLayoutDocument.chiefItemID, ref: .builtIn(.chief))
+        let legacy = LayoutItem(id: LayoutItemID("itm_legacy"), ref: .builtIn(.home))
         // The earlier catalog puts only Show Chief on the background. The updated catalog places both actions.
         let hasRemove = services.registry.descriptor(for: "sidebar.home.remove")?.surfacePlan.contextMenus
             .contains { $0.context == .sidebarBackground } == true
-        for shown in [true, false, true] {
-            let top = LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: shown ? [chief] : [])
+        for items in [[home], [], [chief], [legacy], [chief, home]] {
+            let shown = !items.isEmpty
+            let top = LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: items)
             services.sidebarLayout.docLayout = SidebarLayoutDocument(sections: [top])
             let menu = services.registry.makeContextMenu(for: .sidebarBackground, customize: false)
             let rows = menu.items.map { item -> String in
