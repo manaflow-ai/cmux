@@ -157,7 +157,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         let recents = Self.drawsRecents(o) ? Self.splittingRecents(live, options: o) : nil
         let sections = recents?.sections ?? live
         var rows: [SidebarRow] = []
-        var y = m.topPadding
+        var y = SidebarLaunchLead.place(o.lead, filtering: o.filterMatches != nil, rows: &rows) ?? m.topPadding // held sec_top
         var gapY: CGFloat?
         let filtering = o.filterMatches != nil
         // One machine needs no machine header: its name adds nothing.

@@ -75,6 +75,9 @@ export type AcpmuxDebug = {
   wantAllSessions(): void;
   /** Automation (automation.ts): readable chat state and drivable verbs. */
   chatState(): Record<string, unknown>;
+  /// The chat's render seed as the page writes it at the quit (chatSnapshot/dataSeed.ts), or null: a relaunch
+  /// test serves it to the next page as the host does.
+  chatSeed(): unknown;
   sendPrompt(text: string): Promise<Record<string, unknown>>;
   newChat(harness?: string, cwd?: string): Promise<Record<string, unknown>>;
   pickFolder(cwd: string): Record<string, unknown>;
@@ -166,6 +169,7 @@ export function createAcpmuxDebug(
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
     toast?(text: string): void;
+    chatSeed?(): unknown;
     automation?: automation.AutomationHost;
   },
   wire: AcpWireLog = acpWire,
@@ -517,6 +521,9 @@ export function createAcpmuxDebug(
       wantAllSessions();
     },
 
+    chatSeed() {
+      return host.chatSeed?.() ?? null;
+    },
     chatState() {
       return host.automation
         ? {

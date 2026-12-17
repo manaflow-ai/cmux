@@ -12,11 +12,11 @@ import CmuxNextTabs
         Set(tabs.views.keys.map { tabs.resolvedKey($0) } + tabs.wakeStates.keys).filter(isIncognito)
     }
 
-    /// True when chat `key` sits in an incognito window on its own machine; a key with no machine is the first machine's.
-    static func isIncognito(_ key: AgentTabKey, in services: AppServices) -> Bool {
-        guard !key.machine.isEmpty else { return services.cache.browserTabs.isIncognitoTab(key.key) }
-        return services.locateTab(key.key, onMachine: key.machine).flatMap { services.workspaceID(of: $0.1) }.map(services.windows.isIncognito(workspace:)) ?? false
-    }
+    /// True when chat `key` sits in an incognito window on its own machine, or no window there holds it: fail closed, an unknown tab keeps no chat copy, seed or picture (#78485).
+    static func isIncognito(_ key: AgentTabKey, in services: AppServices) -> Bool { placedIncognito(key, in: services) ?? true }
+
+    /// Whether chat `key`'s window is incognito, nil when none holds it (the quit keeps such a chat's held composer); a key with no machine: the one machine with its id.
+    static func placedIncognito(_ key: AgentTabKey, in services: AppServices) -> Bool? { key.machine.isEmpty && services.cache.browserTabs.isIncognitoTab(key.key) ? true : (key.machine.isEmpty ? services.locateTab(key.key) : services.locateTab(key.key, onMachine: key.machine)).flatMap { services.workspaceID(of: $0.1) }.map(services.windows.isIncognito(workspace:)) }
 
     /// True when `key` is in `incognito`. A relaunch key with no machine names an id only one machine has, on any machine.
     static func contains(_ incognito: Set<AgentTabKey>, _ key: AgentTabKey) -> Bool {

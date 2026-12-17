@@ -67,6 +67,7 @@ public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable, Encodable {
     /// One line, two, or three (an expanded row's meta line adds one more line's height), never
     /// shorter than `rowStep`: in Expanded a row without a preview line keeps the two-line height.
     func height(for content: WorkspaceRowContent) -> CGFloat {
+        if let reserved = content.reservedHeight, reserved.isFinite, reserved > 0 { return reserved }
         let lines = (content.detail == nil ? 0 : 1) + (content.meta == nil ? 0 : 1)
         return max(rowStep, rowHeight + CGFloat(lines) * (rowHeightWithSubtitle - rowHeight)) + statusHeight(content)
     }
@@ -90,6 +91,9 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// The height of each document section's block (its items in its own arrangement), by section id; a later run
     /// of a band (`blockRuns`) by its own key.
     public var blockHeights: [String: CGFloat] = [:]
+    /// A relaunch's held lead (`SidebarListLaunch.lead`): block rows at their saved places before any section, the
+    /// sections' rows from `rowsStart`, while the document that draws them is not back (`SidebarLaunchLead.place`).
+    public var lead: SidebarLaunchLead?
     /// The block rows a band section draws under its groups, by section id: the keys of its runs after the leading
     /// one, in document order (`SidebarBandRuns`). Each draws under the rows of the group its key names. No entry:
     /// the section's items are one block, before its groups.
@@ -209,6 +213,9 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var rowLimit = 0
     /// The lists whose "Show N more" row the person opened.
     public var openShowMore: Set<SidebarDoneFoldID> = []
+    /// Each saved row's drawn height before the quit, by workspace (the layout cache's `row_heights`): a `.stale`
+    /// row lays out at it (WorkspaceRowContent/reservedHeight); a live row at its own content's height.
+    public var reservedHeights: [WorkspaceID: CGFloat] = [:]
 
     public init() {}
 }
@@ -225,6 +232,7 @@ nonisolated extension SidebarLayoutOptions {
 
     private func rowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
         var content = baseRowContent(ws, machine: machine, cached: cached)
+        if ws.rowState == .stale, let reserved = reservedHeights[ws.id] { content.reservedHeight = reserved }
         content.detailedStatus = detailedStatus
         content.statusLeads = workspaceRow.statusPlacement == .leading
         content.machine = cloudMachines.contains(ws.machineID) ? nil : machines[ws.machineID].map(SidebarMachineMark.init)

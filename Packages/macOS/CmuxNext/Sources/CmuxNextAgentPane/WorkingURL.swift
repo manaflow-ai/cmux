@@ -26,7 +26,7 @@ package struct WorkingURL {
 /// Whether local folders exist, as last read off the main thread, for the main actor, which never waits on
 /// the disk (https://github.com/manaflow-ai/cmux/issues/79960). The agent tab store owns one. The lock is held
 /// only for a dictionary read or write, never across the disk.
-nonisolated package final class FolderPresence: Sendable {
+package final class FolderPresence: Sendable {
     private struct State {
         var answers: [String: Bool] = [:]
         var reading: Set<String> = []

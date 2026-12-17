@@ -5,6 +5,7 @@
 import path from "node:path";
 import type { Browser, Page, Request } from "playwright";
 import type { PluginOption } from "vite";
+import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
 import { installPaintedFrames } from "./paintedFrames";
 
 /** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
@@ -185,6 +186,8 @@ export async function papercutPane(
     otherSessions?: Array<{ sessionId: string; cwd: string }>;
     /// Test-only Vite plugins, kept optional so existing papercut lanes stay unchanged.
     vitePlugins?: PluginOption[];
+    /// Bounds only the initial transform of the dev server's module graph, before any page opens.
+    warmTimeoutMs?: number;
     /// Delay older-history replies to exercise the native scroll path while a page is in flight.
     historyDelayMs?: number;
     /// Older pages (`_acpmux/events` with `beforeSeq`) honor the asked `limit` and `maxBytes` as acpmux
@@ -406,7 +409,7 @@ export async function papercutPane(
       plugins: options.vitePlugins,
     });
     await vite.listen();
-    await warmViteServer(vite, "/");
+    await warmViteServer(vite, "/", { timeoutMs: options.warmTimeoutMs });
     pagePort = (vite.httpServer!.address() as { port: number }).port;
     stopPages = () => vite.close();
   }
@@ -465,11 +468,14 @@ export async function papercutPane(
       );
     } catch (error) {
       const shown = await page
-        .evaluate(() => ({
-          rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
-          scroller: document.querySelector(".acpmux-scroll") !== null,
-          text: document.body.innerText.slice(0, 300),
-        }))
+        .evaluate(
+          (selector) => ({
+            rows: document.querySelectorAll(selector).length,
+            scroller: document.querySelector(".acpmux-scroll") !== null,
+            text: document.body.innerText.slice(0, 300),
+          }),
+          TRANSCRIPT_ROW,
+        )
         .catch((reason: unknown) => String(reason));
       throw new Error(
         `papercut pane: the chat's first row (${firstRow}) never arrived in ${FIRST_ROW_MS / 1000} s; the page showed ${JSON.stringify(shown)}; it said:\n  ${said.join("\n  ") || "(nothing)"}\n${String(error).slice(0, 300)}`,

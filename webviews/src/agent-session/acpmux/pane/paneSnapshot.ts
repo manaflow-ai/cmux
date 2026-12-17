@@ -68,6 +68,7 @@ import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
 import { BridgeSocket } from "../bridgeSocket";
+import { seedOf } from "../chatSnapshot/dataSeed";
 import { createAcpmuxDebug } from "../debug";
 import { type AutomationCompose, pageAction } from "../automation";
 import { acpWire } from "../wire";
@@ -935,6 +936,7 @@ export function paneSnapshotEffect({
   const pageHost = pageHostClient();
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
   window.cmuxAcpmuxDebug = createAcpmuxDebug({
+    chatSeed: () => seedOf(automationView.current?.snapshot.sessionId, snapshotRef.current, transcriptAnchor.current),
     replaceRows(rows, fields) {
       if (rows.some((r) => r.id.startsWith("onb-")) || document.documentElement.dataset.onboardingDemo === "true") {
         onboardingPinned = true;
