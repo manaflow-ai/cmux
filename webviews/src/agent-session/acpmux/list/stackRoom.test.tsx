@@ -183,7 +183,9 @@ const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimati
 /// The growth scheduler crosses the next frame and then a task so the transcript work runs after paint.
 const nextGrowthFrame = async () => {
   await nextFrame();
-  await new Promise<void>((resolve) => dom.window.setTimeout(resolve, 0));
+  // `fieldGrowthFrame` uses the page's task queue. Keep this hop on the same global timer
+  // queue as the scheduler instead of jsdom's window timer queue.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
