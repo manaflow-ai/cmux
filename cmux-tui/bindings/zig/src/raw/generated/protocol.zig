@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1";
+pub const ir_sha256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -10076,7 +10076,7 @@ pub const SendRequest = struct {
     expect_agent: wire.Field(SendExpectAgent) = .absent,
     expect_foreground: wire.Field([]const u8) = .absent,
     flow: wire.Field(u64) = .absent,
-    key: wire.Field([]const u8) = .absent,
+    input_id: wire.Field([]const u8) = .absent,
     paste: ?bool = null,
     submit: ?bool = null,
     surface: wire.Field(Id) = .absent,
@@ -10090,9 +10090,11 @@ pub const SendRequest = struct {
 };
 
 pub const SendResult = struct {
+    duplicate: ?bool = null,
     queued: ?bool = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "duplicate",
         "queued",
     };
 };
@@ -10108,7 +10110,7 @@ pub fn send(client: anytype, request: SendRequest) !wire.Decoded(SendResult) {
             .fields = &.{
                 .{ .name = "expect_agent", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "expect_foreground", .since = null, .capability = "send-expect-foreground-v1" },
-                .{ .name = "key", .since = null, .capability = "send-key-v1" },
+                .{ .name = "input_id", .since = null, .capability = "send-input-id-v1" },
                 .{ .name = "paste", .since = 7, .capability = null },
                 .{ .name = "submit", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "terminal_id", .since = null, .capability = "terminal-input-while-creating-v1" },
