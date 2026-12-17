@@ -210,6 +210,32 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
         #expect(restored.snapshot != nil, "dropping Mac A must not discard Mac B's retained frame")
     }
 
+    /// A placeholder can be reset while it is hidden, leaving only its frozen frame.
+    /// When the Mac later gives it a real surface id, that frame must follow the page.
+    @Test func renamingAResetPlaceholderPreservesItsFrozenFrame() async throws {
+        let directory = StreamedBrowserDirectory()
+        let mac = FakeOpener()
+        directory.macOpener = { _ in mac }
+        let page = try #require(directory.model(tab: "new-same", url: nil, macID: "mac-a"))
+        await show(page, on: mac)
+
+        let units = try DecoderTests.encode(frames: 1, width: 32, height: 32)
+        mac.sink("new-same")?.browserFrame(BrowserStreamFrame(stream: 0, frame: 0, keyframe: true,
+                                                                accessUnit: units[0], captureMicros: 0,
+                                                                receivedMicros: 0, ageMicros: nil))
+        await until { page.meter.frames == 1 }
+        page.setVisible(false)
+        page.takeSnapshot()
+        await until { page.snapshot != nil }
+        #expect(page.snapshot != nil, "the placeholder has a frozen frame before reset")
+
+        directory.reset()
+        directory.rename(tab: "new-same", to: "s108", macID: "mac-a")
+
+        let restored = try #require(directory.model(tab: "s108", url: nil, macID: "mac-a"))
+        #expect(restored.snapshot != nil, "renaming after reset must carry the frozen frame")
+    }
+
     @Test func aPlaceholderTabsPageMovesToTheRealTab() async throws {
         let directory = StreamedBrowserDirectory()
         let first = FakeOpener()

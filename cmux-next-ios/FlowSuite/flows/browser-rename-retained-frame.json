@@ -1,0 +1,11 @@
+{
+  "id": "browser-rename-retained-frame",
+  "title": "Renaming a reset placeholder preserves its retained streamed frame",
+  "source": ["aziz:ios-breaker-codex#13"],
+  "kit": ["CmuxMobileBrowserStreamTests/RedialTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileBrowserStreamTests/RedialTests.swift"
+  ]
+}
