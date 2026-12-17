@@ -19,7 +19,6 @@ import { rowsWithLiveOutput, sameButRows } from "./liveToolOutput";
 import { rowsWithStreamingRow } from "./streamingRow";
 import { drewRunningTurn, hiddenUnderFold, drewEmptyFold } from "./drawnRows";
 import { lineCalledNow } from "./liveCallLine";
-import { heldAsRead } from "./conversation/turns";
 
 /// A row's thought now (`to`), and the thought item the pane's rows drew (`from`): a drawn row whose
 /// last item is still `from` draws `to`. `ahead`: the chunks since `from`, which the row's version
@@ -167,21 +166,12 @@ export function thoughtOnly(
   // the current thought visible while it streams. `drewThoughts` proves that this row is the one
   // currently drawing it, so its chunks can stay on the row without redrawing the pane.
   const drawnNow = drawnThought(now.id);
-  // Under an explicitly closed "Working for" that had nothing to open, the chunk that takes a thought out of the
-  // quiet rule gives it work to open: the pane draws, so the header
-  // shows its chevron. Only that chunk: the ones after it found the fold still marked empty and drew
-  // the whole pane each (119 pane renders for a 111-chunk thought, agent-pane-stream-renders). Not
-  // one the open read found (turns.ts `heldAsRead`): the running turn leaves it out until it ends, so
-  // it gives the fold nothing, and each of its chunks drew the whole pane (about one a chunk).
+  // Under an explicitly closed fold that had nothing to open, the chunk that takes a thought out of the
+  // quiet rule gives it work to open: the pane draws, so the header shows its chevron.
   if (drawnNow === undefined && hiddenUnderFold(next.rows, index, previous.rows)) {
-    if (drewEmptyFold() && isQuietThought(before) && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
+    if (drewEmptyFold() && isQuietThought(before) && !isQuietThought(after)) return undefined;
     return { id: now.id, before, after };
   }
-  // A thought the open read found draws nothing while its turn runs, whether an explicit fold is open or shut: the
-  // running turn leaves it out (turns.ts `withoutReadWork`), however it grows. With the fold open
-  // each of its chunks still drew the whole pane: 581 of 1328 pane renders a replay window under load
-  // (bench replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn`; goal renderer-main-busy).
-  if (drawnNow === undefined && heldAsRead(now, last)) return { id: now.id, before, after };
   // A quiet thought (thoughts.ts `isQuietThought`) at the end of a running row: the live transcript
   // draws the row without it (turns.ts `codexRuns`) until it is no longer quiet, so a chunk that keeps
   // it quiet changes nothing drawn but the live line, which hears it (`liveThoughtHeard`). Each such

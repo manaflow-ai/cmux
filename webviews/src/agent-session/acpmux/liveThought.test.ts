@@ -147,11 +147,9 @@ test("thought fast path keeps the chunks after a thought left the quiet rule on 
   expect(thoughtOnly(previous, next)).toEqual({ id: "activity-folded", before: beforeThought, after: afterThought });
 });
 
-test("thought fast path keeps a thought the open read found under an empty Working for", () => {
-  // A chat opened while a thought streams: the open read marks it (`readAtOpen`), and the running turn
-  // leaves it out until the turn ends (turns.ts `withoutReadWork`), however long it grows. Its fold
-  // stays empty, so its chunks give the header nothing to open: each drew the whole pane, about one a
-  // chunk (agent-pane-stream-renders.test.ts thought case, 92 to 115 pane renders a run).
+test("thought fast path keeps a thought the open read found visible", () => {
+  // A chat opened while a thought streams keeps that active thought visible; `readAtOpen` no longer
+  // hides it until the turn ends.
   const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
   const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
   const read = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
@@ -164,7 +162,7 @@ test("thought fast path keeps a thought the open read found under an empty Worki
   const shaped = turnView(next.rows, new Set(), { now: 5_000, working: true });
   const running = shaped.find((shapedRow) => shapedRow.kind === WORKED && shapedRow.turnPhase === "running")!;
   expect(running.foldEmpty).toBeUndefined();
-  expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(false);
+  expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(true);
   drewThoughts(shaped);
 
   expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read", before: beforeThought, after: afterThought });
@@ -184,24 +182,6 @@ test("thought fast path draws the pane for a row the closed fold still draws wit
   drewThoughts([prompt, header(false), row("activity-folded", stale, 9), line]);
 
   expect(thoughtOnly(previous, next)).toBeUndefined();
-});
-
-test("thought fast path keeps a thought the open read found with the running fold open", () => {
-  // The open read marks a streaming thought (`readAtOpen`); with the fold open the running turn still
-  // leaves it out until the turn ends (turns.ts `withoutReadWork`), so its chunks draw nothing. Each
-  // drew the whole pane (`thought:notdrawn`, 581 of 1328 pane renders, replay-under-load RENDERS=1).
-  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
-  const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
-  const read = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
-    ...row("activity-read-open", thought, version),
-    readAtOpen: 1,
-  });
-  const previous = snapshot([prompt, read(beforeThought, 1)]);
-  const next = snapshot([prompt, read(afterThought, 2)]);
-  markOneRowChange(next.rows, previous.rows, 1);
-  drewThoughts([prompt, header(true), line]);
-
-  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read-open", before: beforeThought, after: afterThought });
 });
 
 test("thought fast path still redraws an open-turn thought the transcript should draw but did not", () => {
