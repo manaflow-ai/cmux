@@ -52,6 +52,7 @@ public final class ControlSocketServer: Sendable {
     public let router: ControlRouter
     /// Each open connection's peer pid, for methods that name who asked (``callerProcess(_:)``).
     let peers = ControlConnectionPeers()
+    let helperStreams = ControlHelperStreams()
     let acceptQueue = DispatchQueue(label: "com.cmuxterm.next.control.accept")
     let state: Mutex<ServerState>
 
@@ -113,6 +114,7 @@ public final class ControlSocketServer: Sendable {
         self.acceptCall = accept
         self.bindCall = bind
         self.stallConfirmation = stallConfirmation
+        configuration.helpers.onChange { [weak self] helper in self?.helperAccessChanged(helper) }
     }
 
     deinit {
@@ -322,7 +324,7 @@ public final class ControlSocketServer: Sendable {
                 let connection = ControlConnection(id: id, descriptor: client, limits: limits)
                 connection.onClosed = { [weak self] in
                     _ = self?.state.withLock { $0.connections.removeValue(forKey: id) }
-                    self?.peers.remove(id)
+                    self?.peers.remove(id); self?.helperStreams.remove(id)
                     // A confirmation still waiting for this client ends now.
                     ControlConnectionClosures.shared.closed(id)
                 }
@@ -343,6 +345,7 @@ public final class ControlSocketServer: Sendable {
                 var authorizer = authorizer
                 for await line in lines {
                     if let request = authorizer.eventStreamRequest(line) {
+                        helperStreams.insert(id, helper: authorizer.helperPID)
                         // A stream owns the connection until the client hangs up.
                         await router.streamEvents(request, emit: { connection.send($0) }, hangup: { await connection.hangup() })
                         break

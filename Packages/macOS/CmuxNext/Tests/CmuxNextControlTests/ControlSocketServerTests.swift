@@ -84,9 +84,9 @@ import Testing
         defer { server.stop() }
         let refused = try LineClient(path: server.configuration.path)
         let reply = refused.send("ping")
-        #expect(reply == ControlAuthorizer.accessDenied)
+        #expect(reply == ControlAuthorizer.helperDenied)
         // Closed after the refusal (an admitted client stays open: no read waits on it).
-        if reply == ControlAuthorizer.accessDenied { #expect(refused.readLine() == "") }
+        if reply == ControlAuthorizer.helperDenied { #expect(refused.readLine() == "") }
         running.withLock { $0 = [] }
         #expect(try LineClient(path: server.configuration.path).send("ping") == "PONG")
     }
