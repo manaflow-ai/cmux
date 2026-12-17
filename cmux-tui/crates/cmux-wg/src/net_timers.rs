@@ -223,6 +223,7 @@ impl Driver {
         let resent = self.pacer.take_loss_resent(self.last_inbound);
         let was_on = auto.is_on();
         let spurious = self.pacer.take_spurious_resent();
+        self.underlay.note_pass(sample, resent, spurious, self.pacer.held_most());
         let now = Instant::now();
         let changed = auto.observe(now, sample, resent) | auto.spurious(now, spurious);
         if !changed {
