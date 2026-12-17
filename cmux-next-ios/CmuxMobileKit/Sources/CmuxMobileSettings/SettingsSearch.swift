@@ -67,19 +67,19 @@ enum SettingsSearchIndex {
             all.append(SettingsSearchEntry(id: id, title: title, trail: trail, keywords: keywords, path: path,
                                            symbol: icon.symbol, tint: icon.tint))
         }
-        let general = String(localized: "General")
-        let appearance = String(localized: "Appearance")
-        let terminal = String(localized: "Terminal")
-        let browser = String(localized: "Browser")
-        let composer = String(localized: "Composer")
-        let notifications = String(localized: "Notifications")
-        let privacy = String(localized: "Privacy & Security")
-        let devices = String(localized: "Devices")
-        let help = String(localized: "Help")
-        let about = String(localized: "About")
+        let general = String(localized: "General", bundle: .module)
+        let appearance = String(localized: "Appearance", bundle: .module)
+        let terminal = String(localized: "Terminal", bundle: .module)
+        let browser = String(localized: "Browser", bundle: .module)
+        let composer = String(localized: "Composer", bundle: .module)
+        let notifications = String(localized: "Notifications", bundle: .module)
+        let privacy = String(localized: "Privacy & Security", bundle: .module)
+        let devices = String(localized: "Devices", bundle: .module)
+        let help = String(localized: "Help", bundle: .module)
+        let about = String(localized: "About", bundle: .module)
         let connection = TransportPage.title
 
-        add("account", String(localized: "Account"), [.account], account,
+        add("account", String(localized: "Account", bundle: .module), [.account], account,
             ["profile", "name", "email", "sign-in", "apple", "google", "github", "delete account"])
         if let team = available.team {
             add("team", team, [.team], Self.team, ["team", "members", "invite", "color", "icon"])
@@ -87,73 +87,73 @@ enum SettingsSearchIndex {
 
         add("devices", devices, [.devices], Self.devices,
             ["mac", "macs", "iphone", "phone", "pair", "paired", "unpair", "qr", "scan", "remove this phone", "remote hosts"])
-        add("devices.pair", String(localized: "Scan QR on your Mac"), in: devices, [.devices], Self.devices, ["pair a mac", "code", "camera"])
+        add("devices.pair", String(localized: "Scan QR on your Mac", bundle: .module), in: devices, [.devices], Self.devices, ["pair a mac", "code", "camera"])
         add("connection", connection, [.transport], Self.connection,
             ["transport", "wireguard", "webrtc", "tailscale", "relay", "network", "vpn", "turn"])
-        add("connection.ultra", String(localized: "Ultra mode"), in: connection, [.transport], Self.connection, ["packet loss", "repair", "fec"])
-        add("connection.keepalives", String(localized: "Align keepalives"), in: connection, [.transport], Self.connection, ["battery", "radio"])
-        add("connection.agentScreen", String(localized: "Agent CLI Screen Changes"), in: connection, [.transport], Self.connection,
+        add("connection.ultra", String(localized: "Ultra mode", bundle: .module), in: connection, [.transport], Self.connection, ["packet loss", "repair", "fec"])
+        add("connection.keepalives", String(localized: "Align keepalives", bundle: .module), in: connection, [.transport], Self.connection, ["battery", "radio"])
+        add("connection.agentScreen", String(localized: "Agent CLI Screen Changes", bundle: .module), in: connection, [.transport], Self.connection,
             ["claude code", "codex", "data"])
         if available.screenSharing {
-            add("screenSharing", String(localized: "Screen Sharing"), [.screenSharing], Self.screenSharing, ["vnc", "remote desktop", "control", "screen"])
+            add("screenSharing", String(localized: "Screen Sharing", bundle: .module), [.screenSharing], Self.screenSharing, ["vnc", "remote desktop", "control", "screen"])
         }
         if available.cloud {
-            add("cloudMachines", String(localized: "Cloud Machines"), [.cloudMachines], cloudMachines, ["cloud", "vm", "machine"])
-            add("automations", String(localized: "Automations"), [.automations], automations, ["cloud", "schedule"])
+            add("cloudMachines", String(localized: "Cloud Machines", bundle: .module), [.cloudMachines], cloudMachines, ["cloud", "vm", "machine"])
+            add("automations", String(localized: "Automations", bundle: .module), [.automations], automations, ["cloud", "schedule"])
         }
 
         add("general", general, [.general], Self.general, ["preferences"])
-        add("general.compactWorkspaceList", String(localized: "Compact workspace list"), in: general, [.general], Self.general,
+        add("general.compactWorkspaceList", String(localized: "Compact workspace list", bundle: .module), in: general, [.general], Self.general,
             ["density", "workspaces", "list"])
-        add("general.horizontalTabs", String(localized: "Horizontal tabs"), in: general, [.general], Self.general, ["tab bar", "pages"])
-        add("general.haptics", String(localized: "Haptic feedback"), in: general, [.general], Self.general, ["vibration", "taptic"])
+        add("general.horizontalTabs", String(localized: "Horizontal tabs", bundle: .module), in: general, [.general], Self.general, ["tab bar", "pages"])
+        add("general.haptics", String(localized: "Haptic feedback", bundle: .module), in: general, [.general], Self.general, ["vibration", "taptic"])
         if available.longPressMenus {
-            add("general.longPressMenus", String(localized: "Long-Press Menus"), in: general, [.general, .longPressMenus], Self.general,
+            add("general.longPressMenus", String(localized: "Long-Press Menus", bundle: .module), in: general, [.general, .longPressMenus], Self.general,
                 ["context menu", "hidden items"])
         }
 
         add("appearance", appearance, [.appearance], Self.appearance, ["light", "dark", "system", "mode", "theme", "look"])
-        add("appearance.accent", String(localized: "Accent color"), in: appearance, [.appearance, .accentColor], Self.appearance,
+        add("appearance.accent", String(localized: "Accent color", bundle: .module), in: appearance, [.appearance, .accentColor], Self.appearance,
             ["tint", "colour", "color"])
         if available.matchMacTheme {
-            add("appearance.matchMac", String(localized: "Match Mac theme"), in: appearance, [.appearance], Self.appearance, ["theme", "mac"])
+            add("appearance.matchMac", String(localized: "Match Mac theme", bundle: .module), in: appearance, [.appearance], Self.appearance, ["theme", "mac"])
         }
 
         add("terminal", terminal, [.terminal], Self.terminal, ["shell", "font", "ghostty"])
-        add("terminal.fontSize", String(localized: "Font size"), in: terminal, [.terminal], Self.terminal, ["text size", "points", "zoom"])
-        add("terminal.sizing", String(localized: "Terminal Size When Shared"), in: terminal, [.terminal, .terminalSizing], Self.terminal,
+        add("terminal.fontSize", String(localized: "Font size", bundle: .module), in: terminal, [.terminal], Self.terminal, ["text size", "points", "zoom"])
+        add("terminal.sizing", String(localized: "Terminal Size When Shared", bundle: .module), in: terminal, [.terminal, .terminalSizing], Self.terminal,
             ["fit to phone", "resize", "columns", "rows"])
-        add("terminal.predictiveEcho", String(localized: "Predictive echo"), in: terminal, [.terminal], Self.terminal, ["latency", "typing"])
-        add("terminal.jumpToBottom", String(localized: "Jump to Bottom Button"), in: terminal, [.terminal], Self.terminal, ["scroll"])
-        add("terminal.wrapCode", String(localized: "Wrap code and diff lines"), in: terminal, [.terminal], Self.terminal, ["diff", "code"])
-        add("terminal.keyClicks", String(localized: "Key clicks"), in: terminal, [.terminal], Self.terminal, ["sound", "keyboard"])
+        add("terminal.predictiveEcho", String(localized: "Predictive echo", bundle: .module), in: terminal, [.terminal], Self.terminal, ["latency", "typing"])
+        add("terminal.jumpToBottom", String(localized: "Jump to Bottom Button", bundle: .module), in: terminal, [.terminal], Self.terminal, ["scroll"])
+        add("terminal.wrapCode", String(localized: "Wrap code and diff lines", bundle: .module), in: terminal, [.terminal], Self.terminal, ["diff", "code"])
+        add("terminal.keyClicks", String(localized: "Key clicks", bundle: .module), in: terminal, [.terminal], Self.terminal, ["sound", "keyboard"])
 
         add("browser", browser, [.browser], Self.browser, ["web", "pages", "stream", "mirror"])
-        add("browser.openNewPages", String(localized: "Open New Pages"), in: browser, [.browser], Self.browser, ["automatic", "stream", "iphone"])
-        add("browser.signIns", String(localized: "Sign-ins from Macs"), in: browser, [.browser], Self.browser, ["cookies", "site data", "login"])
+        add("browser.openNewPages", String(localized: "Open New Pages", bundle: .module), in: browser, [.browser], Self.browser, ["automatic", "stream", "iphone"])
+        add("browser.signIns", String(localized: "Sign-ins from Macs", bundle: .module), in: browser, [.browser], Self.browser, ["cookies", "site data", "login"])
 
         add("composer", composer, [.composer], Self.composer, ["message", "send", "keyboard"])
-        add("composer.dismissKeyboard", String(localized: "Dismiss keyboard after sending"), in: composer, [.composer], Self.composer, ["keyboard"])
-        add("composer.followUp", String(localized: "Follow-up while running"), in: composer, [.composer], Self.composer, ["queue", "steer"])
+        add("composer.dismissKeyboard", String(localized: "Dismiss keyboard after sending", bundle: .module), in: composer, [.composer], Self.composer, ["keyboard"])
+        add("composer.followUp", String(localized: "Follow-up while running", bundle: .module), in: composer, [.composer], Self.composer, ["queue", "steer"])
 
         if available.chiefCalls {
-            add("chiefCalls", String(localized: "Chief Calls"), [.chiefCalls], chiefCalls, ["voice", "openai", "api key", "call"])
+            add("chiefCalls", String(localized: "Chief Calls", bundle: .module), [.chiefCalls], chiefCalls, ["voice", "openai", "api key", "call"])
         }
 
         add("notifications", notifications, [.notifications], Self.notifications, ["push", "alerts", "badges"])
-        add("notifications.allow", String(localized: "Allow notifications"), in: notifications, [.notifications], Self.notifications, ["permission"])
-        add("notifications.previews", String(localized: "Show previews"), in: notifications, [.notifications], Self.notifications, ["lock screen"])
+        add("notifications.allow", String(localized: "Allow notifications", bundle: .module), in: notifications, [.notifications], Self.notifications, ["permission"])
+        add("notifications.previews", String(localized: "Show previews", bundle: .module), in: notifications, [.notifications], Self.notifications, ["lock screen"])
 
         add("privacy", privacy, [.privacy], Self.privacy, ["security", "lock"])
-        add("privacy.faceID", String(localized: "Require Face ID"), in: privacy, [.privacy], Self.privacy, ["passcode", "lock", "biometric", "touch id"])
-        add("privacy.folders", String(localized: "Folders on Macs"), in: privacy, [.privacy, .folderAccess], Self.privacy, ["files", "browse", "access"])
+        add("privacy.faceID", String(localized: "Require Face ID", bundle: .module), in: privacy, [.privacy], Self.privacy, ["passcode", "lock", "biometric", "touch id"])
+        add("privacy.folders", String(localized: "Folders on Macs", bundle: .module), in: privacy, [.privacy, .folderAccess], Self.privacy, ["files", "browse", "access"])
         if available.diagnosticsChoice {
             add("privacy.diagnostics", String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module),
                 in: privacy, [.privacy], Self.privacy, ["telemetry", "analytics", "crash reports"])
         }
 
         if available.developer {
-            add("developer", String(localized: "Developer"), [.developer], Self.developer,
+            add("developer", String(localized: "Developer", bundle: .module), [.developer], Self.developer,
                 ["debug", "mock", "demo", "switches", "performance", "session timeline"])
         }
         if available.internalSettings {
@@ -161,17 +161,17 @@ enum SettingsSearchIndex {
         }
 
         add("help", help, [.help], Self.help, ["support", "troubleshooting", "faq"])
-        add("help.feedback", String(localized: "Send feedback"), in: help, [.help], Self.help, ["bug", "report", "issue"])
-        add("help.diagnostics", String(localized: "Diagnostic code"), in: help, [.help], Self.help, ["copy logs", "logs", "support"])
+        add("help.feedback", String(localized: "Send feedback", bundle: .module), in: help, [.help], Self.help, ["bug", "report", "issue"])
+        add("help.diagnostics", String(localized: "Diagnostic code", bundle: .module), in: help, [.help], Self.help, ["copy logs", "logs", "support"])
 
         add("about", about, [.about], Self.about, ["version", "build", "cmux"])
-        add("about.acknowledgements", String(localized: "Acknowledgements"), in: about, [.about, .acknowledgements], Self.about,
+        add("about.acknowledgements", String(localized: "Acknowledgements", bundle: .module), in: about, [.about, .acknowledgements], Self.about,
             ["licenses", "open source", "credits"])
-        add("about.terms", String(localized: "Terms of Use"), in: about, [.about], Self.about, ["legal", "terms of service"])
-        add("about.privacyPolicy", String(localized: "Privacy Policy"), in: about, [.about], Self.about, ["legal"])
-        add("about.discord", String(localized: "Join the cmux Discord"), in: about, [.about], Self.about, ["community", "chat"])
-        add("about.x", String(localized: "Follow @cmux on X"), in: about, [.about], Self.about, ["twitter", "social"])
-        add("about.github", String(localized: "cmux on GitHub"), in: about, [.about], Self.about, ["source", "code"])
+        add("about.terms", String(localized: "Terms of Use", bundle: .module), in: about, [.about], Self.about, ["legal", "terms of service"])
+        add("about.privacyPolicy", String(localized: "Privacy Policy", bundle: .module), in: about, [.about], Self.about, ["legal"])
+        add("about.discord", String(localized: "Join the cmux Discord", bundle: .module), in: about, [.about], Self.about, ["community", "chat"])
+        add("about.x", String(localized: "Follow @cmux on X", bundle: .module), in: about, [.about], Self.about, ["twitter", "social"])
+        add("about.github", String(localized: "cmux on GitHub", bundle: .module), in: about, [.about], Self.about, ["source", "code"])
         return all
     }
 
@@ -241,7 +241,7 @@ struct SettingsSearchResults: View {
                     .accessibilityIdentifier("settings.search.result.\(entry.id)")
                 }
             } header: {
-                Text("Results")
+                Text("Results", bundle: .module)
             }
         }
     }

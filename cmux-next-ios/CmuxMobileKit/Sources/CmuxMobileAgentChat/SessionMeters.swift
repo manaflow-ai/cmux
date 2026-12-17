@@ -22,8 +22,12 @@ public struct ContextUsage: Hashable, Sendable {
     /// Nearly full: the ring turns to the warning tint (80 % and up).
     public var isNearlyFull: Bool { fraction >= 0.8 }
 
-    /// "48K of 200K tokens".
-    public var tokensLabel: String { "\(Self.compact(used)) of \(Self.compact(size)) tokens" }
+    /// "48K of 200K tokens", from the AgentChat catalog: it was an English String, so a German phone read
+    /// "48K of 200K tokens" in the meter's popover and heard it from VoiceOver.
+    public var tokensLabel: String {
+        let usedText = Self.compact(used), sizeText = Self.compact(size)
+        return String(localized: "mobile.agentChat.context.tokens", defaultValue: "\(usedText) of \(sizeText) tokens", bundle: .module)
+    }
 
     static func compact(_ value: Int) -> String {
         switch value {

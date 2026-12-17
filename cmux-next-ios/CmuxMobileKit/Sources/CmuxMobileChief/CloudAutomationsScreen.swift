@@ -19,7 +19,7 @@ public struct CloudAutomationsScreen: View {
 
     public var body: some View {
         content
-            .navigationTitle("Automations")
+            .navigationTitle(String(localized: "Automations", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .cmuxRefreshable { await model.load() }
             .task { await model.load() }
@@ -30,16 +30,16 @@ public struct CloudAutomationsScreen: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text("Loading automations…"))
+            CmuxSpinner(label: Text("Loading automations…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("automations.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load automations", systemImage: "exclamationmark.triangle")
+                Label(String(localized: "Couldn't load automations", bundle: .module), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
-                Button("Try Again") { Task { await model.load() } }.buttonStyle(.borderedProminent)
+                Button(String(localized: "Try Again", bundle: .module)) { Task { await model.load() } }.buttonStyle(.borderedProminent)
             }
             .accessibilityIdentifier("automations.failed")
         case .loaded:
@@ -61,9 +61,9 @@ public struct CloudAutomationsScreen: View {
                         }
                         .contextMenu { CloudAutomationActions(model: model, row: row, deleting: $deleting) }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = row }
+                            Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) { deleting = row }
                                 .disabled(!model.canAct)
-                            Button(row.enabled ? "Pause" : "Resume", systemImage: row.enabled ? "pause" : "play") {
+                            Button(row.enabled ? String(localized: "Pause", bundle: .module) : String(localized: "Resume", bundle: .module), systemImage: row.enabled ? "pause" : "play") {
                                 Task { await model.setEnabled(row, !row.enabled) }
                             }
                             .tint(.orange)
@@ -78,8 +78,8 @@ public struct CloudAutomationsScreen: View {
         .scrollContentBackground(.hidden)
         .overlay {
             if sections.isEmpty {
-                ContentUnavailableView("No Automations", systemImage: "clock.badge.checkmark",
-                                       description: Text("Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one."))
+                ContentUnavailableView(String(localized: "No Automations", bundle: .module), systemImage: "clock.badge.checkmark",
+                                       description: Text("Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one.", bundle: .module))
                     .accessibilityIdentifier("automations.empty")
             }
         }
@@ -109,10 +109,10 @@ struct CloudAutomationRow: View {
 
     private var subtitle: String {
         var parts = [row.schedule]
-        if !row.enabled { parts.append(String(localized: "Paused")) }
-        if row.needsYou { parts.append(String(localized: "Last run failed")) }
+        if !row.enabled { parts.append(String(localized: "Paused", bundle: .module)) }
+        if row.needsYou { parts.append(String(localized: "Last run failed", bundle: .module)) }
         if row.enabled, let next = row.nextRun {
-            parts.append(String(localized: "next \(next.formatted(.relative(presentation: .named)))"))
+            parts.append(String(localized: "next \(next.formatted(.relative(presentation: .named)))", bundle: .module))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -142,13 +142,13 @@ struct CloudAutomationActions: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button("Run Now", systemImage: "play.circle") { Task { await model.runNow(row) } }
+        Button(String(localized: "Run Now", bundle: .module), systemImage: "play.circle") { Task { await model.runNow(row) } }
             .accessibilityIdentifier("automations.run")
-        Button(row.enabled ? "Pause" : "Resume", systemImage: row.enabled ? "pause.circle" : "play") {
+        Button(row.enabled ? String(localized: "Pause", bundle: .module) : String(localized: "Resume", bundle: .module), systemImage: row.enabled ? "pause.circle" : "play") {
             Task { await model.setEnabled(row, !row.enabled) }
         }
         .accessibilityIdentifier("automations.toggle")
-        Button("Delete", systemImage: "trash", role: .destructive) { deleting = row }
+        Button(String(localized: "Delete", bundle: .module), systemImage: "trash", role: .destructive) { deleting = row }
             .accessibilityIdentifier("automations.delete")
     }
 }
@@ -166,17 +166,17 @@ struct CloudAutomationAlerts: ViewModifier {
             .confirmationDialog(deleting.map { "Delete \($0.name)?" } ?? "",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { row in
-                Button("Delete Automation", role: .destructive) {
+                Button(String(localized: "Delete Automation", bundle: .module), role: .destructive) {
                     deleted?()
                     Task { await model.delete(row) }
                 }
                 .accessibilityIdentifier("automations.delete.confirm")
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { _ in
-                Text("It stops running. Its run history stays.")
+                Text("It stops running. Its run history stays.", bundle: .module)
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
-                Button("OK", role: .cancel) {}
+            .alert(String(localized: "Couldn't do that", bundle: .module), isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.shownFailure ?? "")
             }
@@ -196,25 +196,25 @@ struct CloudAutomationDetail: View {
             if let row = model.automation(id) {
                 List {
                     Section {
-                        LabeledContent("Schedule", value: row.schedule)
-                        LabeledContent("Status", value: row.enabled ? String(localized: "On") : String(localized: "Paused"))
+                        LabeledContent(String(localized: "Schedule", bundle: .module), value: row.schedule)
+                        LabeledContent(String(localized: "Status", bundle: .module), value: row.enabled ? String(localized: "On", bundle: .module) : String(localized: "Paused", bundle: .module))
                         if row.enabled, let next = row.nextRun {
-                            LabeledContent("Next run", value: next.formatted(date: .abbreviated, time: .shortened))
+                            LabeledContent(String(localized: "Next run", bundle: .module), value: next.formatted(date: .abbreviated, time: .shortened))
                         }
                     }
                     if !row.task.isEmpty {
-                        Section("Does") { Text(row.task).font(theme.type.body).textSelection(.enabled) }
+                        Section(String(localized: "Does", bundle: .module)) { Text(row.task).font(theme.type.body).textSelection(.enabled) }
                     }
                     Section {
                         CloudAutomationActions(model: model, row: row, deleting: $deleting)
                     } footer: {
                         if model.startedID == row.id {
-                            Text("\(row.name) is running.").accessibilityIdentifier("automations.started")
+                            Text("\(row.name) is running.", bundle: .module).accessibilityIdentifier("automations.started")
                         }
                     }
-                    Section("History") {
+                    Section(String(localized: "History", bundle: .module)) {
                         if row.runs.isEmpty {
-                            Text("No runs yet.").foregroundStyle(theme.colors.label2)
+                            Text("No runs yet.", bundle: .module).foregroundStyle(theme.colors.label2)
                         }
                         ForEach(row.runs.prefix(20)) { run in
                             HStack(spacing: 10) {
@@ -232,7 +232,7 @@ struct CloudAutomationDetail: View {
                 .listStyle(.insetGrouped)
                 .navigationTitle(row.name)
             } else {
-                ContentUnavailableView("Automation deleted", systemImage: "trash")
+                ContentUnavailableView(String(localized: "Automation deleted", bundle: .module), systemImage: "trash")
             }
         }
         .navigationBarTitleDisplayMode(.inline)

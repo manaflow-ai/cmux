@@ -31,7 +31,7 @@ struct PairCodeScannerSheet: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(invite == nil ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(invite == nil ? String(localized: "Cancel", bundle: .module) : String(localized: "Done", bundle: .module)) { dismiss() } }
             }
         }
         .task {
@@ -58,17 +58,17 @@ struct PairCodeScannerSheet: View {
                 CmuxSpinner(role: .page)
             default:
                 ContentUnavailableView {
-                    Label("Camera access is off", systemImage: "camera")
+                    Label(String(localized: "Camera access is off", bundle: .module), systemImage: "camera")
                 } description: {
-                    Text("Allow cmux to use the camera in Settings to scan the code on your Mac.")
+                    Text("Allow cmux to use the camera in Settings to scan the code on your Mac.", bundle: .module)
                 } actions: {
-                    Button("Open Settings") {
+                    Button(String(localized: "Open Settings", bundle: .module)) {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                 }
             }
         }
-        .navigationTitle("Scan QR on your Mac")
+        .navigationTitle(String(localized: "Scan QR on your Mac", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
     }
 

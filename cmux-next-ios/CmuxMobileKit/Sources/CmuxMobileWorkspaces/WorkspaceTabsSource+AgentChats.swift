@@ -17,7 +17,7 @@ extension WorkspaceTabsSource {
     /// The Chats list's Open: the chat as a tab here (the tab already showing it, else a new
     /// one), made active once the Mac lists it. Nil on success, else what to tell the person.
     public func openAgentChat(_ chat: AgentChatListing) async -> String? {
-        guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
+        guard let workspace, let chatsBackend else { return PlainCopy.connectFirst(macName) }
         do {
             let tab = try await chatsBackend.openAgentChat(chat, in: workspace)
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
@@ -35,7 +35,7 @@ extension WorkspaceTabsSource {
     /// The Chats list's Open in New Workspace: a new workspace whose only tab is the chat,
     /// shown once the Mac lists it. Nil on success, else what to tell the person.
     public func openAgentChatInNewWorkspace(_ chat: AgentChatListing) async -> String? {
-        guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
+        guard let workspace, let chatsBackend else { return PlainCopy.connectFirst(macName) }
         do {
             let created = try await chatsBackend.openAgentChatInNewWorkspace(chat, on: workspace.macID)
             if let tab = created.tabs.first { store.requestOpen(tabID: tab.id, in: created.id) }
@@ -70,7 +70,7 @@ extension WorkspaceTabsSource {
             activate(terminalTab.id)
             openedTab = terminalTab.id
         } catch {
-            show(error, doing: "open a terminal for", tab.title)
+            show(error, doing: .openTerminalFor, tab.title)
         }
     }
 
@@ -101,14 +101,14 @@ extension WorkspaceTabsSource {
             activate(terminalTab.id)
             openedTab = terminalTab.id
         } catch {
-            show(error, doing: "open a terminal for", teams.title)
+            show(error, doing: .openTerminalFor, teams.title)
         }
     }
 
     /// The page menu's Search Agent Chats (the Mac's `agentPane.searchChats`).
     var chatsItems: [TabsKitMenuItem] {
         guard canListAgentChats else { return [] }
-        return [TabsKitMenuItem(title: "Search Agent Chats", systemImage: "bubble.left.and.text.bubble.right") { [weak self] in
+        return [TabsKitMenuItem(id: "Search Agent Chats", title: String(localized: "Search Agent Chats", bundle: .module), systemImage: "bubble.left.and.text.bubble.right") { [weak self] in
             self?.showsAgentChats = true
         }]
     }

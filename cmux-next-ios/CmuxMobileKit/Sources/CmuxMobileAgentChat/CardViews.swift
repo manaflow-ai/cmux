@@ -34,7 +34,7 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
+                    Text(record.request.heading ?? heading).font(.headline)
                 }
                 if record.request.heading != nil {
                     Text(record.request.toolCall.title).font(.subheadline)
@@ -42,7 +42,7 @@ struct PermissionCard: View {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).
                     StreamingMarkdown(markdown: plan, isStreaming: false, animatesBlocks: false)
                 } else if let command = record.request.toolCall.command {
-                    CodeCard(language: "bash", code: command, title: "Command", maxHeight: 6 * 19 + 60)
+                    CodeCard(language: "bash", code: command, title: String(localized: "Command", bundle: .module), maxHeight: 6 * 19 + 60)
                 } else {
                     Text(record.request.toolCall.title).font(.subheadline.monospaced())
                 }
@@ -50,7 +50,7 @@ struct PermissionCard: View {
                     Label(cwd, systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let showChoices {
-                    Button("Allow or deny…", action: showChoices)
+                    Button(String(localized: "Allow or deny…", bundle: .module), action: showChoices)
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary))
                         .transition(.opacity)
                 }
@@ -61,14 +61,18 @@ struct PermissionCard: View {
         }
     }
 
-    private var action: String {
-        if record.request.plan != nil { return "start on this plan" }
-        return switch record.request.toolCall.kind {
-        case .execute: "run a command"
-        case .edit, .fileChange: "edit files"
-        case .fetch: "fetch a URL"
-        case .delete: "delete files"
-        default: "use a tool"
+    /// "Claude wants to run a command": one catalog sentence per action (an English verb phrase
+    /// spliced into "wants to" read English on a German phone).
+    private var heading: String { Self.heading(agentName, plan: record.request.plan != nil, kind: record.request.toolCall.kind) }
+
+    static func heading(_ agent: String, plan: Bool, kind: ACPToolCall.Kind?) -> String {
+        if plan { return String(localized: "mobile.agentChat.permission.plan", defaultValue: "\(agent) wants to start on this plan", bundle: .module) }
+        return switch kind {
+        case .execute: String(localized: "mobile.agentChat.permission.execute", defaultValue: "\(agent) wants to run a command", bundle: .module)
+        case .edit, .fileChange: String(localized: "mobile.agentChat.permission.edit", defaultValue: "\(agent) wants to edit files", bundle: .module)
+        case .fetch: String(localized: "mobile.agentChat.permission.fetch", defaultValue: "\(agent) wants to fetch a URL", bundle: .module)
+        case .delete: String(localized: "mobile.agentChat.permission.delete", defaultValue: "\(agent) wants to delete files", bundle: .module)
+        default: String(localized: "mobile.agentChat.permission.tool", defaultValue: "\(agent) wants to use a tool", bundle: .module)
         }
     }
 
@@ -76,11 +80,11 @@ struct PermissionCard: View {
         switch resolution {
         case .chose(let option):
             switch option.kind {
-            case .allowOnce: "Allowed once"
-            case .allowAlways: "Always allowed"
-            case .rejectOnce, .rejectAlways: "Denied"
+            case .allowOnce: String(localized: "Allowed once", bundle: .module)
+            case .allowAlways: String(localized: "Always allowed", bundle: .module)
+            case .rejectOnce, .rejectAlways: String(localized: "Denied", bundle: .module)
             }
-        case .cancelled: "Cancelled"
+        case .cancelled: String(localized: "Cancelled", bundle: .module)
         }
     }
 }
@@ -133,7 +137,7 @@ public struct PermissionActionBar: View {
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(style(option), size: .bar))
             }
             if let replyInstead {
-                Button("Reply instead", action: replyInstead)
+                Button(String(localized: "Reply instead", bundle: .module), action: replyInstead)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 120, minHeight: 44)
@@ -181,7 +185,7 @@ public struct QuestionCard: View {
                 AnsweredSummary(question: question, answer: answer)
                     .transition(.opacity)
             } else if question.state == .cancelled {
-                Label("Question cancelled", systemImage: "xmark.circle").font(.subheadline).foregroundStyle(.secondary)
+                Label(String(localized: "Question cancelled", bundle: .module), systemImage: "xmark.circle").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 card.transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
             }
@@ -212,7 +216,7 @@ public struct QuestionCard: View {
                     }
                     Spacer()
                     if count > 1 {
-                        Text("\(state.activeItem + 1) of \(count)")
+                        Text("\(state.activeItem + 1) of \(count)", bundle: .module)
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
@@ -222,7 +226,7 @@ public struct QuestionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(item.prompt).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if item.multiSelect {
-                    Text("Choose any").font(.footnote).foregroundStyle(.secondary)
+                    Text("Choose any", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 6) {
                     ForEach(Array(item.options.enumerated()), id: \.element.id) { index, option in
@@ -240,7 +244,7 @@ public struct QuestionCard: View {
             ))
             HStack {
                 if state.activeItem > 0 {
-                    Button("Back") { page(-1) }
+                    Button(String(localized: "Back", bundle: .module)) { page(-1) }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 44, minHeight: 44)
@@ -250,13 +254,13 @@ public struct QuestionCard: View {
                 // One rule: a single-choice step advances when an option is tapped, so it has
                 // no Next. Multi-select steps (and Other text) need Next to finish the step.
                 if state.activeItem < count - 1, needsNext(item) {
-                    Button("Next") { page(1) }
+                    Button(String(localized: "Next", bundle: .module)) { page(1) }
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary))
                         .disabled(state.answer.selections[item.id]?.isEmpty != false)
                 }
                 // Answer only on the last page (SPEC 6.6), or once every item is answered.
                 if state.activeItem == count - 1 || state.canSubmit {
-                    Button("Answer") { send(.submit) }
+                    Button(String(localized: "Answer", bundle: .module)) { send(.submit) }
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
                         .disabled(!state.canSubmit)
                 }
@@ -307,7 +311,7 @@ public struct QuestionCard: View {
         let editing = state.editingOther || !(state.otherDrafts[item.id] ?? "").isEmpty
         return Group {
             if editing {
-                TextField("Other…", text: Binding(
+                TextField(String(localized: "Other…", bundle: .module), text: Binding(
                     get: { state.otherDrafts[item.id] ?? "" },
                     set: { send(.otherText($0)) }
                 ), axis: .vertical)
@@ -323,7 +327,7 @@ public struct QuestionCard: View {
                     send(.click(row: item.options.count))
                 } label: {
                     HStack {
-                        Text("Other…").foregroundStyle(.secondary)
+                        Text("Other…", bundle: .module).foregroundStyle(.secondary)
                         Spacer()
                         Image(systemName: "square.and.pencil").foregroundStyle(.tertiary)
                     }
@@ -402,7 +406,7 @@ struct AnsweredSummary: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            Text("You answered").font(.footnote).foregroundStyle(.secondary)
+            Text("You answered", bundle: .module).font(.footnote).foregroundStyle(.secondary)
             ForEach(question.items) { item in
                 let selection = answer.selections[item.id]
                 let labels = item.options.filter { selection?.optionIDs.contains($0.id) == true }.map(\.label)
@@ -442,7 +446,7 @@ struct FailureCard: View {
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary)
             if let detail {
-                DisclosureGroup("Details") {
+                DisclosureGroup(String(localized: "Details", bundle: .module)) {
                     // Range-selectable (CMUX-33): `.textSelection` grabbed the whole detail.
                     SelectableTextView(detail, textStyle: .caption1, monospaced: true, scrolls: false, textColor: .secondaryLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -451,7 +455,7 @@ struct FailureCard: View {
                 .tint(.secondary)
             }
             HStack(spacing: 8) {
-                Button(leadsWithContinue ? "Continue" : "Retry", action: retry)
+                Button(leadsWithContinue ? String(localized: "Continue", bundle: .module) : String(localized: "Retry", bundle: .module), action: retry)
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary, size: .large))
                     .disabled(!canRetry)
                     .accessibilityIdentifier("agentChat.failure.lead")

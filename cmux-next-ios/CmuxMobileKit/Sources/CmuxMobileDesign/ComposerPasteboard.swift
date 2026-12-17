@@ -104,7 +104,7 @@ public extension ComposerPastedFiles {
     /// The copying app's name, safe as a file name, with the type's extension.
     static func fileName(_ suggested: String?, type: UTType) -> String {
         var name = (suggested ?? "").replacingOccurrences(of: "/", with: "-")
-        if name.isEmpty || name == "." || name == ".." { name = String(localized: "Pasted file") }
+        if name.isEmpty || name == "." || name == ".." { name = String(localized: "Pasted file", bundle: .module) }
         if let ext = type.preferredFilenameExtension, (name as NSString).pathExtension.isEmpty { name += ".\(ext)" }
         return name
     }

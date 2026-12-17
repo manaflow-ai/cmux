@@ -67,7 +67,7 @@ struct ChiefContextRow: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(open ? 90 : 0))
-                        Text("Context from the Chief (\(lines) lines)")
+                        Text("Context from the Chief (\(lines) lines)", bundle: .module)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -76,7 +76,7 @@ struct ChiefContextRow: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressLine)
-                .accessibilityValue(open ? "Expanded" : "Collapsed")
+                .accessibilityValue(ChatSpokenCounts.disclosure(open: open))
                 Button {
                     UIPasteboard.general.string = context
                     // The glyph morphs to a checkmark and back, as the answer's copy does.
@@ -95,7 +95,7 @@ struct ChiefContextRow: View {
                 .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
                     new && CmuxMobileTheme.standard.haptics.isEnabled
                 }
-                .accessibilityLabel(copied ? "Copied" : "Copy context")
+                .accessibilityLabel(copied ? String(localized: "Copied", bundle: .module) : String(localized: "Copy context", bundle: .module))
             }
             .padding(.vertical, -10)
             if open {

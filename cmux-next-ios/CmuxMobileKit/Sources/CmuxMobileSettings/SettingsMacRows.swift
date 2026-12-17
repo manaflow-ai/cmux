@@ -52,7 +52,7 @@ struct LongPressMenusPage: View {
                 .disabled(hidden.isEmpty)
                 .accessibilityIdentifier("settings.menus.reset")
             } footer: {
-                Text("Items you turn off leave the long-press menu on this \(CmuxMobileDevice.name). The Mac's menus stay as they are.")
+                Text("Items you turn off leave the long-press menu on this \(CmuxMobileDevice.name). The Mac's menus stay as they are.", bundle: .module)
             }
         }
         .settingsPage("Long-Press Menus")
@@ -104,9 +104,9 @@ enum PhoneLogs {
                 kept.append(clip("\(entry.date.formatted(stamp)) [\(entry.category)] \(entry.composedMessage)"))
             }
             kept = Array(kept.suffix(limit))
-            lines += kept.isEmpty ? [String(localized: "No log entries in the last hour.")] : kept
+            lines += kept.isEmpty ? [String(localized: "No log entries in the last hour.", bundle: .module)] : kept
         } catch {
-            lines.append(String(localized: "The log could not be read: \(error.localizedDescription)"))
+            lines.append(String(localized: "The log could not be read: \(error.localizedDescription)", bundle: .module))
         }
         lines += ["", "Connectivity journal (\(ConnectivityTelemetry.shared.audience.rawValue)):"]
         let journal = ConnectivityJournal.applicationSupport().contents().split(separator: "\n").suffix(limit)
@@ -132,7 +132,7 @@ struct CopyLogsRow: View {
             }
         } label: {
             HStack {
-                SettingsLabel("Copy Logs", action: "doc.on.clipboard", value: copied ? String(localized: "Copied") : nil)
+                SettingsLabel("Copy Logs", action: "doc.on.clipboard", value: copied ? String(localized: "Copied", bundle: .module) : nil)
                 if copying { Spacer(); CmuxSpinner() }
             }
         }

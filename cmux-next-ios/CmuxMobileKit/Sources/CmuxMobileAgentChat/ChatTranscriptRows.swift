@@ -69,7 +69,9 @@ struct ChatRow: Equatable, Identifiable, Sendable {
     /// the chat opened on its newest history.
     static func sessionLine(_ date: Date, earlier: Bool) -> String {
         let when = date.formatted(date: .abbreviated, time: .shortened)
-        return earlier ? "Showing messages since \(when)" : "Session started \(when)"
+        return earlier
+            ? String(localized: "mobile.agentChat.session.showingSince", defaultValue: "Showing messages since \(when)", bundle: .module)
+            : String(localized: "mobile.agentChat.session.started", defaultValue: "Session started \(when)", bundle: .module)
     }
 
     /// What stands where older turns would load while they are on a Mac that cannot be reached

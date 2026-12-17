@@ -44,7 +44,7 @@ struct CloudChatsGallery: View {
             .toolbar {
                 if !clean, hub.scenario == "live" {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Bump") { hub.bump() }
+                        Button(String(localized: "Bump", bundle: .module)) { hub.bump() }
                             .accessibilityIdentifier("lab.bump")
                     }
                 }

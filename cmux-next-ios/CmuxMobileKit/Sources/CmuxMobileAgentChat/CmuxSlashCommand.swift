@@ -17,9 +17,9 @@ public enum CmuxSlashCommand: String, CaseIterable, Hashable, Sendable, Identifi
     /// The Mac's description of each (its slash menu wording).
     public var summary: String {
         switch self {
-        case .status: String(localized: "Show the effective harness session status.")
-        case .fork: String(localized: "Fork this chat into a new chat tab")
-        case .continue: String(localized: "Continue in another harness")
+        case .status: String(localized: "Show the effective harness session status.", bundle: .module)
+        case .fork: String(localized: "Fork this chat into a new chat tab", bundle: .module)
+        case .continue: String(localized: "Continue in another harness", bundle: .module)
         }
     }
 
@@ -47,12 +47,12 @@ public enum CmuxSlashCommand: String, CaseIterable, Hashable, Sendable, Identifi
         case .status:
             return nil
         case .fork:
-            if !args.isEmpty { return String(localized: "/fork does not take arguments") }
-            return canFork && !isRunning ? nil : String(localized: "Fork is unavailable for this chat right now")
+            if !args.isEmpty { return String(localized: "/fork does not take arguments", bundle: .module) }
+            return canFork && !isRunning ? nil : String(localized: "Fork is unavailable for this chat right now", bundle: .module)
         case .continue:
-            if isRunning { return String(localized: "Continue is unavailable for this chat right now") }
+            if isRunning { return String(localized: "Continue is unavailable for this chat right now", bundle: .module) }
             if !args.isEmpty, let targets, Self.target(args, in: targets) == nil {
-                return String(localized: "No matching harness for /continue")
+                return String(localized: "No matching harness for /continue", bundle: .module)
             }
             return nil
         }

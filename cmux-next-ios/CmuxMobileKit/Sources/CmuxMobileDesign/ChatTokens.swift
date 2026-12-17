@@ -99,12 +99,20 @@ extension Animation {
 /// SPEC 4.1 `IconAction`: a 32 pt hit target around a 17 pt `label2` symbol.
 public struct IconAction: View {
     let systemImage: String
-    let label: LocalizedStringKey
+    let label: Text
     let action: () -> Void
 
     public init(_ systemImage: String, label: LocalizedStringKey, action: @escaping () -> Void) {
         self.systemImage = systemImage
-        self.label = label
+        self.label = Text(label)
+        self.action = action
+    }
+
+    /// A label already looked up in the caller's own catalog (a package's `bundle: .module`).
+    @_disfavoredOverload
+    public init(_ systemImage: String, label: String, action: @escaping () -> Void) {
+        self.systemImage = systemImage
+        self.label = Text(verbatim: label)
         self.action = action
     }
 

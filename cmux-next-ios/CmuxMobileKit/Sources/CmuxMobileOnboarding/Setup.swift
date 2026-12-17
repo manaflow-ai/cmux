@@ -38,6 +38,7 @@ public struct SetupFlow: View {
 
     let steps: [Step]
     let auth: CmuxMobileAuthModel
+    @Environment(\.dynamicTypeSize) private var footerTypeSize
     let store: AppStore
     /// The user picked a team: live data moves to it.
     let teamPicked: (String) -> Void
@@ -176,15 +177,22 @@ public struct SetupFlow: View {
     }
     #endif
 
+    /// At accessibility sizes the line and Sign out stack: side by side, one middle-truncated line
+    /// left "Angem…low.dev · Abmelden" edge to edge, with neither the words nor the account readable.
+    static func footerStacks(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
     private func accountFooter(on page: String) -> some View {
-        HStack(spacing: 6) {
+        let stacked = Self.footerStacks(footerTypeSize)
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
             if let email = auth.user?.email, !email.isEmpty {
-                Text("Signed in as \(email)")
-                    .lineLimit(1)
+                Text("Signed in as \(email)", bundle: .module)
+                    .lineLimit(stacked ? 3 : 1)
                     .truncationMode(.middle)
-                Text("·")
+                    .multilineTextAlignment(.center)
+                if !stacked { Text(verbatim: "·").accessibilityHidden(true) }
             }
-            Button("Sign out") { signOutFrom = page }
+            Button(String(localized: "Sign out", bundle: .module)) { signOutFrom = page }
                 .fontWeight(.semibold)
                 .foregroundStyle(theme.colors.label)
                 .accessibilityIdentifier("setup.sign-out")
@@ -192,26 +200,27 @@ public struct SetupFlow: View {
                 // presents only its own, or the root page's would also present under
                 // a pushed one.
                 .confirmationDialog(
-                    "Sign out and start over?",
+                    String(localized: "Sign out and start over?", bundle: .module),
                     isPresented: Binding(
                         get: { signOutFrom == page },
                         set: { if !$0, signOutFrom == page { signOutFrom = nil } }
                     ),
                     titleVisibility: .visible
                 ) {
-                    Button("Sign Out", role: .destructive) {
+                    Button(String(localized: "mobile.onboarding.signOut.confirm", defaultValue: "Sign Out", bundle: .module), role: .destructive) {
                         theme.haptics.warning()
                         signOutFrom = nil
                         signOut()
                     }
-                    Button("Cancel", role: .cancel) {}
+                    Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
-                    Text("You can sign in again with this or another account.")
+                    Text("You can sign in again with this or another account.", bundle: .module)
                 }
         }
         .font(theme.type.meta)
         .foregroundStyle(theme.colors.label2)
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, theme.metrics.sideMargin)
         .padding(.vertical, 10)
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
@@ -355,6 +364,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
+    /// The scroll view's own height: the content's least height, so a short page centers in it.
+    @State private var viewport: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -362,7 +373,7 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header().frame(maxWidth: .infinity)
                         .onboardingRise(0)
-                    Text(title)
+                    Text(title, bundle: .module)
                         .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .multilineTextAlignment(.center)
@@ -379,9 +390,15 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                         .onboardingRise(2)
                 }
                 .padding(.top, 24)
+                // Short content centers in the page; taller content starts at its top, where a
+                // scroll view starts. A centered scroll anchor (`defaultScrollAnchor(.center, for:
+                // .alignment)`) also centered content taller than the page, top anchors for the
+                // initial offset and size changes notwithstanding: at accessibility sizes the
+                // Notifications page opened 150 pt into its content, its art and title cut off.
+                .frame(minHeight: viewport, alignment: .center)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center, for: .alignment)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             VStack(spacing: 10) { actions() }
                 .padding(.top, 12)
                 .padding(.bottom, 24)
@@ -445,12 +462,12 @@ private struct TeamStep: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose a space")
+                    Text("Choose a space", bundle: .module)
                         .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .accessibilityAddTraits(.isHeader)
                         .onboardingRise(0)
-                    Text("Your Macs appear in their signed-in space.")
+                    Text("Your Macs appear in their signed-in space.", bundle: .module)
                         .font(theme.type.rowSubtitle)
                         .foregroundStyle(theme.colors.label2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -544,11 +561,11 @@ private struct TeamStep: View {
                     .background(theme.colors.fillSelected, in: .rect(cornerRadius: theme.metrics.teamAvatarRadius, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("Personal")
+                Text("Personal", bundle: .module)
                     .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label)
                 HStack(spacing: 8) {
-                    Text("Just you").font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                    Text("Just you", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                     if !presence.dots.isEmpty { MacPresenceDots(dots: presence.dots, overflow: presence.overflow) }
                 }
             }
@@ -571,7 +588,7 @@ private struct TeamStep: View {
                     RoundedRectangle(cornerRadius: theme.metrics.teamAvatarRadius, style: .continuous)
                         .strokeBorder(theme.colors.separator, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 }
-            Text("Create a team")
+            Text("Create a team", bundle: .module)
                 .font(theme.type.rowTitle)
                 .foregroundStyle(theme.colors.label)
             Spacer(minLength: 0)
@@ -586,14 +603,14 @@ private struct TeamStep: View {
     /// A failed team list doesn't block setup: Personal stays selectable.
     private var failedRow: some View {
         HStack(spacing: 12) {
-            Text("Couldn't load your teams.")
+            Text("Couldn't load your teams.", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
             Spacer(minLength: 0)
             if isRetrying {
                 CmuxSpinner().controlSize(.small)
             } else {
-                Button("Retry", action: retry)
+                Button(String(localized: "Retry", bundle: .module), action: retry)
                     .font(theme.type.rowSubtitle.weight(.semibold))
                     .foregroundStyle(theme.colors.label)
                     .frame(minHeight: 44)
@@ -643,7 +660,7 @@ private struct CreateTeamPage: View {
     var body: some View {
         SetupPage(symbol: "person.2", title: "Create your team") {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Team name", text: $name)
+                TextField(String(localized: "Team name", bundle: .module), text: $name)
                     // Names are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -653,7 +670,7 @@ private struct CreateTeamPage: View {
                 if let error { Text(error).font(theme.type.meta).foregroundStyle(theme.colors.dangerText) }
             }
         } actions: {
-            PrimaryCapsule("Create team", isLoading: isCreating) { create() }
+            PrimaryCapsule(String(localized: "Create team", bundle: .module), isLoading: isCreating) { create() }
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .accessibilityIdentifier("setup.teams.create-page")
@@ -671,7 +688,7 @@ private struct CreateTeamPage: View {
                 theme.haptics.success()
                 next()
             } catch {
-                self.error = CmuxMobileAuthModel.message(for: error) ?? "Couldn't create the team."
+                self.error = CmuxMobileAuthModel.message(for: error) ?? String(localized: "Couldn't create the team.", bundle: .module)
                 theme.haptics.error()
             }
         }
@@ -724,7 +741,7 @@ private struct PairMacStep: View {
             // so a press in flight when a Mac allows the phone still fires.
             let cta = PairMacCallToAction(macReady: ready)
             Button { perform(cta.action) } label: {
-                Text(LocalizedStringKey(cta.title))
+                Text(LocalizedStringKey(cta.title), bundle: .module)
             }
             .buttonStyle(PairMacCTAStyle(emphasis: cta.emphasis))
             .accessibilityIdentifier(PairMacCallToAction.accessibilityIdentifier)
@@ -748,7 +765,7 @@ private struct PairMacStep: View {
             theme.haptics.success()
             // VoiceOver hears the flip the haptic marks: the row and the button changed in place.
             if let mac = self.approvals().filter({ $0.state == .allowed }).min(by: { $0.name < $1.name }) {
-                AccessibilityNotification.Announcement(String(localized: "\(mac.name) is ready. Continue is available.")).post()
+                AccessibilityNotification.Announcement(String(localized: "\(mac.name) is ready. Continue is available.", bundle: .module)).post()
             }
         }
         .task(id: foundAt) {
@@ -835,7 +852,7 @@ private struct NotificationsStep: View {
         SetupPage(title: "See what needs you, as it happens") {
             NotificationsShot()
         } content: {
-            Text("A request to approve, a finished task, a word from Chief. Press and hold one to answer it without opening cmux.")
+            Text("A request to approve, a finished task, a word from Chief. Press and hold one to answer it without opening cmux.", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
                 .multilineTextAlignment(.center)
@@ -849,12 +866,12 @@ private struct NotificationsStep: View {
 
     @ViewBuilder private var actions: some View {
         ZStack {
-            PrimaryCapsule("Turn on notifications", action: ask)
+            PrimaryCapsule(String(localized: "Turn on notifications", bundle: .module), action: ask)
                 .opacity(granted ? 0 : 1)
                 .allowsHitTesting(!granted && !asking)
                 .accessibilityIdentifier("setup.notifications.allow")
             if granted {
-                Label("Notifications on", systemImage: "checkmark")
+                Label(String(localized: "Notifications on", bundle: .module), systemImage: "checkmark")
                     .font(theme.type.cta)
                     .foregroundStyle(theme.colors.success)
                     .frame(maxWidth: .infinity, minHeight: CmuxMobileCapsuleSize.large.height)
@@ -864,7 +881,7 @@ private struct NotificationsStep: View {
             }
         }
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: granted)
-        TextCTA("Not now", action: next)
+        TextCTA(String(localized: "Not now", bundle: .module), action: next)
             .opacity(granted ? 0 : 1)
             .allowsHitTesting(!granted)
             .accessibilityIdentifier("setup.notifications.not-now")

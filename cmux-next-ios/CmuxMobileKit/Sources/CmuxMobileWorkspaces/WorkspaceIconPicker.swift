@@ -20,18 +20,18 @@ struct WorkspaceIconPicker: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Set Icon")
+                .navigationTitle(String(localized: "Set Icon", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search symbols")
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search symbols", bundle: .module))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                     }
                     if workspace.icon != nil {
                         ToolbarItem(placement: .destructiveAction) {
-                            Button("Remove Icon", role: .destructive) { pick(nil) }
+                            Button(String(localized: "Remove Icon", bundle: .module), role: .destructive) { pick(nil) }
                                 .accessibilityIdentifier("iconPicker.remove")
                         }
                     }
@@ -51,8 +51,8 @@ struct WorkspaceIconPicker: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if query.isEmpty { emojiRow }
                     if catalog.names.isEmpty {
-                        ContentUnavailableView("No Symbols", systemImage: "questionmark.square.dashed",
-                                               description: Text("This \(CmuxMobileDevice.name) didn't list its symbols. Type an emoji above."))
+                        ContentUnavailableView(String(localized: "No Symbols", bundle: .module), systemImage: "questionmark.square.dashed",
+                                               description: Text("This \(CmuxMobileDevice.name) didn't list its symbols. Type an emoji above.", bundle: .module))
                     } else if names.isEmpty {
                         ContentUnavailableView.search(text: query)
                     } else {
@@ -79,10 +79,10 @@ struct WorkspaceIconPicker: View {
     /// One emoji instead of a symbol, as the Mac's Emoji tab.
     private var emojiRow: some View {
         HStack(spacing: 12) {
-            TextField("One emoji", text: $emoji)
+            TextField(String(localized: "mobile.workspaces.iconEmoji.placeholder", defaultValue: "One emoji", bundle: .module), text: $emoji)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("iconPicker.emoji")
-            Button("Use Emoji") {
+            Button(String(localized: "Use Emoji", bundle: .module)) {
                 if let value = WorkspaceIcon.emoji(emoji) { pick(value) }
             }
             .disabled(WorkspaceIcon.emoji(emoji) == nil)

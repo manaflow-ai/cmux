@@ -95,10 +95,10 @@ struct ChiefQuestionBar: View {
                 Image(systemName: "icloud").font(.body).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(reason).font(.footnote.weight(.semibold)).lineLimit(2)
-                    Text("Messages wait for your Mac.").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text("Messages wait for your Mac.", bundle: .module).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Text("Ask Cloud Chief").font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                Text("Ask Cloud Chief", bundle: .module).font(.footnote.weight(.semibold)).foregroundStyle(.tint)
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 14)
@@ -111,7 +111,7 @@ struct ChiefQuestionBar: View {
         .buttonStyle(.cmuxPressFill)
         .padding(.horizontal, 16)
         .accessibilityIdentifier("chief.askCloudChief")
-        .accessibilityHint("Sends your message to Cloud Chief with this chat's recent messages")
+        .accessibilityHint(Text("Sends your message to Cloud Chief with this chat's recent messages", bundle: .module))
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
     }

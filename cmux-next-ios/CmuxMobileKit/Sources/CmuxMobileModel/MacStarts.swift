@@ -130,34 +130,34 @@ public struct MacStartCopy: Equatable, Sendable {
         case .unavailable:
             return nil
         case .available:
-            title = String(localized: "cmux isn't open on \(macName)")
-            message = String(localized: "Start it from here. It opens in the background on your Mac.")
-            action = String(localized: "Start cmux")
+            title = String(localized: "cmux isn't open on \(macName)", bundle: .module)
+            message = String(localized: "Start it from here. It opens in the background on your Mac.", bundle: .module)
+            action = String(localized: "Start cmux", bundle: .module)
         case .starting:
-            title = String(localized: "Starting cmux on \(macName)…")
-            message = String(localized: "This can take a few seconds.")
+            title = String(localized: "Starting cmux on \(macName)…", bundle: .module)
+            message = String(localized: "This can take a few seconds.", bundle: .module)
             action = nil
         case .failed(let failure):
-            title = String(localized: "cmux didn't start on \(macName)")
+            title = String(localized: "cmux didn't start on \(macName)", bundle: .module)
             message = switch failure {
             case .refused(let reason) where reason == "not_paired":
-                String(localized: "\(macName) doesn't allow this phone to start cmux. Open cmux on the Mac and pair again.")
+                String(localized: "\(macName) doesn't allow this phone to start cmux. Open cmux on the Mac and pair again.", bundle: .module)
             case .refused(let reason) where reason == "app_missing":
-                String(localized: "cmux isn't installed where it was on \(macName).")
+                String(localized: "cmux isn't installed where it was on \(macName).", bundle: .module)
             case .refused(let reason) where reason == "launch_failed":
-                String(localized: "\(macName) couldn't open cmux. Open it on the Mac.")
+                String(localized: "\(macName) couldn't open cmux. Open it on the Mac.", bundle: .module)
             case .refused(let reason) where reason == "rate_limited":
-                String(localized: "\(macName) was asked to start cmux too often. Wait a minute before you start it again.")
+                String(localized: "\(macName) was asked to start cmux too often. Wait a minute before you start it again.", bundle: .module)
             case .refused:
-                String(localized: "\(macName) refused the request. Open cmux on the Mac.")
+                String(localized: "\(macName) refused the request. Open cmux on the Mac.", bundle: .module)
             case .unavailable:
-                String(localized: "\(macName) can't be reached. It may be asleep or off.")
+                String(localized: "\(macName) can't be reached. It may be asleep or off.", bundle: .module)
             case .unreachable:
-                String(localized: "The request didn't get through. Check your connection.")
+                String(localized: "The request didn't get through. Check your connection.", bundle: .module)
             case .timedOut:
-                String(localized: "It may still be starting. If it doesn't open, open cmux on the Mac.")
+                String(localized: "It may still be starting. If it doesn't open, open cmux on the Mac.", bundle: .module)
             }
-            action = failure.canStartAgain ? String(localized: "Start cmux") : nil
+            action = failure.canStartAgain ? String(localized: "Start cmux", bundle: .module) : nil
         }
     }
 }

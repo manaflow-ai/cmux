@@ -74,10 +74,10 @@ extension WorkspaceTabsSource {
     /// The tab's page menu: Close Tab and All Workspaces. The Mac's tab rows (rename, move,
     /// groups, copy) don't apply to a tab the Mac doesn't have.
     var screenSharingPageMenu: [[TabsKitMenuItem]] {
-        let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in
+        let close = TabsKitMenuItem(id: "Close Tab", title: String(localized: "Close Tab", bundle: .module), systemImage: "xmark", isDestructive: true) { [weak self] in
             self?.closeScreenSharingTab()
         }
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
+        let leave = TabsKitMenuItem(id: "All Workspaces", title: String(localized: "All Workspaces", bundle: .module), systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         return [[leave], [close]]
     }
 }
@@ -99,7 +99,7 @@ struct ScreenSharingTabPage: View {
                     .padding(.leading, context.safeAreaInsets.leading)
                     .padding(.trailing, context.safeAreaInsets.trailing)
             } else {
-                Text("Sign in to cmux to share your Mac's screen.")
+                Text("Sign in to cmux to share your Mac's screen.", bundle: .module)
                     .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, context.safeAreaInsets.leading)

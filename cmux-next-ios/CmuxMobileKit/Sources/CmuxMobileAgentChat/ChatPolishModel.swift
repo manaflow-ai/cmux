@@ -753,21 +753,21 @@ public struct AgentReplayRecording: Sendable {
 
 extension AgentSessionSource {
     public func sessionDetails() async throws -> AgentSessionDetails {
-        throw AgentFeatureUnavailable(String(localized: "Session details are unavailable for this chat."))
+        throw AgentFeatureUnavailable(String(localized: "Session details are unavailable for this chat.", bundle: .module))
     }
 
     public func bookmarks() async throws -> [Int] { [] }
 
     public func setBookmark(seq: Int, bookmarked: Bool) async throws -> [Int] {
-        throw AgentFeatureUnavailable(String(localized: "This chat can't keep bookmarks."))
+        throw AgentFeatureUnavailable(String(localized: "This chat can't keep bookmarks.", bundle: .module))
     }
 
     public func chatPermissions() async throws -> AgentChatPermissions {
-        throw AgentFeatureUnavailable(String(localized: "Permissions are unavailable for this chat."))
+        throw AgentFeatureUnavailable(String(localized: "Permissions are unavailable for this chat.", bundle: .module))
     }
 
     public func revokeChatPermission() async throws {
-        throw AgentFeatureUnavailable(String(localized: "Permissions are unavailable for this chat."))
+        throw AgentFeatureUnavailable(String(localized: "Permissions are unavailable for this chat.", bundle: .module))
     }
 
     public func refreshPermissions() {}
@@ -777,7 +777,7 @@ extension AgentSessionSource {
     public var isReadOnly: Bool { false }
 
     public func replayRecording() async throws -> AgentReplayRecording {
-        throw AgentFeatureUnavailable(String(localized: "This chat has no recorded history to replay."))
+        throw AgentFeatureUnavailable(String(localized: "This chat has no recorded history to replay.", bundle: .module))
     }
 }
 

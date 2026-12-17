@@ -118,9 +118,11 @@ struct SubagentGroupCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "person.2.wave.2").font(.system(size: 14))
-                Text(agents.count == 1 ? "1 subagent" : "\(agents.count) subagents").font(.subheadline.weight(.semibold))
+                Text("\(agents.count) subagents", bundle: .module).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(running > 0 ? "\(running) running" : "Done")
+                Text(running > 0
+                     ? String(localized: "mobile.agentChat.subagents.running", defaultValue: "\(running) running", bundle: .module)
+                     : AgentSubagent.State.completed.label)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -147,8 +149,8 @@ struct SubagentGroupCard: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("\(agent.name), \(agent.state.label)")
-                .accessibilityHint("Opens its transcript")
+                .accessibilityLabel(Text(verbatim: "\(agent.name), \(agent.state.label)"))
+                .accessibilityHint(Text("Opens its transcript", bundle: .module))
             }
         }
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
@@ -174,12 +176,12 @@ struct SubagentsScreen: View {
         .contentMargins(.top, 8, for: .scrollContent)
         .overlay {
             if store.subagents.isEmpty {
-                ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
-                                       description: Text("Each subagent has its own transcript."))
+                ContentUnavailableView(String(localized: "No subagents", bundle: .module), systemImage: "person.2.wave.2",
+                                       description: Text("Each subagent has its own transcript.", bundle: .module))
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Subagents")
+        .navigationTitle(String(localized: "Subagents", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
@@ -280,7 +282,7 @@ struct SubagentTranscriptScreen: View {
                     SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
                 }
         } else {
-            ContentUnavailableView("Subagent not found", systemImage: "person.2.slash")
+            ContentUnavailableView(String(localized: "Subagent not found", bundle: .module), systemImage: "person.2.slash")
         }
     }
 }
@@ -349,7 +351,7 @@ struct SubagentOfPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .semibold))
-            Text("Subagent of \(parent)")
+            Text("Subagent of \(parent)", bundle: .module)
         }
         .font(.footnote.weight(.medium))
         .foregroundStyle(.secondary)
@@ -391,13 +393,13 @@ struct CheckpointsScreen: View {
                 CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
-                    Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
+                    Label(String(localized: "Checkpoints unavailable", bundle: .module), systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
                 } description: {
                     Text(message)
                 }
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't load checkpoints", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't load checkpoints", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -409,35 +411,37 @@ struct CheckpointsScreen: View {
                         ForEach(checkpoints) { checkpoint in
                             row(checkpoint)
                                 .swipeActions(edge: .trailing) {
-                                    Button("Restore", systemImage: "clock.arrow.circlepath") { confirming = checkpoint }
+                                    Button(String(localized: "Restore", bundle: .module), systemImage: "clock.arrow.circlepath") { confirming = checkpoint }
                                         .tint(Color(uiColor: .systemOrange))
                                 }
                         }
                     } footer: {
-                        Text("Restore puts the files back; the current state is checkpointed first.")
+                        Text("Restore puts the files back; the current state is checkpointed first.", bundle: .module)
                             .cmuxMobileTextColumn(.fixed(CheckpointsScreen.column))
                     }
                 }
                 .listStyle(.insetGrouped)
                 .overlay {
                     if checkpoints.isEmpty {
-                        ContentUnavailableView("No checkpoints", systemImage: "clock.arrow.circlepath",
-                                               description: Text("A checkpoint is saved before and after file changes."))
+                        ContentUnavailableView(String(localized: "No checkpoints", bundle: .module), systemImage: "clock.arrow.circlepath",
+                                               description: Text("A checkpoint is saved before and after file changes.", bundle: .module))
                     }
                 }
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Checkpoints")
+        .navigationTitle(String(localized: "Checkpoints", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .cmuxMobileToast($toast)
         .sensoryFeedback(.success, trigger: restoredTrigger)
-        .confirmationDialog("Restore this checkpoint?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+        .confirmationDialog(String(localized: "Restore this checkpoint?", bundle: .module), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { checkpoint in
-            Button("Restore Files", role: .destructive) { restore(checkpoint) }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Restore Files", bundle: .module), role: .destructive) { restore(checkpoint) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { checkpoint in
-            Text("\(checkpoint.files) \(checkpoint.files == 1 ? "file" : "files") in \(store.summary.workspaceTitle) go back to \(checkpoint.isBeforeTurn ? "before" : "after") “\(checkpoint.title)”. The agent's conversation is not changed.")
+            Text(checkpoint.isBeforeTurn
+                ? String(localized: "mobile.agentChat.checkpoint.restoreBefore", defaultValue: "Restores \(checkpoint.files) files in \(store.summary.workspaceTitle) to before “\(checkpoint.title)”. The agent's conversation is not changed.", bundle: .module)
+                : String(localized: "mobile.agentChat.checkpoint.restoreAfter", defaultValue: "Restores \(checkpoint.files) files in \(store.summary.workspaceTitle) to after “\(checkpoint.title)”. The agent's conversation is not changed.", bundle: .module))
         }
         .task { await reload() }
         .onChange(of: surface.demoCheckpointRestore) { _, id in
@@ -457,19 +461,21 @@ struct CheckpointsScreen: View {
                     .foregroundStyle(.secondary)
                     .frame(width: Self.column.mark)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(checkpoint.caption ?? "\(checkpoint.isBeforeTurn ? "Before" : "After") “\(checkpoint.title)”").font(.body).lineLimit(2)
+                    Text(checkpoint.caption ?? (checkpoint.isBeforeTurn
+                        ? String(localized: "mobile.agentChat.checkpoint.before", defaultValue: "Before “\(checkpoint.title)”", bundle: .module)
+                        : String(localized: "mobile.agentChat.checkpoint.after", defaultValue: "After “\(checkpoint.title)”", bundle: .module))).font(.body).lineLimit(2)
                     // Branch and head on one line, count and age on the next (one line truncated the age).
                     HStack(spacing: 4) {
                         if let branch = checkpoint.branch { Text(branch).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle) }
-                        if let head = checkpoint.head { Text("· \(head)").font(.footnote.monospaced()).fixedSize() }
+                        if let head = checkpoint.head { Text("· \(head)", bundle: .module).font(.footnote.monospaced()).fixedSize() }
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    Text("\(checkpoint.files) \(checkpoint.files == 1 ? "file" : "files") · \(checkpoint.createdAt.formatted(.relative(presentation: .named)))")
+                    Text("\(checkpoint.files) files", bundle: .module) + Text(verbatim: " · \(checkpoint.createdAt.formatted(.relative(presentation: .named)))")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if !checkpoint.complete {
-                        Label("\(checkpoint.skipped) \(checkpoint.skipped == 1 ? "file" : "files") left out (too large or ignored)", systemImage: "exclamationmark.circle")
+                        Label { Text("\(checkpoint.skipped) files left out (too large or ignored)", bundle: .module) } icon: { Image(systemName: "exclamationmark.circle") }
                             .font(.caption)
                             .foregroundStyle(Color.cmuxMobileWarning)
                     }
@@ -503,7 +509,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: String(localized: "mobile.error.restoreCheckpoint", defaultValue: "Couldn't restore the checkpoint. Try again.", bundle: .module)))
             }
             restoring = nil
         }
@@ -529,13 +535,13 @@ struct HandoffScreen: View {
                 CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
-                    Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
+                    Label(String(localized: "Can't continue elsewhere", bundle: .module), systemImage: "arrow.triangle.branch")
                 } description: {
                     Text(message)
                 }
             case .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't load agents", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't load agents", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -565,9 +571,9 @@ struct HandoffScreen: View {
                             .opacity(target.unavailableReason == nil ? 1 : 0.5)
                         }
                     } header: {
-                        Text("Continue in another agent").cmuxMobileTextColumn(.fixed(HandoffScreen.column))
+                        Text("Continue in another agent", bundle: .module).cmuxMobileTextColumn(.fixed(HandoffScreen.column))
                     } footer: {
-                        Text("Review the summary before sending; the new chat starts on the same Mac and folder.")
+                        Text("Review the summary before sending; the new chat starts on the same Mac and folder.", bundle: .module)
                             .cmuxMobileTextColumn(.fixed(HandoffScreen.column))
                     }
                 }
@@ -575,7 +581,7 @@ struct HandoffScreen: View {
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Continue in…")
+        .navigationTitle(String(localized: "Continue in…", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { target in
             HandoffReviewScreen(store: store, surface: surface, target: target)
@@ -626,23 +632,23 @@ struct HandoffReviewScreen: View {
             case .loading:
                 VStack(spacing: 12) {
                     CmuxSpinner(role: .page)
-                    Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
+                    Text("Preparing the summary…", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message), .failed(let message):
                 ContentUnavailableView {
-                    Label("Couldn't prepare the continuation", systemImage: "exclamationmark.triangle")
+                    Label(String(localized: "Couldn't prepare the continuation", bundle: .module), systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 }
             case .loaded(let draft):
                 if let receipt {
                     ContentUnavailableView {
-                        Label("Continuing in \(receipt.targetName)", systemImage: "checkmark.circle.fill")
+                        Label(String(localized: "Continuing in \(receipt.targetName)", bundle: .module), systemImage: "checkmark.circle.fill")
                     } description: {
-                        Text("The new chat started on \(store.summary.macName) with your reviewed summary. This chat stays as it is.")
+                        Text("The new chat started on \(store.summary.macName) with your reviewed summary. This chat stays as it is.", bundle: .module)
                     } actions: {
-                        Button("Done") { surface.parityRoute = nil }
+                        Button(String(localized: "Done", bundle: .module)) { surface.parityRoute = nil }
                             .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -653,7 +659,7 @@ struct HandoffReviewScreen: View {
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: receipt)
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Review continuation")
+        .navigationTitle(String(localized: "Review continuation", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: receipt)
         .task { await prepare() }
@@ -675,13 +681,13 @@ struct HandoffReviewScreen: View {
                     Image(systemName: "arrow.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     AgentGlyph(harness: target.family ?? target.id)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Continue in \(target.name)").font(.headline)
-                        Text("From \(store.summary.agentName) in \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text(String(localized: "mobile.agentChat.handoff.continueIn", defaultValue: "Continue in \(target.name)", bundle: .module)).font(.headline)
+                        Text("From \(store.summary.agentName) in \(store.summary.workspaceTitle)", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
             }
-            Section("Carried context") {
+            Section(String(localized: "Carried context", bundle: .module)) {
                 ForEach(draft.coverage) { item in
                     HStack {
                         Text(item.title)
@@ -693,35 +699,35 @@ struct HandoffReviewScreen: View {
                 }
             }
             Section {
-                TextField("A saved commit, stash, or backup reference", text: $checkpoint)
+                TextField(String(localized: "A saved commit, stash, or backup reference", bundle: .module), text: $checkpoint)
                     .font(.callout.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Toggle("I saved the working changes, including the files I need to keep.", isOn: $attested)
+                Toggle(String(localized: "I saved the working changes, including the files I need to keep.", bundle: .module), isOn: $attested)
                     .font(.callout)
                     // Green when on, not the chat's neutral tint (a white track in Dark Mode).
                     .toggleStyle(.cmuxMobileSwitch)
             } header: {
-                Text("Repository checkpoint")
+                Text("Repository checkpoint", bundle: .module)
             } footer: {
-                Text("Save a repository checkpoint before continuing.")
+                Text("Save a repository checkpoint before continuing.", bundle: .module)
             }
             Section {
                 TextEditor(text: $capsule)
                     .font(.callout)
                     .frame(minHeight: 180)
-                    .accessibilityLabel("Context to carry forward")
+                    .accessibilityLabel(Text("Context to carry forward", bundle: .module))
             } header: {
-                Text("Context to carry forward")
+                Text("Context to carry forward", bundle: .module)
             } footer: {
-                Text("\(bytes.formatted()) of \(draft.maxBytes.formatted()) bytes")
+                Text("\(bytes.formatted()) of \(draft.maxBytes.formatted()) bytes", bundle: .module)
                     .foregroundStyle(bytes > draft.maxBytes ? Color.cmuxMobileDanger : .secondary)
             }
             if let error {
                 Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.cmuxMobileDanger) }
             }
             Section {
-                Button("Discard continuation", role: .destructive) {
+                Button(String(localized: "Discard continuation", bundle: .module), role: .destructive) {
                     Task {
                         await store.source.discardHandoff(draft)
                         dismiss()
@@ -778,7 +784,7 @@ struct HandoffReviewScreen: View {
             do {
                 receipt = try await store.source.startHandoff(reviewed)
             } catch {
-                self.error = UserFacingError.message(error, fallback: "Couldn't start the handoff. Try again.")
+                self.error = UserFacingError.message(error, fallback: String(localized: "mobile.error.startHandoff", defaultValue: "Couldn't start the handoff. Try again.", bundle: .module))
             }
             starting = false
         }
@@ -797,11 +803,11 @@ struct SessionArtifactsSheet: View {
         let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
                                                  limit: TerminalArtifact.heldLimit)
         ArtifactsBrowser(
-            title: "Files and Artifacts",
+            title: String(localized: "Files and Artifacts", bundle: .module),
             artifacts: collected.artifacts,
             source: collected.source(fallback: store.source.artifactSource),
             state: surface.artifacts,
-            emptyMessage: "Files, folders, images and links \(store.summary.agentName) reads, edits, runs or mentions show up here."
+            emptyMessage: String(format: String(localized: "mobile.agentChat.artifacts.empty", defaultValue: "Files, folders, images and links %@ reads, edits, runs or mentions show up here.", bundle: .module), store.summary.agentName)
         )
     }
 }

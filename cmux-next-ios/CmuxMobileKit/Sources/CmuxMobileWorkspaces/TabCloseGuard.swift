@@ -31,20 +31,20 @@ public struct TabCloseGuard: Sendable {
         guard tab.kind == .terminal, !tab.hasEndedShell else { return nil }
         let working = tab.agentStatus == .working || (tab.agentStatus == .waiting && tab.waitingFor != nil)
         guard working else { return nil }
-        guard let harness = tab.harness, !harness.isEmpty else { return "The agent" }
+        guard let harness = tab.harness, !harness.isEmpty else { return String(localized: "The agent", bundle: .module) }
         return tab.agentName
     }
 
     /// The question for closing `tabs` (one tab or a group), given the
     /// programs the Mac reported for `terminalsToAsk(tabs)`; nil closes at once.
     public func prompt(closing tabs: [WorkspaceTab], programs: [String]) -> Prompt? {
-        let title = tabs.count == 1 ? "Close \u{201C}\(tabs[0].title)\u{201D}?" : "Close \(tabs.count) tabs?"
+        let title = tabs.count == 1 ? PlainCopy.closeTabTitle(tabs[0].title) : PlainCopy.closeTabsTitle(tabs.count)
         if let agent = tabs.lazy.compactMap(workingAgent).first {
-            return Prompt(title: title, message: "\(agent) is still working.")
+            return Prompt(title: title, message: PlainCopy.stillWorking(agent))
         }
         let unique = Set(programs.filter { !$0.isEmpty }).sorted()
         guard !unique.isEmpty else { return nil }
-        return Prompt(title: title, message: "Still running: \(unique.joined(separator: ", ")).")
+        return Prompt(title: title, message: PlainCopy.stillRunning(unique.joined(separator: ", ")))
     }
 
     /// `process-info`'s foreground program when it is not the terminal's own

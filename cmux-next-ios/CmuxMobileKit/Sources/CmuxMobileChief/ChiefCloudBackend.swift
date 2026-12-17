@@ -184,7 +184,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                 // 412: a retried presigned PUT whose first attempt landed (`if-none-match: *`).
                 guard (200..<300).contains(put.status) || (presigned && put.status == 412) else {
                     // The status stays out of the person's text (the upload's own log has it).
-                    throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again."))
+                    throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again.", bundle: .module))
                 }
                 if presigned {
                     guard let slot = answer["slot"] as? String else { throw ConversationBackendError(code: -4, message: "attachment.bad_answer") }
@@ -328,7 +328,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             // A photo the message names that this connection did not upload: never sent without it.
             var parts: [[String: Any]] = try draft.attachmentIDs.map { id in
                 guard let part = uploadedParts[id] else {
-                    throw ConversationBackendError(code: -4, message: String(localized: "The photo didn't finish uploading. Try again."))
+                    throw ConversationBackendError(code: -4, message: String(localized: "The photo didn't finish uploading. Try again.", bundle: .module))
                 }
                 return part
             }

@@ -29,15 +29,15 @@ public struct ElevationCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(agentName) asks to run this as root on \(ask.host)")
+            Text("\(agentName) asks to run this as root on \(ask.host)", bundle: .module)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             if !ask.reason.isEmpty {
                 Text(ask.reason).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            CodeCard(language: "bash", code: ask.commandLine, title: "Command", maxHeight: 6 * 19 + 60)
+            CodeCard(language: "bash", code: ask.commandLine, title: String(localized: "Command", bundle: .module), maxHeight: 6 * 19 + 60)
             Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            SecureField("Password for sudo", text: $password)
+            SecureField(String(localized: "Password for sudo", bundle: .module), text: $password)
                 .textContentType(.password)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -48,7 +48,7 @@ public struct ElevationCard: View {
                 .frame(minHeight: 44)
                 .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 14, style: .continuous))
             HStack(spacing: 8) {
-                Button("Deny") { answer(nil) }
+                Button(String(localized: "Deny", bundle: .module)) { answer(nil) }
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.destructive, size: .bar))
                     .disabled(sending)
                 Button(action: approve) {

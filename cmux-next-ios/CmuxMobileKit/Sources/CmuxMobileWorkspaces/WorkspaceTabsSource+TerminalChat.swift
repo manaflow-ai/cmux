@@ -210,7 +210,7 @@ extension WorkspaceTabsSource {
             CmuxMobileTheme.standard.haptics.selection()
         case .revealTerminal(let harness, let session):
             guard let found = terminalTab(running: session, harness: harness, on: workspace.macID) else {
-                show("The terminal running this chat closed.")
+                show(String(localized: "mobile.workspaces.toast.terminalChatClosed", defaultValue: "The terminal running this chat closed.", bundle: .module))
                 return
             }
             let (home, running) = found
@@ -220,7 +220,7 @@ extension WorkspaceTabsSource {
             } else {
                 // Another workspace: it opens on that terminal next time it shows.
                 store.requestOpen(tabID: running.id, in: home.id)
-                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", symbol: ToastSymbol.info)
+                show(String(localized: "mobile.workspaces.toast.terminalChatIn", defaultValue: "The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", bundle: .module), symbol: ToastSymbol.info)
             }
         }
     }
@@ -230,7 +230,7 @@ extension WorkspaceTabsSource {
         let faces = pairFaces(tab, in: workspace)
         guard faces.offered else { return [] }
         let other: TabFace = face(of: tab, faces: faces) == .chat ? .terminal : .chat
-        return [TabsKitMenuItem(id: "tab.toggleTerminalChat", title: other == .chat ? "Show Chat" : "Show Terminal",
+        return [TabsKitMenuItem(id: "tab.toggleTerminalChat", title: other == .chat ? String(localized: "Show Chat", bundle: .module) : String(localized: "Show Terminal", bundle: .module),
                                 systemImage: other == .chat ? "bubble.left" : "terminal") { [weak self] in
             self?.swapTerminalChat(tab.id, to: other)
         }]
@@ -319,7 +319,7 @@ struct TerminalChatPage<Terminal: View>: View {
                         leadingInset: leadingInset, trailingInset: trailingInset, onUserScroll: reportScroll)
                         .background(CmuxMobileChatBackdrop())
                 } else {
-                    CmuxSpinner(label: Text("Opening chat…"))
+                    CmuxSpinner(label: Text("Opening chat…", bundle: .module))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.cmuxMobileBackground)
                 }

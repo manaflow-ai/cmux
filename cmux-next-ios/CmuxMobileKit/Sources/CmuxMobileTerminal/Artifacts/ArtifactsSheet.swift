@@ -25,16 +25,29 @@ struct ArtifactsSheet: View {
             }
         }
 
+        /// The chip's name, in the reader's language (the raw value stays the English id).
+        var title: String {
+            switch self {
+            case .all: String(localized: "All", bundle: .module)
+            case .files: String(localized: "Files", bundle: .module)
+            case .folders: String(localized: "Folders", bundle: .module)
+            case .images: String(localized: "Images", bundle: .module)
+            case .videos: String(localized: "Videos", bundle: .module)
+            case .code: String(localized: "Code", bundle: .module)
+            case .links: String(localized: "Links", bundle: .module)
+            }
+        }
+
         /// The empty state's title: the generic one only for All (P3).
         var emptyTitle: String {
             switch self {
-            case .all: "Nothing referenced"
-            case .files: "No files"
-            case .folders: "No folders"
-            case .images: "No images"
-            case .videos: "No videos"
-            case .code: "No code"
-            case .links: "No links"
+            case .all: String(localized: "Nothing referenced", bundle: .module)
+            case .files: String(localized: "No files", bundle: .module)
+            case .folders: String(localized: "No folders", bundle: .module)
+            case .images: String(localized: "No images", bundle: .module)
+            case .videos: String(localized: "No videos", bundle: .module)
+            case .code: String(localized: "No code", bundle: .module)
+            case .links: String(localized: "No links", bundle: .module)
             }
         }
     }
@@ -73,18 +86,18 @@ struct ArtifactsSheet: View {
                 .overlay {
                     if shown.isEmpty {
                         ContentUnavailableView(filter.emptyTitle, systemImage: "doc.text.magnifyingglass",
-                                               description: Text("Files, folders and links that appear in the terminal show up here."))
+                                               description: Text("Files, folders and links that appear in the terminal show up here.", bundle: .module))
                     }
                 }
             }
-            .navigationTitle("Files and Links")
+            .navigationTitle(Text("Files and Links", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: TerminalArtifact.self) { artifact in
                 ArtifactPreview(artifact: artifact, source: model.artifactSource, showSource: $model.previewShowsSource)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark", role: .confirm) { dismiss() }
                 }
             }
         }
@@ -100,7 +113,7 @@ struct ArtifactsSheet: View {
                     Button {
                         withAnimation(.snappy.unlessReduceMotion) { filter = item }
                     } label: {
-                        Text("\(item.rawValue) \(counts[item] ?? 0)")
+                        Text(verbatim: "\(item.title) \(counts[item] ?? 0)")
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                             .padding(.horizontal, 14)

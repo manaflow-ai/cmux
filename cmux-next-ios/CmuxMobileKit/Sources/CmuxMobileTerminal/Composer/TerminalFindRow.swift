@@ -18,7 +18,7 @@ struct TerminalFindRow: View {
                     ComposerCircleLabel(systemImage: "xmark")
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Hide Find Bar")
+                .accessibilityLabel(String(localized: "Hide Find Bar", bundle: .module))
                 .accessibilityIdentifier("terminal.find.close")
 
                 HStack(spacing: 8) {
@@ -54,8 +54,8 @@ struct TerminalFindRow: View {
                 .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
 
                 HStack(spacing: 0) {
-                    step("chevron.up", "Find Previous", id: "terminal.find.previous") { model.findStep(forward: false) }
-                    step("chevron.down", "Find Next", id: "terminal.find.next") { model.findStep(forward: true) }
+                    step("chevron.up", String(localized: "Find Previous", bundle: .module), id: "terminal.find.previous") { model.findStep(forward: false) }
+                    step("chevron.down", String(localized: "Find Next", bundle: .module), id: "terminal.find.next") { model.findStep(forward: true) }
                 }
                 .glassSurface(in: .capsule)
             }
@@ -66,13 +66,13 @@ struct TerminalFindRow: View {
 
     @ViewBuilder private var count: some View {
         if let selected = model.findSelected, model.findCount > 0 {
-            Text("\(selected + 1) of \(model.findCount)")
+            Text("\(selected + 1) of \(model.findCount)", bundle: .module)
         } else {
-            Text("No Results")
+            Text("No Results", bundle: .module)
         }
     }
 
-    private func step(_ systemImage: String, _ label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
+    private func step(_ systemImage: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .semibold))
@@ -102,7 +102,7 @@ private struct TerminalFindField: UIViewRepresentable {
         field.delegate = context.coordinator
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
-        field.placeholder = String(localized: "Find")
+        field.placeholder = String(localized: "Find", bundle: .module)
         field.returnKeyType = .search
         // As the terminal's and the composer's: the keyboard does not turn light under the bar.
         field.keyboardAppearance = .dark

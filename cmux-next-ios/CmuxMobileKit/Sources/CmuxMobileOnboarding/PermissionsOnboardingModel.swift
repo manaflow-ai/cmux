@@ -59,20 +59,20 @@ public enum OnboardingPermission: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .macFolders: String(localized: "All folders on your Macs")
-        case .notifications: String(localized: "Notifications")
-        case .localNetwork: String(localized: "Local network")
-        case .macSignIns: String(localized: "Sign-ins from Macs")
+        case .macFolders: String(localized: "All folders on your Macs", bundle: .module)
+        case .notifications: String(localized: "Notifications", bundle: .module)
+        case .localNetwork: String(localized: "Local network", bundle: .module)
+        case .macSignIns: String(localized: "Sign-ins from Macs", bundle: .module)
         }
     }
 
     /// The one line under the title: what it is for.
     public var why: String {
         switch self {
-        case .macFolders: String(localized: "Browse and open any folder cmux can open on your Macs, without asking for each Mac.")
-        case .notifications: String(localized: "Know when an agent needs you or finishes, without opening cmux.")
-        case .localNetwork: String(localized: "Reach a Mac on the same Wi-Fi directly, for a faster, private link.")
-        case .macSignIns: String(localized: "Pages your Macs open here arrive signed in, with the Mac browser's sign-in.")
+        case .macFolders: String(localized: "Browse and open any folder cmux can open on your Macs, without asking for each Mac.", bundle: .module)
+        case .notifications: String(localized: "Know when an agent needs you or finishes, without opening cmux.", bundle: .module)
+        case .localNetwork: String(localized: "Reach a Mac on the same Wi-Fi directly, for a faster, private link.", bundle: .module)
+        case .macSignIns: String(localized: "Pages your Macs open here arrive signed in, with the Mac browser's sign-in.", bundle: .module)
         }
     }
 
@@ -80,13 +80,13 @@ public enum OnboardingPermission: String, CaseIterable, Identifiable, Sendable {
     public var details: String {
         switch self {
         case .macFolders:
-            String(localized: "What your \(CmuxMobileDevice.name) sees is what cmux on the Mac can open. Desktop, Documents and Downloads show only when the Mac gave cmux Full Disk Access. Each Mac can still turn it off in cmux Settings > Mobile.")
+            String(localized: "What your \(CmuxMobileDevice.name) sees is what cmux on the Mac can open. Desktop, Documents and Downloads show only when the Mac gave cmux Full Disk Access. Each Mac can still turn it off in cmux Settings > Mobile.", bundle: .module)
         case .notifications:
-            String(localized: "A request to approve, a finished task, a word from Chief. iOS asks you next; you can change it later in iOS Settings > Notifications.")
+            String(localized: "A request to approve, a finished task, a word from Chief. iOS asks you next; you can change it later in iOS Settings > Notifications.", bundle: .module)
         case .localNetwork:
-            String(localized: "Without it, cmux still reaches your Macs over the internet. iOS asks you next; you can change it later in iOS Settings > Privacy & Security > Local Network.")
+            String(localized: "Without it, cmux still reaches your Macs over the internet. iOS asks you next; you can change it later in iOS Settings > Privacy & Security > Local Network.", bundle: .module)
         case .macSignIns:
-            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this \(CmuxMobileDevice.name) until they expire, as on the Mac. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.")
+            String(localized: "Every Mac in your account now brings its sign-ins without asking; a Mac added later asks. They stay on this \(CmuxMobileDevice.name) until they expire, as on the Mac. On each Mac, Share Cookies and Site Data on iPhone must be on in cmux Settings > Mobile.", bundle: .module)
         }
     }
 }
@@ -250,12 +250,12 @@ public final class PermissionsOnboardingModel {
     /// The line under the title: what it is for, or where it stands once iOS has answered.
     public func line(for permission: OnboardingPermission) -> String {
         switch (permission, answer(permission)) {
-        case (.notifications, .on): String(localized: "On. You can turn them off in iOS Settings > Notifications.")
-        case (.notifications, .off): String(localized: "Off for cmux. Turn them on in iOS Settings > Notifications.")
-        case (.localNetwork, .on): String(localized: "On. You can turn it off in iOS Settings > Privacy & Security > Local Network.")
-        case (.localNetwork, .off): String(localized: "Off for cmux. Turn it on in iOS Settings > Privacy & Security > Local Network.")
-        case (.localNetwork, .unavailable): String(localized: "Join a Wi-Fi network first. iOS also asks when cmux first reaches a Mac nearby.")
-        case (_, .asking): String(localized: "Waiting for your answer…")
+        case (.notifications, .on): String(localized: "On. You can turn them off in iOS Settings > Notifications.", bundle: .module)
+        case (.notifications, .off): String(localized: "Off for cmux. Turn them on in iOS Settings > Notifications.", bundle: .module)
+        case (.localNetwork, .on): String(localized: "On. You can turn it off in iOS Settings > Privacy & Security > Local Network.", bundle: .module)
+        case (.localNetwork, .off): String(localized: "Off for cmux. Turn it on in iOS Settings > Privacy & Security > Local Network.", bundle: .module)
+        case (.localNetwork, .unavailable): String(localized: "Join a Wi-Fi network first. iOS also asks when cmux first reaches a Mac nearby.", bundle: .module)
+        case (_, .asking): String(localized: "Waiting for your answer…", bundle: .module)
         default: permission.why
         }
     }

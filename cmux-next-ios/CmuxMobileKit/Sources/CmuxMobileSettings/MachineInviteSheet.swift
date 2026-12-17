@@ -31,7 +31,7 @@ public struct MachineInviteSheet: View {
                     Text(invite.display)
                         .font(theme.type.codeDigit)
                         .accessibilityIdentifier("machineInvite.code")
-                    Text("Your Mac made this code for a new machine. It works once, for 10 minutes.")
+                    Text("Your Mac made this code for a new machine. It works once, for 10 minutes.", bundle: .module)
                         .font(theme.type.meta)
                         .foregroundStyle(theme.colors.label2)
                         .multilineTextAlignment(.center)
@@ -44,18 +44,18 @@ public struct MachineInviteSheet: View {
                 command(invite.line, id: "machineInvite.line")
                 copyRow("Copy Command", text: invite.line, id: "machineInvite.copyLine")
             } header: {
-                Text("On the new machine, run")
+                Text("On the new machine, run", bundle: .module)
             }
             Section {
                 command(invite.installLine, id: "machineInvite.installLine")
                 copyRow("Copy Install Command", text: invite.installLine, id: "machineInvite.copyInstall")
             } header: {
-                Text("No cmux on it yet")
+                Text("No cmux on it yet", bundle: .module)
             } footer: {
-                Text("Then confirm the new machine on your Mac when its four words match.")
+                Text("Then confirm the new machine on your Mac when its four words match.", bundle: .module)
             }
         }
-        .navigationTitle("Pair Another Machine")
+        .navigationTitle(String(localized: "Pair Another Machine", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -64,7 +64,7 @@ public struct MachineInviteSheet: View {
             }
             if let done {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", action: done).accessibilityIdentifier("machineInvite.done")
+                    Button(String(localized: "Done", bundle: .module), action: done).accessibilityIdentifier("machineInvite.done")
                 }
             }
         }

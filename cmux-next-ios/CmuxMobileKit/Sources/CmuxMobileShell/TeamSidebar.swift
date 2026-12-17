@@ -46,16 +46,16 @@ struct TeamSidebar: View {
                     }
                     if store.teams.isEmpty, store.awaitsAccountData {
                         // Teams still loading: never "No teams".
-                        CmuxSpinner(label: Text("Loading teams…"))
+                        CmuxSpinner(label: Text("Loading teams…", bundle: .module))
                             .padding(.horizontal, theme.metrics.sideMargin)
                             .padding(.vertical, 8)
                             .accessibilityIdentifier("sidebar.teams.loading")
                     } else if store.teams.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("No teams. Create one to share Macs and workspaces.")
+                            Text("No teams. Create one to share Macs and workspaces.", bundle: .module)
                                 .font(theme.type.rowSubtitle)
                                 .foregroundStyle(theme.colors.label2)
-                            PrimaryCapsule("Create team", systemImage: "plus", size: .inline) { creatingTeam = true }
+                            PrimaryCapsule(String(localized: "Create team", bundle: .module), systemImage: "plus", size: .inline) { creatingTeam = true }
                         }
                         .padding(.horizontal, theme.metrics.sideMargin)
                         .padding(.vertical, 8)
@@ -81,23 +81,23 @@ struct TeamSidebar: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { Color.clear.onTopCornerRoomChange { topCornerRoom = $0 } }
         .background(theme.colors.bg.color.ignoresSafeArea())
-        .alert("Create team", isPresented: $creatingTeam) {
-            TextField("Team name", text: $newTeamName)
+        .alert(String(localized: "Create team", bundle: .module), isPresented: $creatingTeam) {
+            TextField(String(localized: "Team name", bundle: .module), text: $newTeamName)
                 // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button("Cancel", role: .cancel) { newTeamName = "" }
-            Button("Create") { shell.createTeam(named: newTeamName); newTeamName = "" }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { newTeamName = "" }
+            Button(String(localized: "Create", bundle: .module)) { shell.createTeam(named: newTeamName); newTeamName = "" }
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text("Teams share Macs and workspaces.")
+            Text("Teams share Macs and workspaces.", bundle: .module)
         }
-        .alert("Join with invite link", isPresented: $joiningTeam) {
-            TextField("Invite link", text: $inviteLink)
+        .alert(String(localized: "Join with invite link", bundle: .module), isPresented: $joiningTeam) {
+            TextField(String(localized: "Invite link", bundle: .module), text: $inviteLink)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
-            Button("Cancel", role: .cancel) { inviteLink = "" }
-            Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { inviteLink = "" }
+            Button(String(localized: "Join", bundle: .module)) { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -116,7 +116,7 @@ struct TeamSidebar: View {
     /// doesn't.
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Teams")
+            Text("Teams", bundle: .module)
                 .font(theme.type.sidebarTitle)
                 .foregroundStyle(theme.colors.label)
                 .lineLimit(1)
@@ -124,8 +124,8 @@ struct TeamSidebar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             Menu {
-                Button("Create team", systemImage: "person.2.badge.plus") { creatingTeam = true }
-                Button("Join with invite link", systemImage: "link") { joiningTeam = true }
+                Button(String(localized: "Create team", bundle: .module), systemImage: "person.2.badge.plus") { creatingTeam = true }
+                Button(String(localized: "Join with invite link", bundle: .module), systemImage: "link") { joiningTeam = true }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: theme.metrics.glassSymbol, weight: .regular))
@@ -134,7 +134,7 @@ struct TeamSidebar: View {
                     .contentShape(.circle)
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Add team")
+            .accessibilityLabel(String(localized: "Add team", bundle: .module))
         }
         .padding(.leading, cornerRoom)
         .padding(.horizontal, theme.metrics.sideMargin)
@@ -177,7 +177,7 @@ struct TeamSidebar: View {
                 }
                 .frame(width: 24, height: 24)
                 if !typeSize.isAccessibilitySize {
-                    Text("Invite")
+                    Text("Invite", bundle: .module)
                         .lineLimit(1)
                 }
             }
@@ -193,7 +193,7 @@ struct TeamSidebar: View {
         .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .capsule)
         .disabled(shell.isFetchingInvite)
-        .accessibilityLabel("Invite to \(team.name)")
+        .accessibilityLabel(String(localized: "Invite to \(team.name)", bundle: .module))
         .accessibilityIdentifier("sidebar.invite")
     }
 
@@ -218,11 +218,11 @@ struct TeamSidebar: View {
         .buttonStyle(SidebarRowStyle())
         .padding(.horizontal, theme.metrics.selectedRowInset)
         .contextMenu {
-            Button("Change color and icon", systemImage: "paintpalette") { shell.editingTeam = team }
+            Button(String(localized: "Change color and icon", bundle: .module), systemImage: "paintpalette") { shell.editingTeam = team }
             if !team.isPersonalSpace {
-                Button("Invite to team", systemImage: "person.badge.plus") { shell.invite(to: team) }
+                Button(String(localized: "Invite to team", bundle: .module), systemImage: "person.badge.plus") { shell.invite(to: team) }
             }
-            Button("Copy team name", systemImage: "doc.on.doc") {
+            Button(String(localized: "Copy team name", bundle: .module), systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = team.name
                 theme.haptics.copy()
             }

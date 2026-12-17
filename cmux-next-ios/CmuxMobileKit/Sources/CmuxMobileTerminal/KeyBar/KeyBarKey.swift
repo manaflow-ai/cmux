@@ -36,7 +36,7 @@ enum KeyBarKey: Hashable, Sendable {
         case .pageUp: "PgUp"
         case .pageDown: "PgDn"
         case .paste, .zoomOut, .zoomIn, .composer, .hideChrome: ""
-        case .chord("l"): "Clear"
+        case .chord("l"): String(localized: "Clear", bundle: .module)
         case .chord(let letter): "^" + String(letter).uppercased()
         case .symbol(let text): text
         case .launcher(let launcher): launcher.title
@@ -60,28 +60,28 @@ enum KeyBarKey: Hashable, Sendable {
 
     var accessibilityLabel: String {
         switch self {
-        case .escape: "Escape"
-        case .tab: "Tab"
-        case .returnKey: "Return"
-        case .control: "Control"
-        case .alternate: "Option"
-        case .command: "Command"
-        case .shift: "Shift"
-        case .up: "Up Arrow"
-        case .down: "Down Arrow"
-        case .left: "Left Arrow"
-        case .right: "Right Arrow"
-        case .home: "Home"
-        case .end: "End"
-        case .pageUp: "Page Up"
-        case .pageDown: "Page Down"
-        case .paste: "Paste"
-        case .zoomOut: "Zoom Out"
-        case .zoomIn: "Zoom In"
-        case .composer: "Text Field"
-        case .hideChrome: "Hide Toolbar"
-        case .chord("l"): "Clear (Control-L)"
-        case .chord(let letter): "Control " + String(letter).uppercased()
+        case .escape: String(localized: "Escape", bundle: .module)
+        case .tab: String(localized: "Tab", bundle: .module)
+        case .returnKey: String(localized: "Return", bundle: .module)
+        case .control: String(localized: "Control", bundle: .module)
+        case .alternate: String(localized: "Option", bundle: .module)
+        case .command: String(localized: "Command", bundle: .module)
+        case .shift: String(localized: "Shift", bundle: .module)
+        case .up: String(localized: "Up Arrow", bundle: .module)
+        case .down: String(localized: "Down Arrow", bundle: .module)
+        case .left: String(localized: "Left Arrow", bundle: .module)
+        case .right: String(localized: "Right Arrow", bundle: .module)
+        case .home: String(localized: "Home", bundle: .module)
+        case .end: String(localized: "End", bundle: .module)
+        case .pageUp: String(localized: "Page Up", bundle: .module)
+        case .pageDown: String(localized: "Page Down", bundle: .module)
+        case .paste: String(localized: "Paste", bundle: .module)
+        case .zoomOut: String(localized: "Zoom Out", bundle: .module)
+        case .zoomIn: String(localized: "Zoom In", bundle: .module)
+        case .composer: String(localized: "Text Field", bundle: .module)
+        case .hideChrome: String(localized: "Hide Toolbar", bundle: .module)
+        case .chord("l"): String(localized: "Clear (Control-L)", bundle: .module)
+        case .chord(let letter): String(localized: "mobile.terminal.key.controlLetter", defaultValue: "Control \(String(letter).uppercased())", bundle: .module)
         case .symbol(let text): text
         case .launcher(let launcher): launcher.title
         case .function(let number): "F\(number)"

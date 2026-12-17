@@ -205,7 +205,7 @@ public struct AgentChatDestinationView: View {
         } else if isLoading {
             // The workspaces are still on their way (a cold open from a notification): the
             // chat loads, it is not "closed".
-            CmuxSpinner(label: Text("Loading chat…"))
+            CmuxSpinner(label: Text("Loading chat…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChat.destination.loading")
         } else {

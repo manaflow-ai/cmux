@@ -119,7 +119,7 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
 
         scrimView.backgroundColor = theme.colors.scrim.uiColor
         scrimView.isAccessibilityElement = true
-        scrimView.accessibilityLabel = String(localized: "Close teams")
+        scrimView.accessibilityLabel = String(localized: "Close teams", bundle: .module)
         scrimView.accessibilityTraits = .button
         scrimView.onActivate = { [weak self] in self?.setOpen(false, velocity: 0) }
         scrimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(scrimTapped)))

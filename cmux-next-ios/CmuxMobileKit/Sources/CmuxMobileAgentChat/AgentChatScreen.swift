@@ -410,7 +410,7 @@ public final class AgentChatSurface {
     static func agentEdits(of store: AgentChatStore) -> DiffChangeSet? {
         let files = AgentTurn.diffFiles(store.turns.flatMap(\.edits))
         guard !files.isEmpty else { return nil }
-        return DiffChangeSet(id: "session", title: "Agent Edits", subtitle: "Edits in this chat", files: files)
+        return DiffChangeSet(id: "session", title: String(localized: "Agent Edits", bundle: .module), subtitle: String(localized: "Edits in this chat", bundle: .module), files: files)
     }
 
     /// Whether the chat has agent edits to open.
@@ -594,20 +594,20 @@ public struct AgentChatScreen: View {
         ToolbarItem(placement: .principal) {
             Menu {
 
-                Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
-                Button("Agent Edits", systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
+                Button(String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder") { surface.showArtifacts = true }
+                Button(String(localized: "Agent Edits", bundle: .module), systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
                     .disabled(!AgentChatSurface.hasAgentEdits(store))
                 AgentParityMenuItems(store: store, surface: surface)
-                Button("Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
-                Button("Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true }
-                Button("Find in Chat…", systemImage: "magnifyingglass") { surface.openFind() }
+                Button(String(localized: "Session Info", bundle: .module), systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
+                Button(String(localized: "mobile.agentChat.menu.copyChoices", defaultValue: "Copy…", bundle: .module), systemImage: "doc.on.doc") { surface.showCopyChoices = true }
+                Button(String(localized: "Find in Chat…", bundle: .module), systemImage: "magnifyingglass") { surface.openFind() }
                     .disabled(store.turns.isEmpty)
-                Button("Jump to Turn…", systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
+                Button(String(localized: "Jump to Turn…", bundle: .module), systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
                     .disabled(store.turns.isEmpty)
-                Button("Text and Width…", systemImage: "textformat.size") { surface.showDisplaySettings = true }
+                Button(String(localized: "Text and Width…", bundle: .module), systemImage: "textformat.size") { surface.showDisplaySettings = true }
                 if !store.modes.isEmpty {
-                    Section("Mode") {
-                        Picker("Mode", selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
+                    Section(String(localized: "Mode", bundle: .module)) {
+                        Picker(String(localized: "Mode", bundle: .module), selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
                             ForEach(store.modes) { Text($0.name).tag($0.id) }
                         }
                     }
@@ -618,28 +618,28 @@ public struct AgentChatScreen: View {
                         .contentTransition(.opacity)
                     HStack(spacing: 5) {
                         Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .foregroundStyle(.primary)
                 .frame(maxWidth: 240)
             }
             .menuOrder(.fixed)
-            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)"))
+            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)", bundle: .module))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
-                Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
+                Button(String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder") { surface.showArtifacts = true }
                 // Built when chosen: a ShareLink took the whole transcript on every streamed token.
-                Button("Share Transcript", systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
-                Button("Stop Agent", systemImage: "stop.circle", role: .destructive) { store.cancel() }
+                Button(String(localized: "Share Transcript", bundle: .module), systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
+                Button(String(localized: "Stop Agent", bundle: .module), systemImage: "stop.circle", role: .destructive) { store.cancel() }
                     .disabled(!store.isRunning)
             } label: {
                 // A Label, not a sized Image: the bar hosts a native button whose touch area
                 // covers the whole 44 pt glass circle (a custom label view was cut to 36 pt).
-                Label("More", systemImage: "ellipsis")
+                Label(String(localized: "More", bundle: .module), systemImage: "ellipsis")
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel(Text("More", bundle: .module))
         }
     }
 
@@ -875,8 +875,8 @@ struct AgentChatEmptyState: View {
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
             VStack(spacing: 12) {
-                Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
-                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
+                Text("What should \(store.summary.agentName) do?", bundle: .module).font(.title3.weight(.semibold))
+                Text(String(localized: "mobile.agentChat.workspaceOnMac", defaultValue: "\(store.summary.workspaceTitle) on \(store.summary.macName)", bundle: .module)).font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
@@ -932,8 +932,8 @@ struct AgentChatJumpButton: View {
                 }
                 .buttonStyle(.cmuxPressGlass)
                 .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Jump to top")
-                .accessibilityValue("Loading")
+                .accessibilityLabel(Text("Jump to top", bundle: .module))
+                .accessibilityValue(Text("Loading", bundle: .module))
             } else if surface.showJump {
                 Button {
                     surface.scrollToBottom()
@@ -952,7 +952,7 @@ struct AgentChatJumpButton: View {
                 // The interactive glass disc is the press; a wash here drew a square around it.
                 .buttonStyle(.cmuxPressGlass)
                 .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Jump to bottom")
+                .accessibilityLabel(Text("Jump to bottom", bundle: .module))
             }
         }
         // The host's fixed size (`ChatTranscriptController.jumpHostSize`):
@@ -1200,9 +1200,9 @@ public struct AgentParityMenuItems: View {
             // Only where the session can list and restore them: the phone
             // link does not carry checkpoints yet.
             if store.source.supportsCheckpoints {
-                Button("Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
+                Button(String(localized: "Checkpoints", bundle: .module), systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
             }
-            Button("Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
+            Button(String(localized: "Continue in…", bundle: .module), systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
         }
     }
 }
@@ -1410,7 +1410,7 @@ struct SentAttachments: View {
                         thumbnail(image, size: SentAttachmentThumbnails.size(images: images.count))
                             .overlay {
                                 if image.id == images.prefix(3).last?.id, images.count > 3 {
-                                    Text("+\(images.count - 3)").font(.headline).foregroundStyle(.white)
+                                    Text("+\(images.count - 3)", bundle: .module).font(.headline).foregroundStyle(.white)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .background(.black.opacity(0.45), in: .rect(cornerRadius: 16, style: .continuous))
                                         .allowsHitTesting(false)
@@ -1487,7 +1487,7 @@ struct SentAttachments: View {
         .accessibilityLabel(Text(attachment.video.map { "Video, \(attachment.name), \(AgentVideo.length($0.durationMs))" }
             ?? "Image, \(attachment.name)"))
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint(attachment.video == nil ? "Opens full screen" : "Plays full screen")
+        .accessibilityHint(attachment.video == nil ? String(localized: "Opens full screen", bundle: .module) : String(localized: "Plays full screen", bundle: .module))
         .accessibilityIdentifier(attachment.video == nil ? "attachment.sentImage" : "attachment.sentVideo")
     }
 }
@@ -1586,7 +1586,7 @@ struct RetryModelChoice {
     }
 
     /// The Mac's title (`turn.retryWith`).
-    static let title = "Retry with another model"
+    static var title: String { String(localized: "Retry with another model", bundle: .module) }
 
     var menu: some View {
         StillMenu {
@@ -1625,7 +1625,7 @@ struct AnswerActionRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            IconAction(copied ? "checkmark" : "doc.on.doc", label: "Copy") {
+            IconAction(copied ? "checkmark" : "doc.on.doc", label: String(localized: "Copy", bundle: .module)) {
                 UIPasteboard.general.string = turn.answerMarkdown
                 // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
                 withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
@@ -1640,15 +1640,15 @@ struct AnswerActionRow: View {
             ShareLink(item: turn.answerMarkdown) {
                 IconActionLabel("square.and.arrow.up")
             }
-            .accessibilityLabel("Share")
+            .accessibilityLabel(Text("Share", bundle: .module))
             if isLast {
-                IconAction("arrow.clockwise", label: "Retry", action: retry)
+                IconAction("arrow.clockwise", label: String(localized: "Retry", bundle: .module), action: retry)
             }
             // A card's picture draws its label (`StillMenu`).
             StillMenu {
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
-                    Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
-                    Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                    Button(String(localized: "Copy as Markdown", bundle: .module), systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
+                    Button(String(localized: "Retry", bundle: .module), systemImage: "arrow.clockwise", action: retry)
                     retryWith?.menu
                     polish
                 }
@@ -1658,7 +1658,7 @@ struct AnswerActionRow: View {
             } label: {
                 IconActionLabel("ellipsis")
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel(Text("More", bundle: .module))
             Spacer()
             if let duration = ToolWording().shown(turn.duration) {
                 Text(ToolWording().duration(duration)).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)

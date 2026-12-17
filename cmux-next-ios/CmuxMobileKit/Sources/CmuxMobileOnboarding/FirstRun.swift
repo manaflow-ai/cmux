@@ -43,7 +43,7 @@ struct IntroStep: View {
                 tour(shotHeight: nil)
                     .frame(maxHeight: .infinity)
             }
-            PrimaryCapsule("Continue", action: advance)
+            PrimaryCapsule(String(localized: "Continue", bundle: .module), action: advance)
                 .accessibilityIdentifier("setup.intro.continue")
                 .frame(maxWidth: 440)
                 .padding(.horizontal, theme.metrics.sideMargin)
@@ -66,7 +66,7 @@ struct IntroStep: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 } else {
-                    Button("Skip", action: next)
+                    Button(String(localized: "Skip", bundle: .module), action: next)
                         .accessibilityIdentifier("setup.intro.skip")
                         .opacity(last ? 0 : 1)
                         .disabled(last)
@@ -191,7 +191,7 @@ struct IntroStep: View {
                 }
                 .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel(Text(item.title))
-                .accessibilityValue(Text("\(index + 1) of \(IntroTourPage.all.count)"))
+                .accessibilityValue(Text("\(index + 1) of \(IntroTourPage.all.count)", bundle: .module))
                 // The current page's dot is the chosen one, as in a page control: VoiceOver says
                 // "Selected", and tapping it again changes nothing on purpose.
                 .accessibilityAddTraits(page == item.id ? .isSelected : [])
@@ -208,20 +208,21 @@ struct IntroTourPage: Identifiable, Sendable {
     let id: String
     /// The image set in the module's asset catalog (any and dark appearances).
     let image: String
-    /// The page's name: the dots' VoiceOver label, and said before the line.
-    let title: LocalizedStringResource
+    /// The page's name: the dots' VoiceOver label, and said before the line. Every text here is
+    /// already in the phone's language, from this package's catalog: a `LocalizedStringResource`
+    /// literal looked in the app's main bundle, which has none, and read English everywhere.
+    let title: String
     /// The line under the screenshot.
-    let detail: LocalizedStringResource
+    let detail: String
     /// What the screenshot shows, for VoiceOver.
-    let shows: LocalizedStringResource
+    let shows: String
 
     /// The catalog has the screenshot.
     var hasImage: Bool { UIImage(named: image, in: .module, with: nil) != nil }
 
     /// What VoiceOver says for the page's line: its name, then the line.
     var spoken: String {
-        String(localized: "\(String(localized: title)). \(String(localized: detail))",
-               comment: "VoiceOver, setup intro: a page's name, then the line under its screenshot")
+        "\(title). \(detail)"
     }
 
     /// The page after `id` in the strip; nil after the last page (or for an unknown id).
@@ -231,18 +232,18 @@ struct IntroTourPage: Identifiable, Sendable {
     }
 
     static let all: [IntroTourPage] = [
-        IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: "Your terminals",
-                      detail: "Type, scroll back, stop a process.",
-                      shows: "Codex in a terminal of the Mac, open on the phone, with its key row."),
-        IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: "Your agent sessions",
-                      detail: "Answer your agents' questions, review the diff.",
-                      shows: "A Claude Code session on the Mac, asking which transport to use, under its diff."),
-        IntroTourPage(id: "chief", image: "OnboardingTourChief", title: "Chief",
-                      detail: "Say what you want. Chief runs the agents.",
-                      shows: "A conversation with Chief, which starts agents on the Mac."),
-        IntroTourPage(id: "browser", image: "OnboardingTourBrowser", title: "Your browser",
-                      detail: "Your Mac's tabs, streamed live.",
-                      shows: "A browser tab of the Mac, open on the phone."),
+        IntroTourPage(id: "terminal", image: "OnboardingTourTerminal", title: String(localized: "Your terminals", bundle: .module),
+                      detail: String(localized: "Type, scroll back, stop a process.", bundle: .module),
+                      shows: String(localized: "Codex in a terminal of the Mac, open on the phone, with its key row.", bundle: .module)),
+        IntroTourPage(id: "agent", image: "OnboardingTourAgent", title: String(localized: "Your agent sessions", bundle: .module),
+                      detail: String(localized: "Answer your agents' questions, review the diff.", bundle: .module),
+                      shows: String(localized: "A Claude Code session on the Mac, asking which transport to use, under its diff.", bundle: .module)),
+        IntroTourPage(id: "chief", image: "OnboardingTourChief", title: String(localized: "Chief", bundle: .module),
+                      detail: String(localized: "Say what you want. Chief runs the agents.", bundle: .module),
+                      shows: String(localized: "A conversation with Chief, which starts agents on the Mac.", bundle: .module)),
+        IntroTourPage(id: "browser", image: "OnboardingTourBrowser", title: String(localized: "Your browser", bundle: .module),
+                      detail: String(localized: "Your Mac's tabs, streamed live.", bundle: .module),
+                      shows: String(localized: "A browser tab of the Mac, open on the phone.", bundle: .module)),
     ]
 }
 

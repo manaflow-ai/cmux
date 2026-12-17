@@ -28,9 +28,9 @@ public struct CloudMachine: Identifiable, Hashable, Sendable {
         /// "2 vCPU · 4 GB · 16 GB disk".
         public var summary: String {
             var parts: [String] = []
-            if let cpu { parts.append(String(localized: "\(cpu) vCPU")) }
-            if let memoryMB { parts.append(String(localized: "\(Self.gigabytes(memoryMB)) memory")) }
-            if let diskMB { parts.append(String(localized: "\(Self.gigabytes(diskMB)) disk")) }
+            if let cpu { parts.append(String(localized: "\(cpu) vCPU", bundle: .module)) }
+            if let memoryMB { parts.append(String(localized: "mobile.chief.machine.memory", defaultValue: "\(Self.gigabytes(memoryMB)) memory", bundle: .module)) }
+            if let diskMB { parts.append(String(localized: "\(Self.gigabytes(diskMB)) disk", bundle: .module)) }
             return parts.joined(separator: " · ")
         }
 
@@ -128,11 +128,11 @@ public struct CloudMachine: Identifiable, Hashable, Sendable {
     /// Why it is paused or failed, in the Mac's words.
     public var note: String? {
         if let error, status == .failed || status == .paused { return error }
-        if pausedBySpendCap { return String(localized: "Paused at the team's spending cap.") }
+        if pausedBySpendCap { return String(localized: "Paused at the team's spending cap.", bundle: .module) }
         switch pauseReason {
-        case "idle": return String(localized: "Paused after it sat idle.")
-        case "no_report": return String(localized: "Paused: it stopped reporting.")
-        case "provider_stopped", "provider_paused": return String(localized: "Paused from inside the machine.")
+        case "idle": return String(localized: "Paused after it sat idle.", bundle: .module)
+        case "no_report": return String(localized: "Paused: it stopped reporting.", bundle: .module)
+        case "provider_stopped", "provider_paused": return String(localized: "Paused from inside the machine.", bundle: .module)
         default: return nil
         }
     }
@@ -150,7 +150,7 @@ public struct CloudMachineSnapshot: Identifiable, Hashable, Sendable {
     public var archiveOf: String?
     public var archiveUntil: Date?
 
-    public var title: String { name ?? archiveOf.map { String(localized: "Archive of \($0)") } ?? id }
+    public var title: String { name ?? archiveOf.map { String(localized: "Archive of \($0)", bundle: .module) } ?? id }
     public var ready: Bool { status == "ready" }
 
     public static func list(_ value: Data) -> [CloudMachineSnapshot] {
@@ -268,7 +268,7 @@ public final class CloudMachinesModel {
     public func load() async {
         if skipsLoad { return }
         guard let account = account() else {
-            phase = .failed(String(localized: "Sign in to cmux to see your Cloud machines."))
+            phase = .failed(String(localized: "Sign in to cmux to see your Cloud machines.", bundle: .module))
             return
         }
         let before = phase
@@ -428,8 +428,8 @@ public final class CloudMachinesModel {
         } catch let failure as AccountCloud.Failure where failure.code == "approval.pending" {
             restore()
             // The request waits in the Feed; while it is hidden (FeedGate), at the Mac app's.
-            notice = feedShown() ? String(localized: "Approve it in your Feed to finish.")
-                : String(localized: "Approve it in cmux on your Mac to finish.")
+            notice = feedShown() ? String(localized: "Approve it in your Feed to finish.", bundle: .module)
+                : String(localized: "Approve it in cmux on your Mac to finish.", bundle: .module)
         } catch {
             restore()
             failure = Self.message(error)
@@ -437,19 +437,19 @@ public final class CloudMachinesModel {
     }
 
     static func message(_ error: any Error) -> String {
-        guard let failure = error as? AccountCloud.Failure else { return String(localized: "Couldn't reach cmux Cloud. Check your connection.") }
+        guard let failure = error as? AccountCloud.Failure else { return String(localized: "Couldn't reach cmux Cloud. Check your connection.", bundle: .module) }
         switch failure.code {
-        case "feature.disabled": return String(localized: "Your administrator turned off cmux Cloud, so Cloud machines are not shown.")
-        case "auth.unauthenticated": return String(localized: "Sign in to cmux to see your Cloud machines.")
-        case "cloud.plan.required": return String(localized: "Your plan doesn't include Cloud machines.")
-        case "cloud.quota.exceeded": return String(localized: "You're at your plan's machine limit. Pause or delete one first.")
-        case "cloud.size.locked": return String(localized: "Your plan doesn't allow that size.")
-        case "cloud.size.grow_only": return String(localized: "A machine can only grow.")
-        case "cloud.spend_cap.reached": return String(localized: "Your team reached its spending cap.")
-        case "cloud.member_budget.reached": return String(localized: "You reached your monthly Cloud budget.")
-        case "cloud.rate_limited": return String(localized: "Too many changes at once. Try again in a minute.")
-        case "approval.denied": return String(localized: "The request was denied.")
-        case "approval.expired": return String(localized: "The approval expired. Try again.")
+        case "feature.disabled": return String(localized: "Your administrator turned off cmux Cloud, so Cloud machines are not shown.", bundle: .module)
+        case "auth.unauthenticated": return String(localized: "Sign in to cmux to see your Cloud machines.", bundle: .module)
+        case "cloud.plan.required": return String(localized: "Your plan doesn't include Cloud machines.", bundle: .module)
+        case "cloud.quota.exceeded": return String(localized: "You're at your plan's machine limit. Pause or delete one first.", bundle: .module)
+        case "cloud.size.locked": return String(localized: "Your plan doesn't allow that size.", bundle: .module)
+        case "cloud.size.grow_only": return String(localized: "A machine can only grow.", bundle: .module)
+        case "cloud.spend_cap.reached": return String(localized: "Your team reached its spending cap.", bundle: .module)
+        case "cloud.member_budget.reached": return String(localized: "You reached your monthly Cloud budget.", bundle: .module)
+        case "cloud.rate_limited": return String(localized: "Too many changes at once. Try again in a minute.", bundle: .module)
+        case "approval.denied": return String(localized: "The request was denied.", bundle: .module)
+        case "approval.expired": return String(localized: "The approval expired. Try again.", bundle: .module)
         default: return failure.description
         }
     }

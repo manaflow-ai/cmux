@@ -19,13 +19,13 @@ struct PanesScreen: View {
 
     var body: some View {
         content
-            .navigationTitle("Panes")
+            .navigationTitle(String(localized: "Panes", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
-            .alert("Rename Pane", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.renamePane.title", defaultValue: "Rename Pane", bundle: .module), isPresented: Binding(
                 get: { source.renamingPane != nil },
                 set: { shown in if !shown { source.renamingPane = nil } }
             ), presenting: source.renamingPane) { pane in
@@ -34,28 +34,28 @@ struct PanesScreen: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("panes.rename.field")
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { Task { await source.renamePane(pane, to: paneName) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { Task { await source.renamePane(pane, to: paneName) } }
                     .keyboardShortcut(.defaultAction)
             } message: { _ in
-                Text("Leave the name empty to clear it.")
+                Text("Leave the name empty to clear it.", bundle: .module)
             }
-            .alert("Undo Layout Change?", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.undoLayout.title", defaultValue: "Undo Layout Change?", bundle: .module), isPresented: Binding(
                 get: { source.pendingLayoutUndo != nil },
                 set: { shown in if !shown { source.pendingLayoutUndo = nil } }
             ), presenting: source.pendingLayoutUndo) { pending in
-                Button("Undo", role: .destructive) { Task { await source.undoLayout(confirming: pending) } }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Undo", bundle: .module), role: .destructive) { Task { await source.undoLayout(confirming: pending) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { pending in
-                Text(pending.closing == 1 ? "This closes 1 pane on the Mac." : "This closes \(pending.closing) panes on the Mac.")
+                Text(PlainCopy.closesPanes(pending.closing))
             }
             // Close Pane's question when a tab in it is busy (the workspace's own alert is hidden under this page).
             .alert(source.pendingClose?.title ?? "", isPresented: Binding(
                 get: { source.pendingClose != nil },
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -80,7 +80,7 @@ struct PanesScreen: View {
                         Section {
                             let tabs = source.tabs(of: pane)
                             if tabs.isEmpty {
-                                Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
+                                Text("No tabs the \(CmuxMobileDevice.name) shows", bundle: .module).foregroundStyle(theme.colors.label2.color)
                             }
                             ForEach(tabs) { tab in row(tab, in: pane, layout: layout) }
                         } header: {
@@ -93,12 +93,12 @@ struct PanesScreen: View {
             .scrollContentBackground(.hidden)
         } else if source.awaitsMacList {
             // The Mac's list is on its way: loading, never "No Panes Yet".
-            CmuxSpinner(label: Text("Loading panes from \(source.macName)…"))
+            CmuxSpinner(label: Text("Loading panes from \(source.macName)…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("panes.loading")
         } else {
-            ContentUnavailableView("No Panes Yet", systemImage: "rectangle.split.2x1",
-                                   description: Text("\(source.macName) hasn't listed this workspace's panes."))
+            ContentUnavailableView(String(localized: "No Panes Yet", bundle: .module), systemImage: "rectangle.split.2x1",
+                                   description: Text("\(source.macName) hasn't listed this workspace's panes.", bundle: .module))
         }
     }
 
@@ -115,18 +115,18 @@ struct PanesScreen: View {
                 Stepper(onIncrement: more, onDecrement: less) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.resizeTitle(split)).lineLimit(1)
-                        Text(split.axis == .horizontal ? "Left side \(split.percent)%" : "Top side \(split.percent)%")
+                        Text(split.axis == .horizontal ? PlainCopy.leftSide(split.percent) : PlainCopy.topSide(split.percent))
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.label2.color)
                     }
                 }
                 .accessibilityIdentifier("panes.resize.\(split.split)")
-                .accessibilityValue("\(split.percent) percent")
+                .accessibilityValue(Text(Double(split.percent) / 100, format: .percent))
             }
         } header: {
-            Text("Resize Pane").textCase(nil)
+            Text("Resize Pane", bundle: .module).textCase(nil)
         } footer: {
-            Text("Each step moves the divider on \(source.macName) by 5%.")
+            Text("Each step moves the divider on \(source.macName) by 5%.", bundle: .module)
         }
     }
 
@@ -148,7 +148,7 @@ struct PanesScreen: View {
                         .frame(minWidth: 44, minHeight: 32)
                         .contentShape(.rect)
                 }
-                .accessibilityLabel("\(source.title(of: pane)) Actions")
+                .accessibilityLabel(Text("mobile.workspaces.ax.actions \(source.title(of: pane))", bundle: .module))
                 .accessibilityIdentifier("panes.menu.\(pane.id)")
             }
         }
@@ -172,7 +172,7 @@ struct PanesScreen: View {
         }
         Section {
             if screen.panes.count > 1 {
-                Button(pane.isZoomed ? "Unzoom Pane" : "Zoom Pane",
+                Button(pane.isZoomed ? String(localized: "Unzoom Pane", bundle: .module) : String(localized: "Zoom Pane", bundle: .module),
                        systemImage: pane.isZoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                     Task { await source.toggleZoom(pane) }
                 }
@@ -180,7 +180,7 @@ struct PanesScreen: View {
             ForEach(layout.swapDirections(of: pane.id), id: \.self) { direction in
                 Button(direction.title, systemImage: direction.systemImage) { Task { await source.swap(pane, direction) } }
             }
-            Button("Rename Pane…", systemImage: "pencil") {
+            Button(String(localized: "Rename Pane…", bundle: .module), systemImage: "pencil") {
                 // The current name, so Rename without typing keeps it.
                 paneName = pane.name
                 source.renamingPane = pane
@@ -188,12 +188,12 @@ struct PanesScreen: View {
         }
         if layout.panes.count > 1, !source.tabs(of: pane).isEmpty {
             Section {
-                Button("Move Pane to New Workspace", systemImage: "macwindow.badge.plus") { Task { await source.movePaneToNewWorkspace(pane) } }
+                Button(String(localized: "Move Pane to New Workspace", bundle: .module), systemImage: "macwindow.badge.plus") { Task { await source.movePaneToNewWorkspace(pane) } }
             }
         }
         if screen.panes.count > 1 {
             Section {
-                Button("Close Pane", systemImage: "xmark.rectangle", role: .destructive) { Task { await source.closePane(pane) } }
+                Button(String(localized: "Close Pane", bundle: .module), systemImage: "xmark.rectangle", role: .destructive) { Task { await source.closePane(pane) } }
             }
         }
     }
@@ -217,19 +217,19 @@ struct PanesScreen: View {
                 }
                 Spacer()
                 if pane.activeTabID == tab.id {
-                    Text("Shown").font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
+                    Text("Shown", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
                 }
             }
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
         .accessibilityIdentifier("panes.tab.\(tab.id)")
-        .accessibilityHint("Opens the tab")
+        .accessibilityHint(String(localized: "Opens the tab", bundle: .module))
         .contextMenu { tabMenu(tab, in: pane, layout: layout) }
     }
 
     @ViewBuilder private func tabMenu(_ tab: WorkspaceTab, in pane: WorkspaceLayout.Pane, layout: WorkspaceLayout) -> some View {
-        Button("Open Tab", systemImage: "arrow.up.forward.square") {
+        Button(String(localized: "Open Tab", bundle: .module), systemImage: "arrow.up.forward.square") {
             source.activate(tab.id)
             dismiss()
         }
@@ -237,21 +237,21 @@ struct PanesScreen: View {
             Section {
                 // The daemon splits a tab out only of a pane that keeps another tab (one the iPhone doesn't list counts too).
                 if pane.tabCount > 1 {
-                    Menu("Move Tab to New Split", systemImage: "rectangle.split.2x1") {
+                    Menu(String(localized: "Move Tab to New Split", bundle: .module), systemImage: "rectangle.split.2x1") {
                         ForEach(TabSplitEdge.allCases, id: \.self) { edge in
                             Button(edge.title, systemImage: edge.systemImage) { Task { await source.moveTab(tab, toNewSplit: edge) } }
                         }
                     }
                 }
-                Button("Move Tab to New Column", systemImage: "rectangle.split.3x1") { Task { await source.moveTabToNewColumn(tab) } }
-                Menu("Move Tab to New Dock Column", systemImage: "sidebar.right") {
+                Button(String(localized: "Move Tab to New Column", bundle: .module), systemImage: "rectangle.split.3x1") { Task { await source.moveTabToNewColumn(tab) } }
+                Menu(String(localized: "Move Tab to New Dock Column", bundle: .module), systemImage: "sidebar.right") {
                     ForEach(DockEdge.allCases, id: \.self) { edge in
                         Button(edge.title, systemImage: edge.systemImage) { Task { await source.moveTab(tab, toNewDock: edge) } }
                     }
                 }
                 let others = layout.otherPanes(than: pane.id)
                 if !others.isEmpty {
-                    Menu("Move Tab to Pane", systemImage: "arrow.right.square") {
+                    Menu(String(localized: "Move Tab to Pane", bundle: .module), systemImage: "arrow.right.square") {
                         ForEach(others) { other in
                             Button(source.title(of: other)) { Task { await source.moveTab(tab, to: other) } }
                         }
@@ -259,14 +259,14 @@ struct PanesScreen: View {
                 }
             }
             if tab.kind == .agent {
-                Menu("Fork Conversation", systemImage: "arrow.triangle.branch") {
+                Menu(String(localized: "mobile.workspaces.fork.title", defaultValue: "Fork Conversation", bundle: .module), systemImage: "arrow.triangle.branch") {
                     ForEach(ChatForkDestination.allCases) { destination in
                         Button(destination.title) { Task { await source.fork(tab.id, to: destination) } }
                     }
                 }
             }
         }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) { Task { _ = await source.close(tab.id) } }
+        Button(String(localized: "Close Tab", bundle: .module), systemImage: "xmark", role: .destructive) { Task { _ = await source.close(tab.id) } }
     }
 
     static func symbol(_ kind: WorkspaceTab.Kind) -> String {
@@ -285,14 +285,14 @@ struct PanesScreen: View {
            let pane = screen.panes.first(where: \.isFocused) ?? screen.panes.first {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Undo Layout Change", systemImage: "arrow.uturn.backward.square") { Task { await source.undoLayout() } }
+                    Button(String(localized: "Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward.square") { Task { await source.undoLayout() } }
                     if screen.hasSplits {
-                        Button("Equalize Splits", systemImage: "equal.square") { Task { await source.equalizeSplits() } }
+                        Button(String(localized: "Equalize Splits", bundle: .module), systemImage: "equal.square") { Task { await source.equalizeSplits() } }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .accessibilityLabel("Layout")
+                .accessibilityLabel(Text("Layout", bundle: .module))
                 .accessibilityIdentifier("panes.layout")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -303,13 +303,13 @@ struct PanesScreen: View {
                         }
                     }
                     Section {
-                        Button("New Pane", systemImage: "rectangle.badge.plus") { Task { await source.newPane(from: pane, column: false) } }
-                        Button("New Column", systemImage: "rectangle.split.3x1") { Task { await source.newPane(from: pane, column: true) } }
+                        Button(String(localized: "New Pane", bundle: .module), systemImage: "rectangle.badge.plus") { Task { await source.newPane(from: pane, column: false) } }
+                        Button(String(localized: "New Column", bundle: .module), systemImage: "rectangle.split.3x1") { Task { await source.newPane(from: pane, column: true) } }
                     }
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("Add Pane")
+                .accessibilityLabel(Text("Add Pane", bundle: .module))
                 .accessibilityIdentifier("panes.add")
             }
         }
@@ -364,9 +364,9 @@ struct PaneLayoutDiagram: View {
 
     private var summary: String {
         let names = screen.panes.map { pane in
-            layout.title(of: pane) + (pane.isFocused ? ", focused" : "") + (pane.isZoomed ? ", zoomed" : "")
+            layout.title(of: pane) + (pane.isFocused ? String(localized: ", focused", bundle: .module) : "") + (pane.isZoomed ? String(localized: ", zoomed", bundle: .module) : "")
         }
-        return "Layout of \(screen.panes.count) panes: " + names.joined(separator: "; ")
+        return PlainCopy.paneLayout(screen.panes.count, panes: names.joined(separator: "; "))
     }
 
     private func node(_ node: WorkspaceLayout.Node, size: CGSize) -> AnyView {

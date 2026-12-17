@@ -108,7 +108,7 @@ public struct TeamAppearanceEditor: View {
             // keyboard's Done key) dismisses it and Done comes back.
             .safeAreaInset(edge: .bottom) {
                 if !customFocused {
-                    PrimaryCapsule("Done") {
+                    PrimaryCapsule(String(localized: "Done", bundle: .module)) {
                         onSave(appearance)
                         dismiss()
                     }
@@ -118,11 +118,11 @@ public struct TeamAppearanceEditor: View {
                 }
             }
             .background(Self.sheetBackground.color.ignoresSafeArea())
-            .navigationTitle("Team appearance")
+            .navigationTitle(String(localized: "Team appearance", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark") { dismiss() }
                 }
             }
         }
@@ -235,8 +235,8 @@ public struct TeamAppearanceEditor: View {
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!available)
         .opacity(available ? 1 : 0.35)
-        .accessibilityLabel(Text("Transparent"))
-        .accessibilityHint(available ? Text("Shows the icon with no background.") : Text("Choose a custom icon first."))
+        .accessibilityLabel(Text("Transparent", bundle: .module))
+        .accessibilityHint(available ? Text("Shows the icon with no background.", bundle: .module) : Text("Choose a custom icon first.", bundle: .module))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("teamAppearance.transparent")
     }
@@ -299,7 +299,7 @@ public struct TeamAppearanceEditor: View {
             }
             .accessibilityIdentifier("teamAppearance.iconMode")
         } else {
-            Picker("Icon", selection: $mode) {
+            Picker(String(localized: "Icon", bundle: .module), selection: $mode) {
                 ForEach(GlyphMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -330,7 +330,7 @@ public struct TeamAppearanceEditor: View {
                     .allowsHitTesting(false)
             }
             EmojiCharacterField(text: $customText, isFocused: $customFocused)
-                .accessibilityLabel(Text("Character"))
+                .accessibilityLabel(Text("Character", bundle: .module))
                 .accessibilityValue(Text(verbatim: customText))
                 .accessibilityIdentifier("teamAppearance.character")
         }

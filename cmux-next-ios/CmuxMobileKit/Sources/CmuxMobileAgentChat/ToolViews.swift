@@ -89,7 +89,7 @@ struct ToolRowView: View {
                         .truncationMode(call.kind == .execute ? .tail : .middle)
                 }
                 if let code = call.exitCode, code != 0 {
-                    Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
+                    Text("Exit \(code)", bundle: .module).font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
                 }
             }
             Spacer(minLength: 4)
@@ -133,14 +133,14 @@ struct ToolOutputView: View {
             card(hasImages: !images.isEmpty)
             if call.outputCut != nil {
                 if loadFailed {
-                    Button("Couldn't load the full output. Try Again") {
+                    Button(String(localized: "Couldn't load the full output. Try Again", bundle: .module)) {
                         loadFailed = false
                         Task { loadFailed = !(await loadFull(call)) }
                     }
                     .font(.footnote)
                     .padding(.leading, 26)
                 } else {
-                    Text("Loading the full output…")
+                    Text("Loading the full output…", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 26)
@@ -159,7 +159,7 @@ struct ToolOutputView: View {
         let output = call.outputText
         if call.kind == .execute {
             let command = call.command.map { "$ \($0)\n" } ?? ""
-            CodeCard(language: "bash", code: command + (output.isEmpty ? "(no output)" : output), title: "Bash", maxHeight: 12 * 19 + 60)
+            CodeCard(language: "bash", code: command + (output.isEmpty ? String(localized: "(no output)", bundle: .module) : output), title: "Bash", maxHeight: 12 * 19 + 60)
         } else if !output.isEmpty {
             CodeCard(language: call.locations.first.map { ($0.path as NSString).pathExtension } ?? nil, code: output,
                      title: call.locations.first?.path ?? call.title, maxHeight: 12 * 19 + 60)
@@ -296,7 +296,7 @@ struct ThoughtRow: View {
                     if isLive {
                         WorkingLabel("Thinking", font: .subheadline)
                     } else {
-                        Text("Thought").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Thought", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -365,7 +365,7 @@ struct DiffSnippet: View {
     private func pendingCard(path: String, added: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: added ? "doc.badge.plus" : "pencil").font(.system(size: 13))
-            Text(added ? "Created" : "Edited").font(.footnote.weight(.medium))
+            Text(added ? String(localized: "Created", bundle: .module) : String(localized: "Edited", bundle: .module)).font(.footnote.weight(.medium))
             Text((path as NSString).lastPathComponent).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
             Spacer(minLength: 4)
             CmuxSpinner(role: .thinking).controlSize(.mini)
@@ -394,7 +394,7 @@ struct DiffSnippet: View {
                 HStack(spacing: 6) {
                     Image(systemName: call.isRunning ? "pencil" : (file.status == .added ? "doc.badge.plus" : "pencil"))
                         .font(.system(size: 13))
-                    Text(file.status == .added ? "Created" : "Edited").font(.footnote.weight(.medium))
+                    Text(file.status == .added ? String(localized: "Created", bundle: .module) : String(localized: "Edited", bundle: .module)).font(.footnote.weight(.medium))
                     Text(file.fileName).font(.footnote.monospaced().weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                     DiffCounts(additions: file.additions, deletions: file.deletions)
                     Spacer(minLength: 4)
@@ -406,7 +406,7 @@ struct DiffSnippet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
+            .accessibilityLabel(Text(verbatim: ChatSpokenCounts.fileOpenDiff(created: false, name: file.fileName, additions: file.additions, deletions: file.deletions)))
             HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
@@ -431,7 +431,7 @@ struct DiffSnippet: View {
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
             if preview.remaining > 0 {
-                Button(preview.remaining == 1 ? "Show 1 more line" : "Show \(preview.remaining) more lines") {
+                Button(String(localized: "Show \(preview.remaining) more lines", bundle: .module)) {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) {
                         if let disclosures { disclosures.set("diff-\(call.id)", true) } else { localShowAll = true }
                     }
@@ -475,12 +475,12 @@ struct EditedFilesCard: View {
                     // Accessibility sizes stack the counts under the title instead of truncating both.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Text("\(changeSet.files.count) \(changeSet.files.count == 1 ? "file" : "files") changed").font(.subheadline.weight(.semibold))
+                        Text("\(changeSet.files.count) files changed", bundle: .module).font(.subheadline.weight(.semibold))
                         DiffCounts(additions: changeSet.additions, deletions: changeSet.deletions).fixedSize()
                     }
                     Spacer(minLength: 4)
                     if !typeSize.isAccessibilitySize {
-                        Text("Review").font(.subheadline.weight(.semibold))
+                        Text("Review", bundle: .module).font(.subheadline.weight(.semibold))
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 }
@@ -500,7 +500,7 @@ struct EditedFilesCard: View {
                         let viewed = DiffViewedStore.shared.isViewed(file)
                         Image(systemName: viewed ? "checkmark.circle.fill" : (file.status == .added ? "doc.badge.plus" : "doc.text"))
                             .font(.system(size: 13)).foregroundStyle(viewed ? Color.cmuxMobileSuccess : .secondary).frame(width: 18)
-                            .accessibilityLabel(viewed ? Text("Viewed") : Text(""))
+                            .accessibilityLabel(viewed ? Text("Viewed", bundle: .module) : Text("", bundle: .module))
                         if typeSize.isAccessibilitySize {
                             VStack(alignment: .leading, spacing: 2) {
                                 // The whole name at full size, wrapping when it must (every name
@@ -577,7 +577,7 @@ struct WorkedLine: View {
             .disabled(line.empty)
             .padding(.vertical, -6)
             .accessibilityLabel(line.label)
-            .accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))
+            .accessibilityValue(line.empty ? "" : ChatSpokenCounts.disclosure(open: line.open))
             .accessibilityIdentifier("chat.worked")
             if !(line.empty || (line.alone && !line.open)) {
                 Rectangle()
@@ -641,7 +641,7 @@ struct BackgroundTaskLine: View {
             .buttonStyle(.cmuxPressFill)
             .padding(.vertical, -6)
             .accessibilityLabel(line.end.text)
-            .accessibilityValue(line.open ? "Expanded" : "Collapsed")
+            .accessibilityValue(ChatSpokenCounts.disclosure(open: line.open))
             .accessibilityIdentifier("chat.backgroundTask")
         } else {
             // Nothing to open (a failure, a report, which draw under it): a line, no button.

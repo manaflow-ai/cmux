@@ -26,7 +26,7 @@ public struct NewRowsPill: View {
                 Button(action: newest.jump) {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.up")
-                        Text("\(count) new")
+                        Text("\(count) new", bundle: .module)
                             .contentTransition(.numericText())
                     }
                     .font(.footnote.weight(.semibold))

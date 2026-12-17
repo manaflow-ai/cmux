@@ -195,8 +195,8 @@ public final class BrowserTabModel: BrowserTabState {
                 let name = target.lastPathComponent
                 let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
                 self.refuse(target, detail: reason.isEmpty
-                    ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.")
-                    : String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+                    ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.", bundle: .module)
+                    : String(localized: "mobile.browser.htmlUnreadableReason", defaultValue: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it.", bundle: .module))
             }
         }
     }
@@ -214,7 +214,7 @@ public final class BrowserTabModel: BrowserTabState {
         let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
-                          message: UserFacingError.message(error, fallback: "This page couldn't load."),
+                          message: UserFacingError.message(error, fallback: String(localized: "This page couldn't load.", bundle: .module)),
                           detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 
@@ -467,7 +467,7 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             let sameOrigin = source.map { Self.sameOrigin($0, target) } ?? false
             let open = model.loopbackIsOpen?(target) ?? false
             guard own || open || sameOrigin || [.linkActivated, .backForward].contains(action.navigationType) else {
-                model.refuse(target, detail: String(localized: "A page tried to open \(WorkspaceTabsSource.addressLabel(target)). Type it in the address bar to open it on this \(CmuxMobileDevice.name), or mirror it from the Mac."))
+                model.refuse(target, detail: String(localized: "A page tried to open \(WorkspaceTabsSource.addressLabel(target)). Type it in the address bar to open it on this \(CmuxMobileDevice.name), or mirror it from the Mac.", bundle: .module))
                 decisionHandler(.cancel)
                 return
             }

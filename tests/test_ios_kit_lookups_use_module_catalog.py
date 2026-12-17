@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""A CmuxMobileKit module with its own string catalog looks its literals up there, not in the app's.
+
+`String(localized: "Devices")`, `Text("Devices")` and `Button("Done")` resolve in `Bundle.main` unless told otherwise, and the
+iPhone app target has no string catalog, so in a package they stay English on every phone however well the
+package's own catalog is translated (2026-12-16: Settings, Chief, the Workspaces list and the New Workspace
+panel all read English on a German phone). In a module with a catalog, each must pass `bundle: .module`.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = ROOT / "cmux-next-ios" / "CmuxMobileKit" / "Sources"
+
+# A literal key with nothing after it: `String(localized: "Devices")`, `Text("Devices")`.
+BARE = (
+    re.compile(r'String\(localized: "(?:[^"\\]|\\.)*"\)'),
+    # A Text literal, also with an interpolation that holds quotes of its own (`Text("Turn on \(Text("Settings",
+    # bundle: .module).bold()).")`): the plain pattern stops at the inner quote, so Connect your Mac's
+    # steps 2 and 3 read English on every phone. Two levels of parentheses inside `\( )`.
+    re.compile(r'(?<![A-Za-z.])Text\("(?:[^"\\]|\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\\.)*"\)'),
+    # A literal title is a LocalizedStringKey, looked up in Bundle.main; these take a String instead
+    # (`Button(String(localized: "Done", bundle: .module))`). Section and Menu are left out: modules
+    # declare nested types of those names.
+    re.compile(r'(?<![A-Za-z.])(?:Button|Toggle|Label|Picker|LabeledContent)\("(?:[^"\\]|\\.)*"(?=[,)])'),
+    # The same for the design system's buttons, whose key initializers resolve in Bundle.main too;
+    # their String initializers draw text already looked up. A name in backticks is a doc comment.
+    re.compile(r'(?<![A-Za-z.`])(?:PrimaryCapsule|SecondaryCapsule|TextCTA)\("(?:[^"\\]|\\.)*"(?=[,)])'),
+    # VoiceOver's words: a literal label, hint or value is a LocalizedStringKey looked up in Bundle.main
+    # too, so a German phone heard "Jump to bottom" (pass `Text("…", bundle: .module)`).
+    re.compile(r'\.accessibility(?:Label|Hint|Value)\("(?:[^"\\]|\\.)*"\)'),
+    # An English plural built in code (`\(n == 1 ? "file" : "files")`): no catalog can translate it, and
+    # other languages' plural forms are not one/other. Use a plural catalog entry ("%lld files changed").
+    re.compile(r'== 1 \? "[A-Za-z ]+" : "[A-Za-z ]+"'),
+    # A toast's line (`show("Moved \(tab.title) to \(name).")`): a String shown as it is, so every
+    # Workspaces toast read English on a German phone. Pass `String(localized: "…", bundle: .module)`.
+    re.compile(r'(?<![A-Za-z.])show\("(?:[^"\\]|\\.)*"'),
+    # An error's fallback sentence (`UserFacingError.message(error, fallback: "Couldn't send. Try again.")`): a
+    # String shown as it is, so every failure without a sentence of its own read English.
+    re.compile(r'\bfallback: "[A-Z](?:[^"\\]|\\.)*"'),
+)
+
+# Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
+# German phone read "Rename Workspace" and "Couldn't do that" (pass `String(localized: "…", bundle: .module)`;
+# a placeholder that is not words, such as a path, passes `"~/code" as String`). Not checked in a file that
+# is DEBUG only (`#if DEBUG` on its first lines: screenshot galleries and mock scripts no person reads).
+DIALOG = re.compile(
+    r'(?:\.alert|\.confirmationDialog|\.navigationTitle|(?<![A-Za-z.])(?:TextField|SecureField|ContentUnavailableView|Menu|Section))'
+    r'\("(?:[^"\\]|\\.)*"(?=[,)])'
+)
+
+
+# UIKit's VoiceOver words: `copy.accessibilityLabel = "Copy code"` is a plain String, never looked up, so a
+# German phone heard "Copy code" and "More" on the native chat rows (assign `String(localized: "…", bundle:
+# .module)`). Not checked: test hooks a UI test finds by their English label (a view named `probe`, and the
+# labels below), which no person hears.
+ASSIGNED = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.accessibility(?:Label|Hint|Value) = "([A-Z](?:[^"\\]|\\.)*)"')
+TEST_HOOK_LABELS = {"Bar trace", "Edge probe"}
+
+
+# The same two English words handed to a title, button, menu item or VoiceOver modifier
+# (`Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace")`, `title: queueing ? "Turn Off…" : "Turn On…"`):
+# a String is never looked up, and a LocalizedStringKey resolves in the app's bundle, which has no catalog.
+# A German phone heard "Collapsed" on every "Worked for" fold and read "Pin Workspace".
+# Debug-only files, labs and demos, `Text(verbatim:)` and the agents' names are not user copy.
+TERNARY = re.compile(r'(?:\bText|\bButton|\bLabel|\baction|navigationTitle|accessibility(?:Label|Hint|Value)|\btitle:)\(?[^\n]*?\? \(?"[A-Z][A-Za-z ]*" : "[A-Z][A-Za-z ]*"')
+# A drawn row's VoiceOver labels picked from an English array (`label: ["Copy", "Share", "Retry"][index]`).
+ARRAY_LABELS = re.compile(r'\blabel: \["[A-Z][A-Za-z ]*"')
+TERNARY_EXEMPT = ("verbatim:", '"Codex" : "Claude"')
+
+
+def assigned_labels(text: str) -> list[str]:
+    """Every literal String assigned to a UIKit view's accessibilityLabel, test hooks aside."""
+    return [
+        match.group(0)
+        for match in ASSIGNED.finditer(text)
+        if match.group(1) != "probe" and match.group(2) not in TEST_HOOK_LABELS
+    ]
+
+
+def debug_only(text: str) -> bool:
+    """A file compiled only in DEBUG builds: `#if DEBUG` before any code."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        return stripped.startswith("#if DEBUG")
+    return False
+
+
+def bare_lookups(text: str, lab: bool = False) -> list[str]:
+    """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
+    found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
+    found += assigned_labels(text)
+    if not debug_only(text):
+        found += [match.group(0) for match in DIALOG.finditer(text)]
+        found += [m.group(0) for m in ARRAY_LABELS.finditer(text)]
+        if not lab:
+            found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
+    return found
+
+
+def findings(sources: Path) -> list[str]:
+    """`path:line: lookup` for each bare lookup in a module that has a catalog."""
+    out: list[str] = []
+    for module in sorted(p for p in sources.iterdir() if p.is_dir()):
+        if not any(module.rglob("*.xcstrings")):
+            continue
+        for path in sorted(module.rglob("*.swift")):
+            text = path.read_text(encoding="utf-8")
+            for lookup in bare_lookups(text, lab=any(word in path.stem for word in ("Lab", "Demo", "Gallery"))):
+                line = text[: text.index(lookup)].count("\n") + 1
+                out.append(f"{path.relative_to(ROOT)}:{line}: {lookup}")
+    return out
+
+
+def test_patterns() -> None:
+    assert bare_lookups('Text("Devices")') == ['Text("Devices")']
+    assert bare_lookups('String(localized: "On \\(name)")') == ['String(localized: "On \\(name)")']
+    assert bare_lookups('Text("Devices", bundle: .module)') == []
+    assert bare_lookups('String(localized: "a", defaultValue: "A", bundle: .module)') == []
+    assert bare_lookups('Text(verbatim: "x")') == []
+    assert bare_lookups('label.Text("x")') == []
+    assert bare_lookups('Button("Done") { }') == ['Button("Done"']
+    assert bare_lookups('Label("Copy", systemImage: "doc")') == ['Label("Copy"']
+    assert bare_lookups('Button(String(localized: "Done", bundle: .module)) { }') == []
+    assert bare_lookups('UIButton("x")') == []
+    assert bare_lookups('PrimaryCapsule("Done") { }') == ['PrimaryCapsule("Done"']
+    assert bare_lookups('TextCTA("Not now", action: next)') == ['TextCTA("Not now"']
+    assert bare_lookups('PrimaryCapsule(String(localized: "Done", bundle: .module)) { }') == []
+    assert bare_lookups('/// `PrimaryCapsule("Continue")` and') == []
+    assert bare_lookups('.accessibilityLabel("Jump to top")') == ['.accessibilityLabel("Jump to top")']
+    assert bare_lookups('.accessibilityHint("Opens it")') == ['.accessibilityHint("Opens it")']
+    assert bare_lookups('.accessibilityLabel(Text("Jump to top", bundle: .module))') == []
+    assert bare_lookups('.accessibilityLabel(spoken)') == []
+    assert bare_lookups('copy.accessibilityLabel = "Copy code"') == ['copy.accessibilityLabel = "Copy code"']
+    assert bare_lookups('self?.copy.accessibilityLabel = "Copied"') == ['copy.accessibilityLabel = "Copied"']
+    assert bare_lookups('copy.accessibilityLabel = String(localized: "Copy code", bundle: .module)') == []
+    assert bare_lookups('probe.accessibilityLabel = "Dock probe"') == []
+    assert bare_lookups('view.accessibilityLabel = "Bar trace"') == []
+    assert bare_lookups('mark.accessibilityLabel = "short \\(n)"') == []
+    assert bare_lookups('Text("\\(n) \\(n == 1 ? "file" : "files") changed")') != []
+    assert bare_lookups('.accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))') != []
+    assert bare_lookups('.accessibilityValue(ChatSpokenCounts.disclosure(open: line.open))') == []
+    assert bare_lookups('Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") {') != []
+    assert bare_lookups('show("Opened in a new tab.", symbol: ToastSymbol.done)') == ['show("Opened in a new tab."']
+    assert bare_lookups('show("Connect to \\(macName) first.")') == ['show("Connect to \\(macName) first."']
+    assert bare_lookups('show(String(localized: "a", defaultValue: "A", bundle: .module))') == []
+    assert bare_lookups('screen.show("x")') == []
+    assert bare_lookups('UserFacingError.message(error, fallback: "Couldn\'t send. Try again.")') != []
+    assert bare_lookups('UserFacingError.message(error, fallback: String(localized: "a", defaultValue: "A", bundle: .module))') == []
+    assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
+    assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
+    assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []
+    assert bare_lookups('step(2, Text("Turn on \\(Text("Settings", bundle: .module).fontWeight(.semibold))."))') != []
+    assert bare_lookups('step(2, Text("Turn on \\(Text("Settings", bundle: .module).fontWeight(.semibold)).", bundle: .module))') == []
+    assert bare_lookups('Text("Its tabs close on \\(mac(id).map(name) ?? "the Mac").")') != []
+    assert bare_lookups('element.accessibilityValue = "Collapsed"') != []
+    assert bare_lookups('element.accessibilityHint = "Shows details"') != []
+    assert bare_lookups('hit: hit, label: ["Copy", "Share", "Retry"][index]))') != []
+    assert bare_lookups('title: harness == "codex" ? "Codex" : "Claude"') == []
+    assert bare_lookups('Button(on ? "Pause" : "Resume")', lab=True) == []
+    assert bare_lookups('Text("\\(n) files changed", bundle: .module)') == []
+    assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']
+    assert bare_lookups('.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
+    assert bare_lookups('TextField("Name", text: $name)') == ['TextField("Name"']
+    assert bare_lookups('Section("Mode") {') == ['Section("Mode"']
+    assert bare_lookups('.confirmationDialog("Delete \\(name)?", isPresented: $x)') == ['.confirmationDialog("Delete \\(name)?"']
+    assert bare_lookups('.alert(String(localized: "Rename", bundle: .module), isPresented: $x)') == []
+    assert bare_lookups('TextField("~/code/project" as String, text: $x)') == []
+    assert bare_lookups('UITextField("x")') == []
+    assert bare_lookups('#if DEBUG\n.navigationTitle("Gallery")\n#endif') == []
+    assert bare_lookups('// A gallery.\n#if DEBUG && os(iOS)\nSection("Connection") {') == []
+    assert bare_lookups('#if os(iOS)\n.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
+
+
+def main() -> int:
+    test_patterns()
+    found = findings(SOURCES)
+    if found:
+        print("FAIL: literal lookups that skip the module's own catalog (pass bundle: .module):")
+        for line in found:
+            print(f"  {line}")
+        return 1
+    print("PASS: every literal lookup in a CmuxMobileKit module with a catalog names its bundle")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

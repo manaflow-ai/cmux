@@ -287,14 +287,14 @@ enum KeyBarCatalogSection: String, CaseIterable, Sendable, Identifiable {
 
     var title: String {
         switch self {
-        case .modifiers: String(localized: "Modifiers")
-        case .keys: String(localized: "Keys")
-        case .navigation: String(localized: "Arrows and Navigation")
-        case .control: String(localized: "Control Keys")
-        case .function: String(localized: "Function Keys")
-        case .symbols: String(localized: "Symbols")
-        case .agents: String(localized: "Agents")
-        case .app: String(localized: "App")
+        case .modifiers: String(localized: "Modifiers", bundle: .module)
+        case .keys: String(localized: "Keys", bundle: .module)
+        case .navigation: String(localized: "Arrows and Navigation", bundle: .module)
+        case .control: String(localized: "Control Keys", bundle: .module)
+        case .function: String(localized: "Function Keys", bundle: .module)
+        case .symbols: String(localized: "Symbols", bundle: .module)
+        case .agents: String(localized: "Agents", bundle: .module)
+        case .app: String(localized: "App", bundle: .module)
         }
     }
 

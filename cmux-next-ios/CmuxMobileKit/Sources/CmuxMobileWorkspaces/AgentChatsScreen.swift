@@ -430,44 +430,44 @@ struct AgentChatsScreen: View {
     var body: some View {
         @Bindable var model = model
         content
-            .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
+            .navigationTitle(model.scope == .archived ? String(localized: "Archived Chats", bundle: .module) : String(localized: "Agent Chats", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
-            .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
+            .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search chats", bundle: .module))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("Show", selection: $model.scope) {
+                        Picker(String(localized: "Show", bundle: .module), selection: $model.scope) {
                             ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.inline)
                         Section {
                             // The Mac's Stop All Agents: every chat working now on this Mac.
-                            Button("Stop All Agents", systemImage: "stop.circle", role: .destructive) { confirmingStopAll = true }
+                            Button(String(localized: "Stop All Agents", bundle: .module), systemImage: "stop.circle", role: .destructive) { confirmingStopAll = true }
                                 .disabled(model.activeChats.isEmpty || model.stoppingAll)
                                 .accessibilityIdentifier("agentChats.stopAll")
                         }
                     } label: {
-                        Label("Filter", systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                        Label(String(localized: "Filter", bundle: .module), systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                     }
-                    .accessibilityLabel("Filter")
+                    .accessibilityLabel(Text("Filter", bundle: .module))
                     .accessibilityIdentifier("agentChats.filter")
                 }
             }
             .task { await model.load() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
-                Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Stop All Agents", bundle: .module), role: .destructive) { Task { await model.stopAll() } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: {
-                Text("Each agent stops its current turn. Its chat stays.")
+                Text("Each agent stops its current turn. Its chat stays.", bundle: .module)
             }
             .alert(model.stopResult?.summary ?? "", isPresented: Binding(get: { model.stopResult != nil }, set: { if !$0 { model.stopResult = nil } })) {
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 if let detail = model.stopResult?.detail { Text(detail) }
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-                Button("OK", role: .cancel) {}
+            .alert(String(localized: "Couldn't do that", bundle: .module), isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.failure ?? "")
             }
@@ -478,13 +478,13 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"),
+            CmuxSpinner(label: Text(model.reconnecting ? String(localized: "Connecting to your Mac…", bundle: .module) : String(localized: "Loading chats…", bundle: .module)),
                         role: model.reconnecting ? .connecting : .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChats.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
+                Label(String(localized: "Couldn't load chats", bundle: .module), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
             } actions: {
@@ -527,11 +527,11 @@ struct AgentChatsList: View {
     private var statusToast: ConnectionBannerState? {
         guard model.refreshing || model.reconnecting else { return nil }
         if model.stale {
-            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
+            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier.", bundle: .module),
                          symbol: ToastSymbol.warning, id: "agentChats.stale")
         }
         if model.reconnecting {
-            return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
+            return .page(String(localized: "Reconnecting to your Mac…", bundle: .module), spinner: true, id: "agentChats.reconnecting")
         }
         return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
     }
@@ -558,7 +558,7 @@ struct AgentChatsList: View {
                         Task { await model.loadMore() }
                     } label: {
                         HStack {
-                            Text("Show Older Chats")
+                            Text("Show Older Chats", bundle: .module)
                             Spacer()
                             if model.loadingMore { CmuxSpinner() }
                         }
@@ -566,7 +566,7 @@ struct AgentChatsList: View {
                     .disabled(model.loadingMore)
                     .accessibilityIdentifier("agentChats.more")
                 } footer: {
-                    if !model.query.isEmpty { Text("Search covers the chats shown so far.") }
+                    if !model.query.isEmpty { Text("Search covers the chats shown so far.", bundle: .module) }
                 }
             }
         }
@@ -593,11 +593,11 @@ struct AgentChatsList: View {
         if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
             ContentUnavailableView.search(text: model.query)
         } else if model.scope == .archived {
-            ContentUnavailableView("No Archived Chats", systemImage: "archivebox",
-                                   description: Text("Chats you archive show here."))
+            ContentUnavailableView(String(localized: "No Archived Chats", bundle: .module), systemImage: "archivebox",
+                                   description: Text("Chats you archive show here.", bundle: .module))
         } else {
-            ContentUnavailableView("No Agent Chats", systemImage: "bubble.left.and.text.bubble.right",
-                                   description: Text("Chats you start on \(macName) show here."))
+            ContentUnavailableView(String(localized: "No Agent Chats", bundle: .module), systemImage: "bubble.left.and.text.bubble.right",
+                                   description: Text("Chats you start on \(macName) show here.", bundle: .module))
         }
     }
 
@@ -609,10 +609,10 @@ struct AgentChatsList: View {
         }
         .disabled(model.busyID != nil)
         .contextMenu {
-            Button("Open in This Workspace", systemImage: "plus.square.on.square") {
+            Button(String(localized: "Open in This Workspace", bundle: .module), systemImage: "plus.square.on.square") {
                 Task { await model.run(chat) { await openHere(chat) } }
             }
-            Button("Open in New Workspace", systemImage: "rectangle.stack.badge.plus") {
+            Button(String(localized: "Open in New Workspace", bundle: .module), systemImage: "rectangle.stack.badge.plus") {
                 Task { await model.run(chat) { await openNew(chat) } }
             }
             Divider()
@@ -625,7 +625,7 @@ struct AgentChatsList: View {
     }
 
     private func archiveButton(_ chat: AgentChatListing) -> some View {
-        Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
+        Button(chat.archived ? String(localized: "Unarchive", bundle: .module) : String(localized: "Archive", bundle: .module), systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
             Task { await model.setArchived(chat, !chat.archived) }
         }
     }
@@ -708,7 +708,7 @@ struct AgentChatRow: View {
 
     private var subtitle: String {
         var parts: [String] = []
-        if chat.status == "waiting" { parts.append("Needs you") } else if chat.status == "running" { parts.append("Working") }
+        if chat.status == "waiting" { parts.append(ListText.needsYou) } else if chat.status == "running" { parts.append(ListText.working) }
         parts.append(Self.folder(chat.cwd))
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }

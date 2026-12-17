@@ -162,7 +162,7 @@ struct SpotlightPalette: View {
                 HStack(spacing: 10) {
                     PaletteField(query: $query, focus: $focused, scope: scope) { source.pickFirst(rows) } close: { source.palette = nil }
                         .glassEffect(.regular.interactive(), in: .capsule)
-                    Button("Cancel") { source.palette = nil }
+                    Button(String(localized: "Cancel", bundle: .module)) { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
                         .buttonStyle(.cmuxPressFill)
@@ -225,12 +225,12 @@ struct ThumbPalette: View {
                     .buttonStyle(.cmuxPressGlass)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .paletteOpaqueUnderlay(in: .circle)
-                    .accessibilityLabel("Close")
+                    .accessibilityLabel(Text("Close", bundle: .module))
                     .accessibilityIdentifier("palette.close")
                     HStack(spacing: 6) {
                         // The page's own colors inverted: the app's accent is white in dark mode,
                         // which left white text on a white pill.
-                        Label("Run", systemImage: "command")
+                        Label(String(localized: "Run", bundle: .module), systemImage: "command")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(theme.colors.bg.color)
                             .padding(.horizontal, 10)
@@ -281,7 +281,7 @@ struct GridPalette: View {
                         source.pickFirst(source.paletteRows(query, scope: scope))
                     } close: { source.palette = nil }
                         .glassEffect(.regular.interactive(), in: .capsule)
-                    Button("Cancel") { source.palette = nil }
+                    Button(String(localized: "Cancel", bundle: .module)) { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
                         .buttonStyle(.cmuxPressFill)
@@ -304,7 +304,7 @@ struct GridPalette: View {
                     .padding(.horizontal, 14)
                     .scaleEffect(shown ? 1 : 0.92)
                     .opacity(shown ? 1 : 0)
-                    Text("Tabs")
+                    Text("Tabs", bundle: .module)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.colors.label2.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -363,7 +363,7 @@ struct DetentPaletteSheet: View {
                             .padding(.horizontal, 14)
                             .padding(.top, 6)
                             let rest = source.paletteActionRows.filter { row in !tiles.contains { $0.id == row.id } }
-                            PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: "This tab") { source.pick($0) }
+                            PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: String(localized: "This tab", bundle: .module)) { source.pick($0) }
                                 .padding(.horizontal, 6)
                         }
                     }
@@ -414,7 +414,7 @@ private struct PaletteScrim: View {
         .ignoresSafeArea()
         .contentShape(.rect)
         .onTapGesture(perform: close)
-        .accessibilityLabel("Close palette")
+        .accessibilityLabel(String(localized: "Close palette", bundle: .module))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -434,7 +434,7 @@ private struct PaletteField: View {
             if icon {
                 Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.label2.color)
             }
-            TextField(scope == .tabs ? "Search tabs" : "Search actions, tabs, or a link", text: $query)
+            TextField(scope == .tabs ? String(localized: "Search tabs", bundle: .module) : String(localized: "Search actions, tabs, or a link", bundle: .module), text: $query)
                 .focused(focus)
                 .submitLabel(.go)
                 .autocorrectionDisabled()
@@ -447,7 +447,7 @@ private struct PaletteField: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.cmuxPressFillCircle)
-                .accessibilityLabel("Clear")
+                .accessibilityLabel(Text("Clear", bundle: .module))
             }
         }
         .font(.body)
@@ -479,7 +479,7 @@ struct PaletteResultsList: View {
                 top
                 Group {
                     if typed { ContentUnavailableView.search(text: query) }
-                    else { ContentUnavailableView("No tabs", systemImage: "square.on.square") }
+                    else { ContentUnavailableView(String(localized: "No tabs", bundle: .module), systemImage: "square.on.square") }
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
                 bottom
@@ -601,9 +601,9 @@ struct PaletteRowsStack: View {
 
     private func title(_ section: PaletteCommand.Section) -> String {
         switch section {
-        case .actions: actionsTitle ?? "Actions"
+        case .actions: actionsTitle ?? String(localized: "Actions", bundle: .module)
         case .text: WorkspaceTabsSource.newTabFromTextTitle
-        case .tabs: scope == .tabs ? "Tabs" : "Tabs in all workspaces"
+        case .tabs: scope == .tabs ? String(localized: "Tabs", bundle: .module) : String(localized: "Tabs in all workspaces", bundle: .module)
         }
     }
 }
@@ -739,7 +739,7 @@ struct PaletteStylePicker: View {
     var body: some View {
         #if DEBUG
         Menu {
-            Picker("Command Palette Style", selection: $style) {
+            Picker(String(localized: "Command Palette Style", bundle: .module), selection: $style) {
                 ForEach(PaletteStyle.allCases) { Text($0.label).tag($0.rawValue) }
             }
         } label: {

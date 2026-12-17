@@ -86,7 +86,7 @@ public struct ChiefHome: View {
         ChiefConversationScreen(session: session, compose: composer(session),
                                 root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))
             // The screen names the tab for VoiceOver and the back menu of what is pushed over it.
-            .navigationTitle(String(localized: "Chief"))
+            .navigationTitle(String(localized: "Chief", bundle: .module))
             .navigationDestination(for: ChiefRoute.self) { route in
                 // The other Chief (the Mac's while the Cloud Chief is the main one): the main one is the root.
                 let chief = sources.session(for: route.place)
@@ -96,7 +96,7 @@ public struct ChiefHome: View {
                 if let session = sources.cloudConversation(route) {
                     ChiefConversationScreen(session: session, options: route.chief == nil ? .people(route.title) : .chief)
                 } else {
-                    ContentUnavailableView(String(localized: "Sign in to see this conversation."), systemImage: "cloud")
+                    ContentUnavailableView(String(localized: "Sign in to see this conversation.", bundle: .module), systemImage: "cloud")
                 }
             }
             .navigationDestination(for: MacConversationRoute.self) { route in
@@ -119,21 +119,21 @@ public struct ChiefHome: View {
             // The system's own alert look (blue Create, white text).
             .background {
                 Color.clear
-                    .alert("New Chief", isPresented: $namingChief) {
-                        TextField("Name", text: $newChiefName)
+                    .alert(String(localized: "mobile.chief.newChief.title", defaultValue: "New Chief", bundle: .module), isPresented: $namingChief) {
+                        TextField(String(localized: "Name", bundle: .module), text: $newChiefName)
                             // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .accessibilityIdentifier("chief.newChief.name")
-                        Button("Cancel", role: .cancel) {}
-                        Button("Create") {
+                        Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                        Button(String(localized: "Create", bundle: .module)) {
                             let name = newChiefName
                             Task { await sources.createChief(named: name) }
                         }
                         .accessibilityIdentifier("chief.newChief.create")
                         .keyboardShortcut(.defaultAction)
                     } message: {
-                        Text("A new Cloud Chief with its own conversation and memory.")
+                        Text("A new Cloud Chief with its own conversation and memory.", bundle: .module)
                     }
                     .tint(nil)
             }
@@ -161,7 +161,7 @@ public struct ChiefHome: View {
             let session = session
             // retry-prompt-ok: Chief opens again on its own with each new link; this one follows what the reason asks of the person on the Mac (open or update cmux there)
             return PageNotice(.page(reason, symbol: ToastSymbol.warning, spinner: retrying, id: "chief.unavailable",
-                                    action: canRetry ? (title: String(localized: "Try Again"), id: "chief.unavailable.retry") : nil),
+                                    action: canRetry ? (title: String(localized: "Try Again", bundle: .module), id: "chief.unavailable.retry") : nil),
                               action: { session.retryConnecting() })
         case nil: return nil
         }
@@ -173,7 +173,7 @@ public struct ChiefHome: View {
     /// Chiefs (subchiefs), and with more than one Mac, whose Chief this is.
     private func menuItems() -> [UIMenuElement] {
         var items: [UIMenuElement] = [
-            UIAction(title: String(localized: "New Message"), image: UIImage(systemName: "square.and.pencil")) { _ in
+            UIAction(title: String(localized: "New Message", bundle: .module), image: UIImage(systemName: "square.and.pencil")) { _ in
                 newMessage().present()
             },
         ]
@@ -270,7 +270,7 @@ public struct ChiefHome: View {
     /// the Mac's rule), each tagged ("Chief · Main · Cloud", "Chief · <Mac>"); the agent chats of
     /// the active workspaces for typed text. The team is read by New Message.
     private func newMessageSnapshot() -> HomeRecipientSnapshot {
-        let chiefWord = String(localized: "Chief")
+        let chiefWord = String(localized: "Chief", bundle: .module)
         func line(_ tag: String?) -> String { [chiefWord, tag].compactMap { $0 }.joined(separator: " \u{00B7} ") }
         func entry(_ id: String, _ name: String, _ avatar: String, _ detail: String,
                    _ kind: HomeRecipientEntry.Kind, _ activity: Date?) -> HomeRecipientEntry {
@@ -283,7 +283,7 @@ public struct ChiefHome: View {
         if sources.isCloudReady {
             let open = sources.cloudChief?.mainConversation
             chiefs.append((open, entry("chief:cloud", primaryName, sources.cloud.avatar,
-                                       line(list.tag(for: open, macName: macTag) ?? String(localized: "Cloud")),
+                                       line(list.tag(for: open, macName: macTag) ?? String(localized: "Cloud", bundle: .module)),
                                        .chief(.cloud), sources.cloud.lastMessage?.sentAt)))
             for other in sources.cloudChiefs where other.id != sources.cloudChief?.id {
                 guard let conversation = other.mainConversation else { continue }
@@ -318,7 +318,7 @@ public struct ChiefHome: View {
                 // The line under it says where it runs; the name is the tab's own.
                 let name = tab.title
                 tabs.append(entry("tab:\(tab.id)", name, tab.harness == "codex" ? "CX" : String(tab.title.prefix(2)).uppercased(),
-                                  [tab.harness?.capitalized ?? String(localized: "Agent"), workspace.title].joined(separator: " \u{00B7} "),
+                                  [tab.harness?.capitalized ?? String(localized: "Agent", bundle: .module), workspace.title].joined(separator: " \u{00B7} "),
                                   .agentTab(AgentChatDestination(workspaceID: workspace.id, tabID: tab.id)), nil))
             }
         }
@@ -336,14 +336,14 @@ public struct ChiefHome: View {
     /// The Cloud Chief's own name once it is the main one.
     private var primaryName: String {
         if let chief = sources.cloudChief, !chief.displayName.isEmpty { return chief.displayName }
-        return String(localized: "Chief")
+        return String(localized: "Chief", bundle: .module)
     }
 
     /// New Chief only where this service answered a Chief brain route.
     private var newChiefAction: (() -> Void)? {
         guard sources.brainsAvailable else { return nil }
         return {
-            newChiefName = String(localized: "Chief")
+            newChiefName = String(localized: "Chief", bundle: .module)
             namingChief = true
         }
     }

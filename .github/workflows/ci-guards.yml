@@ -2104,6 +2104,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_kit_live_test_sleeps.py
 
+      - name: Validate registered ios kit lookup keys in catalog
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_kit_lookup_keys_in_catalog.py
+
+      - name: Validate registered ios kit lookups use module catalog
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_kit_lookups_use_module_catalog.py
+
       - name: Validate registered kit sessions patient liveness
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_kit_sessions_patient_liveness.py

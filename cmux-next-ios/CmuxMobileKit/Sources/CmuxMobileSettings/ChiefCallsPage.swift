@@ -39,9 +39,9 @@ struct ChiefCallsPage: View {
                     CheckLine(check: check, hasKey: keys.hasKey)
                 }
             } header: {
-                Text("OpenAI API key")
+                Text("OpenAI API key", bundle: .module)
             } footer: {
-                Text("Calls go from this \(CmuxMobileDevice.name) straight to OpenAI with your key, and OpenAI bills your account. The key stays in this \(CmuxMobileDevice.name)’s Keychain, for this cmux account only.")
+                Text("Calls go from this \(CmuxMobileDevice.name) straight to OpenAI with your key, and OpenAI bills your account. The key stays in this \(CmuxMobileDevice.name)’s Keychain, for this cmux account only.", bundle: .module)
             }
 
             if keys.hasKey, !replacing, let callChief {
@@ -53,7 +53,7 @@ struct ChiefCallsPage: View {
                         CmuxMobileGutterRow {
                             SettingsIcon("phone.fill").accessibilityHidden(true)
                         } content: {
-                            Text("Call Chief").font(theme.type.rowTitle.weight(.semibold))
+                            Text("Call Chief", bundle: .module).font(theme.type.rowTitle.weight(.semibold))
                         }
                         .foregroundStyle(theme.colors.success)
                     }
@@ -85,9 +85,9 @@ struct ChiefCallsPage: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.chiefCalls.voice")
             } header: {
-                Text("Voice")
+                Text("Voice", bundle: .module)
             } footer: {
-                Text("Changes apply to the next call.")
+                Text("Changes apply to the next call.", bundle: .module)
             }
 
             Section {
@@ -96,11 +96,11 @@ struct ChiefCallsPage: View {
             }
         }
         .settingsPage("Chief Calls")
-        .confirmationDialog("Remove your OpenAI API key?", isPresented: $confirmsRemove, titleVisibility: .visible) {
-            Button("Remove Key", role: .destructive) { keys.remove() }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(String(localized: "Remove your OpenAI API key?", bundle: .module), isPresented: $confirmsRemove, titleVisibility: .visible) {
+            Button(String(localized: "Remove Key", bundle: .module), role: .destructive) { keys.remove() }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
-            Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.")
+            Text("Chief calls stop working on this \(CmuxMobileDevice.name) until you add a key again.", bundle: .module)
         }
         .accessibilityIdentifier("settings.chiefCalls")
     }
@@ -108,14 +108,14 @@ struct ChiefCallsPage: View {
     private var keyField: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                SecureField("sk-…", text: $draft)
+                SecureField("sk-…" as String, text: $draft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($fieldFocused)
                     .submitLabel(.done)
                     .onSubmit(save)
                     .font(.body.monospaced())
-                    .accessibilityLabel("OpenAI API key")
+                    .accessibilityLabel(Text("OpenAI API key", bundle: .module))
                     .accessibilityIdentifier("settings.chiefCalls.keyField")
                 Button {
                     if let pasted = UIPasteboard.general.string { draft = pasted }
@@ -123,12 +123,12 @@ struct ChiefCallsPage: View {
                     Image(systemName: "doc.on.clipboard")
                 }
                 .buttonStyle(.cmuxPressFillTinted)
-                .accessibilityLabel("Paste")
+                .accessibilityLabel(Text("Paste", bundle: .module))
                 .accessibilityIdentifier("settings.chiefCalls.paste")
             }
             HStack {
                 if replacing {
-                    Button("Cancel") {
+                    Button(String(localized: "Cancel", bundle: .module)) {
                         replacing = false
                         draft = ""
                     }
@@ -137,12 +137,12 @@ struct ChiefCallsPage: View {
                 Spacer()
                 if keys.isChecking {
                     CmuxSpinner()
-                        .accessibilityLabel("Checking with OpenAI")
+                        .accessibilityLabel(Text("Checking with OpenAI", bundle: .module))
                 } else {
                     // The page's neutral tint is the label color (white in dark mode):
                     // the title takes the background color so it never sits white on white.
                     Button(action: save) {
-                        Text("Save Key").foregroundStyle(Color(uiColor: .systemBackground))
+                        Text("Save Key", bundle: .module).foregroundStyle(Color(uiColor: .systemBackground))
                     }
                         .buttonStyle(.borderedProminent)
                         .disabled(!keys.isPlausible(draft))
@@ -188,7 +188,7 @@ struct ChiefCallsPage: View {
             CmuxMobileGutterRow {
                 SettingsIcon("trash").accessibilityHidden(true)
             } content: {
-                Text("Remove Key").font(theme.type.rowTitle)
+                Text("Remove Key", bundle: .module).font(theme.type.rowTitle)
             }
             .foregroundStyle(theme.colors.danger)
         }
@@ -227,15 +227,15 @@ private struct CheckLine: View {
 
     private var text: String {
         switch check {
-        case .valid: String(localized: "Key works. Chief calls are ready.")
-        case .malformed: String(localized: "That isn’t an OpenAI API key. Keys start with “sk-”.")
-        case .rejected: String(localized: "OpenAI refused this key. Check that it’s active and copied in full.")
-        case .modelUnavailable: String(localized: "The key works, but its project can’t use this voice model. Allow it in your OpenAI project, or pick another model.")
-        case .quota: String(localized: "The key works, but the account is out of credit or over its rate limit.")
+        case .valid: String(localized: "Key works. Chief calls are ready.", bundle: .module)
+        case .malformed: String(localized: "That isn’t an OpenAI API key. Keys start with “sk-”.", bundle: .module)
+        case .rejected: String(localized: "OpenAI refused this key. Check that it’s active and copied in full.", bundle: .module)
+        case .modelUnavailable: String(localized: "The key works, but its project can’t use this voice model. Allow it in your OpenAI project, or pick another model.", bundle: .module)
+        case .quota: String(localized: "The key works, but the account is out of credit or over its rate limit.", bundle: .module)
         case let .unreachable(reason):
-            hasKey ? String(localized: "Couldn’t reach OpenAI to check the key (\(reason)). It’s saved; calls will say if it doesn’t work.")
-                : String(localized: "Couldn’t reach OpenAI (\(reason)).")
-        case .notSaved: String(localized: "The key couldn’t be saved to the Keychain.")
+            hasKey ? String(localized: "Couldn’t reach OpenAI to check the key (\(reason)). It’s saved; calls will say if it doesn’t work.", bundle: .module)
+                : String(localized: "Couldn’t reach OpenAI (\(reason)).", bundle: .module)
+        case .notSaved: String(localized: "The key couldn’t be saved to the Keychain.", bundle: .module)
         }
     }
 }

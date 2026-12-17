@@ -17,17 +17,17 @@ struct CommandPaletteSheet: View {
         let rows = visibleRows
         NavigationStack {
             List {
-                section(PaletteCommand.Section.actions, "Actions", rows)
+                section(PaletteCommand.Section.actions, String(localized: "Actions", bundle: .module), rows)
                 section(.text, WorkspaceTabsSource.newTabFromTextTitle, rows)
-                section(.tabs, scope == .tabs ? "Tabs" : "Tabs in all workspaces", rows)
+                section(.tabs, scope == .tabs ? String(localized: "Tabs", bundle: .module) : String(localized: "Tabs in all workspaces", bundle: .module), rows)
             }
             .listStyle(.insetGrouped)
             .overlay {
                 if rows.isEmpty {
                     if query.isEmpty {
                         if scope == .tabs {
-                            ContentUnavailableView("No tabs", systemImage: "square.on.square",
-                                                   description: Text("This team's Macs list no tabs."))
+                            ContentUnavailableView(String(localized: "No tabs", bundle: .module), systemImage: "square.on.square",
+                                                   description: Text("This team's Macs list no tabs.", bundle: .module))
                         }
                     } else {
                         ContentUnavailableView.search(text: query)
@@ -35,18 +35,18 @@ struct CommandPaletteSheet: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: scope == .tabs ? "Search tabs" : "Search actions, tabs, or type a link")
+                        prompt: scope == .tabs ? String(localized: "Search tabs", bundle: .module) : String(localized: "Search actions, tabs, or type a link", bundle: .module))
             .searchFocused($searching)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onSubmit(of: .search) {
                 if let first = rows.first(where: \.isEnabled) { source.pick(first) }
             }
-            .navigationTitle(scope == .tabs ? "Search Tabs" : "Command Palette")
+            .navigationTitle(scope == .tabs ? String(localized: "mobile.workspaces.searchTabs.title", defaultValue: "Search Tabs", bundle: .module) : String(localized: "Command Palette", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { source.palette = nil }
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark") { source.palette = nil }
                         .accessibilityIdentifier("palette.close")
                 }
             }
@@ -115,10 +115,10 @@ struct PaletteKeys: View {
     var body: some View {
         let terminalShown = source.tabs.first { $0.id == source.activeTabID }?.kind == .terminal
         ZStack {
-            Button("Command Palette") { source.openPalette() }
+            Button(String(localized: "Command Palette", bundle: .module)) { source.openPalette() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             if !terminalShown {
-                Button("Search actions and tabs") { source.openPalette() }
+                Button(String(localized: "Search actions and tabs", bundle: .module)) { source.openPalette() }
                     .keyboardShortcut("k", modifiers: .command)
             }
         }

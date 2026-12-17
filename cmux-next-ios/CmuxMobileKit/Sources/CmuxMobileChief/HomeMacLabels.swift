@@ -29,7 +29,7 @@ struct HomeMacLabels {
     /// Under a Chief pin's name: where that Chief runs.
     func chiefDetail(place: ChiefRoute.Place, macID: String?, macName: String?) -> String? {
         switch place {
-        case .cloud: return String(localized: "Cloud")
+        case .cloud: return String(localized: "Cloud", bundle: .module)
         case .mac: return macID.flatMap { self.macName($0) } ?? macName
         }
     }

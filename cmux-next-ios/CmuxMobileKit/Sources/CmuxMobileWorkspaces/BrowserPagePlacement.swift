@@ -135,7 +135,7 @@ public struct BrowserPagePlacement: Equatable, Sendable {
     public func notice(macName: String) -> String? {
         guard target == .phone else { return nil }
         switch reason {
-        case .htmlFile: return String(localized: "Opened on this \(CmuxMobileDevice.name) from \(macName).")
+        case .htmlFile: return String(localized: "Opened on this \(CmuxMobileDevice.name) from \(macName).", bundle: .module)
         default: return nil
         }
     }

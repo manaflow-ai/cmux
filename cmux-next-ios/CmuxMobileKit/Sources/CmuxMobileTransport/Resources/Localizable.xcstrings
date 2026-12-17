@@ -1,6 +1,606 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.link.generic": {
+      "comment": "Link error with no sentence of its own.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something went wrong talking to your Mac. Try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bei der Verbindung mit deinem Mac ist etwas schiefgelaufen. Versuche es erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un problème est survenu lors de la communication avec votre Mac. Réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algo salió mal al comunicarse con tu Mac. Inténtalo de nuevo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدث خطأ أثناء الاتصال بجهاز Mac. حاول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macとの通信中に問題が発生しました。もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac과 통신하는 중 문제가 발생했습니다. 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与你的 Mac 通信时出了点问题。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與你的 Mac 通訊時發生錯誤。請再試一次。"
+          }
+        }
+      }
+    },
+    "mobile.link.notAdmitted": {
+      "comment": "Link error: the Mac has not allowed this iPhone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Mac hat dieses iPhone nicht erlaubt. Erlaube es auf deinem Mac und versuche es dann erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre Mac n’a pas autorisé cet iPhone. Autorisez-le sur votre Mac, puis réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu Mac no permitió este iPhone. Permítelo en tu Mac e inténtalo de nuevo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يسمح جهاز Mac بهذا الـ iPhone. اسمح به على جهاز Mac، ثم حاول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacがこのiPhoneを許可していません。Macで許可してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 이 iPhone을 허용하지 않았습니다. Mac에서 허용한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 未允许此 iPhone。请在 Mac 上允许后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 未允許此 iPhone。請在 Mac 上允許後再試一次。"
+          }
+        }
+      }
+    },
+    "mobile.link.offline": {
+      "comment": "Link error: the Mac is not connected to the service.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn't connected. Open cmux on your Mac, then try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Mac ist nicht verbunden. Öffne cmux auf deinem Mac und versuche es dann erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre Mac n’est pas connecté. Ouvrez cmux sur votre Mac, puis réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu Mac no está conectado. Abre cmux en tu Mac e inténtalo de nuevo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جهاز Mac غير متصل. افتح cmux على جهاز Mac، ثم حاول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが接続されていません。Macでcmuxを開いてから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac이 연결되어 있지 않습니다. Mac에서 cmux를 연 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 未连接。请在 Mac 上打开 cmux 后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 未連線。請在 Mac 上打開 cmux 後再試一次。"
+          }
+        }
+      }
+    },
+    "mobile.link.tailscaleNoAnswer": {
+      "comment": "Link error: the Mac's cmux is too old for Tailscale Only.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Mac kann noch keine „Tailscale Only“-Verbindung annehmen. Aktualisiere cmux auf deinem Mac und stelle sicher, dass er wach ist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre Mac ne peut pas encore accepter de connexion Tailscale Only. Mettez à jour cmux sur votre Mac et vérifiez qu’il est réveillé."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu Mac aún no admite conexiones Tailscale Only. Actualiza cmux en tu Mac y asegúrate de que esté activo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لجهاز Mac قبول اتصال Tailscale Only بعد. حدّث cmux على جهاز Mac وتأكد من أنه في وضع التشغيل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacはまだTailscale Only接続を受け付けられません。Macのcmuxをアップデートし、Macがスリープしていないことを確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 아직 Tailscale Only 연결을 받을 수 없습니다. Mac의 cmux를 업데이트하고 Mac이 깨어 있는지 확인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 暂不支持 Tailscale Only 连接。请更新 Mac 上的 cmux 并确保它已唤醒。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 暫不支援 Tailscale Only 連線。請更新 Mac 上的 cmux 並確認它已喚醒。"
+          }
+        }
+      }
+    },
+    "mobile.link.tailscaleOffMac": {
+      "comment": "Link error. Tailscale Only is a setting; Settings → Transport is the phone's settings page.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale läuft nicht auf deinem Mac. Verbinde Tailscale auf dem Mac, oder schalte „Tailscale Only“ unter Einstellungen → Transport aus."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale ne fonctionne pas sur votre Mac. Connectez Tailscale sur le Mac, ou désactivez Tailscale Only dans Réglages → Transport."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale no se está ejecutando en tu Mac. Conecta Tailscale en el Mac, o desactiva Tailscale Only en Ajustes → Transporte."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale لا يعمل على جهاز Mac. اتصل بـ Tailscale على جهاز Mac، أو أوقف Tailscale Only من الإعدادات ← النقل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacでTailscaleが実行されていません。MacでTailscaleに接続するか、「設定」→「転送」でTailscale Onlyをオフにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 Tailscale이 실행되고 있지 않습니다. Mac에서 Tailscale에 연결하거나 설정 → 전송에서 Tailscale Only를 끄세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 上未运行 Tailscale。请在 Mac 上连接 Tailscale，或在“设置”→“传输”中关闭 Tailscale Only。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 Mac 上未執行 Tailscale。請在 Mac 上連線 Tailscale，或在「設定」→「傳輸」中關閉 Tailscale Only。"
+          }
+        }
+      }
+    },
+    "mobile.link.tailscaleOffPhone": {
+      "comment": "Link error. Tailscale and Tailscale Only are product names and a setting; Settings → Transport is the phone's settings page.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale ist auf diesem iPhone nicht verbunden. Öffne die Tailscale-App und verbinde dich, oder schalte „Tailscale Only“ unter Einstellungen → Transport aus."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale n’est pas connecté sur cet iPhone. Ouvrez l’app Tailscale et connectez-vous, ou désactivez Tailscale Only dans Réglages → Transport."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale no está conectado en este iPhone. Abre la app Tailscale y conéctate, o desactiva Tailscale Only en Ajustes → Transporte."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale غير متصل على هذا الـ iPhone. افتح تطبيق Tailscale واتصل، أو أوقف Tailscale Only من الإعدادات ← النقل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このiPhoneでTailscaleが接続されていません。Tailscaleアプリを開いて接続するか、「設定」→「転送」でTailscale Onlyをオフにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에서 Tailscale이 연결되어 있지 않습니다. Tailscale 앱을 열어 연결하거나 설정 → 전송에서 Tailscale Only를 끄세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 上的 Tailscale 未连接。请打开 Tailscale App 并连接，或在“设置”→“传输”中关闭 Tailscale Only。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 上的 Tailscale 未連線。請打開 Tailscale App 並連線，或在「設定」→「傳輸」中關閉 Tailscale Only。"
+          }
+        }
+      }
+    },
+    "mobile.link.tailscaleUnreachable": {
+      "comment": "Link error: the Mac is not on the same tailnet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Mac ist in deinem Tailnet nicht erreichbar. Stelle sicher, dass beide Geräte im selben Tailnet sind und der Mac wach ist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre Mac est injoignable sur votre tailnet. Vérifiez que les deux appareils sont sur le même tailnet et que le Mac est réveillé."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede acceder a tu Mac en tu tailnet. Asegúrate de que ambos dispositivos estén en el mismo tailnet y de que el Mac esté activo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتعذّر الوصول إلى جهاز Mac على شبكة tailnet. تأكد من أن الجهازين على شبكة tailnet نفسها وأن جهاز Mac في وضع التشغيل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tailnet上でMacに接続できません。両方のデバイスが同じtailnetにあり、Macがスリープしていないことを確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tailnet에서 Mac에 연결할 수 없습니다. 두 기기가 같은 tailnet에 있고 Mac이 깨어 있는지 확인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在你的 tailnet 上连接到 Mac。请确保两台设备在同一个 tailnet 上且 Mac 已唤醒。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法在你的 tailnet 上連線到 Mac。請確認兩部裝置在同一個 tailnet 上且 Mac 已喚醒。"
+          }
+        }
+      }
+    },
+    "mobile.link.tailscaleUnsupported": {
+      "comment": "Link error: the service does not support Tailscale Only yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der cmux-Dienst unterstützt „Tailscale Only“ noch nicht. Schalte es vorerst unter Einstellungen → Transport aus."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le service cmux ne prend pas encore en charge Tailscale Only. Désactivez-le pour l’instant dans Réglages → Transport."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servicio de cmux aún no admite Tailscale Only. Desactívalo por ahora en Ajustes → Transporte."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا تدعم خدمة cmux ميزة Tailscale Only بعد. أوقفها حاليًا من الإعدادات ← النقل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmuxサービスはまだTailscale Onlyに対応していません。当面は「設定」→「転送」でオフにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 서비스는 아직 Tailscale Only를 지원하지 않습니다. 당분간 설정 → 전송에서 끄세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 服务暂不支持 Tailscale Only。请暂时在“设置”→“传输”中将其关闭。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 服務暫不支援 Tailscale Only。請暫時在「設定」→「傳輸」中將其關閉。"
+          }
+        }
+      }
+    },
+    "mobile.link.timeout": {
+      "comment": "Shown when the Mac stayed unreachable past the quiet retries.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Mac ist gerade nicht erreichbar. Stelle sicher, dass er wach und cmux geöffnet ist, und versuche es dann erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de joindre votre Mac pour le moment. Vérifiez qu’il est réveillé et que cmux est ouvert, puis réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede conectar con tu Mac ahora mismo. Asegúrate de que esté activo y de que cmux esté abierto, e inténtalo de nuevo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتعذّر الوصول إلى جهاز Mac الآن. تأكد من أنه في وضع التشغيل وأن cmux مفتوح، ثم حاول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在Macに接続できません。Macがスリープしておらず、cmuxが開いていることを確認してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 Mac에 연결할 수 없습니다. Mac이 깨어 있고 cmux가 열려 있는지 확인한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前无法连接到你的 Mac。请确保它已唤醒且 cmux 已打开，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前無法連線到你的 Mac。請確認它已喚醒且 cmux 已打開，然後再試一次。"
+          }
+        }
+      }
+    },
+    "mobile.link.unauthorized": {
+      "comment": "Link error: the sign-in session ended.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session expired. Sign in again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Sitzung ist abgelaufen. Melde dich erneut an."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre session a expiré. Reconnectez-vous."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu sesión caducó. Vuelve a iniciar sesión."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتهت صلاحية جلستك. سجّل الدخول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッションの有効期限が切れました。もう一度サインインしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "세션이 만료되었습니다. 다시 로그인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的会话已过期。请重新登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的工作階段已過期。請重新登入。"
+          }
+        }
+      }
+    },
     "mobile.upload.offline": {
       "comment": "Under a composer attachment whose upload could not start: the phone has no link to the person's Mac.",
       "extractionState": "manual",

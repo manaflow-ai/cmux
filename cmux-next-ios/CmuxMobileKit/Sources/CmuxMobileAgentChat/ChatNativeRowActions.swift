@@ -33,12 +33,12 @@ enum ChatNativeRowActions {
                 var items: [UIMenuElement] = []
                 if openFile.isAvailable {
                     for location in call.locations.prefix(5) {
-                        items.append(UIAction(title: "Open \((location.path as NSString).lastPathComponent)",
+                        items.append(UIAction(title: String(localized: "Open \((location.path as NSString).lastPathComponent)", bundle: .module),
                                               image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(location.path, line: location.line) })
                     }
                 }
                 if let path = call.locations.first?.path {
-                    items.append(UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = path })
+                    items.append(UIAction(title: String(localized: "Copy Path", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = path })
                 }
                 return items
             }
@@ -58,14 +58,14 @@ enum ChatNativeRowActions {
                 // The card held (a snippet shows one card per file it edited).
                 guard let file = files?.first(where: { $0.file.id == pressed })?.file ?? files?.first?.file else { return [] }
                 var items: [UIMenuElement] = [
-                    UIAction(title: "Open Diff", image: UIImage(systemName: "arrow.up.right.square")) { _ in
+                    UIAction(title: String(localized: "Open Diff", bundle: .module), image: UIImage(systemName: "arrow.up.right.square")) { _ in
                         Task { @MainActor in openDiff(await context.changeSet(turnID: turnID, fallbackID: call.id), file: file.id) }
                     },
                 ]
                 if openFile.isAvailable, file.status != .deleted {
-                    items.append(UIAction(title: "Open File", image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(file.path) })
+                    items.append(UIAction(title: String(localized: "Open File", bundle: .module), image: UIImage(systemName: "doc.text.magnifyingglass")) { _ in openFile(file.path) })
                 }
-                items.append(UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = file.path })
+                items.append(UIAction(title: String(localized: "Copy Path", bundle: .module), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = file.path })
                 return items
             }
             return
@@ -79,8 +79,8 @@ enum ChatNativeRowActions {
         case .actions(let turn, let isLast):
             actions.moreMenu = {
                 var items: [UIMenuElement] = [
-                    UIAction(title: "Copy as Markdown", image: UIImage(systemName: "text.document")) { _ in UIPasteboard.general.string = turn.answerMarkdown },
-                    UIAction(title: "Retry", image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
+                    UIAction(title: String(localized: "Copy as Markdown", bundle: .module), image: UIImage(systemName: "text.document")) { _ in UIPasteboard.general.string = turn.answerMarkdown },
+                    UIAction(title: String(localized: "Retry", bundle: .module), image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
                 ]
                 // Retry with another model (`RetryModelChoice`), read when the menu opens.
                 if !store.retryModels.isEmpty {
@@ -178,10 +178,11 @@ enum ChatNativeRowActions {
 
 /// The titles of a message's menu rows (the native menu's and the SwiftUI bubble's).
 enum PromptMenuText {
-    static let copy = String(localized: "Copy")
-    static let selectText = String(localized: "Select Text")
-    static let share = String(localized: "Share")
-    static let editAndResend = "Edit and Resend"
+    static let copy = String(localized: "Copy", bundle: .module)
+    static let selectText = String(localized: "Select Text", bundle: .module)
+    static let share = String(localized: "Share", bundle: .module)
+    static let editAndResend = String(localized: "Edit and Resend", bundle: .module)
+    static let retry = String(localized: "Retry", bundle: .module)
 }
 
 /// The chat polish rows of the prompt and answer menus: Bookmark (a prompt), Pin (an
@@ -192,7 +193,7 @@ enum ChatPolishMenus {
         var items: [UIMenuElement] = []
         if let turn = store.turns.first(where: { $0.id == turnID }), store.canBookmark(turn) {
             let marked = store.isBookmarked(turn)
-            items.append(UIAction(title: marked ? String(localized: "Remove Bookmark") : String(localized: "Bookmark"),
+            items.append(UIAction(title: marked ? String(localized: "Remove Bookmark", bundle: .module) : String(localized: "Bookmark", bundle: .module),
                                   image: UIImage(systemName: marked ? "bookmark.slash" : "bookmark")) { _ in store.toggleBookmark(turn) })
         }
         items.append(readAloud(ChatReadAloud.id(chat: store.summary.id, turn: turnID, prompt: true), markdown: text))
@@ -203,7 +204,7 @@ enum ChatPolishMenus {
         var items: [UIMenuElement] = []
         if store.canPin(turn) {
             let pinned = store.isPinned(turn)
-            items.append(UIAction(title: pinned ? String(localized: "Unpin") : String(localized: "Pin"),
+            items.append(UIAction(title: pinned ? String(localized: "Unpin", bundle: .module) : String(localized: "Pin", bundle: .module),
                                   image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { _ in store.togglePin(turn) })
         }
         if !turn.answerMarkdown.isEmpty {
@@ -214,7 +215,7 @@ enum ChatPolishMenus {
 
     private static func readAloud(_ id: String, markdown: String) -> UIAction {
         let reading = ChatReadAloud.shared.isReading(id)
-        return UIAction(title: reading ? String(localized: "Stop Reading") : String(localized: "Read Aloud"),
+        return UIAction(title: reading ? String(localized: "Stop Reading", bundle: .module) : String(localized: "Read Aloud", bundle: .module),
                         image: UIImage(systemName: reading ? "stop.circle" : "speaker.wave.2")) { _ in
             ChatReadAloud.shared.toggle(id, markdown: markdown)
         }

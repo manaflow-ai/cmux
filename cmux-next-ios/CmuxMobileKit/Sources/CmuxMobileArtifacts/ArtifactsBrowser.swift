@@ -6,6 +6,20 @@ public enum ArtifactFilter: String, CaseIterable, Identifiable, Sendable {
          documents = "Documents", code = "Code", links = "Links"
     public var id: String { rawValue }
 
+    /// The chip's name in the phone's language (`rawValue` stays the stable English id).
+    public var title: String {
+        switch self {
+        case .all: String(localized: "All", bundle: .module)
+        case .files: String(localized: "Files", bundle: .module)
+        case .folders: String(localized: "Folders", bundle: .module)
+        case .images: String(localized: "Images", bundle: .module)
+        case .videos: String(localized: "Videos", bundle: .module)
+        case .documents: String(localized: "Documents", bundle: .module)
+        case .code: String(localized: "Code", bundle: .module)
+        case .links: String(localized: "Links", bundle: .module)
+        }
+    }
+
     public func includes(_ kind: TerminalArtifact.Kind) -> Bool {
         switch self {
         case .all: true
@@ -99,10 +113,10 @@ public struct ArtifactsBrowser: View {
                         ForEach(shown) { artifact in
                                 NavigationLink(value: artifact) { ArtifactRow(artifact: artifact) }
                                     .contextMenu {
-                                        Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+                                        Button(String(localized: "Copy Path", bundle: .module), systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
                                     }
                                     .swipeActions(edge: .trailing) {
-                                        Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+                                        Button(String(localized: "Copy Path", bundle: .module), systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
                                             .tint(Color(uiColor: .systemGray))
                                     }
                             }
@@ -117,7 +131,7 @@ public struct ArtifactsBrowser: View {
             }
             .overlay {
                 if shown.isEmpty {
-                    ContentUnavailableView("Nothing referenced", systemImage: "doc.text.magnifyingglass",
+                    ContentUnavailableView(String(localized: "Nothing referenced", bundle: .module), systemImage: "doc.text.magnifyingglass",
                                            description: Text(emptyMessage))
                 }
             }
@@ -128,13 +142,13 @@ public struct ArtifactsBrowser: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(state.grid ? "List" : "Grid", systemImage: state.grid ? "list.bullet" : "square.grid.2x2") {
+                    Button(state.grid ? String(localized: "List", bundle: .module) : String(localized: "Grid", bundle: .module), systemImage: state.grid ? "list.bullet" : "square.grid.2x2") {
                         withAnimation(.snappy.unlessReduceMotion) { state.grid.toggle() }
                     }
                     .accessibilityIdentifier("artifacts.layout")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark", role: .confirm) { dismiss() }
                 }
             }
         }
@@ -148,7 +162,7 @@ public struct ArtifactsBrowser: View {
                     Button {
                         withAnimation(.snappy.unlessReduceMotion) { state.filter = item }
                     } label: {
-                        Text(item == .all ? "All \(count)" : item.rawValue)
+                        Text(item == .all ? String(localized: "All \(count)", bundle: .module) : item.title)
                             .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
@@ -191,7 +205,7 @@ public struct ArtifactRow: View {
                 HStack(spacing: 4) {
                     if let detail = artifact.detail, !detail.isEmpty {
                         Text(detail).foregroundStyle(.secondary)
-                        Text("·").foregroundStyle(.tertiary)
+                        Text(verbatim: "·").foregroundStyle(.tertiary)
                     }
                     Text(artifact.reference + (artifact.line.map { ":\($0)" } ?? ""))
                         .foregroundStyle(.secondary)

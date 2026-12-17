@@ -25,13 +25,13 @@ struct FolderAccessPage: View {
                 }
                 .accessibilityIdentifier("settings.folders.allMacs")
             } footer: {
-                Text("Every Mac without a choice of its own below shows its folders on this \(CmuxMobileDevice.name) without asking.")
+                Text("Every Mac without a choice of its own below shows its folders on this \(CmuxMobileDevice.name) without asking.", bundle: .module)
             }
             Section {
                 // While the account's Macs are on their way the section stays empty (last-known
                 // state or nothing, ios-placeholder-bounds): not "No Macs.", and no spinner.
                 if macs.isEmpty, !store.awaitsAccountData {
-                    Text("No Macs.")
+                    Text("No Macs.", bundle: .module)
                         .foregroundStyle(theme.colors.label2)
                         .accessibilityIdentifier("settings.folders.none")
                 }
@@ -42,9 +42,9 @@ struct FolderAccessPage: View {
                     .accessibilityIdentifier("settings.folders.mac.\(mac.id)")
                 }
             } header: {
-                Text("Macs")
+                Text("Macs", bundle: .module)
             } footer: {
-                Text("This \(CmuxMobileDevice.name) can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
+                Text("This \(CmuxMobileDevice.name) can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.", bundle: .module)
             }
         }
         .settingsPage("Folders on Macs")
@@ -52,9 +52,9 @@ struct FolderAccessPage: View {
 
     /// The Settings row's value: All Macs, else how many Macs are allowed.
     static func value(_ access: MacFolderAccess, macs: [MacDevice]) -> String? {
-        if access.allowsAllMacs { return String(localized: "All Macs") }
+        if access.allowsAllMacs { return String(localized: "All Macs", bundle: .module) }
         let allowed = macs.filter { access.choice(for: $0.id) == .allow }.count
-        return allowed == 0 ? nil : String(localized: "\(allowed) Allowed")
+        return allowed == 0 ? nil : String(localized: "\(allowed) Allowed", bundle: .module)
     }
 }
 
@@ -66,15 +66,15 @@ struct FolderAccessMacPage: View {
     var access: MacFolderAccess = .shared
 
     private var name: String {
-        store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "Mac")
+        store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "Mac", bundle: .module)
     }
 
     /// What this Mac's `version` said about its Let iPhones Browse Folders switch.
     private var macSwitch: String {
         switch MacFolderSupport(capabilities: store.macCapabilities[macID]) {
-        case .serves: String(localized: "\(name) lets iPhones browse its folders. Turning off Let iPhones Browse Folders in cmux Settings > Mobile on that Mac stops every iPhone at once.")
-        case .switchedOff: String(localized: "Let iPhones Browse Folders is off on \(name). Turn it on in cmux Settings > Mobile on that Mac.")
-        case .older: String(localized: "On the Mac, Let iPhones Browse Folders must be on, in cmux Settings > Mobile. An older cmux on the Mac can't share its folders.")
+        case .serves: String(localized: "\(name) lets iPhones browse its folders. Turning off Let iPhones Browse Folders in cmux Settings > Mobile on that Mac stops every iPhone at once.", bundle: .module)
+        case .switchedOff: String(localized: "Let iPhones Browse Folders is off on \(name). Turn it on in cmux Settings > Mobile on that Mac.", bundle: .module)
+        case .older: String(localized: "On the Mac, Let iPhones Browse Folders must be on, in cmux Settings > Mobile. An older cmux on the Mac can't share its folders.", bundle: .module)
         }
     }
 
@@ -109,7 +109,7 @@ struct FolderAccessMacPage: View {
                     .accessibilityIdentifier("settings.folders.choice.\(choice.rawValue)")
                 }
             } header: {
-                Text("Folders on This \(CmuxMobileDevice.name)")
+                Text("Folders on This \(CmuxMobileDevice.name)", bundle: .module)
             } footer: {
                 Text(macSwitch)
                     .accessibilityIdentifier("settings.folders.macSwitch")

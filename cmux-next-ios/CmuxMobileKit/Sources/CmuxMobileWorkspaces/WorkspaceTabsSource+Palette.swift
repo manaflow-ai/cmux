@@ -178,10 +178,10 @@ extension WorkspaceTabsSource {
             return
         }
         guard let destination = store.workspace(id: workspaceID) else {
-            return show("That workspace is no longer listed.")
+            return show(String(localized: "mobile.workspaces.toast.workspaceNotListed", defaultValue: "That workspace is no longer listed.", bundle: .module))
         }
         store.requestOpen(tabID: tabID, in: destination.id)
-        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.", symbol: ToastSymbol.info) }
+        guard let openWorkspace else { return show(String(localized: "mobile.workspaces.toast.openFromWorkspaces", defaultValue: "Open \(destination.title) from Workspaces.", bundle: .module), symbol: ToastSymbol.info) }
         openWorkspace(destination)
     }
 
@@ -190,7 +190,7 @@ extension WorkspaceTabsSource {
     public enum TabJump: Sendable {
         case unread, lastPrompt
         /// The Mac's titles (`action.jumpToUnread`, `action.jumpToLastPrompt`).
-        public var title: String { self == .unread ? "Jump to Latest Unread" : "Jump to Last Prompt" }
+        public var title: String { self == .unread ? String(localized: "Jump to Latest Unread", bundle: .module) : String(localized: "Jump to Last Prompt", bundle: .module) }
     }
 
     var attentionBackend: (any TabAttentionBackend)? { creator?.backend as? any TabAttentionBackend }
@@ -231,19 +231,19 @@ extension WorkspaceTabsSource {
                 self?.submitText(.terminal(command: command))
             })
         case .address(let url):
-            rows.append(PaletteCommand(id: "newTab.address", title: "Open in New Tab", subtitle: url.absoluteString,
+            rows.append(PaletteCommand(id: "newTab.address", title: String(localized: "Open in New Tab", bundle: .module), subtitle: url.absoluteString,
                                        systemImage: "globe", section: .text) { [weak self] in
                 self?.submitText(.address(url))
             })
         case .prompt(let prompt):
-            rows.append(PaletteCommand(id: "newTab.chat", title: "Ask in New Agent Chat", subtitle: prompt,
+            rows.append(PaletteCommand(id: "newTab.chat", title: String(localized: "Ask in New Agent Chat", bundle: .module), subtitle: prompt,
                                        systemImage: CmuxSymbol.agent, section: .text) { [weak self] in
                 self?.submitText(.prompt(prompt))
             })
         }
         if case .terminal = NewTabText(text) { return rows }
         if let search = NewTabText.searchURL(text) {
-            rows.append(PaletteCommand(id: "newTab.search", title: "Search the Web", subtitle: text,
+            rows.append(PaletteCommand(id: "newTab.search", title: String(localized: "Search the Web", bundle: .module), subtitle: text,
                                        systemImage: "magnifyingglass", section: .text) { [weak self] in
                 self?.submitText(.address(search))
             })
@@ -307,11 +307,11 @@ extension WorkspaceTabsSource {
         let mutes = ChatMuteList.shared
         let muted = mutes.isMuted(mac: workspace.macID, session: session)
         return [TabsKitMenuItem(id: "agentChat.toggleNotificationMute",
-                                title: muted ? "Unmute Chat Notifications" : "Mute Chat Notifications",
+                                title: muted ? String(localized: "Unmute Chat Notifications", bundle: .module) : String(localized: "Mute Chat Notifications", bundle: .module),
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
-            self?.show(muted ? "Notifications from this chat are on again on this \(CmuxMobileDevice.name)."
-                             : "This chat's notifications arrive quietly on this \(CmuxMobileDevice.name).", symbol: ToastSymbol.done)
+            self?.show(muted ? PlainCopy.chatNotificationsOn(CmuxMobileDevice.name)
+                             : PlainCopy.chatNotificationsQuiet(CmuxMobileDevice.name), symbol: ToastSymbol.done)
         }]
     }
 }

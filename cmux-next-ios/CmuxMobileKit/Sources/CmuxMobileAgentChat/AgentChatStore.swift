@@ -71,7 +71,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
         /// rate-limited model, else "Model API unavailable, retrying…". No count or error on it.
         public var label: String {
             let isBusy = busy ?? (status == 429 || status == 529)
-            return isBusy ? "Waiting for capacity" : "Model API unavailable, retrying\u{2026}"
+            return isBusy
+                ? String(localized: "mobile.agentChat.retry.waitingForCapacity", defaultValue: "Waiting for capacity", bundle: .module)
+                : String(localized: "mobile.agentChat.retry.apiUnavailable", defaultValue: "Model API unavailable, retrying\u{2026}", bundle: .module)
         }
     }
 
@@ -91,7 +93,7 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var changeSet: DiffChangeSet? {
         let files = Self.diffFiles(edits)
         guard !files.isEmpty else { return nil }
-        return DiffChangeSet(id: "turn-\(id)", title: "Changes", subtitle: "This turn", files: files)
+        return DiffChangeSet(id: "turn-\(id)", title: String(localized: "Changes", bundle: .module), subtitle: String(localized: "This turn", bundle: .module), files: files)
     }
 
     /// The file edits of this turn's tool calls, in order. An edit still waiting on its
@@ -303,12 +305,12 @@ public final class AgentChatStore {
     /// (`TurnFailureCopy`), never the agent's raw message: it read "Paused after an error: API
     /// Error: 529 {"type":"error",…" (I35 audit).
     public var queuePausedNote: String {
-        if queuePauseReason == "stop" { return String(localized: "Paused after Stop") }
+        if queuePauseReason == "stop" { return String(localized: "Paused after Stop", bundle: .module) }
         guard let error = turns.last(where: { $0.status == .failed })?.errorText?.trimmingCharacters(in: .whitespacesAndNewlines),
               !error.isEmpty,
               let reason = TurnFailureCopy(message: error, harness: summary.harness, harnessName: summary.agentName).reason
-        else { return String(localized: "Paused after an error") }
-        return String(localized: "Paused after an error: \(reason)")
+        else { return String(localized: "Paused after an error", bundle: .module) }
+        return String(localized: "mobile.agentChat.pausedAfterErrorReason", defaultValue: "Paused after an error: \(reason)", bundle: .module)
     }
 
     /// The chat's title: the agent's session title, else the session's name, else (a new
@@ -327,8 +329,8 @@ public final class AgentChatStore {
     public var replyPlaceholder: String { Self.replyPlaceholder(sessionTitle: sessionTitle) }
 
     public nonisolated static func replyPlaceholder(sessionTitle: String?) -> String {
-        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return "Reply…" }
-        return "Reply to \(title)"
+        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return String(localized: "Reply…", bundle: .module) }
+        return String(localized: "Reply to \(title)", bundle: .module)
     }
 
     public nonisolated static func chatTitle(sessionTitle: String?, name: String, firstPrompt: String?) -> String {
@@ -356,7 +358,8 @@ public final class AgentChatStore {
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
     public static func unreachableNotSentReason(macName: String, seconds: Int) -> String {
-        "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back."
+        String(localized: "mobile.agentChat.notSent.unreachable",
+               defaultValue: "Not sent: \(macName) was unreachable for more than \(seconds) seconds. Send again when it's back.", bundle: .module)
     }
     /// The allow option on its way (nil otherwise).
     public private(set) var approvingOptionID: String?

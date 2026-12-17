@@ -44,7 +44,7 @@ struct ChiefChatColorsSheet: View {
                     .accessibilityIdentifier("chief.colors.reset")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done"), systemImage: "checkmark") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark") { dismiss() }
                         .accessibilityIdentifier("chief.colors.done")
                 }
             }

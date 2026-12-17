@@ -78,7 +78,7 @@ struct AgentIncomingCard: View {
         .horizontalContainerRelativeFrame(alignment: .trailing) { $0 * 0.8 }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)") : Text("From Chief \(name): \(message.text)"))
+        .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)", bundle: .module) : Text("From Chief \(name): \(message.text)", bundle: .module))
         .accessibilityIdentifier("agent-chat.chief-bubble")
     }
 
@@ -141,7 +141,7 @@ struct AgentIncomingCard: View {
                 headerLine(chevron: allOpen).contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
-            .accessibilityHint(allOpen ? "Closes every message" : "Opens every message")
+            .accessibilityHint(allOpen ? String(localized: "Closes every message", bundle: .module) : String(localized: "Opens every message", bundle: .module))
         } else {
             headerLine(chevron: nil)
         }
@@ -155,9 +155,9 @@ struct AgentIncomingCard: View {
             AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey, assignedTone: one?.tone, size: 16)
             Group {
                 if incoming.messages.count != 1 {
-                    Text("\(incoming.messages.count) messages")
+                    Text("\(incoming.messages.count) messages", bundle: .module)
                 } else if incoming.unverified, incoming.senders.isEmpty {
-                    Text("Unverified sender")
+                    Text("Unverified sender", bundle: .module)
                 } else {
                     Text(incoming.senders)
                 }
@@ -210,7 +210,7 @@ struct AgentIncomingCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
-            .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
+            .accessibilityHint(isOpen ? String(localized: "Closes the message", bundle: .module) : String(localized: "Opens the message", bundle: .module))
             if isOpen {
                 if ChatNativeMarkdownBody.draws(message.text) {
                     ChatNativeMarkdownBody(text: message.text)

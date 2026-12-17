@@ -739,8 +739,8 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// its reattach has lasted `QuietStatusGate.threshold` or more.
     func statusSubtitle(for tab: WorkspaceTab) -> String? {
         let indicator = indicator(tab.id)
-        if indicator.isOffline { return "Mac offline" }
-        return indicator.isShown ? "Reattaching…" : nil
+        if indicator.isOffline { return String(localized: "Mac offline", bundle: .module) }
+        return indicator.isShown ? String(localized: "Reattaching…", bundle: .module) : nil
     }
 
     /// A read (no host is created): what the tab's page says in the workspace's top toast.
@@ -971,28 +971,28 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         var actions: [TerminalTabAction] = []
         // A Mac terminal: who shows it, the size each asks for, and the Mac's sizing policy.
         if let live = model.session as? DaemonTerminalSession, let macID = hostMacs[tab.id], let show = showConnectedDevices {
-            actions.append(TerminalTabAction(title: "Connected Devices…", systemImage: "laptopcomputer.and.iphone") { show(live, macID) })
+            actions.append(TerminalTabAction(title: String(localized: "Connected Devices…", bundle: .module), systemImage: "laptopcomputer.and.iphone") { show(live, macID) })
         }
         return actions + [
-            TerminalTabAction(title: "Files and Links", systemImage: "folder") { model.showFilesAndLinks() },
-            TerminalTabAction(title: "Paste", systemImage: "doc.on.clipboard") { model.paste() },
-            TerminalTabAction(title: "Find…", systemImage: "magnifyingglass") { model.showFind() },
+            TerminalTabAction(title: String(localized: "Files and Links", bundle: .module), systemImage: "folder") { model.showFilesAndLinks() },
+            TerminalTabAction(title: String(localized: "Paste", bundle: .module), systemImage: "doc.on.clipboard") { model.paste() },
+            TerminalTabAction(title: String(localized: "Find…", bundle: .module), systemImage: "magnifyingglass") { model.showFind() },
             // The Mac's Clear Screen and Scrollback: the Mac clears the terminal, scrollback
             // included, on the Mac and every phone (`clear-history`), not a Ctrl-L to the shell.
-            TerminalTabAction(title: "Clear", systemImage: "clear", isEnabled: model.canClearScreenAndScrollback) {
+            TerminalTabAction(title: String(localized: "Clear", bundle: .module), systemImage: "clear", isEnabled: model.canClearScreenAndScrollback) {
                 model.clearScreenAndScrollback()
             },
             // The Mac's Toggle Copy Mode by touch: the cursor's row selected; vi keys
             // (Shift-Cmd-M from a hardware keyboard) or the handles move it.
-            TerminalTabAction(title: "Select Text…", systemImage: "character.cursor.ibeam", isEnabled: model.canSelectText) {
+            TerminalTabAction(title: String(localized: "Select Text…", bundle: .module), systemImage: "character.cursor.ibeam", isEnabled: model.canSelectText) {
                 model.selectText()
             },
-            TerminalTabAction(title: "Select All", systemImage: "selection.pin.in.out") { model.selectAll() },
-            TerminalTabAction(title: "Send Text…", systemImage: "text.cursor", isEnabled: model.connectionState.isAttached) {
+            TerminalTabAction(title: String(localized: "Select All", bundle: .module), systemImage: "selection.pin.in.out") { model.selectAll() },
+            TerminalTabAction(title: String(localized: "Send Text…", bundle: .module), systemImage: "text.cursor", isEnabled: model.connectionState.isAttached) {
                 model.showSendText()
             },
-            TerminalTabAction(title: "Scroll to Top", systemImage: "arrow.up.to.line", isEnabled: !model.isTUI) { model.scrollToTop() },
-            TerminalTabAction(title: "Scroll to Bottom", systemImage: "arrow.down.to.line", isEnabled: model.isScrolledUp) { model.scrollToBottom() },
+            TerminalTabAction(title: String(localized: "Scroll to Top", bundle: .module), systemImage: "arrow.up.to.line", isEnabled: !model.isTUI) { model.scrollToTop() },
+            TerminalTabAction(title: String(localized: "Scroll to Bottom", bundle: .module), systemImage: "arrow.down.to.line", isEnabled: model.isScrolledUp) { model.scrollToBottom() },
         ]
     }
 

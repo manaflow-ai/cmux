@@ -116,7 +116,7 @@ struct WorkspaceTabPage: View {
             if let model = source.simulator(tab) {
                 StreamedSimulatorPage(model: model, insets: insets)
             } else {
-                Text("Connect to \(source.macName) to see this simulator.")
+                Text("Connect to \(source.macName) to see this simulator.", bundle: .module)
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black)

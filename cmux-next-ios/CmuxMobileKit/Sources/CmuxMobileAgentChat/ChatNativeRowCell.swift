@@ -231,7 +231,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 let button = moreButton ?? {
                     let button = UIButton(type: .custom)
                     button.showsMenuAsPrimaryAction = true
-                    button.accessibilityLabel = "More"
+                    button.accessibilityLabel = String(localized: "More", bundle: .module)
                     button.accessibilityTraits = .button
                     contentView.addSubview(button)
                     moreButton = button
@@ -426,13 +426,15 @@ final class ChatNativeRowCell: UICollectionViewCell {
             let element = ChatHitElement(accessibilityContainer: contentView)
             element.accessibilityFrameInContainerSpace = area.frame
             var label = area.label
-            if let file = area.file, actions.viewed.contains(file) { label += ", viewed" }
+            if let file = area.file, actions.viewed.contains(file) {
+                label = String(localized: "mobile.agentChat.ax.viewedFile", defaultValue: "\(label), viewed", bundle: .module)
+            }
             element.accessibilityLabel = label
             element.accessibilityTraits = .button
             // A drawn disclosure is always a closed one; open, its row is SwiftUI, which says "Expanded".
             if area.isDisclosure {
-                element.accessibilityHint = "Shows details"
-                element.accessibilityValue = "Collapsed"
+                element.accessibilityHint = String(localized: "mobile.agentChat.ax.showsDetails", defaultValue: "Shows details", bundle: .module)
+                element.accessibilityValue = ChatSpokenCounts.disclosure(open: false)
             }
             element.activate = { [weak self] in
                 guard let self, index < self.hits.count else { return }
@@ -716,7 +718,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         // A UIAction, not a target and selector: `sendActions` reaches it without a UIApplication
         // (the package's tests run hostless), as the conversation header's buttons.
         copy.addAction(UIAction { [weak self] _ in self?.copyCode() }, for: .touchUpInside)
-        copy.accessibilityLabel = "Copy code"
+        copy.accessibilityLabel = String(localized: "Copy code", bundle: .module)
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = false
@@ -905,16 +907,16 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         copiedReset?.cancel()
         copiedReset = nil
         copyGlyph.image = Self.copyImage
-        copy.accessibilityLabel = "Copy code"
+        copy.accessibilityLabel = String(localized: "Copy code", bundle: .module)
     }
 
     /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
     private func copyCode() {
         pasteboard.string = code
         copiedReset?.cancel()
-        copy.accessibilityLabel = "Copied"
+        copy.accessibilityLabel = String(localized: "Copied", bundle: .module)
         copiedReset = CopyMorph.copied(copyGlyph, restoring: Self.copyImage) { [weak self] in
-            self?.copy.accessibilityLabel = "Copy code"
+            self?.copy.accessibilityLabel = String(localized: "Copy code", bundle: .module)
             self?.copiedReset = nil
         }
     }

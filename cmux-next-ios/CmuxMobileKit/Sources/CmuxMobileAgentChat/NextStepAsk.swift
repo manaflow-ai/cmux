@@ -18,8 +18,8 @@ public struct NextStepAsk: Equatable, Sendable {
         public var title: String {
             switch kind {
             case .listed: label
-            case .yes: String(localized: "Yes")
-            case .notNow: String(localized: "Not now")
+            case .yes: String(localized: "Yes", bundle: .module)
+            case .notNow: String(localized: "Not now", bundle: .module)
             }
         }
     }

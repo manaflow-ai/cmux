@@ -211,7 +211,7 @@ struct PlaceholderTerminalPage: View {
         Color.black
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 6) {
-                    Text("This terminal isn't available.")
+                    Text("This terminal isn't available.", bundle: .module)
                     if let retry {
                         Text(verbatim: "·").accessibilityHidden(true)
                         RetryButton(style: .inline, action: retry).accessibilityIdentifier("terminal.placeholder.retry")

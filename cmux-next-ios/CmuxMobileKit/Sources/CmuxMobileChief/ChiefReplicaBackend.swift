@@ -46,7 +46,7 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
     }
 
     private var unsupported: ConversationBackendError {
-        ConversationBackendError(code: -32601, message: String(localized: "Your Mac is offline. Only text can wait for it."))
+        ConversationBackendError(code: -32601, message: String(localized: "Your Mac is offline. Only text can wait for it.", bundle: .module))
     }
 
     public func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage { throw unsupported }
@@ -154,7 +154,7 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
 
         func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
             guard draft.attachmentIDs.isEmpty, draft.poll == nil else {
-                throw ConversationBackendError(code: -32601, message: String(localized: "Your Mac is offline. Only text can wait for it."))
+                throw ConversationBackendError(code: -32601, message: String(localized: "Your Mac is offline. Only text can wait for it.", bundle: .module))
             }
             guard let socket else {
                 throw ConversationBackendError(code: -1, message: String(localized: "mobile.chief.offline", defaultValue: "Chief is offline.", bundle: .module))
@@ -166,7 +166,7 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
             do {
                 try await socket.send(.string(try ChiefCloudBackend.Core.text(frame)))
             } catch {
-                throw ConversationBackendError(code: -1, message: UserFacingError.message(error, fallback: "Couldn't send. Try again."))
+                throw ConversationBackendError(code: -1, message: UserFacingError.message(error, fallback: String(localized: "mobile.error.send", defaultValue: "Couldn't send. Try again.", bundle: .module)))
             }
             let outcome: Outcome
             if let known = early.removeValue(forKey: key) {
@@ -224,7 +224,7 @@ public final class ChiefReplicaBackend: ConversationBackend, @unchecked Sendable
             defer {
                 task.cancel(with: .goingAway, reason: nil)
                 if socket === task { socket = nil }
-                for (_, waiter) in waiting { waiter.resume(returning: .refused(String(localized: "The connection dropped; try again."))) }
+                for (_, waiter) in waiting { waiter.resume(returning: .refused(String(localized: "The connection dropped; try again.", bundle: .module))) }
                 waiting = [:]
             }
             var welcomed = false

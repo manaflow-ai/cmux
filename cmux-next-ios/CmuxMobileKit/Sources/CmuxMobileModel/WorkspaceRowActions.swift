@@ -41,7 +41,7 @@ extension WorkspaceCreator {
                 try await arranger.place(workspace, next: anchor, after: placement == .bottom)
             }
         } catch {
-            onManageFailure?(workspace, "Couldn't move \(workspace.title) to its place", Self.message(error))
+            onManageFailure?(workspace, ManageFailureText.moveToItsPlace(workspace.title), Self.message(error))
         }
     }
 
@@ -93,7 +93,7 @@ extension WorkspaceCreator {
                     try await backend.close(left)
                 }
             } catch {
-                self?.onManageFailure?(source, "Couldn't merge \(source.title) into \(destination.title)", Self.message(error))
+                self?.onManageFailure?(source, ManageFailureText.merge(source.title, into: destination.title), Self.message(error))
             }
         }
     }
@@ -121,7 +121,7 @@ extension WorkspaceCreator {
                 _ = try await grouper.createGroup(named: name, color: color, on: macID)
                 self?.groupsRevision += 1
             } catch {
-                self?.onGroupFailure?(macID, "Couldn't make the group \(name)", Self.message(error))
+                self?.onGroupFailure?(macID, ManageFailureText.makeGroup(name), Self.message(error))
             }
         }
         groupRequestTail[macID] = task
@@ -161,7 +161,7 @@ extension WorkspaceCreator {
                 try await grouper.deleteGroup(group, on: macID)
                 self?.groupsRevision += 1
             } catch {
-                self?.onGroupFailure?(macID, "Couldn't delete \(group.displayName)", Self.message(error))
+                self?.onGroupFailure?(macID, ManageFailureText.delete(group.displayName), Self.message(error))
             }
         }
         groupRequestTail[macID] = task
@@ -185,7 +185,7 @@ extension WorkspaceCreator {
                     try await grouper.place(duplicate, in: copy)
                 }
             } catch {
-                onManageFailure?(first, "Couldn't duplicate \(group.displayName)", Self.message(error))
+                onManageFailure?(first, ManageFailureText.duplicate(group.displayName), Self.message(error))
             }
         }
         groupRequestTail[macID] = task

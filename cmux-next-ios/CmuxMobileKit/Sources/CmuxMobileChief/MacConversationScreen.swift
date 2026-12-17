@@ -97,10 +97,10 @@ final class MacConversationLoader {
     @ObservationIgnored private var generation = 0
 
     /// The bar's title over a conversation kept from a dropped link.
-    static var staleTitle: String { String(localized: "Not connected to your Mac") }
+    static var staleTitle: String { String(localized: "Not connected to your Mac", bundle: .module) }
     /// The bar's line under it: what is shown and what happens to a send.
     static var staleReason: String {
-        String(localized: "What you send waits until it reconnects.")
+        String(localized: "What you send waits until it reconnects.", bundle: .module)
     }
 
 

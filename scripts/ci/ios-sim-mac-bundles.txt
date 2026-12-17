@@ -10,6 +10,7 @@
 #
 # Read by scripts/ci/ios_sim_bundles.py. One bundle per line; '#' starts a comment.
 CmuxMobileAgentChatTests
+CmuxMobileArtifactsTests
 CmuxMobileAuthTests
 CmuxMobileBrowserStreamTests
 CmuxMobileChiefTests

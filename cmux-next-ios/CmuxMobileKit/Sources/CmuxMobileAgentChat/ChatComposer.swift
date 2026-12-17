@@ -334,7 +334,7 @@ struct ChatComposer: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.cmuxPressFill)
-                    .accessibilityLabel("Command Palette")
+                    .accessibilityLabel(Text("Command Palette", bundle: .module))
                     .accessibilityIdentifier("agentChat.composer.palette")
                 }
                 if collapsed {
@@ -463,7 +463,7 @@ struct ChatComposer: View {
             // The agent list scrolls; the action a person reaches for does not.
             if let fork {
                 Section {
-                    Button("Fork Conversation…", systemImage: "arrow.triangle.branch") { fork() }
+                    Button(String(localized: "Fork Conversation…", bundle: .module), systemImage: "arrow.triangle.branch") { fork() }
                         .accessibilityIdentifier("agentChat.composer.fork")
                 }
             }
@@ -496,8 +496,8 @@ struct ChatComposer: View {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
-        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
-        .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? String(localized: "Model", bundle: .module) : String(localized: "Mode", bundle: .module))
+        .accessibilityValue(store.newChatPickerLoading ? Text("Loading", bundle: .module)
             : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
@@ -578,7 +578,7 @@ struct ChatComposer: View {
         if let agentSwitch {
             let own = store.newChatHarness ?? store.summary.harness
             let others = agentSwitch.agents.filter { $0.id != own }
-            let title = agentSwitch.opensNewChat ? "New Chat With" : "Other Agents"
+            let title = agentSwitch.opensNewChat ? String(localized: "New Chat With", bundle: .module) : String(localized: "Other Agents", bundle: .module)
             if !others.isEmpty {
                 Section(title) {
                     ForEach(others) { agent in otherAgentRow(agent, agentSwitch) }
@@ -600,7 +600,7 @@ struct ChatComposer: View {
         } else if models.isEmpty {
             Button { agentSwitch.pick(agent.id, nil) } label: {
                 Text(agent.name)
-                if agentSwitch.opensNewChat { Text("Opens a new chat") }
+                if agentSwitch.opensNewChat { Text("Opens a new chat", bundle: .module) }
             }
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else {
@@ -612,7 +612,7 @@ struct ChatComposer: View {
                 Text(agent.name)
                 // Where a pick goes: a new chat, or the model a chat of it starts on.
                 if agentSwitch.opensNewChat {
-                    Text("Opens a new chat")
+                    Text("Opens a new chat", bundle: .module)
                 } else if let start = agent.model(agent.offeredDefaultModel) {
                     Text(start.displayName)
                 }
@@ -630,7 +630,7 @@ struct ChatComposer: View {
                 checkButton(mode.name, checked: mode.id == store.currentModeID) { store.setMode(mode.id) }
             }
         } label: {
-            Text("Mode")
+            Text("Mode", bundle: .module)
             if let name = currentModeName { Text(name) }
         }
         // The agent's order.
@@ -647,7 +647,7 @@ struct ChatComposer: View {
                 }
             }
         } label: {
-            Text("Effort")
+            Text("Effort", bundle: .module)
             if let name = currentEffortName { Text(name) }
         }
         .menuOrder(.fixed)
@@ -710,7 +710,7 @@ struct ChatComposer: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .accessibilityLabel(active ? "End Voice Mode" : "Voice Mode")
+        .accessibilityLabel(active ? String(localized: "End Voice Mode", bundle: .module) : String(localized: "Voice Mode", bundle: .module))
         .accessibilityIdentifier("agentChat.composer.voice")
     }
 
@@ -752,16 +752,16 @@ struct ChatComposer: View {
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
             if state == .queue {
-                Button("Queue (send after this turn)", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                Button(String(localized: "Queue (send after this turn)", bundle: .module), systemImage: "text.line.last.and.arrowtriangle.forward") {
                     send(steer: CmuxMobilePreferences.steersMidTurn(queue: true))
                 }
-                Button("Steer Now (Interrupt)", systemImage: "arrow.uturn.right") { send(steer: true) }
+                Button(String(localized: "Steer Now (Interrupt)", bundle: .module), systemImage: "arrow.uturn.right") { send(steer: true) }
             }
         }
-        .accessibilityLabel(state == .stop ? "Stop" : "Send")
+        .accessibilityLabel(state == .stop ? String(localized: "Stop", bundle: .module) : String(localized: "Send", bundle: .module))
         .accessibilityIdentifier("agentChat.composer.send")
-        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
-                                                 : Text("An attachment didn't upload")) : Text(""))
+        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload", bundle: .module)
+                                                 : Text("An attachment didn't upload", bundle: .module)) : Text("", bundle: .module))
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
@@ -908,7 +908,7 @@ struct ChatComposer: View {
     /// sizes, where "/status" broke into "sta-" and "tus" (I35 audit).
     @ViewBuilder
     private func slashRow(_ command: ACPAvailableCommand) -> some View {
-        let name = Text("/\(command.name)").font(.body.monospaced())
+        let name = Text("/\(command.name)", bundle: .module).font(.body.monospaced())
             .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
         let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
         if dynamicTypeSize.isAccessibilitySize {
@@ -979,7 +979,7 @@ struct ChatComposer: View {
 
     private func loadMovie(_ item: PhotosPickerItem, into id: String) async {
         guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
+            dropPlaceholder(id, error: String(localized: "Couldn't read the video.", bundle: .module))
             return
         }
         guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
@@ -998,7 +998,7 @@ struct ChatComposer: View {
 
     private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
         guard var data = try? await item.loadTransferable(type: Data.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the photo."))
+            dropPlaceholder(id, error: String(localized: "Couldn't read the photo.", bundle: .module))
             return
         }
         // HEIC and other formats agents do not accept go over as JPEG.
@@ -1091,22 +1091,22 @@ struct QueuedPromptsView: View {
                 row(item)
                     // The agent pane's queue actions (its wording), on a long press.
                     .contextMenu {
-                        Button("Send now", systemImage: "arrow.up.circle") { store.sendQueuedNow(item.id) }
-                        Button("Edit queued prompt", systemImage: "pencil") {
+                        Button(String(localized: "Send now", bundle: .module), systemImage: "arrow.up.circle") { store.sendQueuedNow(item.id) }
+                        Button(String(localized: "Edit queued prompt", bundle: .module), systemImage: "pencil") {
                             editText = item.text
                             editing = item
                         }
                         if store.queue.count > 1 {
-                            Button("Move up", systemImage: "arrow.up") { store.moveQueued(item.id, by: -1) }
+                            Button(String(localized: "Move up", bundle: .module), systemImage: "arrow.up") { store.moveQueued(item.id, by: -1) }
                                 .disabled(index == 0)
-                            Button("Move down", systemImage: "arrow.down") { store.moveQueued(item.id, by: 1) }
+                            Button(String(localized: "Move down", bundle: .module), systemImage: "arrow.down") { store.moveQueued(item.id, by: 1) }
                                 .disabled(index == store.queue.count - 1)
                         }
-                        Button("Remove queued prompt", systemImage: "xmark", role: .destructive) { store.removeQueued(item.id) }
+                        Button(String(localized: "Remove queued prompt", bundle: .module), systemImage: "xmark", role: .destructive) { store.removeQueued(item.id) }
                     }
                     .accessibilityActions {
-                        Button("Send now") { store.sendQueuedNow(item.id) }
-                        Button("Edit queued prompt") {
+                        Button(String(localized: "Send now", bundle: .module)) { store.sendQueuedNow(item.id) }
+                        Button(String(localized: "Edit queued prompt", bundle: .module)) {
                             editText = item.text
                             editing = item
                         }
@@ -1114,30 +1114,30 @@ struct QueuedPromptsView: View {
             }
         }
         .padding(.horizontal, 20)
-        .alert("Edit queued prompt", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+        .alert(String(localized: "Edit queued prompt", bundle: .module), isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
                presenting: editing) { item in
-            TextField("Message", text: $editText, axis: .vertical)
+            TextField(String(localized: "Message", bundle: .module), text: $editText, axis: .vertical)
                 // Prompts are code-like: no autocorrect, no capitals (full verify D5).
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { store.editQueued(item.id, text: editText) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Save", bundle: .module)) { store.editQueued(item.id, text: editText) }
                 .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
         }
         // The X while a draft is in the composer: the draft stays, so the message is not
         // put back there; it is removed only on a choice here, and can be copied first.
-        .confirmationDialog("Remove queued message?",
+        .confirmationDialog(String(localized: "mobile.agentChat.queue.removeTitle", defaultValue: "Remove queued message?", bundle: .module),
                             isPresented: Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } }),
                             titleVisibility: .visible, presenting: confirmingRemoval) { item in
-            Button("Copy and Remove") {
+            Button(String(localized: "Copy and Remove", bundle: .module)) {
                 UIPasteboard.general.string = item.text
                 store.removeQueued(item.id)
             }
-            Button("Remove", role: .destructive) { store.removeQueued(item.id) }
-            Button("Cancel", role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { store.removeQueued(item.id) }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { _ in
-            Text("Your draft stays in the composer.")
+            Text("Your draft stays in the composer.", bundle: .module)
         }
     }
 
@@ -1155,7 +1155,7 @@ struct QueuedPromptsView: View {
                 Text(store.queuePausedNote).font(.footnote.weight(.semibold)).lineLimit(large ? 4 : 2)
             }
             if !large { Spacer(minLength: 4) }
-            Button("Resume", systemImage: "play.fill") { store.resumeQueue() }
+            Button(String(localized: "Resume", bundle: .module), systemImage: "play.fill") { store.resumeQueue() }
                 .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .buttonStyle(.cmuxPressFill)
@@ -1190,7 +1190,7 @@ struct QueuedPromptsView: View {
                     }
                     .buttonStyle(.cmuxPressFill)
                     .padding(.trailing, -10)
-                    .accessibilityLabel("Remove queued message")
+                    .accessibilityLabel(Text("Remove queued message", bundle: .module))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
@@ -1287,7 +1287,7 @@ struct AttachmentThumb: View {
                 }
                 .buttonStyle(.cmuxPressFillInLabel)
                 .offset(x: 17, y: -17)
-                .accessibilityLabel("Remove attachment")
+                .accessibilityLabel(Text("Remove attachment", bundle: .module))
             }
         }
         .padding(.top, 6)
@@ -1348,28 +1348,28 @@ struct ChatPlusMenu: View, Equatable {
         return Menu {
             Section {
                 if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { actions.camera() }
+                    Button(String(localized: "Camera", bundle: .module), systemImage: "camera") { actions.camera() }
                 } else {
                     // Simulators and devices without a camera: say why instead of failing on tap.
                     Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
+                        Label(String(localized: "Camera", bundle: .module), systemImage: "camera")
+                        Text("No camera on this device", bundle: .module)
                     }
                     .disabled(true)
                 }
-                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
-                Button("Files", systemImage: "paperclip") { actions.files() }
+                Button(String(localized: "Photos", bundle: .module), systemImage: "photo.on.rectangle") { actions.photos() }
+                Button(String(localized: "Files", bundle: .module), systemImage: "paperclip") { actions.files() }
             }
             Section {
                 if let plan = store.planModeSwitch {
-                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
+                    Toggle(String(localized: "Plan Mode", bundle: .module), systemImage: "checklist", isOn: Binding(
                         get: { plan.isOn(currentModeID: current) },
                         set: { store.setMode(plan.mode(on: $0)) }
                     ))
                 }
                 if !store.modes.isEmpty {
                     Menu {
-                        Picker("Permission mode", selection: Binding(
+                        Picker(String(localized: "Permission mode", bundle: .module), selection: Binding(
                             get: { current ?? "" },
                             set: { store.setMode($0) }
                         )) {
@@ -1377,7 +1377,7 @@ struct ChatPlusMenu: View, Equatable {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
+                        Label(String(localized: "mobile.agentChat.composer.permissionModeMenu", defaultValue: "Permission Mode", bundle: .module), systemImage: "lock.shield")
                     }
                 }
                 if !commands.isEmpty {
@@ -1386,12 +1386,12 @@ struct ChatPlusMenu: View, Equatable {
                             Button {
                                 actions.command(command.name)
                             } label: {
-                                Text("/\(command.name)")
+                                Text("/\(command.name)", bundle: .module)
                                 Text(command.description)
                             }
                         }
                     } label: {
-                        Label("Commands", systemImage: "slash.circle")
+                        Label(String(localized: "Commands", bundle: .module), systemImage: "slash.circle")
                     }
                 }
             }
@@ -1403,7 +1403,7 @@ struct ChatPlusMenu: View, Equatable {
                 .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                 .contentShape(.rect)
         }
-        .accessibilityLabel("Add")
+        .accessibilityLabel(Text("Add", bundle: .module))
     }
 }
 

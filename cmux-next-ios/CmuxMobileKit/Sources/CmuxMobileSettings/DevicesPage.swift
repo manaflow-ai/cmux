@@ -108,13 +108,13 @@ struct DevicesPage: View {
                         CmuxMobileGutterRow {
                             SettingsIcon("qrcode.viewfinder").accessibilityHidden(true)
                         } content: {
-                            Text("Scan QR on your Mac").font(theme.type.rowTitle)
+                            Text("Scan QR on your Mac", bundle: .module).font(theme.type.rowTitle)
                         }
                     }
                     .accessibilityIdentifier("settings.scanMacCode")
                 }
             } header: {
-                Text("Macs")
+                Text("Macs", bundle: .module)
             } footer: {
                 if directory != nil {
                     Text(String(localized: "mobile.devices.macsFooter", defaultValue: "Removed Macs can return when you sign in again.", bundle: .module))
@@ -127,9 +127,9 @@ struct DevicesPage: View {
                     }
                     .onDelete { offsets in pendingRemoval = offsets.first.map { phones[$0] } }
                 } header: {
-                    Text(CmuxMobileDevice.isPad ? "Mobile Devices" : "Phones")
+                    (CmuxMobileDevice.isPad ? Text("Mobile Devices", bundle: .module) : Text("Phones", bundle: .module))
                 } footer: {
-                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : "Sign out to remove this \(CmuxMobileDevice.name).")
+                    Text(directory != nil ? String(localized: "mobile.devices.phonesFooter", defaultValue: "Remove this iPhone with the button below.", bundle: .module) : String(localized: "Sign out to remove this \(CmuxMobileDevice.name).", bundle: .module))
                 }
             }
             if directory != nil {
@@ -164,20 +164,20 @@ struct DevicesPage: View {
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
             presenting: pendingRemoval
         ) { device in
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { Task { await remove(device) } }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await remove(device) } }
         } message: { device in
             Text(Self.removalExplanation(device, connected: isConnected(device), honorsRemoval: honorsRemoval(device),
                                          displayName: displayName(device)))
         }
-        .alert("Remove this \(CmuxMobileDevice.name) from your Macs?", isPresented: $confirmingPhoneRemoval) {
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { Task { await removeThisPhone() } }
+        .alert(String(localized: "mobile.settings.devices.removePhone", defaultValue: "Remove this \(CmuxMobileDevice.name) from your Macs?", bundle: .module), isPresented: $confirmingPhoneRemoval) {
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await removeThisPhone() } }
         } message: {
             Text(String(localized: "mobile.devices.phoneRemoval", defaultValue: "Your Macs must approve this iPhone again; you stay signed in.", bundle: .module))
         }
-        .alert("Couldn't remove", isPresented: Binding(get: { removalError != nil }, set: { if !$0 { removalError = nil } })) {
-            Button("OK", role: .cancel) {}
+        .alert(String(localized: "Couldn't remove", bundle: .module), isPresented: Binding(get: { removalError != nil }, set: { if !$0 { removalError = nil } })) {
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(removalError?.display ?? "")
         }
@@ -216,7 +216,7 @@ struct DevicesPage: View {
             .opacity(removing.contains(device.id) ? 0.5 : 1)
             .swipeActions(edge: .trailing) {
                 if canRemove(device) {
-                    Button("Remove", systemImage: "trash", role: .destructive) { pendingRemoval = device }
+                    Button(String(localized: "Remove", bundle: .module), systemImage: "trash", role: .destructive) { pendingRemoval = device }
                         // The app tints controls with the foreground color (white
                         // in dark mode), which made a blank white pill. Back to
                         // the system tint: red for the role.
@@ -225,7 +225,7 @@ struct DevicesPage: View {
             }
             // No long-press menu in Settings for v1 (UnfinishedFeature.longPressMenus); the swipe stays.
             .modifier(DeviceRemoveMenu(shows: UnfinishedFeature.longPressMenus.isEnabled() && canRemove(device),
-                                       title: device.kind == .mac ? "Remove Mac" : "Remove iPhone") {
+                                       title: device.kind == .mac ? String(localized: "Remove Mac", bundle: .module) : String(localized: "Remove iPhone", bundle: .module)) {
                 pendingRemoval = device
             })
     }
@@ -369,7 +369,9 @@ struct DevicesPage: View {
 /// UnfinishedFeature.longPressMenus): no menu at all while it is off.
 private struct DeviceRemoveMenu: ViewModifier {
     let shows: Bool
-    let title: LocalizedStringKey
+    /// Already looked up in this module's catalog: a `LocalizedStringKey` here resolved in the app's
+    /// bundle, which has no catalog, so a German phone read "Remove iPhone".
+    let title: String
     let remove: () -> Void
 
     func body(content: Content) -> some View {

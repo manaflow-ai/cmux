@@ -16,7 +16,7 @@ struct ContextUsageRing: View {
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
                     .frame(width: 16, height: 16)
-                Text("\(usage.percent)%")
+                Text("\(usage.percent)%", bundle: .module)
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(usage.isNearlyFull ? Color.cmuxMobileWarning : .secondary)
                     .lineLimit(1)
@@ -28,12 +28,12 @@ struct ContextUsageRing: View {
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
-        .accessibilityLabel("Context used")
-        .accessibilityValue(Text("\(usage.percent) percent, \(usage.tokensLabel)"))
+        .accessibilityLabel(Text("Context used", bundle: .module))
+        .accessibilityValue(Text("\(usage.percent) percent, \(usage.tokensLabel)", bundle: .module))
         .popover(isPresented: $showsDetails) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Context window").font(.caption).foregroundStyle(.secondary)
-                Text("\(usage.percent)% used").font(.subheadline.weight(.medium)).padding(.top, 2)
+                Text("Context window", bundle: .module).font(.caption).foregroundStyle(.secondary)
+                Text("\(usage.percent)% used", bundle: .module).font(.subheadline.weight(.medium)).padding(.top, 2)
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.14))

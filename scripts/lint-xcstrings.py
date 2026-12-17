@@ -53,6 +53,35 @@ def internal_name_errors(path: Path, strings: dict[str, object]) -> list[str]:
     return errors
 
 
+# The iPhone app's languages. A catalog the iPhone app links must carry every one for each key, or a
+# phone in that language shows the whole surface in English (2026-12-16: the conversation catalogs had
+# only en and ja, so Chief read "Today", "Message" and every menu in English on a German phone).
+IOS_LOCALES = ("ar", "de", "en", "es", "fr", "ja", "ko", "zh-Hans", "zh-Hant")
+
+
+def is_ios_catalog(path: Path) -> bool:
+    """A catalog in the iPhone app or an iOS package; a package's Mac-only UI (`*MacUI`) is not."""
+    parts = path.parts
+    in_ios = "cmux-next-ios" in parts or any(
+        parts[i : i + 2] == ("Packages", "iOS") for i in range(len(parts) - 1)
+    )
+    return in_ios and not any(part.endswith("MacUI") for part in parts)
+
+
+def missing_locale_errors(path: Path, strings: dict[str, object]) -> list[str]:
+    """Name each key of an iOS catalog that lacks one of the iPhone app's languages."""
+    errors: list[str] = []
+    for key, entry in strings.items():
+        if not isinstance(entry, dict) or entry.get("shouldTranslate") is False:
+            continue
+        localizations = entry.get("localizations")
+        present = set(localizations) if isinstance(localizations, dict) else set()
+        missing = [locale for locale in IOS_LOCALES if locale not in present]
+        if missing:
+            errors.append(f"{path}: {key} has no {', '.join(missing)}; the iPhone app ships all of {', '.join(IOS_LOCALES)}")
+    return errors
+
+
 def _tracked_catalogs() -> list[Path]:
     """List tracked catalogs relative to the current repository directory."""
     result = subprocess.run(
@@ -84,6 +113,8 @@ def check_catalog(path: Path) -> list[str]:
         errors.append(f"{path}: missing top-level 'strings' object")
     else:
         errors.extend(internal_name_errors(path, data["strings"]))
+        if is_ios_catalog(path):
+            errors.extend(missing_locale_errors(path, data["strings"]))
     if data.get("version") != "1.0":
         errors.append(f"{path}: missing top-level 'version' key with value '1.0'")
     return errors

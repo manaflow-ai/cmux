@@ -53,17 +53,17 @@ final class TerminalCopyModeController {
         bar.layer.cornerCurve = .continuous
         bar.accessibilityIdentifier = "terminal.copyMode"
         bar.overrideUserInterfaceStyle = .dark
-        hint.text = String(localized: "Copy Mode")
+        hint.text = String(localized: "Copy Mode", bundle: .module)
         let base = UIFont.preferredFont(forTextStyle: .subheadline)
         hint.font = UIFont(descriptor: base.fontDescriptor.withSymbolicTraits(.traitBold) ?? base.fontDescriptor, size: 0)
         hint.adjustsFontForContentSizeCategory = true
         hint.textColor = .label
         hint.accessibilityIdentifier = "terminal.copyMode.title"
-        let copy = UIButton(configuration: .borderedProminent(), primaryAction: UIAction(title: String(localized: "Copy")) { @MainActor [weak self] _ in
+        let copy = UIButton(configuration: .borderedProminent(), primaryAction: UIAction(title: String(localized: "Copy", bundle: .module)) { @MainActor [weak self] _ in
             self?.handle(.yank)
         })
         copy.accessibilityIdentifier = "terminal.copyMode.copy"
-        let done = UIButton(configuration: .bordered(), primaryAction: UIAction(title: String(localized: "Done")) { @MainActor [weak self] _ in
+        let done = UIButton(configuration: .bordered(), primaryAction: UIAction(title: String(localized: "Done", bundle: .module)) { @MainActor [weak self] _ in
             self?.exit()
         })
         done.accessibilityIdentifier = "terminal.copyMode.done"

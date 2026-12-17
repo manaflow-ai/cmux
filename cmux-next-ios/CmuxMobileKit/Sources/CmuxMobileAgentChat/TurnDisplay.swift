@@ -224,9 +224,13 @@ public struct ToolWording: Sendable {
     }
 
     public func duration(_ seconds: TimeInterval) -> String {
-        if seconds < 1 { return "\(Int(seconds * 1000))ms" }
-        if seconds < 60 { return String(format: "%.1fs", seconds) }
-        return "\(Int(seconds) / 60)m \(Int(seconds) % 60)s"
+        if seconds < 1 { return String(localized: "mobile.agentChat.duration.ms", defaultValue: "\(Int(seconds * 1000))ms", bundle: .module) }
+        if seconds < 60 {
+            // The number in the phone's locale ("41.0" in English, "41,0" in German).
+            let number = seconds.formatted(.number.precision(.fractionLength(1)).grouping(.never))
+            return String(localized: "mobile.agentChat.duration.seconds", defaultValue: "\(number)s", bundle: .module)
+        }
+        return String(localized: "mobile.agentChat.duration.minutes", defaultValue: "\(Int(seconds) / 60)m \(Int(seconds) % 60)s", bundle: .module)
     }
 }
 

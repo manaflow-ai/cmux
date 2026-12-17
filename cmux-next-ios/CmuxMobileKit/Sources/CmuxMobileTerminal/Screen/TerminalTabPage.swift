@@ -288,10 +288,10 @@ public struct TerminalTabCard: View {
                     }
                 case .placeholder:
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(model.programName) — \(model.title)")
+                        Text(verbatim: "\(model.programName) — \(model.title)")
                             .foregroundStyle(Color.white.opacity(0.45))
                         HStack(spacing: 0) {
-                            Text("$ ")
+                            Text(verbatim: "$ ")
                             Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
                         }
                     }

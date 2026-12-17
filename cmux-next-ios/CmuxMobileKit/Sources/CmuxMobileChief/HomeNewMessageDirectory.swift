@@ -69,8 +69,8 @@ struct HomeRecipientSnapshot: Sendable {
 /// first send's Cloud calls (`dm.open`, `conversation.create`).
 @MainActor
 final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeListing {
-    static let newChiefAction = ConversationComposeAction(id: "newChief", title: String(localized: "New Chief…"), systemImage: "plus")
-    static let inviteAction = ConversationComposeAction(id: "invite", title: String(localized: "Invite to cmux…"), systemImage: "envelope")
+    static let newChiefAction = ConversationComposeAction(id: "newChief", title: String(localized: "New Chief…", bundle: .module), systemImage: "plus")
+    static let inviteAction = ConversationComposeAction(id: "invite", title: String(localized: "mobile.chief.newMessage.inviteAction", defaultValue: "Invite to cmux…", bundle: .module), systemImage: "envelope")
     static let inviteToTeamPrefix = "inviteToTeam:"
 
     var snapshot: HomeRecipientSnapshot
@@ -119,12 +119,12 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         let team = snapshot.team.filter { !chosen.contains($0.contact.id) }
         var rows: [ConversationComposeRow] = []
         if !chiefs.isEmpty || snapshot.canCreateChief {
-            rows.append(.header(String(localized: "Chiefs")))
+            rows.append(.header(String(localized: "Chiefs", bundle: .module)))
             rows += chiefs.map { .contact($0.contact) }
             if snapshot.canCreateChief { rows.append(.action(Self.newChiefAction)) }
         }
         if !snapshot.teamUnread, !team.isEmpty || snapshot.canInvite {
-            rows.append(.header(String(localized: "Team")))
+            rows.append(.header(String(localized: "Team", bundle: .module)))
             rows += team.isEmpty ? [.action(Self.inviteAction)] : team.map { .contact($0.contact) }
         }
         return rows
@@ -140,7 +140,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
            case let .address(address, _)? = known[matches[index].id]?.kind {
             rows.insert(.action(ConversationComposeAction(
                 id: Self.inviteToTeamPrefix + address,
-                title: String(format: String(localized: "Invite %1$@ to %2$@"), address, team),
+                title: String(format: String(localized: "Invite %1$@ to %2$@", bundle: .module), address, team),
                 systemImage: "person.2.badge.plus"
             )), at: index + 1)
         }
@@ -213,7 +213,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
             case let .handle(handle): resolve(handle)
             }
         }
-        guard !picked.isEmpty, picked.count == refs.count else { throw Self.refusal(String(localized: "Add someone in To: first.")) }
+        guard !picked.isEmpty, picked.count == refs.count else { throw Self.refusal(String(localized: "Add someone in To: first.", bundle: .module)) }
         let participants = picked.map {
             ConversationParticipant(id: $0.contact.id, name: $0.contact.name, initials: $0.contact.initials, colorHex: $0.contact.colorHex, isMe: false)
         }
@@ -235,7 +235,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         }
         if picked.contains(where: { if case .chief(.mac) = $0.kind { true } else { false } })
             || picked.contains(where: { if case .macChief = $0.kind { true } else if case .agentTab = $0.kind { true } else { false } }) {
-            throw Self.refusal(String(localized: "A Chief or agent chat on your Mac can't join a group. Start the group with Cloud Chiefs and teammates."))
+            throw Self.refusal(String(localized: "A Chief or agent chat on your Mac can't join a group. Start the group with Cloud Chiefs and teammates.", bundle: .module))
         }
         var records: [[String: any Sendable]] = []
         if let me { records.append(["id": me, "kind": "human", "display_name": ""]) }
@@ -294,7 +294,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         let data = try await call(op, params, key: key)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let conversation = object["conversation"] as? [String: Any], let id = conversation["id"] as? String, !id.isEmpty else {
-            throw Self.refusal(String(localized: "cmux Cloud answered something the phone can't read."))
+            throw Self.refusal(String(localized: "cmux Cloud answered something the phone can't read.", bundle: .module))
         }
         return id
     }
@@ -307,7 +307,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
             return try JSONSerialization.data(withJSONObject: ["conversation": ["id": "conv_demo_\(op)_\(abs(key.hashValue) % 10_000)"]])
         }
         #endif
-        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name).")) }
+        guard let cloud else { throw Self.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name).", bundle: .module)) }
         do {
             return try await cloud.mutate(op, params: params, key: key)
         } catch let failure as AccountCloud.Failure {
@@ -318,9 +318,9 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
     /// The owner's refusal as New Message says it (the Mac's `HomeComposer.outcome`).
     static func describe(_ failure: AccountCloud.Failure) -> String {
         switch failure.code {
-        case "not_reachable", "not_authorized": String(localized: "You can't message them yet. They may need to join your team first.")
-        case "home.rate_limited", "rate_limited": String(localized: "Too many new conversations. Try again in a minute.")
-        case "invalid_invite": String(localized: "That isn't a valid email address or phone number.")
+        case "not_reachable", "not_authorized": String(localized: "You can't message them yet. They may need to join your team first.", bundle: .module)
+        case "home.rate_limited", "rate_limited": String(localized: "Too many new conversations. Try again in a minute.", bundle: .module)
+        case "invalid_invite": String(localized: "That isn't a valid email address or phone number.", bundle: .module)
         default: failure.description
         }
     }
@@ -364,7 +364,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         HomeRecipientEntry(
             contact: ConversationContact(id: "address:\(address)", name: address, initials: isEmail ? "@" : "#", colorHex: "#8E8E93",
                                          handles: [ConversationContactHandle(value: address, label: "", service: isEmail ? .iMessage : .sms)],
-                                         detail: isEmail ? String(localized: "Email") : String(localized: "Phone"), tintsWithService: true),
+                                         detail: isEmail ? String(localized: "Email", bundle: .module) : String(localized: "Phone", bundle: .module), tintsWithService: true),
             kind: .address(address, isEmail: isEmail)
         )
     }
@@ -385,8 +385,8 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
         for indices in collisions() {
             for index in indices {
                 let line: String = result[index].activity.map {
-                    String(format: String(localized: "Active %@"), formatter.localizedString(for: min($0, now), relativeTo: now))
-                } ?? String(localized: "No messages yet")
+                    String(format: String(localized: "Active %@", bundle: .module), formatter.localizedString(for: min($0, now), relativeTo: now))
+                } ?? String(localized: "No messages yet", bundle: .module)
                 result[index].contact.detail = (result[index].contact.detail ?? "") + " \u{00B7} " + line
             }
         }
@@ -417,7 +417,7 @@ final class HomeNewMessageDirectory: ConversationDirectory, ConversationComposeL
     static func teammate(id: String, name: String) -> HomeRecipientEntry {
         HomeRecipientEntry(
             contact: ConversationContact(id: "team:\(id)", name: name, initials: homeInitials(name), colorHex: "#8E8E93",
-                                         handles: [cmuxHandle], detail: String(localized: "Team")),
+                                         handles: [cmuxHandle], detail: String(localized: "Team", bundle: .module)),
             kind: .teammate(participant: id)
         )
     }

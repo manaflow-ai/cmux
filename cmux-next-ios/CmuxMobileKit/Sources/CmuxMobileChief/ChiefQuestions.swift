@@ -165,7 +165,7 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
     /// The Mac answered the check: it still waits for an answer, so this
     /// one never reached it.
     public mutating func checkedStillPending() {
-        if state == .checking { state = .failed(String(localized: "Not sent: your Mac doesn't have this answer. Try again.")) }
+        if state == .checking { state = .failed(String(localized: "Not sent: your Mac doesn't have this answer. Try again.", bundle: .module)) }
     }
 
     /// A refusal the Mac returned (the op reached it and was not stored).
@@ -176,14 +176,14 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
     /// What the sheet says for a failure.
     public static func text(_ error: any Error) -> String {
         switch error {
-        case is ChiefApprovalUnavailable: return String(localized: "Not sent: this \(CmuxMobileDevice.name) isn't paired with the Mac yet.")
+        case is ChiefApprovalUnavailable: return String(localized: "Not sent: this \(CmuxMobileDevice.name) isn't paired with the Mac yet.", bundle: .module)
         case let refused as ConversationBackendError where refused.message.contains("question_closed"):
-            return String(localized: "Chief no longer needs this answer.")
+            return String(localized: "Chief no longer needs this answer.", bundle: .module)
         case let refused as ConversationBackendError where refused.message.contains("forbidden"):
-            return String(localized: "Not sent: your Mac didn't accept this \(CmuxMobileDevice.name)'s approval.")
+            return String(localized: "Not sent: your Mac didn't accept this \(CmuxMobileDevice.name)'s approval.", bundle: .module)
         case let refused as ConversationBackendError where refused.message.contains("invalid_answer"):
-            return String(localized: "Not sent: the answer doesn't fit the question.")
-        default: return String(localized: "Not sent: Chief on your Mac didn't take the answer. Try again.")
+            return String(localized: "Not sent: the answer doesn't fit the question.", bundle: .module)
+        default: return String(localized: "Not sent: Chief on your Mac didn't take the answer. Try again.", bundle: .module)
         }
     }
 
@@ -191,12 +191,12 @@ public struct ChiefAnswerFlow: Equatable, Sendable {
     public var statusText: String? {
         switch state {
         case .idle: nil
-        case .waitingForApproval: String(localized: "Sending…")
-        case .sending: String(localized: "Sending…")
-        case .sent: String(localized: "Sent")
+        case .waitingForApproval: String(localized: "Sending…", bundle: .module)
+        case .sending: String(localized: "Sending…", bundle: .module)
+        case .sent: String(localized: "Sent", bundle: .module)
         case .failed(let text): text
-        case .unconfirmed: String(localized: "Couldn't confirm. Chief may have it.")
-        case .checking: String(localized: "Checking with your Mac…")
+        case .unconfirmed: String(localized: "Couldn't confirm. Chief may have it.", bundle: .module)
+        case .checking: String(localized: "Checking with your Mac…", bundle: .module)
         }
     }
 }

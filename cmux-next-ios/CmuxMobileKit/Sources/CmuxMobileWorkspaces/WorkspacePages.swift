@@ -37,14 +37,14 @@ struct WorkspacePages: ViewModifier {
                 .onDisappear { source.paletteDismissed() }
             }
             .background { PaletteKeys(source: source) }
-            .confirmationDialog("Fork Conversation", isPresented: Binding(
+            .confirmationDialog(String(localized: "mobile.workspaces.fork.title", defaultValue: "Fork Conversation", bundle: .module), isPresented: Binding(
                 get: { source.forkingTab != nil },
                 set: { shown in if !shown { source.forkingTab = nil } }
             ), titleVisibility: .visible, presenting: source.forkingTab) { tab in
                 ForEach(ChatForkDestination.allCases) { destination in
                     Button(destination.title) { Task { await source.fork(tab.id, to: destination) } }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             }
     }
 

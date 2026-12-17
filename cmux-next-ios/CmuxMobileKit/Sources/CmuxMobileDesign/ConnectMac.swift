@@ -118,11 +118,11 @@ public struct ConnectMacSteps: View {
                     step(1, signInText)
                 }
                 // A Mac with connections disabled has not registered with the account either.
-                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections").fontWeight(.semibold))."))
+                step(2, Text("In cmux on your Mac, turn on \(Text("Settings → Mobile → Allow iPhone Connections", bundle: .module).fontWeight(.semibold)).", bundle: .module))
             }
             if let approvals {
                 if showsSteps {
-                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name)."))
+                    step(3, Text("Click \(Text("Allow", bundle: .module).fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name).", bundle: .module))
                 }
                 approvalRows(approvals)
                     .padding(.top, showsSteps ? 6 : 0)
@@ -140,7 +140,7 @@ public struct ConnectMacSteps: View {
         if approvals.isEmpty {
             HStack(spacing: 10) {
                 CmuxSpinner(role: .connecting).controlSize(.small)
-                Text("Waiting for your Mac…")
+                Text("Waiting for your Mac…", bundle: .module)
             }
             .font(theme.type.rowSubtitle)
             .foregroundStyle(theme.colors.label2)
@@ -244,7 +244,7 @@ public struct ConnectMacSteps: View {
         VStack(alignment: .leading, spacing: 8) {
             step(1, signInText)
             if let openAccount {
-                Button("Account Settings", action: openAccount)
+                Button(String(localized: "Account Settings", bundle: .module), action: openAccount)
                     .font(theme.type.rowSubtitle.weight(.semibold))
                     .foregroundStyle(theme.colors.label)
                     .accessibilityIdentifier("connect-mac.account")
@@ -254,15 +254,15 @@ public struct ConnectMacSteps: View {
 
     private var signInText: Text {
         if let email, !email.isEmpty {
-            return Text("Sign in to cmux on your Mac as \(Text(email).fontWeight(.semibold)).")
+            return Text("Sign in to cmux on your Mac as \(Text(email).fontWeight(.semibold)).", bundle: .module)
         }
-        return Text("Sign in to cmux on your Mac with this account.")
+        return Text("Sign in to cmux on your Mac with this account.", bundle: .module)
     }
 
     private func step(_ number: Int, _ text: Text) -> some View {
         let diameter = largeMarkers ? scaledMarker : 22
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("\(number)")
+            Text("\(number)", bundle: .module)
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(theme.colors.label)
                 .frame(width: diameter, height: diameter)
@@ -281,13 +281,13 @@ public struct ConnectMacSteps: View {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(theme.colors.success.color)
                 if let teamName {
-                    Text("\(onlineMac) is online in \(teamName)")
+                    Text("\(onlineMac) is online in \(teamName)", bundle: .module)
                 } else {
-                    Text("\(onlineMac) is online")
+                    Text("\(onlineMac) is online", bundle: .module)
                 }
             } else {
                 CmuxSpinner(role: .connecting).controlSize(.small)
-                Text("Waiting for your Mac…")
+                Text("Waiting for your Mac…", bundle: .module)
             }
         }
         .font(theme.type.rowSubtitle)

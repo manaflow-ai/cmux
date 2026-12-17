@@ -294,21 +294,21 @@ public struct WorkspacesList: View {
                 if let id { linking?.link(id) }
             }
             .alert(unavailableTitle, isPresented: isPresented($unavailable), presenting: unavailable) { _ in
-                Button("OK", role: .cancel) {}
+                Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: { ws in
                 Text(unavailableMessage(ws))
             }
             .sheet(item: $iconPicking) { ws in
                 WorkspaceIconPicker(workspace: ws) { icon in creator.setIcon(ws, icon) }
             }
-            .alert("Rename Workspace", isPresented: isPresented($renaming), presenting: renaming) { ws in
-                TextField("Name", text: $renameText)
+            .alert(String(localized: "Rename Workspace", bundle: .module), isPresented: isPresented($renaming), presenting: renaming) { ws in
+                TextField(String(localized: "Name", bundle: .module), text: $renameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.rename(ws, to: renameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { creator.rename(ws, to: renameText) }
                     .disabled(renameText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
@@ -317,45 +317,46 @@ public struct WorkspacesList: View {
     /// Move Workspace to New Group, Rename Group… and Delete Group's questions.
     private func groupDialogs(_ view: some View) -> some View {
         view
-            .alert("Move Workspace to New Group", isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
+            .alert(String(localized: "Move Workspace to New Group", bundle: .module), isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Create", bundle: .module)) {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: groupNameText) }
                 }
                     .keyboardShortcut(.defaultAction)
             }
-            .alert("New Workspace Group", isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
+            .alert(String(localized: "New Workspace Group", bundle: .module), isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("workspaces.newGroup.name")
-                Button("Cancel", role: .cancel) {}
-                Button("Create") { creator.newGroup(on: macID, name: groupNameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Create", bundle: .module)) { creator.newGroup(on: macID, name: groupNameText) }
                     .keyboardShortcut(.defaultAction)
             } message: { (macID: String) in
-                Text("An empty group on \(mac(macID).map(displayName) ?? "the Mac"). Add workspaces with New Workspace in Group or Move Workspace to Group.")
+                Text(mac(macID).map { String(localized: "mobile.workspaces.newGroup.message", defaultValue: "An empty group on \(displayName($0)). Add workspaces with New Workspace in Group or Move Workspace to Group.", bundle: .module) }
+                    ?? String(localized: "mobile.workspaces.newGroup.messageNoMac", defaultValue: "An empty group on the Mac. Add workspaces with New Workspace in Group or Move Workspace to Group.", bundle: .module))
             }
-            .alert("Rename Group", isPresented: isPresented($renamingGroup), presenting: renamingGroup) { (target: GroupTarget) in
-                TextField("Name", text: $groupNameText)
+            .alert(String(localized: "mobile.workspaces.renameGroup.title", defaultValue: "Rename Group", bundle: .module), isPresented: isPresented($renamingGroup), presenting: renamingGroup) { (target: GroupTarget) in
+                TextField(String(localized: "Name", bundle: .module), text: $groupNameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.renameGroup(target.group, on: target.macID, to: groupNameText) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { creator.renameGroup(target.group, on: target.macID, to: groupNameText) }
                     .disabled(groupNameText.trimmingCharacters(in: .whitespaces).isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
             .confirmationDialog(deleteGroupTitle, isPresented: isPresented($deletingGroup), titleVisibility: .visible,
                                 presenting: deletingGroup) { (target: GroupTarget) in
-                Button("Delete Group", role: .destructive) {
+                Button(String(localized: "Delete Group", bundle: .module), role: .destructive) {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.deleteGroup(target.group, on: target.macID) }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { (target: GroupTarget) in
                 Text(deleteGroupMessage(target))
             }
@@ -369,8 +370,8 @@ public struct WorkspacesList: View {
 
     /// The Mac keeps the workspaces (Delete Group is not Close All Workspaces in Group).
     private func deleteGroupMessage(_ target: GroupTarget) -> String {
-        let name = mac(target.macID).map(displayName) ?? "the Mac"
-        return "Its workspaces stay open on \(name)."
+        let name = mac(target.macID).map(displayName) ?? String(localized: "the Mac", bundle: .module)
+        return PlainCopy.groupStaysOpen(name)
     }
 
     /// Filtered: the Mac and its presence. Else "2 need you", or with several Macs how many are
@@ -387,11 +388,11 @@ public struct WorkspacesList: View {
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
-            return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
+            return store.isOffline ? ListText.offlineLastKnown : ListText.refreshFailedLastKnown
         }
         let waiting = inbox?.needsYouCount ?? 0
-        if waiting > 0 { return waiting == 1 ? "1 needs you" : "\(waiting) need you" }
-        if macs.count > 1 { return "\(macs.filter(\.isOnline).count) of \(macs.count) Macs online" }
+        if waiting > 0 { return ListText.needYou(waiting) }
+        if macs.count > 1 { return ListText.macsOnline(macs.filter(\.isOnline).count, of: macs.count) }
         return ""
     }
 
@@ -420,9 +421,9 @@ public struct WorkspacesList: View {
             let copy = offlineCopy(mac, name: name, now: now)
             return (copy.title, copy.message)
         }
-        let title = name.map { "\($0) is offline" } ?? "Mac is offline"
-        let seen = mac.map { RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt) } ?? "Offline"
-        let message = workspace.map { "\(seen). \u{201C}\($0.title)\u{201D} opens when the Mac is awake with cmux running." } ?? seen
+        let title = name.map { PlainCopy.macOffline($0) } ?? String(localized: "Mac is offline", bundle: .module)
+        let seen = mac.map { RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt) } ?? String(localized: "Offline", bundle: .module)
+        let message = workspace.map { PlainCopy.opensWhenAwake(seen, workspace: $0.title) } ?? seen
         return (title, message)
     }
 
@@ -618,7 +619,7 @@ public struct WorkspacesList: View {
         let shows = showsSkeleton(inbox)
         return Group {
             if shows {
-                skeleton(store.isOffline ? "Waiting for a connection…" : startingMac.map(startingCaption) ?? "Loading workspaces…")
+                skeleton(store.isOffline ? LocalizedStringKey(String(localized: "Waiting for a connection…", bundle: .module)) : startingMac.map(startingCaption) ?? LocalizedStringKey(String(localized: "Loading workspaces…", bundle: .module)))
             }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
@@ -632,9 +633,9 @@ public struct WorkspacesList: View {
             Color.clear
                 .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
-            EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
-                       message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
-                           : "cmux couldn't reach the service. It tries again on its own.",
+            EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: LocalizedStringKey(String(localized: "Couldn't load workspaces", bundle: .module)),
+                       message: LocalizedStringKey(offline ? PlainCopy.deviceOfflineLoad(CmuxMobileDevice.name)
+                           : String(localized: "cmux couldn't reach the service. It tries again on its own.", bundle: .module)),
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
@@ -878,17 +879,17 @@ public struct WorkspacesList: View {
         if inbox.asleepNote == .overRows, pages.skip == 0 { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
         if !inbox.needsYou.isEmpty {
             let titled = pages.header(inbox.needsYou.count)
-            add("needs", (titled ? [("title.needs", .title("Needs You"))] : []) + rows(inbox.needsYou))
+            add("needs", (titled ? [("title.needs", .title(ListText.needsYouTitle))] : []) + rows(inbox.needsYou))
         }
         if !inbox.pinned.isEmpty {
             let titled = pages.header(inbox.pinned.count)
-            add("pinned", (titled ? [("title.pinned", .title("Pinned"))] : []) + rows(inbox.pinned))
+            add("pinned", (titled ? [("title.pinned", .title(ListText.pinnedTitle))] : []) + rows(inbox.pinned))
         }
         if !inbox.recent.isEmpty {
             var entries: [(String, WorkspacesListItem)] = []
             if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : "Recent")))
+                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : ListText.recentTitle)))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -1095,8 +1096,8 @@ public struct WorkspacesList: View {
 
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
-            Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button(String(localized: "Rename Group…", bundle: .module)) { startRenameGroup(group, macID: macID) }
+            Button(String(localized: "Delete Group", bundle: .module)) { deletingGroup = GroupTarget(group: group, macID: macID) }
         }
     }
 
@@ -1180,7 +1181,7 @@ public struct WorkspacesList: View {
             .accessibilityHidden(true)
             .confirmationDialog(bulkClosing.map { WorkspaceBulkClose.question($0.targets.count) } ?? "", isPresented: isPresented($bulkClosing),
                                 titleVisibility: .visible, presenting: bulkClosing) { bulk in
-                Button(bulk.targets.count == 1 ? "Close Workspace" : "Close Workspaces", role: .destructive) {
+                Button(bulk.targets.count == 1 ? String(localized: "Close Workspace", bundle: .module) : String(localized: "Close Workspaces", bundle: .module), role: .destructive) {
                     theme.haptics.impactLight()
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
                         if bulk.groups.isEmpty {
@@ -1190,19 +1191,23 @@ public struct WorkspacesList: View {
                         }
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { bulk in
                 Text(bulk.message(macName: mac(bulk.workspace.macID).map(displayName) ?? "the Mac"))
             }
             .confirmationDialog(closing.map { "Close \u{201C}\($0.title)\u{201D}?" } ?? "", isPresented: isPresented($closing),
                                 titleVisibility: .visible, presenting: closing) { ws in
-                Button("Close Workspace", role: .destructive) {
+                Button(String(localized: "Close Workspace", bundle: .module), role: .destructive) {
                     theme.haptics.impactLight()
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { ws in
-                Text("Its tabs close on \(mac(ws.macID).map(displayName) ?? "the Mac").")
+                if let name = mac(ws.macID).map(displayName) {
+                    Text("Its tabs close on \(name).", bundle: .module)
+                } else {
+                    Text("Its tabs close on the Mac.", bundle: .module)
+                }
             }
     }
 
@@ -1253,8 +1258,8 @@ public struct WorkspacesList: View {
         case .offline:
             (RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt, reason: fold.mac.offlineReason),
              fold.mac.offlineReason?.symbol ?? MacOfflineCopy.symbol)
-        case .notConnected: ("Not connected", "bolt.horizontal.circle")
-        case .failed: ("Can't connect", "bolt.horizontal.circle")
+        case .notConnected: (String(localized: "Not connected", bundle: .module), "bolt.horizontal.circle")
+        case .failed: (String(localized: "Can't connect", bundle: .module), "bolt.horizontal.circle")
         }
     }
 
@@ -1306,20 +1311,20 @@ public struct WorkspacesList: View {
                             HStack(spacing: 6) {
                                 Text(fold.mac.name).lineLimit(1)
                                 if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
-                                Text("· \(detail)").lineLimit(1)
+                                Text("· \(detail)", bundle: .module).lineLimit(1)
                             }
-                            Text("\(displayName(fold.mac)) · \(detail)")
+                            Text("\(displayName(fold.mac)) · \(detail)", bundle: .module)
                                 .lineLimit(3)
                         }
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)"))
+                .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)", bundle: .module))
                 Spacer(minLength: 8)
                 if fold.reason != .offline {
-                    if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
+                    if reconnect != nil { Text(fold.reason == .notConnected ? String(localized: "Connect", bundle: .module) : String(localized: "Retry", bundle: .module)) }
                 } else if !fold.isForcedOpen {
-                    Text("\(fold.workspaces.count)")
+                    Text("\(fold.workspaces.count)", bundle: .module)
                         .monospacedDigit()
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -1336,7 +1341,7 @@ public struct WorkspacesList: View {
         }
         .buttonStyle(.cmuxPressFill)
         .disabled(fold.isForcedOpen || (fold.reason != .offline && reconnect == nil))
-        .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? "Expanded" : "Collapsed") : "")
+        .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? ComposeText.expanded : ComposeText.collapsed) : "")
         .background { FrameProbe(id: "fold.\(fold.mac.id)") { rowFrames.rows["fold.\(fold.mac.id)"] = WeakProbe(view: $0) } }
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
     }
@@ -1369,10 +1374,10 @@ public struct WorkspacesList: View {
         // so never claim a Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
         return AllOfflineNote(
             symbol: MacOfflineCopy.symbol,
-            title: "Your Macs are offline",
+            title: String(localized: "Your Macs are offline", bundle: .module),
             message: overRows
-                ? "Open cmux on a Mac and make sure it's awake and online to open its workspaces."
-                : "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
+                ? String(localized: "Open cmux on a Mac and make sure it's awake and online to open its workspaces.", bundle: .module)
+                : String(localized: "Open cmux on a Mac and make sure it's awake and online to see its workspaces.", bundle: .module)
         )
     }
 
@@ -1417,9 +1422,9 @@ public struct WorkspacesList: View {
         } else if let target {
             EmptyState(
                 symbol: "macwindow",
-                title: "No workspaces",
-                message: "New workspaces open right away on \(displayName(target)).",
-                primaryTitle: "New Workspace",
+                verbatimTitle: String(localized: "No workspaces", bundle: .module),
+                verbatimMessage: PlainCopy.newWorkspacesOpenOn(displayName(target)),
+                primaryTitle: LocalizedStringKey(String(localized: "New Workspace", bundle: .module)),
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
@@ -1429,12 +1434,12 @@ public struct WorkspacesList: View {
         } else if inbox.asleepNote == .emptyPage {
             // Same words as the note over rows (``allOfflineNote``).
             let note = allOfflineNote(inbox, overRows: false)
-            EmptyState(symbol: note.symbol, title: "\(note.title)", message: "\(note.message)")
+            EmptyState(symbol: note.symbol, verbatimTitle: note.title, verbatimMessage: note.message)
                 .accessibilityIdentifier("workspaces.empty.asleep")
         } else {
             // A Mac is online, nothing is listed and no Mac takes a new workspace from here: never
             // "offline" for an online Mac.
-            EmptyState(symbol: "macwindow", title: "No workspaces")
+            EmptyState(symbol: "macwindow", verbatimTitle: String(localized: "No workspaces", bundle: .module))
                 .accessibilityIdentifier("workspaces.empty.all")
         }
     }
@@ -1471,32 +1476,32 @@ public struct WorkspacesList: View {
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
-                title: "Can't connect to \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but this \(CmuxMobileDevice.name) can't reach it.",
-                primaryTitle: reconnect == nil ? nil : "Retry",
+                verbatimTitle: PlainCopy.cantConnectTo(displayName(mac)),
+                verbatimMessage: PlainCopy.onlineButUnreachable(displayName(mac), device: CmuxMobileDevice.name),
+                primaryTitle: reconnect == nil ? nil : LocalizedStringKey(String(localized: "Retry", bundle: .module)),
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
             .accessibilityIdentifier("workspaces.failed")
         case .notConnected:
             EmptyState(
                 symbol: "link",
-                title: "\(displayName(mac)) isn't connected",
-                message: "Connect to this Mac to view its workspaces.",
-                primaryTitle: reconnect == nil ? nil : "Connect",
+                verbatimTitle: PlainCopy.notConnected(displayName(mac)),
+                verbatimMessage: String(localized: "Connect to this Mac to view its workspaces.", bundle: .module),
+                primaryTitle: reconnect == nil ? nil : LocalizedStringKey(String(localized: "Connect", bundle: .module)),
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
             .accessibilityIdentifier("workspaces.empty.not-connected")
         case .othersMac:
             EmptyState(
                 symbol: "person.crop.circle.badge.questionmark",
-                title: "\(displayName(mac)) belongs to a teammate",
-                message: "Only the account that added \(displayName(mac)) can open its workspaces."
+                verbatimTitle: PlainCopy.teammatesMac(displayName(mac)),
+                verbatimMessage: PlainCopy.onlyOwnerOpens(displayName(mac))
             )
             .accessibilityIdentifier("workspaces.empty.others-mac")
         case .connecting:
             VStack(spacing: 12) {
                 CmuxSpinner(role: .connecting)
-                Text("Connecting to \(displayName(mac))…")
+                Text("Connecting to \(displayName(mac))…", bundle: .module)
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
             }
@@ -1506,9 +1511,9 @@ public struct WorkspacesList: View {
         case .empty(let canCreate):
             EmptyState(
                 symbol: "macwindow",
-                title: "No workspaces on \(displayName(mac))",
-                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces yet. Update cmux on the Mac.",
-                primaryTitle: canCreate ? "New Workspace" : nil,
+                verbatimTitle: PlainCopy.noWorkspacesOn(displayName(mac)),
+                verbatimMessage: canCreate ? String(localized: "New workspaces open right away.", bundle: .module) : PlainCopy.cantTakeNewYet(displayName(mac)),
+                primaryTitle: canCreate ? LocalizedStringKey(String(localized: "New Workspace", bundle: .module)) : nil,
                 primary: canCreate ? { createTapStart(on: mac.id) } : nil
             )
             .accessibilityIdentifier("workspaces.empty.mac")
@@ -1697,23 +1702,23 @@ struct WorkspaceListRow: View, Equatable {
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
-                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
+                    Button(ws.isPinned ? String(localized: "Unpin Workspace", bundle: .module) : String(localized: "Pin Workspace", bundle: .module)) { host.creator.setPinned(current(), !ws.isPinned) }
                     if model.canMoveUp {
-                        Button("Move Workspace Up") {
+                        Button(String(localized: "Move Workspace Up", bundle: .module)) {
                             let ws = current()
                             host.creator.move(ws, by: -1, among: host.inbox.macOrder(of: ws))
                         }
                     }
                     if model.canMoveDown {
-                        Button("Move Workspace Down") {
+                        Button(String(localized: "Move Workspace Down", bundle: .module)) {
                             let ws = current()
                             host.creator.move(ws, by: 1, among: host.inbox.macOrder(of: ws))
                         }
                     }
                 }
-                Button("Rename") { host.startRename(current()) }
+                Button(String(localized: "Rename", bundle: .module)) { host.startRename(current()) }
                 if model.canDuplicate { Button(WorkspaceCreator.duplicateTitle) { host.creator.duplicate(current()) } }
-                Button("Close") { host.confirmClose(current()) }
+                Button(String(localized: "Close", bundle: .module)) { host.confirmClose(current()) }
             }
         }
         .accessibilityIdentifier("workspace.row.\(ws.id)")
@@ -1800,7 +1805,7 @@ struct WorkspacesFilterMenu: View, Equatable {
             // Toggles, not an inline Picker: a Picker drops each Mac's
             // presence subtitle. The chosen row shows the checkmark.
             Toggle(isOn: host.chosen(.all)) {
-                Label("All Macs", systemImage: "square.stack.3d.up")
+                Label(String(localized: "All Macs", bundle: .module), systemImage: "square.stack.3d.up")
             }
             .accessibilityIdentifier("workspaces.filter.all")
             ForEach(model.entries) { mac in
@@ -1987,8 +1992,8 @@ struct FolderHeaderLabel: View {
         .padding(.top, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityLabel("Folder \(WorkspaceListGrouping.title(folder))")
-        .accessibilityValue(count == 1 ? "1 workspace" : "\(count) workspaces")
+        .accessibilityLabel(Text("mobile.workspaces.ax.folder \(WorkspaceListGrouping.title(folder))", bundle: .module))
+        .accessibilityValue(Text("mobile.workspaces.ax.folderCount \(count)", bundle: .module))
         .accessibilityIdentifier("workspace.folder.\(folder.isEmpty ? "none" : folder)")
     }
 }
@@ -2182,7 +2187,7 @@ struct WorkspaceRow: View {
     private func nameText(holdingIcon: Bool) -> Text {
         let title = titleText(workspace.title)
         guard let icon = iconText else { return title }
-        return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
+        return holdingIcon ? Text("\(icon)\u{00A0}\(title)", bundle: .module) : Text("\(icon) \(title)", bundle: .module)
     }
 
     /// The pieces `nameText(holdingIcon:)` may wrap between, each drawn as it is there
@@ -2191,7 +2196,7 @@ struct WorkspaceRow: View {
         var words = Self.wrapWords(workspace.title).map(titleText)
         guard let icon = iconText else { return words }
         guard holdingIcon, let first = words.first else { return [icon] + words }
-        words[0] = Text("\(icon)\u{00A0}\(first)")
+        words[0] = Text("\(icon)\u{00A0}\(first)", bundle: .module)
         return words
     }
 
@@ -2282,7 +2287,7 @@ struct WorkspaceRow: View {
 
     private var spoken: String {
         var parts = [workspace.title]
-        if workspace.isPinned { parts.append("pinned") }
+        if workspace.isPinned { parts.append(String(localized: "mobile.workspaces.spoken.pinned", defaultValue: "pinned", bundle: .module)) }
         if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)
@@ -2334,14 +2339,14 @@ struct StatusLine: View {
         Group {
             switch status {
             case .needsYou:
-                if let task { Text("\(emphasis(waiting)) · \(task)") } else { emphasis(waiting) }
+                if let task { Text("\(emphasis(waiting)) · \(task)", bundle: .module) } else { emphasis(waiting) }
             case .working:
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
-                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? "Agent"): \(task)") } else { emphasis(Self.done) }
+                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? String(localized: "mobile.workspaces.agentFallback", defaultValue: "Agent", bundle: .module)): \(task)", bundle: .module) } else { emphasis(Self.done) }
             case .creating:
-                Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
+                Text(verbatim: workspace.directory.isEmpty ? String(localized: "mobile.workspaces.creatingEllipsis", defaultValue: "Creating…", bundle: .module) : Self.directoryName(workspace.directory))
             case .idle, .offline:
                 Text(Self.place(workspace, macName: macName))
             }
@@ -2354,8 +2359,8 @@ struct StatusLine: View {
     private var tab: WorkspaceTab? { workspace.agentTab(for: status) }
     private var agentName: String? { tab?.agentName }
     private var task: String? { tab?.task }
-    private var waiting: String { tab?.waitingPhrase ?? "Needs you" }
-    private var working: String { agentName.map { "\($0) is working" } ?? "Working" }
+    private var waiting: String { tab?.waitingPhrase ?? ListText.needsYou }
+    private var working: String { agentName.map(ListText.agentWorking) ?? ListText.working }
 
     private func emphasis(_ word: String) -> Text {
         Text(word).foregroundStyle(theme.colors.label).fontWeight(.semibold)
@@ -2384,14 +2389,14 @@ struct StatusLine: View {
     static func words(_ workspace: Workspace, status: WorkspaceStatus, macName: String?) -> [String] {
         let tab = workspace.agentTab(for: status)
         switch status {
-        case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)
-        case .working: return [tab.map { "\($0.agentName) is working" } ?? "Working", tab?.task].compactMap(\.self)
+        case .needsYou: return [tab?.waitingPhrase ?? ListText.needsYou, tab?.task].compactMap(\.self)
+        case .working: return [tab.map { ListText.agentWorking($0.agentName) } ?? ListText.working, tab?.task].compactMap(\.self)
         case .done: return [done, tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
-        case .creating: return ["Creating"]
+        case .creating: return [ListText.creating]
         case .idle:
             let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
             return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
-        case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
+        case .offline: return [String(localized: "mobile.workspaces.offline", defaultValue: "offline", bundle: .module), place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }
 }
@@ -2533,13 +2538,13 @@ struct ConnectMacEmptyState: View {
                     .font(.system(size: 28))
                     .foregroundStyle(theme.colors.label)
                     .accessibilityHidden(true)
-                Text("Connect your Mac")
+                Text("Connect your Mac", bundle: .module)
                     .font(theme.type.emptyTitle)
                     .foregroundStyle(theme.colors.label)
                     .padding(.top, 16)
                     .padding(.bottom, 20)
                 if let teamName {
-                    Text("No Macs in \(teamName).")
+                    Text("No Macs in \(teamName).", bundle: .module)
                         .font(theme.type.rowSubtitle)
                         .foregroundStyle(theme.colors.label2)
                         .multilineTextAlignment(.center)
@@ -2549,11 +2554,11 @@ struct ConnectMacEmptyState: View {
                 }
                 if let elsewhere, let switchTeam {
                     VStack(spacing: 12) {
-                        Text("\(elsewhere.mac.name) is in \(elsewhere.team.name).")
+                        Text("\(elsewhere.mac.name) is in \(elsewhere.team.name).", bundle: .module)
                             .font(theme.type.body)
                             .foregroundStyle(theme.colors.label)
                             .multilineTextAlignment(.center)
-                        PrimaryCapsule("Switch to \(elsewhere.team.name)") { switchTeam(elsewhere.team.id) }
+                        PrimaryCapsule(String(localized: "Switch to \(elsewhere.team.name)", bundle: .module)) { switchTeam(elsewhere.team.id) }
                             .accessibilityIdentifier("workspaces.connect-mac.switch")
                     }
                     .padding(.bottom, 28)

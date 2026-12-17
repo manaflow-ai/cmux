@@ -63,14 +63,14 @@ struct WorkspacePicker: View {
             .overlay {
                 // The last other workspace closed while the sheet was open.
                 if workspaces.isEmpty {
-                    ContentUnavailableView("No Other Workspaces", systemImage: "rectangle.stack",
-                                           description: Text("Open another workspace on this Mac to move tabs to it."))
+                    ContentUnavailableView(String(localized: "No Other Workspaces", bundle: .module), systemImage: "rectangle.stack",
+                                           description: Text("Open another workspace on this Mac to move tabs to it.", bundle: .module))
                 }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }
             }
         }
     }
@@ -95,10 +95,10 @@ struct TabGroupPicker: View {
                     }
                 }
             }
-            .navigationTitle("Add Tab to Group")
+            .navigationTitle(String(localized: "Add Tab to Group", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }
             }
         }
     }
@@ -134,7 +134,7 @@ struct SavedTabGroupPicker: View {
             .navigationTitle(chooser.action.sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }
             }
         }
     }

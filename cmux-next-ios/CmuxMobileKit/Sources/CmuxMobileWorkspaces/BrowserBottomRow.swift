@@ -145,20 +145,20 @@ struct BrowserBottomRow: View {
             }
             .disabled(!back)
             .tabsKitHistoryGlyph(enabled: back)
-            .accessibilityLabel("Page Back")
+            .accessibilityLabel(Text("Page Back", bundle: .module))
             Button(action: onForward) {
                 Image(systemName: "chevron.right").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
                     .frame(width: half, height: m.control).contentShape(.rect)
             }
             .disabled(!forward)
             .tabsKitHistoryGlyph(enabled: forward)
-            .accessibilityLabel("Page Forward")
+            .accessibilityLabel(Text("Page Forward", bundle: .module))
         }
         .buttonStyle(.cmuxPressGlass)
         .frame(width: m.historyWidth, height: m.control)
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Page history")
+        .accessibilityLabel(String(localized: "Page history", bundle: .module))
     }
 
     /// The address capsule: the old bar's. The page menu at its leading end, the host (or a
@@ -184,7 +184,7 @@ struct BrowserBottomRow: View {
             // The label owns the middle; the slots at either end are the menu's and reload's.
             .padding(.horizontal, m.labelInset(slots: slots))
             .accessibilityIdentifier("browser.addressLabel")
-            .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
+            .accessibilityLabel(isPlaceholder ? String(localized: "Search or enter website", bundle: .module) : PlainCopy.addressLabel(label))
 
             if slots {
                 // Leading page-menu slot (48 pt): the menu grows up out of this capsule.
@@ -197,7 +197,7 @@ struct BrowserBottomRow: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .accessibilityLabel("Page Menu")
+                .accessibilityLabel(Text("Page Menu", bundle: .module))
                 .accessibilityIdentifier("browser.pageMenu")
                 .opacity(dim)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,7 +220,7 @@ struct BrowserBottomRow: View {
                 }
                 .buttonStyle(.cmuxPressGlass)
                 // retry-prompt-ok: the browser's Reload control, not a failure prompt; a reload re-runs the page on the Mac
-                .accessibilityLabel(loading ? "Stop" : "Reload")
+                .accessibilityLabel(loading ? String(localized: "Stop", bundle: .module) : String(localized: "Reload", bundle: .module))
                 .accessibilityIdentifier("browser.reload")
                 .opacity(dim)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -259,7 +259,7 @@ struct BrowserBottomRow: View {
         }
         .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(Text("Keyboard"))
+        .accessibilityLabel(Text("Keyboard", bundle: .module))
         .accessibilityIdentifier("browser.keyboard")
     }
 
@@ -284,7 +284,7 @@ struct BrowserBottomRow: View {
         switch tab.address {
         case .url(let display, _, _): display
         case .placeholder(let text): text
-        case .title: "Search or enter website"
+        case .title: String(localized: "Search or enter website", bundle: .module)
         }
     }
 

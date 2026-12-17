@@ -31,14 +31,14 @@ struct AgentChooser: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("New Agent Chat")
+                .navigationTitle(String(localized: "New Agent Chat", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
+                        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Start Chat") { startChat() }
+                        Button(String(localized: "Start Chat", bundle: .module)) { startChat() }
                             .disabled(selection == nil)
                             .accessibilityIdentifier("agentChooser.start")
                     }
@@ -55,26 +55,26 @@ struct AgentChooser: View {
             // "the spinner is too close to the text, just use a normal native spinner"). The shared
             // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
             // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
-            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
+            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: AgentChooser.errorSymbol)
+                Label(String(localized: "Couldn't load the agents", bundle: .module), systemImage: AgentChooser.errorSymbol)
             } description: {
                 Text(message)
             } actions: {
-                Button("Check again") { Task { await reload() } }
+                Button(String(localized: "Check again", bundle: .module)) { Task { await reload() } }
             }
         case .loaded(let catalog):
             List {
-                Section("Harness") {
+                Section(String(localized: "Harness", bundle: .module)) {
                     ForEach(catalog.harnesses) { harness in
                         harnessRow(harness)
                     }
                 }
                 if let harness = selectedHarness(in: catalog), !harness.models.isEmpty {
-                    Section("Model") {
+                    Section(String(localized: "Model", bundle: .module)) {
                         modelRow(id: nil, name: harness.offeredDefaultModel.map { "Default (\(modelName($0, in: harness)))" } ?? "Default",
                                  reason: nil)
                         ForEach(harness.models.filter { $0.id != "default" }) { model in
@@ -100,7 +100,7 @@ struct AgentChooser: View {
                     }
                 }
                 Spacer()
-                Text(harness.canStart ? (harness.isDefault ? "Default" : "Ready") : "Unavailable")
+                Text(harness.canStart ? (harness.isDefault ? String(localized: "Default", bundle: .module) : String(localized: "Ready", bundle: .module)) : String(localized: "Unavailable", bundle: .module))
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2.color)
                 if harness.id == harnessID {
@@ -128,7 +128,7 @@ struct AgentChooser: View {
                 }
                 Spacer()
                 if reason != nil {
-                    Text("Unavailable").font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
+                    Text("Unavailable", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2.color)
                 }
                 if id == modelID {
                     Image(systemName: "checkmark").fontWeight(.semibold)
@@ -168,7 +168,7 @@ struct AgentChooser: View {
             modelID = nil
             phase = .loaded(catalog)
         } catch {
-            phase = .failed(UserFacingError.message(error, fallback: "Couldn't load the agents. Try again."))
+            phase = .failed(UserFacingError.message(error, fallback: String(localized: "mobile.error.loadAgents", defaultValue: "Couldn't load the agents. Try again.", bundle: .module)))
         }
     }
 }

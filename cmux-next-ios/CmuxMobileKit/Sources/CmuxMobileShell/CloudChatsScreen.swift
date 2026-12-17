@@ -42,24 +42,24 @@ struct CloudChatsScreen: View {
         NavigationStack {
             List {
                 if attention == nil, let macs = shell.store.activeTeam?.macs, !macs.isEmpty {
-                    Picker("Mac", selection: Binding(get: { macID }, set: { selectedMac = $0 })) {
+                    Picker(String(localized: "Mac", bundle: .module), selection: Binding(get: { macID }, set: { selectedMac = $0 })) {
                         ForEach(macs) { mac in Text(mac.name).tag(mac.id) }
                     }
                 }
                 if loading {
-                    CmuxSpinner(label: Text("Loading Cloud chats…"))
+                    CmuxSpinner(label: Text("Loading Cloud chats…", bundle: .module))
                 } else if needsMac {
                     CloudChatsConnectMac { openDevices() }
                 } else if let error {
                     Text(error).foregroundStyle(.secondary)
-                    Button("Retry") { refresh += 1 }
+                    Button(String(localized: "Retry", bundle: .module)) { refresh += 1 }
                 } else if locations.isEmpty {
                     ContentUnavailableView(
-                        attention == nil ? "No Cloud machines" : "Chat unavailable",
+                        attention == nil ? String(localized: "No Cloud machines", bundle: .module) : String(localized: "Chat unavailable", bundle: .module),
                         systemImage: "cloud",
                         description: Text(attention == nil
-                            ? "Open a Cloud machine on your Mac."
-                            : "Choose the Mac connected to this chat’s Cloud machine.")
+                            ? String(localized: "Open a Cloud machine on your Mac.", bundle: .module)
+                            : String(localized: "Choose the Mac connected to this chat’s Cloud machine.", bundle: .module))
                     )
                 } else {
                     ForEach(locations) { location in
@@ -69,12 +69,12 @@ struct CloudChatsScreen: View {
                     }
                 }
             }
-            .navigationTitle("Cloud chats")
+            .navigationTitle(String(localized: "Cloud chats", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Done", bundle: .module)) { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { refresh += 1 }
+                    Button(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise") { refresh += 1 }
                         .disabled(loading)
                 }
             }
@@ -160,11 +160,11 @@ struct CloudChatsConnectMac: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Connect your Mac", systemImage: "desktopcomputer")
+            Label(String(localized: "Connect your Mac", bundle: .module), systemImage: "desktopcomputer")
         } description: {
-            Text("Cloud chats open through a Mac signed in to this account.")
+            Text("Cloud chats open through a Mac signed in to this account.", bundle: .module)
         } actions: {
-            PrimaryCapsule("Connect a Mac", size: .inline, action: connect)
+            PrimaryCapsule(String(localized: "Connect a Mac", bundle: .module), size: .inline, action: connect)
                 .accessibilityIdentifier("cloudChats.connectMac")
         }
     }
@@ -184,12 +184,12 @@ struct CloudChatsConnecting: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…"), role: .connecting)
+            CmuxSpinner(label: Text("Connecting to \(machine) through \(mac)…", bundle: .module), role: .connecting)
             // The text is "Up to 40 s" for the first 5 s: no redraw until it counts.
             TimelineView(ElapsedTextSchedule(since: since, quietSeconds: 5)) { context in
                 let elapsed = Int(context.date.timeIntervalSince(since))
-                Text(elapsed < 5 ? "Up to \(cloudConnectBudget.components.seconds) s"
-                                 : "\(elapsed) s · up to \(cloudConnectBudget.components.seconds) s")
+                Text(elapsed < 5 ? String(localized: "Up to \(cloudConnectBudget.components.seconds) s", bundle: .module)
+                                 : String(localized: "\(elapsed) s · up to \(cloudConnectBudget.components.seconds) s", bundle: .module))
                     .font(CmuxMobileTheme.standard.type.meta)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -209,7 +209,7 @@ struct CloudChatsConnectFailed: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Couldn't connect", systemImage: "cloud")
+            Label(String(localized: "Couldn't connect", bundle: .module), systemImage: "cloud")
         } description: {
             Text(cause)
         } actions: { RetryButton { retry() } }
@@ -268,16 +268,16 @@ struct CloudMachineChatsScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Reconnect", systemImage: "arrow.clockwise") { refresh += 1 }
+                Button(String(localized: "Reconnect", bundle: .module), systemImage: "arrow.clockwise") { refresh += 1 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("New Chat", systemImage: "square.and.pencil") { startChat() }
+                Button(String(localized: "New Chat", bundle: .module), systemImage: "square.and.pencil") { startChat() }
                     .disabled(starting || relay?.hub.isReady != true)
                     .accessibilityIdentifier("cloudChats.new")
             }
         }
-        .alert("Couldn't start the chat", isPresented: $startFailed) {
-            Button("OK", role: .cancel) {}
+        .alert(String(localized: "Couldn't start the chat", bundle: .module), isPresented: $startFailed) {
+            Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(startError)
         }
@@ -304,7 +304,7 @@ struct CloudMachineChatsScreen: View {
         }
         // One connect per Reconnect: shown again after a pushed chat is popped, the list keeps it.
         .task(id: refresh) { connection.open(attempt: refresh, connect: connect) }
-        .overlay { if starting { CmuxSpinner(label: Text("Starting chat…")) } }
+        .overlay { if starting { CmuxSpinner(label: Text("Starting chat…", bundle: .module)) } }
         // The machine's list as it reads now, for the next open (``CloudChatsMemory``).
         .onChange(of: relay?.hub.isReady == true ? relay?.hub.sessions : nil, initial: true) { _, sessions in
             // A channel opened before a sign-out never stores into the memory after it.
@@ -337,9 +337,9 @@ struct CloudMachineChatsScreen: View {
 
     /// Why the connect stopped, naming the step that did not answer; nil while it may still finish.
     private var failure: String? {
-        if connection.error != nil { return "\(macName) didn't reach \(machine.name). Check that the Mac is awake and online." }
-        if relay?.error != nil || relay?.hub.lastError != nil { return "\(machine.name) didn't open its chats through \(macName)." }
-        if timedOut { return "No answer from \(machine.name) through \(macName) in \(cloudConnectBudget.components.seconds) s." }
+        if connection.error != nil { return String(localized: "\(macName) didn't reach \(machine.name). Check that the Mac is awake and online.", bundle: .module) }
+        if relay?.error != nil || relay?.hub.lastError != nil { return String(localized: "\(machine.name) didn't open its chats through \(macName).", bundle: .module) }
+        if timedOut { return String(localized: "No answer from \(machine.name) through \(macName) in \(cloudConnectBudget.components.seconds) s.", bundle: .module) }
         return nil
     }
 
@@ -352,7 +352,7 @@ struct CloudMachineChatsScreen: View {
             do {
                 selectedSession = try await relay.startChat()
             } catch {
-                startError = (error as? CloudChatStartError)?.message ?? "Try again."
+                startError = (error as? CloudChatStartError)?.message ?? String(localized: "Try again.", bundle: .module)
                 startFailed = true
             }
         }
@@ -383,7 +383,7 @@ struct CloudMachineChatsList: View {
             }
             if hasOlder {
                 Section {
-                    Button("Show Older Chats") { shown += CloudChatList.pageSize }
+                    Button(String(localized: "Show Older Chats", bundle: .module)) { shown += CloudChatList.pageSize }
                         .accessibilityIdentifier("cloudChats.more")
                 }
             }
@@ -391,8 +391,8 @@ struct CloudMachineChatsList: View {
         .accessibilityIdentifier("cloudChats.list")
         .overlay {
             if rows.isEmpty {
-                ContentUnavailableView("No chats", systemImage: "bubble.left",
-                                       description: Text("Tap New Chat to start one on this Cloud machine."))
+                ContentUnavailableView(String(localized: "No chats", bundle: .module), systemImage: "bubble.left",
+                                       description: Text("Tap New Chat to start one on this Cloud machine.", bundle: .module))
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("cloudChats.list.empty")
             }

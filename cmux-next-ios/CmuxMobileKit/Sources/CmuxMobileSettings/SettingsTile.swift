@@ -151,8 +151,8 @@ struct SettingsTileLabel: View {
     let badge: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(_ title: LocalizedStringResource, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
-        self.init(verbatim: String(localized: title), symbol: symbol, tint: tint, value: value, badge: badge)
+    init(_ title: String.LocalizationValue, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {
+        self.init(verbatim: title.settingsText, symbol: symbol, tint: tint, value: value, badge: badge)
     }
 
     init(verbatim title: String, symbol: String, tint: SettingsTint, value: String? = nil, badge: String? = nil) {

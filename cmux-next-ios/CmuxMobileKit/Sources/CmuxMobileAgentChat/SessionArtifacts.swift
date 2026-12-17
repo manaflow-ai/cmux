@@ -57,12 +57,12 @@ public struct SessionArtifacts: Sendable {
                                limit: Int? = nil) -> SessionArtifacts {
         var collector = Collector(cwd: cwd)
         for turn in turns {
-            collector.scanText(turn.prompt, detail: "In your prompt", weight: .mentioned)
+            collector.scanText(turn.prompt, detail: String(localized: "mobile.agentChat.artifacts.inPrompt", defaultValue: "In your prompt", bundle: .module), weight: .mentioned)
             for attachment in turn.attachments { collector.add(attachment) }
             collector.scan(turn.items, subagents: subagents)
         }
         for agent in subagents {
-            collector.scanText(agent.task ?? "", detail: "In \(agent.name)'s task", weight: .mentioned)
+            collector.scanText(agent.task ?? "", detail: String(format: String(localized: "mobile.agentChat.artifacts.inTask", defaultValue: "In %@'s task", bundle: .module), agent.name), weight: .mentioned)
         }
         return collector.result(limit: limit)
     }
@@ -177,11 +177,11 @@ public struct SessionArtifacts: Sendable {
             }
             switch attachment.kind {
             case .image:
-                add(reference, kind: .image, detail: "Attached", weight: .attached, replacesKind: true)
+                add(reference, kind: .image, detail: ArtifactsText.attached, weight: .attached, replacesKind: true)
                 if let data = attachment.data { inline[key] = .image(data) }
             case .file:
                 let kind = Self.kind(of: attachment.name) ?? .binary
-                add(reference, kind: kind, detail: "Attached", weight: .attached, replacesKind: true)
+                add(reference, kind: kind, detail: ArtifactsText.attached, weight: .attached, replacesKind: true)
                 if let data = attachment.data {
                     inline[key] = (try? LinkFileArtifactSource.content(
                         for: TerminalArtifact(reference: reference, kind: kind), data: data)) ?? .binary(description: attachment.name)
@@ -206,7 +206,7 @@ public struct SessionArtifacts: Sendable {
             for item in items {
                 switch item {
                 case .message(_, let markdown):
-                    scanText(markdown, detail: "In the answer" + suffix, weight: .linked)
+                    scanText(markdown, detail: String(localized: "mobile.agentChat.artifacts.inAnswer", defaultValue: "In the answer", bundle: .module) + suffix, weight: .linked)
                 case .tool(let call):
                     scan(call, suffix: suffix)
                 case .permission(let record):
@@ -217,7 +217,7 @@ public struct SessionArtifacts: Sendable {
                         scan(agent.items, subagents: subagents, owner: agent.name)
                     }
                 case .steer(let message):
-                    scanText(message.text, detail: "In a message" + suffix, weight: .mentioned)
+                    scanText(message.text, detail: String(localized: "mobile.agentChat.artifacts.inMessage", defaultValue: "In a message", bundle: .module) + suffix, weight: .mentioned)
                 case .thought, .question, .notice:
                     break
                 }
@@ -226,17 +226,17 @@ public struct SessionArtifacts: Sendable {
 
         mutating func scan(_ call: ACPToolCall, suffix: String) {
             let (verb, weight): (String, Weight) = switch call.kind {
-            case .read: ("Read", .read)
-            case .edit, .fileChange: ("Edited", .edited)
-            case .delete: ("Deleted", .edited)
-            case .move: ("Moved", .edited)
-            case .search: ("Searched", .searched)
-            case .fetch: ("Fetched", .read)
-            default: ("Used", .output)
+            case .read: (String(localized: "mobile.agentChat.artifacts.read", defaultValue: "Read", bundle: .module), .read)
+            case .edit, .fileChange: (ArtifactsText.edited, .edited)
+            case .delete: (String(localized: "mobile.agentChat.artifacts.deleted", defaultValue: "Deleted", bundle: .module), .edited)
+            case .move: (String(localized: "mobile.agentChat.artifacts.moved", defaultValue: "Moved", bundle: .module), .edited)
+            case .search: (String(localized: "mobile.agentChat.artifacts.searched", defaultValue: "Searched", bundle: .module), .searched)
+            case .fetch: (String(localized: "mobile.agentChat.artifacts.fetched", defaultValue: "Fetched", bundle: .module), .read)
+            default: (String(localized: "mobile.agentChat.artifacts.used", defaultValue: "Used", bundle: .module), .output)
             }
             for diff in call.diffs {
                 let added = diff.newText.split(separator: "\n", omittingEmptySubsequences: false).count
-                let label = diff.oldText == nil ? "Created · \(added) lines" : "Edited"
+                let label = diff.oldText == nil ? String(format: String(localized: "mobile.agentChat.artifacts.created", defaultValue: "Created · %lld lines", bundle: .module), added) : ArtifactsText.edited
                 add(diff.path, line: nil, detail: label + suffix, weight: .edited)
             }
             for location in call.locations {
@@ -247,21 +247,21 @@ public struct SessionArtifacts: Sendable {
                 for key in ["file_path", "filePath", "path", "notebook_path"] {
                     if let path = input[key]?.stringValue { add(path, detail: verb + suffix, weight: weight) }
                 }
-                if let url = input["url"]?.stringValue { add(url, kind: .link, detail: "Fetched" + suffix, weight: .read) }
+                if let url = input["url"]?.stringValue { add(url, kind: .link, detail: String(localized: "mobile.agentChat.artifacts.fetched", defaultValue: "Fetched", bundle: .module) + suffix, weight: .read) }
             }
-            if let command = call.command { scanText(command, detail: "In a command" + suffix, weight: .mentioned) }
+            if let command = call.command { scanText(command, detail: String(localized: "mobile.agentChat.artifacts.inCommand", defaultValue: "In a command", bundle: .module) + suffix, weight: .mentioned) }
             var images = 0
             for content in call.content {
                 guard case .content(let block) = content else { continue }
                 switch block {
                 case .text(let text):
-                    let detail = call.kind == .execute ? "Command output" : "In \(verb.lowercased()) output"
+                    let detail = call.kind == .execute ? String(localized: "mobile.agentChat.artifacts.commandOutput", defaultValue: "Command output", bundle: .module) : String(format: String(localized: "mobile.agentChat.artifacts.inToolOutput", defaultValue: "In %@ output", bundle: .module), verb.lowercased())
                     scanText(text, detail: detail + suffix, weight: .output)
                 case .image(let mimeType, let data):
                     images += 1
                     let ext = mimeType.split(separator: "/").last.map(String.init) ?? "png"
                     let reference = "Tool output/\(call.title.isEmpty ? "image" : call.title) \(images).\(ext)"
-                    add(reference, kind: .image, detail: "Image from \(call.title)" + suffix, weight: .output)
+                    add(reference, kind: .image, detail: String(format: String(localized: "mobile.agentChat.artifacts.imageFrom", defaultValue: "Image from %@", bundle: .module), call.title) + suffix, weight: .output)
                     if let bytes = Data(base64Encoded: data) { inline[normalize(reference)] = .image(bytes) }
                 case .resourceLink(let uri, _):
                     if uri.hasPrefix("http") {

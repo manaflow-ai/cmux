@@ -29,7 +29,7 @@ struct ChatNativeWidgets {
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
         case .thought(_, let isLive):
             guard !isLive, case .thought(let words, _) = kind else { return nil }
-            return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
+            return header(symbol: "brain", symbolColor: .secondaryLabel, title: String(localized: "Thought", bundle: .module),
                           key: DisclosureContent.opens(thought: words) ? "thought-\(id)" : nil)
         case .tool(let call):
             // A call that returned images shows one at its edge: its SwiftUI row draws it.
@@ -203,7 +203,7 @@ struct ChatNativeWidgets {
         let verbText = text(verb, font, .secondaryLabel, lineBreak: .byWordWrapping)
         let chevron = chevronSymbol()
         var exit: NSAttributedString?
-        if let code = call.exitCode, code != 0 { exit = text("Exit \(code)", styles.font(.footnote), .cmuxMobileDanger) }
+        if let code = call.exitCode, code != 0 { exit = text(String(localized: "Exit \(code)", bundle: .module), styles.font(.footnote), .cmuxMobileDanger) }
         let exitWidth = exit.map { size($0).width + 8 } ?? 0
         let avail = width - 26 - 4 - chevron.frame.width - exitWidth
         // The verb keeps its width first (layout priority); the object takes what is left.
@@ -295,7 +295,7 @@ struct ChatNativeWidgets {
             placeSymbol(&drawn, call.isRunning ? "pencil" : (file.status == .added ? "doc.badge.plus" : "pencil"), fixed(13), .secondaryLabel,
                         x: 16, width: symbolSize("pencil", fixed(13)).width, midY: mid)
             var x = 16 + symbolSize("pencil", fixed(13)).width + 6
-            let verb = text(file.status == .added ? "Created" : "Edited", UIFont.systemFont(ofSize: footnote.pointSize, weight: .medium), .secondaryLabel)
+            let verb = text(file.status == .added ? String(localized: "Created", bundle: .module) : String(localized: "Edited", bundle: .module), UIFont.systemFont(ofSize: footnote.pointSize, weight: .medium), .secondaryLabel)
             let verbSize = size(verb)
             drawn.texts.append(.init(text: verb, frame: CGRect(x: x, y: mid - verbSize.height / 2, width: verbSize.width, height: verbSize.height)))
             x += verbSize.width + 6
@@ -311,7 +311,7 @@ struct ChatNativeWidgets {
             drawn.symbols.append(.init(name: "arrow.up.right", font: arrowFont, color: .secondaryLabel,
                                        frame: CGRect(x: width - 16 - arrow.width, y: mid - arrow.height / 2, width: arrow.width, height: arrow.height)))
             drawn.hits.append(.init(frame: CGRect(x: 0, y: top, width: width, height: 44), hit: .openDiff(fileID: file.id),
-                                    label: "\(file.status == .added ? "Created" : "Edited") \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
+                                    label: ChatSpokenCounts.fileOpenDiff(created: file.status == .added, name: file.fileName, additions: file.additions, deletions: file.deletions)))
             y += 44
             // Lines: a 14 pt marker column, then the line, unwrapped.
             let preview = expanded ? edit.long : edit.short
@@ -335,7 +335,7 @@ struct ChatNativeWidgets {
                                          contentWidth: bodySize.width + 32))
             y += bodyHeight + bottom
             if preview.remaining > 0 {
-                let more = text(preview.remaining == 1 ? "Show 1 more line" : "Show \(preview.remaining) more lines",
+                let more = text(String(localized: "Show \(preview.remaining) more lines", bundle: .module),
                                 UIFont.systemFont(ofSize: footnote.pointSize, weight: .semibold), .label)
                 let moreSize = size(more)
                 drawn.texts.append(.init(text: more, frame: CGRect(x: 16, y: y + 22 - moreSize.height / 2, width: moreSize.width, height: moreSize.height)))
@@ -357,7 +357,7 @@ struct ChatNativeWidgets {
         let mid: CGFloat = 24
         placeSymbol(&drawn, "plus.forwardslash.minus", fixed(14), .label, x: 16, width: symbolSize("plus.forwardslash.minus", fixed(14)).width, midY: mid)
         var x = 16 + symbolSize("plus.forwardslash.minus", fixed(14)).width + 8
-        let title = text("\(changes.files.count) \(changes.files.count == 1 ? "file" : "files") changed", semibold, .label)
+        let title = text(String(localized: "\(changes.files.count) files changed", bundle: .module), semibold, .label)
         let titleSize = size(title)
         drawn.texts.append(.init(text: title, frame: CGRect(x: x, y: mid - titleSize.height / 2, width: titleSize.width, height: titleSize.height)))
         x += titleSize.width + 8
@@ -367,12 +367,12 @@ struct ChatNativeWidgets {
         var chevron = chevronSymbol()
         chevron.frame.origin = CGPoint(x: width - 16 - chevron.frame.width, y: mid - chevron.frame.height / 2)
         drawn.symbols.append(chevron)
-        let review = text("Review", semibold, .label)
+        let review = text(String(localized: "Review", bundle: .module), semibold, .label)
         let reviewSize = size(review)
         drawn.texts.append(.init(text: review, frame: CGRect(x: chevron.frame.minX - 8 - reviewSize.width, y: mid - reviewSize.height / 2,
                                                               width: reviewSize.width, height: reviewSize.height)))
         drawn.hits.append(.init(frame: CGRect(x: 0, y: 0, width: width, height: 48), hit: .openDiff(fileID: nil),
-                                label: "\(title.string), \(changes.additions) additions, \(changes.deletions) deletions. Review"))
+                                label: ChatSpokenCounts.review(title.string, additions: changes.additions, deletions: changes.deletions)))
         drawn.separators.append(CGRect(x: 16, y: 48, width: width - 16, height: 1 / 3.0))
         var y: CGFloat = 48 + 1 / 3.0
         let mono = UIFont.monospacedSystemFont(ofSize: subheadline.pointSize, weight: .regular)
@@ -400,7 +400,7 @@ struct ChatNativeWidgets {
             drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
                                                                      width: rowCountSize.width, height: rowCountSize.height)))
             drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .openDiff(fileID: file.id),
-                                    label: "\(file.fileName), \(file.additions) additions, \(file.deletions) deletions", file: fileIndex))
+                                    label: "\(file.fileName), \(ChatSpokenCounts.counts(additions: file.additions, deletions: file.deletions))", file: fileIndex))
             y += 44
         }
         drawn.boxes.insert(.init(frame: CGRect(x: 0, y: 0, width: width, height: y), fill: .cmuxMobileCard, radius: 20), at: 0)
@@ -422,7 +422,7 @@ struct ChatNativeWidgets {
         for (index, name) in names.enumerated() {
             placeSymbol(&drawn, name, glyphFont, .secondaryLabel, x: x, width: target, midY: target / 2)
             let hit: ChatNativeLayout.Hit = index == 0 ? .copyAnswer(symbol: drawn.symbols.count - 1) : (index == 1 ? .shareAnswer : .retry)
-            drawn.hits.append(.init(frame: CGRect(x: x, y: 0, width: target, height: target), hit: hit, label: ["Copy", "Share", "Retry"][index]))
+            drawn.hits.append(.init(frame: CGRect(x: x, y: 0, width: target, height: target), hit: hit, label: [PromptMenuText.copy, PromptMenuText.share, PromptMenuText.retry][index]))
             x += target
         }
         placeSymbol(&drawn, "ellipsis", glyphFont, .secondaryLabel, x: x, width: target, midY: target / 2)

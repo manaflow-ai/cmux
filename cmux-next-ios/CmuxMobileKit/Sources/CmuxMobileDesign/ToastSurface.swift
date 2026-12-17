@@ -28,7 +28,7 @@ private struct ToastDismissModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         dragged(content)
-            .accessibilityAction(named: Text("Dismiss")) { onDismiss() }
+            .accessibilityAction(named: Text("Dismiss", bundle: .module)) { onDismiss() }
             .onAppear {
                 guard let announcement else { return }
                 AccessibilityNotification.Announcement(announcement).post()

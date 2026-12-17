@@ -234,8 +234,8 @@ public struct ChiefControlError: Error, Sendable, Equatable, CustomStringConvert
     /// should be allowed by default.").
     public var description: String {
         switch (code, reason) {
-        case (_, "not_configured"?): return String(localized: "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.")
-        case (_, "unavailable"?): return String(localized: "Chief isn't answering on this Mac.")
+        case (_, "not_configured"?): return String(localized: "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.", bundle: .module)
+        case (_, "unavailable"?): return String(localized: "Chief isn't answering on this Mac.", bundle: .module)
         default: return message.isEmpty ? code : message
         }
     }

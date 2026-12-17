@@ -84,20 +84,20 @@ struct EarlierPromptEditSheet: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)
-                        .accessibilityLabel("Message")
+                        .accessibilityLabel(Text("Message", bundle: .module))
                         .accessibilityIdentifier("chat.editEarlier.field")
                 } footer: {
-                    Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.")
+                    Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.", bundle: .module)
                 }
             }
-            .navigationTitle("Edit Message")
+            .navigationTitle(String(localized: "Edit Message", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
+                    Button(String(localized: "Cancel", bundle: .module), systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send", systemImage: "arrow.up") { send() }
+                    Button(String(localized: "Send", bundle: .module), systemImage: "arrow.up") { send() }
                         .disabled(trimmed.isEmpty || trimmed == edit.original.trimmingCharacters(in: .whitespacesAndNewlines) || sending)
                         .accessibilityIdentifier("chat.editEarlier.send")
                 }
@@ -144,7 +144,7 @@ struct SessionStatusSheet: View {
                     CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .failed(let message):
                     ContentUnavailableView {
-                        Label("Status is unavailable", systemImage: "exclamationmark.triangle")
+                        Label(String(localized: "Status is unavailable", bundle: .module), systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(message)
                     } actions: {
@@ -160,15 +160,15 @@ struct SessionStatusSheet: View {
                                     copied = field.label
                                 } label: {
                                     LabeledContent(field.label) {
-                                        Text(copied == field.label ? String(localized: "Copied") : field.value)
+                                        Text(copied == field.label ? String(localized: "Copied", bundle: .module) : field.value)
                                             .multilineTextAlignment(.trailing)
                                             .lineLimit(3)
                                             .textSelection(.enabled)
                                     }
                                 }
                                 .tint(.primary)
-                                .accessibilityLabel(Text("\(field.label), \(field.value)"))
-                                .accessibilityHint("Copies the value")
+                                .accessibilityLabel(Text("\(field.label), \(field.value)", bundle: .module))
+                                .accessibilityHint(Text("Copies the value", bundle: .module))
                                 .accessibilityIdentifier("chat.status.\(field.label)")
                             }
                         }
@@ -176,15 +176,15 @@ struct SessionStatusSheet: View {
                     .sensoryFeedback(.success, trigger: copied)
                 }
             }
-            .navigationTitle("Session Status")
+            .navigationTitle(String(localized: "Session Status", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
+                    Button(String(localized: "Done", bundle: .module), systemImage: "checkmark") { dismiss() }
                 }
                 if case .loaded(let status) = load {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Copy All", systemImage: "doc.on.doc") {
+                        Button(String(localized: "Copy All", bundle: .module), systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = status.copyText
                             copied = ""
                         }
@@ -201,7 +201,7 @@ struct SessionStatusSheet: View {
         do {
             load = .loaded(try await store.source.sessionStatus())
         } catch {
-            load = .failed(UserFacingError.message(error, fallback: "Couldn't read the session status. Try again."))
+            load = .failed(UserFacingError.message(error, fallback: String(localized: "mobile.error.sessionStatus", defaultValue: "Couldn't read the session status. Try again.", bundle: .module)))
         }
     }
 }

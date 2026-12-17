@@ -102,7 +102,7 @@ public final class ChiefSources {
         }
     }
 
-    static let signedOutReason = String(localized: "Sign in to use Cloud Chief.")
+    static let signedOutReason = String(localized: "Sign in to use Cloud Chief.", bundle: .module)
 
     public var isCloudReady: Bool {
         if case .ready = cloudState { return true }
@@ -433,7 +433,7 @@ public final class ChiefSources {
         changeError = nil
         defer { isChanging = false }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let display = trimmed.isEmpty ? String(localized: "Chief") : trimmed
+        let display = trimmed.isEmpty ? String(localized: "Chief", bundle: .module) : trimmed
         // Home shows the new Chief at once; the read after the turn-on replaces it (``apply``).
         creatingChief = display
         let chief: CloudChief
@@ -484,12 +484,12 @@ public final class ChiefSources {
             } catch let ChiefCloudError.refused(_, code, _) where code == "revision.conflict" {
                 guard attempt == 0 else { break }
                 guard let fresh = try await listed(http).first(where: { $0.id == chief.id }) else {
-                    throw ChiefCloudError.badReply(String(localized: "This Chief is no longer on your account."))
+                    throw ChiefCloudError.badReply(String(localized: "This Chief is no longer on your account.", bundle: .module))
                 }
                 record = fresh
             }
         }
-        throw ChiefCloudError.badReply(String(localized: "This Chief changed on another device. Try again."))
+        throw ChiefCloudError.badReply(String(localized: "This Chief changed on another device. Try again.", bundle: .module))
     }
 
     private func adopt(_ chief: CloudChief, userID: String, http: ChiefCloudHTTP) {
@@ -557,7 +557,7 @@ public final class ChiefSources {
     /// the Mac Chief, and the next foreground or Home visit looks again.
     private func refused(conversation: String) {
         guard let backend = cloud.backend as? ChiefCloudBackend, backend.conversationID == conversation else { return }
-        let reason = String(localized: "Cloud Chief couldn't open your conversation.")
+        let reason = String(localized: "Cloud Chief couldn't open your conversation.", bundle: .module)
         cloudState = .unavailable(reason, nil)
         cloud.use(ChiefOfflineBackend(reason: reason))
     }
@@ -614,9 +614,9 @@ public final class ChiefSources {
         }
     }
 
-    nonisolated static let notOnThisServer = String(localized: "Cloud Chief is not available on this server.")
+    nonisolated static let notOnThisServer = String(localized: "Cloud Chief is not available on this server.", bundle: .module)
     /// The service failed (a 5xx, an unexpected status, a refused read): no status code, and a Try Again.
-    nonisolated static let unavailableNow = String(localized: "Cloud Chief isn't available right now. Try again in a moment.")
+    nonisolated static let unavailableNow = String(localized: "Cloud Chief isn't available right now. Try again in a moment.", bundle: .module)
 
     /// A well-formed agent id no account owns: the brain route answers it
     /// 403 (forbidden) where Chief brains run, and 404 where they do not.
@@ -641,7 +641,7 @@ public final class ChiefSources {
                 let probe = try await http.send("GET", "/v1/chiefs/\(probeAgent)/brain")
                 switch probe.status {
                 case 404: return .unavailable(notOnThisServer, nil, chiefs: chiefs, brains: false)
-                case 403: return .unavailable(String(localized: "You don't have a Cloud Chief yet."), .create, chiefs: chiefs, brains: true)
+                case 403: return .unavailable(String(localized: "You don't have a Cloud Chief yet.", bundle: .module), .create, chiefs: chiefs, brains: true)
                 default:
                     return .unavailable(unavailableNow, .retry, chiefs: chiefs, brains: nil)
                 }
@@ -654,13 +654,13 @@ public final class ChiefSources {
             let status = try ChiefCloudHTTP.value(brain) as? [String: Any]
             let enabled = (status?["config"] as? [String: Any])?["enabled"] as? Bool ?? false
             return enabled ? .ready(chief, chiefs: chiefs, brains: true)
-                : .unavailable(String(localized: "Cloud Chief is turned off."), .brainOff(chief), chiefs: chiefs, brains: true)
+                : .unavailable(String(localized: "Cloud Chief is turned off.", bundle: .module), .brainOff(chief), chiefs: chiefs, brains: true)
         } catch let error as ChiefCloudError {
             // No Home routes at all on this service.
             if error.status == 404 { return .unavailable(notOnThisServer, nil, chiefs: listed, brains: false) }
             // The service's own sentence for a refusal (not a 5xx); never a status or a code.
             let said = (error.status ?? 500) < 500 && UserFacingError.isProse(error.message)
-            return .unavailable(said ? String(localized: "Cloud Chief couldn't load: \(error.message)") : unavailableNow, .retry,
+            return .unavailable(said ? String(localized: "Cloud Chief couldn't load: \(error.message)", bundle: .module) : unavailableNow, .retry,
                                 chiefs: listed, brains: nil)
         } catch {
             // No network or no answer: Home says nothing (``homeNote``) and the phone looks again.
@@ -692,7 +692,7 @@ public final class ChiefSources {
             return try await create(http, displayName: displayName, first: false)
         }
         guard let chief = CloudChief.parse(value) else {
-            throw ChiefCloudError.badReply(String(localized: "The service made no chief."))
+            throw ChiefCloudError.badReply(String(localized: "The service made no chief.", bundle: .module))
         }
         if first, !(try await listed(http)).contains(where: { $0.id == chief.id }) {
             return try await create(http, displayName: displayName, first: false)

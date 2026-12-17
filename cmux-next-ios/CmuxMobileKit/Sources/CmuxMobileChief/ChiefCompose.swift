@@ -51,7 +51,7 @@ final class ChiefDirectory: ConversationDirectory, @unchecked Sendable {
         var all = [ChiefRecipient(
             contact: ConversationContact(
                 id: chiefContactID, name: identity.title, initials: identity.avatar, colorHex: "#636366",
-                handles: [ConversationContactHandle(value: String(localized: "Runs your agents"), label: "Chief", service: .iMessage)]
+                handles: [ConversationContactHandle(value: String(localized: "Runs your agents", bundle: .module), label: "Chief", service: .iMessage)]
             ),
             route: .chief(place)
         )]

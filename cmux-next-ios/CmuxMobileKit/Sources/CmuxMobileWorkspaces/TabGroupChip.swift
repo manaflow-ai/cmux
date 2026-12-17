@@ -27,7 +27,7 @@ struct TabGroupChip: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .background(Self.color(group.color), in: .capsule)
-            .accessibilityLabel("In tab group \(group.displayName)")
+            .accessibilityLabel(PlainCopy.inTabGroup(group.displayName))
     }
 
     /// The nine Mac group colors, or a custom `#RRGGBB`.

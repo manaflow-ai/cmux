@@ -32,7 +32,7 @@ public struct LocalFile: Hashable, Sendable {
         return TerminalArtifact.kind(forExtension: ext) ?? .binary
     }
 
-    public var artifact: TerminalArtifact { TerminalArtifact(reference: reference, kind: kind, detail: "Attached") }
+    public var artifact: TerminalArtifact { TerminalArtifact(reference: reference, kind: kind, detail: ArtifactsText.attached) }
 }
 
 /// Serves attachments the phone holds, decoded as the Mac's files are
@@ -95,7 +95,7 @@ public struct LocalFileArtifactSource: ArtifactSource {
         if data == nil, let fetch {
             data = await fetch(file)
             // The Mac holds it: say so, not that the phone lost it.
-            guard data != nil else { throw ArtifactUnavailable("Connect to your Mac to see \(file.name).") }
+            guard data != nil else { throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.connectToSee", defaultValue: "Connect to your Mac to see %@.", bundle: .module), file.name)) }
         }
         guard let data else { throw ArtifactUnavailable("\(file.name) isn't on this iPhone anymore.") }
         return try LinkFileArtifactSource.content(for: artifact, data: data)

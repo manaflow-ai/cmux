@@ -34,26 +34,26 @@ struct TabGroupPage: View {
             .task(id: members.isEmpty ? (source.macLinkUp ? 2 : 1) : 0) {
                 if await source.groupStaysGone(groupID) { dismiss() }
             }
-            .alert("Rename Tab Group", isPresented: $renaming) {
-                TextField(group?.name.isEmpty == false ? group?.name ?? "Name" : "Name", text: $name)
+            .alert(String(localized: "Rename Tab Group", bundle: .module), isPresented: $renaming) {
+                TextField(group?.name.isEmpty == false ? group?.name ?? "" : String(localized: "Name", bundle: .module), text: $name)
                     // Names are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("tabGroup.rename.field")
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { Task { await source.editGroup(.rename(name), group: groupID) } }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Rename", bundle: .module)) { Task { await source.editGroup(.rename(name), group: groupID) } }
                     .keyboardShortcut(.defaultAction)
             }
-            .alert("Set Tab Group Icon", isPresented: $choosingEmoji) {
-                TextField("Emoji", text: $emojiText)
-                Button("Cancel", role: .cancel) {}
-                Button("Set") {
+            .alert(String(localized: "Set Tab Group Icon", bundle: .module), isPresented: $choosingEmoji) {
+                TextField(String(localized: "mobile.workspaces.tabGroupEmoji.placeholder", defaultValue: "Emoji", bundle: .module), text: $emojiText)
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+                Button(String(localized: "Set", bundle: .module)) {
                     if let emoji = WorkspaceIcon.emoji(emojiText) { Task { await source.editGroup(.setIcon(emoji), group: groupID) } }
                 }
                 .disabled(WorkspaceIcon.emoji(emojiText) == nil)
                 .keyboardShortcut(.defaultAction)
             } message: {
-                Text("One emoji.")
+                Text("One emoji.", bundle: .module)
             }
             .sheet(isPresented: $choosingWorkspace) {
                 if let first = members.first {
@@ -68,8 +68,8 @@ struct TabGroupPage: View {
                 get: { source.pendingClose != nil },
                 set: { shown in if !shown { source.resolvePendingClose(false) } }
             )) {
-                Button("Close", role: .destructive) { source.resolvePendingClose(true) }
-                Button("Cancel", role: .cancel) { source.resolvePendingClose(false) }
+                Button(String(localized: "Close", bundle: .module), role: .destructive) { source.resolvePendingClose(true) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) { source.resolvePendingClose(false) }
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
@@ -100,13 +100,13 @@ struct TabGroupPage: View {
                         Circle().fill(TabGroupChip.color(group.color)).frame(width: 10, height: 10)
                         if let icon = group.icon { TabGroupIcon(icon: icon) }
                         Text(members.count == 1 ? "1 tab" : "\(members.count) tabs").textCase(nil)
-                        if group.isCollapsed { Text("· Collapsed on \(source.macName)").textCase(nil) }
+                        if group.isCollapsed { Text("· Collapsed on \(source.macName)", bundle: .module).textCase(nil) }
                     }
                 }
                 if source.canEditTabs {
                     appearance(group)
                     Section {
-                        Button("New Tab in Group", systemImage: "plus.square.dashed") { Task { await source.newTabInGroup(groupID) } }
+                        Button(String(localized: "New Tab in Group", bundle: .module), systemImage: "plus.square.dashed") { Task { await source.newTabInGroup(groupID) } }
                     }
                     moves
                     Section {
@@ -127,14 +127,14 @@ struct TabGroupPage: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
         } else {
-            ContentUnavailableView("No Tab Group", systemImage: "rectangle.stack",
-                                   description: Text("This group is no longer in the workspace on \(source.macName)."))
+            ContentUnavailableView(String(localized: "No Tab Group", bundle: .module), systemImage: "rectangle.stack",
+                                   description: Text("This group is no longer in the workspace on \(source.macName).", bundle: .module))
         }
     }
 
     @ViewBuilder
     private func appearance(_ group: WorkspaceTab.TabGroupRef) -> some View {
-        Section("Appearance") {
+        Section(String(localized: "Appearance", bundle: .module)) {
             Button(TabGroupEdit.rename("").title, systemImage: "pencil") {
                 // The current name, so Rename without typing keeps it.
                 name = group.name
@@ -166,7 +166,7 @@ struct TabGroupPage: View {
                         Task { await source.editGroup(.setIcon(symbol), group: groupID) }
                     }
                 }
-                Button("Emoji…", systemImage: "face.smiling") {
+                Button(String(localized: "Emoji…", bundle: .module), systemImage: "face.smiling") {
                     emojiText = ""
                     choosingEmoji = true
                 }
@@ -187,7 +187,7 @@ struct TabGroupPage: View {
     }
 
     @ViewBuilder private var moves: some View {
-        Section("Move") {
+        Section(String(localized: "Move", bundle: .module)) {
             if source.canMoveGroup(groupID, forward: false) {
                 Button(TabGroupEdit.moveLeft.title, systemImage: "arrow.left") { Task { await source.editGroup(.moveLeft, group: groupID) } }
             }

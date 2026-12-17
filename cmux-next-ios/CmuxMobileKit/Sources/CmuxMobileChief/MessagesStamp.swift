@@ -46,7 +46,7 @@ public struct MessagesStamp: Sendable {
 
     public func string(for date: Date) -> String {
         if date >= startOfToday, date < startOfTomorrow { return date.formatted(time) }
-        if date >= startOfYesterday, date < startOfToday { return String(localized: "Yesterday") }
+        if date >= startOfYesterday, date < startOfToday { return String(localized: "Yesterday", bundle: .module) }
         if date >= startOfWeek, date < startOfYesterday { return date.formatted(weekday) }
         return date.formatted(numeric)
     }
