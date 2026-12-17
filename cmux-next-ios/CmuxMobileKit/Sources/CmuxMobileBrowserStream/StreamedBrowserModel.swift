@@ -256,7 +256,10 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// started is still held to ``maxStallReconnects``, forgiven only by ``forgiveAfter`` of picture.
     @ObservationIgnored private var pictureForgivesStalls = false
     static let maxStallReconnects = 3
-    static var reconnectingText: String { String(localized: "Reconnecting browser…") }
+    /// The module's own string catalog (its tests read the translations through it).
+    static var catalogBundle: Bundle { .module }
+
+    static var reconnectingText: String { String(localized: "mobile.browser.reconnecting", defaultValue: "Reconnecting browser…", bundle: .module) }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
     /// verify/parity-mac.md): the browser reports the old history while the page loads, so
     /// until the history moved the buttons follow the step, and a second step waits for it.
@@ -581,16 +584,16 @@ public final class StreamedBrowserModel: BrowserTabState {
             // The Mac stopped this page to make room (its host limit): a shown
             // page opens again at once, never a frozen frame.
             autoReopens += 1
-            phase = .waiting(String(localized: "Reopening the page…"))
+            phase = .waiting(String(localized: "mobile.browser.reopening", defaultValue: "Reopening the page…", bundle: .module))
             connect()
         case .waitForView:
             // Opens when it is shown again (``setVisible(_:)``).
-            phase = .waiting(String(localized: "Reopening the page…"))
+            phase = .waiting(String(localized: "mobile.browser.reopening", defaultValue: "Reopening the page…", bundle: .module))
         case .offerReopen:
             canReopen = true
             phase = .waiting(code == "replaced"
-                ? String(localized: "This page is open on another device.")
-                : String(localized: "Your Mac stopped this page."))
+                ? String(localized: "mobile.browser.openElsewhere", defaultValue: "This page is open on another device.", bundle: .module)
+                : String(localized: "mobile.browser.macStopped", defaultValue: "Your Mac stopped this page.", bundle: .module))
         case .waitForLink:
             let refused = code == "unavailable" || code == "forbidden"
             phase = .waiting(refused ? reason : LinkError.reconnectingLine())
@@ -804,14 +807,14 @@ public final class StreamedBrowserModel: BrowserTabState {
             url = from
             isLoading = false
         }
-        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "Your Mac can't open this address.")
+        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "mobile.browser.cantOpenAddress", defaultValue: "Your Mac can't open this address.", bundle: .module)
     }
 
     /// Words for a refusal the Mac sent with no reason of its own.
     static func refusalText(code: String?) -> String? {
         switch code {
-        case "file_missing": String(localized: "There's no such file on this Mac.")
-        case "malformed": String(localized: "This address can't be opened.")
+        case "file_missing": String(localized: "mobile.browser.fileMissing", defaultValue: "There's no such file on this Mac.", bundle: .module)
+        case "malformed": String(localized: "mobile.browser.malformed", defaultValue: "This address can't be opened.", bundle: .module)
         default: nil
         }
     }
@@ -1137,7 +1140,7 @@ public final class StreamedBrowserModel: BrowserTabState {
             welcomed = false
             reconnecting = false
             canReopen = true
-            phase = .waiting(String(localized: "This page stopped responding."))
+            phase = .waiting(String(localized: "mobile.browser.notResponding", defaultValue: "This page stopped responding.", bundle: .module))
             return
         }
         stallReconnects += 1
@@ -1254,14 +1257,14 @@ enum LinkErrorText {
 
     static func describe(_ error: any Error) -> String {
         if let error = error as? LinkError {
-            if error.code == "no-link" { return "Not connected to the Mac" }
+            if error.code == "no-link" { return String(localized: "mobile.browser.notConnected", defaultValue: "Not connected to the Mac", bundle: .module) }
             // An older Mac's scheme list (before the shared-folder rules): say what to do.
             if error.code == "forbidden", error.message == "only http, https and about:blank load" {
-                return String(localized: "Update cmux on your Mac to open this page on your iPhone.")
+                return String(localized: "mobile.browser.updateMac", defaultValue: "Update cmux on your Mac to open this page on your iPhone.", bundle: .module)
             }
             return UserFacingError.message(error)
         }
-        return UserFacingError.message(error, fallback: "The page couldn't load. Try again.")
+        return UserFacingError.message(error, fallback: String(localized: "mobile.browser.couldntLoad", defaultValue: "The page couldn't load. Try again.", bundle: .module))
     }
 }
 

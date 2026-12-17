@@ -13,7 +13,7 @@ public struct StreamedSimulatorPage: View {
     let model: StreamedBrowserModel
     var insets: EdgeInsets
 
-    public static let unavailableText = String(localized: "Simulators aren't available from this Mac.")
+    public static let unavailableText = String(localized: "mobile.browser.simulatorsUnavailable", defaultValue: "Simulators aren't available from this Mac.", bundle: .module)
 
     public init(model: StreamedBrowserModel, insets: EdgeInsets) {
         self.model = model
@@ -38,7 +38,7 @@ public struct StreamedSimulatorPage: View {
                     retryStatus(reason)
                 }
             } else if model.phase == .connecting {
-                status(String(localized: "Opening the simulator on your Mac…"))
+                status(String(localized: "mobile.browser.openingSimulator", defaultValue: "Opening the simulator on your Mac…", bundle: .module))
             }
             if StreamedBrowserOverlay.enabled {
                 // Top left: the accessory bar (Home, Lock, keyboard) sits at the bottom.
@@ -92,9 +92,9 @@ public struct StreamedSimulatorAccessory: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            button("Home", "circle", "home") { model.pressButton("home") }
-            button("Lock", "lock", "lock") { model.pressButton("lock") }
-            button(model.wantsKeyboard ? "Hide Keyboard" : "Keyboard",
+            button(String(localized: "mobile.browser.sim.home", defaultValue: "Home", bundle: .module), "circle", "home") { model.pressButton("home") }
+            button(String(localized: "mobile.browser.sim.lock", defaultValue: "Lock", bundle: .module), "lock", "lock") { model.pressButton("lock") }
+            button(model.wantsKeyboard ? String(localized: "mobile.browser.sim.hideKeyboard", defaultValue: "Hide Keyboard", bundle: .module) : String(localized: "mobile.browser.sim.keyboard", defaultValue: "Keyboard", bundle: .module),
                    model.wantsKeyboard ? "keyboard.chevron.compact.down" : "keyboard", "keyboard") {
                 model.wantsKeyboard.toggle()
             }

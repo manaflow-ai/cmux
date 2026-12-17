@@ -232,13 +232,13 @@ public struct RemoteBrowserDialog: Sendable, Equatable {
 
     /// The alert's title: the page's origin, as the Mac's dialog names it.
     public var title: String {
-        origin.isEmpty ? String(localized: "This page says") : origin
+        origin.isEmpty ? String(localized: "mobile.browser.dialog.pageSays", defaultValue: "This page says", bundle: .module) : origin
     }
 
     /// The accepting button: OK, or Leave / Reload for a page that asks before it goes.
     public var acceptTitle: String {
-        guard kind == .beforeunload else { return String(localized: "OK") }
-        return isReload ? String(localized: "Reload") : String(localized: "Leave")
+        guard kind == .beforeunload else { return String(localized: "mobile.browser.dialog.ok", defaultValue: "OK", bundle: .module) }
+        return isReload ? String(localized: "mobile.browser.dialog.reload", defaultValue: "Reload", bundle: .module) : String(localized: "mobile.browser.dialog.leave", defaultValue: "Leave", bundle: .module)
     }
 
     /// An alert has only OK; the rest can be declined.

@@ -28,7 +28,7 @@ public struct StreamedBrowserPage: View {
     @Environment(\.openURL) private var openURL
 
     /// What the page says when the Mac cannot stream browser tabs.
-    public static let unavailableText = String(localized: "Browser tabs aren't available from this Mac.")
+    public static let unavailableText = String(localized: "mobile.browser.browserUnavailable", defaultValue: "Browser tabs aren't available from this Mac.", bundle: .module)
 
     /// Where the tab toolbar puts its floating controls at the page's bottom corners (TabsKit's
     /// Thumb Dock, the page's ‹ › at the bottom left): the Keyboard button at the bottom right
@@ -78,7 +78,7 @@ public struct StreamedBrowserPage: View {
                     status(reason)
                 }
             } else if model.phase == .connecting {
-                status(String(localized: "Loading browser session…"))
+                status(String(localized: "mobile.browser.loading", defaultValue: "Loading browser session…", bundle: .module))
             } else if let notice = model.notice {
                 refusal(notice)
             }
@@ -100,7 +100,7 @@ public struct StreamedBrowserPage: View {
                 .padding(.trailing, controls.side)
                 .padding(.bottom, controls.lift(bottomInset: insets.bottom))
                 .transition(.opacity)
-                .accessibilityLabel(Text("Keyboard"))
+                .accessibilityLabel(Text(String(localized: "mobile.browser.sim.keyboard", defaultValue: "Keyboard", bundle: .module)))
                 .accessibilityIdentifier("browser.keyboard")
             }
             if StreamedBrowserOverlay.enabled {
@@ -157,13 +157,13 @@ public struct StreamedBrowserPage: View {
         .alert(model.dialog?.dialog.title ?? "", isPresented: Binding(get: { model.dialog != nil }, set: { _ in }),
                presenting: model.dialog) { open in
             if open.dialog.kind == .prompt {
-                TextField(String(localized: "Answer"), text: $promptText)
+                TextField(String(localized: "mobile.browser.dialog.answerField", defaultValue: "Answer", bundle: .module), text: $promptText)
                     .accessibilityIdentifier("browser.dialog.field")
             }
             // Answer only the question this alert displayed. The host may replace it
             // before SwiftUI redraws; a stale tap must leave the new question unanswered.
             if open.dialog.hasCancel {
-                Button(String(localized: "Cancel"), role: .cancel) {
+                Button(String(localized: "mobile.browser.cancel", defaultValue: "Cancel", bundle: .module), role: .cancel) {
                     model.answerDialog(open.token, accept: false)
                 }
             }
@@ -183,7 +183,7 @@ public struct StreamedBrowserPage: View {
                 .font(.callout)
                 .multilineTextAlignment(.center)
             if let url = model.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                Button("Open in Safari") { openURL(url) }
+                Button(String(localized: "mobile.browser.openInSafari", defaultValue: "Open in Safari", bundle: .module)) { openURL(url) }
                     .buttonStyle(.glass)
                     .accessibilityIdentifier("browser.openInSafari")
             }
@@ -201,7 +201,7 @@ public struct StreamedBrowserPage: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Reopen") { model.reopen() }
+            Button(String(localized: "mobile.browser.reopen", defaultValue: "Reopen", bundle: .module)) { model.reopen() }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("browser.reopen")
         }
@@ -224,7 +224,7 @@ public struct StreamedBrowserPage: View {
         .padding(.horizontal, 16).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityIdentifier("browser.refused")
-        .accessibilityHint(Text("Dismisses this message"))
+        .accessibilityHint(Text(String(localized: "mobile.browser.dismissHint", defaultValue: "Dismisses this message", bundle: .module)))
     }
 
     private func status(_ text: String) -> some View {
@@ -258,9 +258,9 @@ struct StreamedBrowserOverlay: View {
         TimelineView(.animation) { context in
             let meter = model.meter
             VStack(alignment: .leading, spacing: 1) {
-                Text("phone \(Self.clock(context.date))")
-                Text("\(meter.fps) fps · \(meter.kbps) kbps · \(meter.width)×\(meter.height) · \(meter.carrier)")
-                Text("latency \(meter.latencyMillis.map { String(format: "%.0f", $0) } ?? "–") ms · decode \(String(format: "%.1f", meter.decodeMillis)) ms")
+                Text(verbatim: "phone \(Self.clock(context.date))")
+                Text(verbatim: "\(meter.fps) fps · \(meter.kbps) kbps · \(meter.width)×\(meter.height) · \(meter.carrier)")
+                Text(verbatim: "latency \(meter.latencyMillis.map { String(format: "%.0f", $0) } ?? "–") ms · decode \(String(format: "%.1f", meter.decodeMillis)) ms")
             }
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white)
@@ -785,7 +785,7 @@ final class StreamView: UIView, UIKeyInput, UIContextMenuInteractionDelegate {
     private func menuElements(_ open: StreamedBrowserModel.OpenMenu?) -> [UIMenuElement] {
         let rows = open?.menu.phoneItems ?? []
         guard let open, !rows.isEmpty else {
-            return [UIAction(title: String(localized: "No actions for this spot"), attributes: .disabled) { _ in }]
+            return [UIAction(title: String(localized: "mobile.browser.noActions", defaultValue: "No actions for this spot", bundle: .module), attributes: .disabled) { _ in }]
         }
         return Self.sections(rows) { [weak self] id in self?.model.choose(.command(id), in: open.token) }
     }
@@ -1004,12 +1004,12 @@ struct StreamedSelectSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel")) { choose(.cancel) }
+                    Button(String(localized: "mobile.browser.cancel", defaultValue: "Cancel", bundle: .module)) { choose(.cancel) }
                         .accessibilityIdentifier("browser.select.cancel")
                 }
                 if open.menu.multiple {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Done")) { choose(.indices(picked.sorted())) }
+                        Button(String(localized: "mobile.browser.done", defaultValue: "Done", bundle: .module)) { choose(.indices(picked.sorted())) }
                             .accessibilityIdentifier("browser.select.done")
                     }
                 }
