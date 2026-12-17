@@ -359,8 +359,10 @@ public final class AcpmuxHub {
     /// `gate` says this phone's own check of the Mac passed; when it fails the channel just closes.
     public func bind(_ channel: (any LinkChannel)?, requestTimeout: Duration = .seconds(20),
                      until gate: (@Sendable () async -> Bool)? = nil) async {
-        catchUpGeneration &+= 1
-        pendingCatchUpPages.removeAll(keepingCapacity: true)
+        if channel == nil {
+            catchUpGeneration &+= 1
+            pendingCatchUpPages.removeAll(keepingCapacity: true)
+        }
         // The list kept by the last run is read first (a launch's first bind only): the watch
         // below follows from its position.
         if channel != nil, let restoring = listRestoring { await restoring.value }
@@ -497,7 +499,8 @@ public final class AcpmuxHub {
                 // The list was followed from the position held, not read (`list_follow` has the rows).
                 "followed": .flag(followed != nil),
             ], detail: capabilities.sorted().joined(separator: ","))
-            for source in liveSources { source.linkUp() }
+            let pendingApplied = await applyPendingCatchUpPages()
+            for source in liveSources where !pendingApplied.contains(source.sessionID) { source.linkUp() }
             openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let followed {
@@ -663,7 +666,7 @@ public final class AcpmuxHub {
     public func source(sessionID: String, summary: AgentSessionSummary) -> AcpmuxSessionSource {
         let existing = (sources[sessionID] ?? []).compactMap(\.source)
         if let source = existing.last(where: { !$0.replay.requiresResync }) { return source }
-        let pending = pendingCatchUpPages.removeValue(forKey: sessionID)
+        let pending = pendingCatchUpPages[sessionID]
         let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary, pendingPage: pending)
         sources[sessionID] = (existing + [source]).map { WeakSource(source: $0) }
         // An open chat stays held (MEM-CAP): one the hub does not hold is read by id.
@@ -1032,6 +1035,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
     private var attaching = false
     fileprivate var canApplyCatchUpPage: Bool { hub != nil && !attached && !attaching && !restoring }
+    fileprivate var canRetainCatchUpPage: Bool { hub != nil && !attached && !isGone }
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
     private var questions: [String: AgentQuestion] = [:]
@@ -1099,7 +1103,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     let applied = await self.applyCatchUpPage(pendingPage.result)
-                    if !applied, !self.attached, !self.attaching { self.linkUp() }
+                    if applied { self.hub?.discardPendingCatchUpPage(sessionID: self.sessionID, generation: pendingPage.generation) }
                 }
             } else {
                 linkUp()
@@ -3018,7 +3022,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         held = []
         linkUp()
-        return false
+        return true
     }
 
     /// Applies a catch-up's pages. False when it caught up or ended (failed: a retry is

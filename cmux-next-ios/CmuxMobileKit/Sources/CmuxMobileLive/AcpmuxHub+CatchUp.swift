@@ -49,19 +49,33 @@ extension AcpmuxHub {
             let sources = liveSources.filter { $0.sessionID == page.sessionID }
             let eligible = sources.filter(\.canApplyCatchUpPage)
             if eligible.isEmpty {
-                pendingCatchUpPages[page.sessionID] = PendingCatchUpPage(
-                    sessionID: page.sessionID, result: page.result, throughSeq: page.throughSeq,
-                    hasMore: page.hasMore, olderBefore: page.olderBefore, generation: generation)
+                if sources.isEmpty || sources.contains(where: \.canRetainCatchUpPage) {
+                    pendingCatchUpPages[page.sessionID] = page
+                }
                 continue
             }
             for source in eligible where await source.applyCatchUpPage(page.result) {
                 applied.insert(page.sessionID)
+            }
+            if applied.contains(page.sessionID) {
+                pendingCatchUpPages.removeValue(forKey: page.sessionID)
+            } else {
+                pendingCatchUpPages[page.sessionID] = page
             }
         }
         if !applied.isEmpty {
             log.info("catch-up applied \(applied.count, privacy: .public) of \(pendingPages.count, privacy: .public) chat pages")
         }
         return applied
+    }
+
+    fileprivate func applyPendingCatchUpPages() async -> Set<String> {
+        await applyCatchUp(chatList: nil, pendingPages: Array(pendingCatchUpPages.values))
+    }
+
+    fileprivate func discardPendingCatchUpPage(sessionID: String, generation: Int) {
+        guard pendingCatchUpPages[sessionID]?.generation == generation else { return }
+        pendingCatchUpPages.removeValue(forKey: sessionID)
     }
 
     /// The catch-up's `_acpmux/watch` result into `sessions`.
