@@ -6599,7 +6599,7 @@ jobs:
           OUTCOME: ${{ steps.crash-gate.outcome }}
           COMPILE: ${{ needs.cmux-scheme-compile.result }}
           FULL_CI: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
-        run: bash scripts/ci/cmux-next-steps/crash-result.sh
+        run: bash scripts/cmux-next/crash-result.sh
 
   # Why: 2026-11-24-crash-ends-app-1.md, note-80
 

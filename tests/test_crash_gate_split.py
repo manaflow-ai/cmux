@@ -11,7 +11,7 @@ import os, pathlib, re, stat, subprocess, tarfile, tempfile, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
-RESULT = ROOT / "scripts/ci/cmux-next-steps/crash-result.sh"
+RESULT = ROOT / "scripts/cmux-next/crash-result.sh"
 
 
 def run(mode, tmp, launchctl_ok=True):
@@ -116,7 +116,7 @@ class GateRunnerTests(unittest.TestCase):
 
     def test_a_push_the_gate_is_kept_off_is_no_red(self):
         job = job_text("crash-ends-app")
-        self.assertIn("run: bash scripts/ci/cmux-next-steps/crash-result.sh", job)
+        self.assertIn("run: bash scripts/cmux-next/crash-result.sh", job)
         script = RESULT.read_text()
         for off, code in (("false", 0), ("true", 1)):
             env = dict(os.environ, OUTCOME="", COMPILE="success", OFF_PUSH=off)
