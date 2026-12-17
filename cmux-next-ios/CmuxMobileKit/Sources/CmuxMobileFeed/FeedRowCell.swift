@@ -875,13 +875,17 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return formatter
     }()
 
-    static func relativeTime(_ date: Date, now: Date) -> String {
+    /// The row's age in the reader's language: "now", "3m", "2h", "1d" in English, "jetzt", "3 Min.", "2 Std."
+    /// in German. Foundation's formatters carry every language's short forms; hand-built English suffixes
+    /// read "1m" in German and Latin letters in Arabic.
+    static func relativeTime(_ date: Date, now: Date, locale: Locale = .autoupdatingCurrent) -> String {
         let seconds = Int(now.timeIntervalSince(date))
+        let formatters = AgeFormatters.shared(for: locale)
         switch seconds {
-        case ..<45: return "now"
-        case ..<3600: return "\(max(1, seconds / 60))m"
-        case ..<86_400: return "\(seconds / 3600)h"
-        default: return "\(seconds / 86_400)d"
+        case ..<45: return formatters.now
+        case ..<3600: return formatters.short(max(1, seconds / 60), .minute)
+        case ..<86_400: return formatters.short(seconds / 3600, .hour)
+        default: return formatters.short(seconds / 86_400, .day)
         }
     }
 }
@@ -1448,3 +1452,43 @@ enum FeedCellTiming {
 }
 #endif
 #endif
+
+/// The formatters behind `FeedRowCell.relativeTime`, made once per language: every visible row's age is
+/// redrawn each half minute.
+@MainActor
+final class AgeFormatters {
+    private static var cache: [String: AgeFormatters] = [:]
+
+    static func shared(for locale: Locale) -> AgeFormatters {
+        if let made = cache[locale.identifier] { return made }
+        let made = AgeFormatters(locale: locale)
+        cache[locale.identifier] = made
+        return made
+    }
+
+    let now: String
+    private let formatter = DateComponentsFormatter()
+
+    private init(locale: Locale) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        formatter.calendar = calendar
+        formatter.unitsStyle = .abbreviated
+        formatter.maximumUnitCount = 1
+        let relative = RelativeDateTimeFormatter()
+        relative.locale = locale
+        relative.dateTimeStyle = .named
+        now = relative.localizedString(fromTimeInterval: 0)
+    }
+
+    func short(_ count: Int, _ unit: NSCalendar.Unit) -> String {
+        formatter.allowedUnits = unit
+        var parts = DateComponents()
+        switch unit {
+        case .minute: parts.minute = count
+        case .hour: parts.hour = count
+        default: parts.day = count
+        }
+        return formatter.string(from: parts) ?? "\(count)"
+    }
+}

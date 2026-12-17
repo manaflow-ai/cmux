@@ -1,0 +1,9 @@
+{
+  "id": "feed-age-localized",
+  "title": "A Feed row's age (now, 3m, 2h) reads in the reader's language, and as before in English",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileLiveTests/FeedAgeLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+  ]
+}
