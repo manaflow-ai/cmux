@@ -73,7 +73,6 @@ impl ServiceConfig {
             chief_socket: None,
             browser: crate::browser::BrowserConfig::default(),
             surface: Default::default(),
-            viewport_sync: None,
         }
     }
 }
