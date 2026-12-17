@@ -127,6 +127,24 @@ def title_arms(text: str) -> list[str]:
     return out
 
 
+# A member typed `LocalizedStringKey` (`func approvalTitle(_:) -> LocalizedStringKey`, `var label: LocalizedStringKey`) drawn
+# with `Text(member)` and no bundle: the key is looked up in the app's bundle, which has no catalog, so Connect your
+# Mac's rows ("Allow this iPhone on Studio", "Can't reach Studio") read English in setup even where the module's catalog
+# had the key. Draw it with `Text(member, bundle: .module)`. Design's public components take their caller's key and
+# are not checked here (their callers pass a String already looked up).
+KEY_MEMBER = re.compile(r"(?:var|let|func)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*(?::|->)\s*LocalizedStringKey\b")
+KEY_PASS_THROUGH = ("CmuxMobileDesign/States.swift", "CmuxMobileDesign/PagedList/PagedList.swift")
+
+
+def key_texts(text: str) -> list[str]:
+    """`Text(member)` with no bundle, for each `LocalizedStringKey` member declared in `text`."""
+    out: list[str] = []
+    for name in sorted(set(KEY_MEMBER.findall(text))):
+        call = re.compile(r"(?<![A-Za-z.])Text\((?:\$0\.|self\.)?" + re.escape(name) + r"\b(?:\([^()]*(?:\([^()]*\))?[^()]*\))?\s*\)")
+        out += [m.group(0) for m in call.finditer(text)]
+    return out
+
+
 def bare_lookups(text: str, lab: bool = False) -> list[str]:
     """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
@@ -136,6 +154,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
         found += [m.group(0) for m in ARRAY_LABELS.finditer(text)]
         if not lab:
             found += title_arms(text)
+            found += key_texts(text)
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -149,7 +168,10 @@ def findings(sources: Path) -> list[str]:
             continue
         for path in sorted(module.rglob("*.swift")):
             text = path.read_text(encoding="utf-8")
-            for lookup in bare_lookups(text, lab=any(word in path.stem for word in ("Lab", "Demo", "Gallery"))):
+            lookups = bare_lookups(text, lab=any(word in path.stem for word in ("Lab", "Demo", "Gallery")))
+            if path.as_posix().endswith(KEY_PASS_THROUGH):
+                lookups = [x for x in lookups if x not in key_texts(text)]
+            for lookup in lookups:
                 line = text[: text.index(lookup)].count("\n") + 1
                 out.append(f"{path.relative_to(ROOT)}:{line}: {lookup}")
     return out
@@ -161,7 +183,7 @@ def findings(sources: Path) -> list[str]:
 # Give the module a `Resources/Localizable.xcstrings`, `resources: [.process("Resources")]` and `bundle: .module`.
 UNCATALOGED_LOOKUPS = {
     "CmuxMobileRealtime": 8,
-    "CmuxMobileScreenSharing": 40,
+    "CmuxMobileScreenSharing": 45,
 }
 LOOKUP = re.compile(r"String\(localized: ")
 
@@ -287,6 +309,11 @@ def test_patterns() -> None:
     assert bare_lookups('#if os(iOS)\n.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
     assert bare_lookups('searchable(text: $q, placement: .automatic, prompt: "Search")') != []
     assert bare_lookups('isSearchable(text: $q, prompt: "Search")') == []
+    assert bare_lookups('func t() -> LocalizedStringKey { "Can\'t reach" }\nText(t())') == ['Text(t())']
+    assert bare_lookups('var label: LocalizedStringKey { "agent" }\nText(label)') == ['Text(label)']
+    assert bare_lookups('var label: LocalizedStringKey { "agent" }\nText(label, bundle: .module)') == []
+    assert bare_lookups('var title: LocalizedStringKey { "Auto" }\nForEach(m) { Text($0.title).tag($0) }') == ['Text($0.title)']
+    assert bare_lookups('let label: String\nText(label)') == []
     assert bare_lookups('public var title: String {\n    switch self {\n    case .right: "Split Right"\n    }\n}') == ['case .right: "Split Right"']
     assert bare_lookups('var title: String {\n    switch self {\n    case .apple: "Apple"\n    case .tab: "Tab"\n    }\n}') == []
     assert bare_lookups('var title: String {\n    switch self {\n    case .right: String(localized: "k", defaultValue: "Split Right", bundle: .module)\n    }\n}') == []

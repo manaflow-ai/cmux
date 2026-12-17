@@ -177,11 +177,11 @@ public struct ConnectMacSteps: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(approvalTitle(approval))
+                    Text(approvalTitle(approval), bundle: .module)
                         .font(theme.type.rowSubtitle.weight(approval.state == .connecting ? .regular : .semibold))
                         .foregroundStyle(approval.state == .connecting ? theme.colors.label2 : theme.colors.label)
                     if let detail = approvalDetail(approval) {
-                        Text(detail)
+                        Text(detail, bundle: .module)
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.label2)
                     }

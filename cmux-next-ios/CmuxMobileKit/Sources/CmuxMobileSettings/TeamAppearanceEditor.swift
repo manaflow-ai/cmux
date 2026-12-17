@@ -258,7 +258,7 @@ public struct TeamAppearanceEditor: View {
                 }
             }
             .background(Self.boxBackground, in: .rect(cornerRadius: theme.metrics.inputRadius, style: .continuous))
-            Text(footer)
+            Text(footer, bundle: .module)
                 .font(theme.type.meta)
                 .foregroundStyle(theme.colors.label2)
                 .padding(.horizontal, 16)
@@ -300,7 +300,7 @@ public struct TeamAppearanceEditor: View {
             .accessibilityIdentifier("teamAppearance.iconMode")
         } else {
             Picker(String(localized: "Icon", bundle: .module), selection: $mode) {
-                ForEach(GlyphMode.allCases) { Text($0.title).tag($0) }
+                ForEach(GlyphMode.allCases) { Text($0.title, bundle: .module).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding(12)
@@ -309,7 +309,7 @@ public struct TeamAppearanceEditor: View {
     }
 
     private func sectionHeader(_ title: LocalizedStringKey) -> some View {
-        Text(title)
+        Text(title, bundle: .module)
             .font(theme.type.meta)
             .foregroundStyle(theme.colors.label2)
             .padding(.leading, 16)

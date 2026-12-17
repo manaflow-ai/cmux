@@ -1,0 +1,11 @@
+{
+  "id": "connect-mac-approval-localized",
+  "title": "On a German phone Connect your Mac's approval row reads German (Erlaube dieses iPhone auf Studio, Studio nicht erreichbar), not English",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileAgentChatTests/ConnectMacApprovalLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncomingCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TeamAppearanceEditor.swift"
+  ]
+}

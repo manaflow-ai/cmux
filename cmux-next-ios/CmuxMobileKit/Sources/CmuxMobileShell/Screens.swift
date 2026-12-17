@@ -29,7 +29,7 @@ struct ScreenTitle: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Text(title).font(theme.type.screenTitle).foregroundStyle(theme.colors.label)
+            Text(title, bundle: .module).font(theme.type.screenTitle).foregroundStyle(theme.colors.label)
         }
     }
 }

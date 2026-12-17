@@ -252,7 +252,7 @@ struct AgentIncomingChip: View {
     let label: LocalizedStringKey
 
     var body: some View {
-        Text(label)
+        Text(label, bundle: .module)
             .font(.caption2.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
