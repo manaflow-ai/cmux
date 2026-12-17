@@ -25,7 +25,9 @@ public nonisolated enum ClassicUpgradeDefaults {
     }
 
     /// Classic's default key for each action both apps have whose NEXT default differs (classic
-    /// `KeyboardShortcutSettings.swift` against the action catalog), in cmux.json's binding form. Left out: keys NEXT
+    /// `KeyboardShortcutSettings.swift` at v0.65.2.2 against the action catalog, classic ids through the catalog's
+    /// legacy aliases), in cmux.json's binding form. Classic's Toggle File Explorer key (Opt-Cmd-B) is already NEXT's
+    /// Toggle Right Dock. Left out: keys NEXT
     /// reserves (Cmd-J, the leader), keys NEXT gives another action in one context (Cmd-[ / Cmd-], Cmd-K, Cmd-L,
     /// Cmd-Ctrl-=), Cmd-T (terminal-first already opens a terminal with it), and classic's unbound defaults (NEXT's
     /// extra keys stay).
@@ -39,6 +41,8 @@ public nonisolated enum ClassicUpgradeDefaults {
         Key("splitBrowserRight", "cmd+opt+d"),
         Key("splitBrowserDown", "cmd+shift+opt+d"),
         Key("openDiffViewer", "cmd+shift+ctrl+d"),
+        // Classic's Focus Right Sidebar is NEXT's Focus Dock (its right sidebar is the right dock).
+        Key("window.focusDock", "cmd+shift+e"),
     ]
 }
 
