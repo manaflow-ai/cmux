@@ -3289,6 +3289,11 @@ jobs:
           [ "$got" = "$WANT_SHA256" ] || { echo "::error::Signing input digest mismatch"; exit 1; }
           tar -xf "$t"
           echo 'CMUX_SIGNER_INPUTS_ADMITTED=true' >> "$GITHUB_ENV"
+      - name: Lay ci-stable scripts/ci in signer controls (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: .nightly-signing-control
+          pin: ${{ vars.CI_INFRA_PIN }}
       - *ci-infra-scripts
       - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
