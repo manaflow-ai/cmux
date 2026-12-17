@@ -86,7 +86,7 @@ public struct ArtifactPreview: View {
                     headline: artifact.kind == .directory ? String(localized: "Can't open this folder", bundle: .module) : String(localized: "Can't open this file", bundle: .module),
                     systemImage: "exclamationmark.triangle", name: artifact.name, message: error.localizedDescription
                 ) {
-                    RetryButton(LocalizedStringKey(String(localized: "Try Again", bundle: .module))) {
+                    RetryButton("Try Again", bundle: .module) {
                         content = nil
                         attempt += 1
                     }

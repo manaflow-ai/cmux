@@ -145,6 +145,23 @@ def key_texts(text: str) -> list[str]:
     return out
 
 
+# A function that returns a tuple with a `LocalizedStringKey` label (`-> (title: LocalizedStringKey, id: String)?`) whose
+# label is then drawn with `Button(x.title)` or `Text(x.title)` and no bundle: both look up in the app's bundle, which
+# has no catalog (2026-12-17: Connect your Mac's "Try Again" and "Ask Again" read English on a German phone).
+# `Button { } label: { Text(x.title, bundle: .module) }`.
+KEY_TUPLE = re.compile(r"->\s*\(([^()]*\bLocalizedStringKey\b[^()]*)\)")
+
+
+def key_tuple_labels(text: str) -> list[str]:
+    """`Button(x.label)` or `Text(x.label)` with no bundle, for a `LocalizedStringKey` label of a returned tuple."""
+    labels = {m.group(1) for t in KEY_TUPLE.findall(text) for m in re.finditer(r"(\w+)\s*:\s*LocalizedStringKey\b", t)}
+    out: list[str] = []
+    for label in sorted(labels):
+        call = re.compile(r"(?<![A-Za-z.])(?:Button|Text)\([a-z][A-Za-z0-9_]*\." + re.escape(label) + r"\s*\)")
+        out += [m.group(0) for m in call.finditer(text)]
+    return out
+
+
 def bare_lookups(text: str, lab: bool = False) -> list[str]:
     """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
@@ -155,6 +172,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
         if not lab:
             found += title_arms(text)
             found += key_texts(text)
+            found += key_tuple_labels(text)
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -321,6 +339,10 @@ def test_patterns() -> None:
     assert bare_lookups('.searchable(text: $q, placement: .automatic, prompt: "Search")') != []
     assert bare_lookups('.searchable(text: $q, prompt: String(localized: "a", defaultValue: "Search", bundle: .module))') == []
     assert bare_lookups('.searchable(text: $q, prompt: "Search chats")', lab=True) == []
+    act = 'func act(_ a: A) -> (title: LocalizedStringKey, id: String)? { ("Try Again", "x") }\n'
+    assert bare_lookups(act + 'if let action = act(a) { Button(action.title) { go() } }') == ['Button(action.title)']
+    assert bare_lookups(act + 'Button { go() } label: { Text(action.title, bundle: .module) }') == []
+    assert bare_lookups('func f() -> (title: String, id: String) { ("a", "b") }\nButton(action.title) { }') == []
 
 
 def main() -> int:

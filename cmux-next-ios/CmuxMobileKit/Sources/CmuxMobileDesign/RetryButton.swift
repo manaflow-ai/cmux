@@ -26,9 +26,11 @@ public struct RetryButton: View {
     @State private var isRetrying = false
     @State private var taps = 0
 
-    /// `title` defaults to "Retry"; pass the surface's own wording ("Try Again").
-    public init(_ title: LocalizedStringKey? = nil, style: Style = .capsule, action: @escaping @MainActor () async -> Void) {
-        self.title = title.map { Text($0) }
+    /// `title` defaults to "Retry"; pass the surface's own wording ("Try Again"). The key resolves in
+    /// `bundle`, this module's catalog unless the caller names its own: a bare `Text(key)` looked in
+    /// the app bundle, which has no catalog, so "Try Again" read English on every phone.
+    public init(_ title: LocalizedStringKey? = nil, bundle: Bundle? = nil, style: Style = .capsule, action: @escaping @MainActor () async -> Void) {
+        self.title = title.map { Text($0, bundle: bundle ?? .module) }
         self.style = style
         self.action = action
     }

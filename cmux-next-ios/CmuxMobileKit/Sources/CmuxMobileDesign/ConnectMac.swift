@@ -189,7 +189,7 @@ public struct ConnectMacSteps: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("connect-mac.mac.\(approval.state.key)")
                 if let action = approvalAction(approval), let askAgain {
-                    Button(action.title) { askAgain(approval.id) }
+                    Button { askAgain(approval.id) } label: { Text(action.title, bundle: .module) }
                         .buttonStyle(.cmuxPressFill)
                         .font(theme.type.meta.weight(.semibold))
                         .foregroundStyle(theme.colors.label)

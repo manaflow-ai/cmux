@@ -1,0 +1,10 @@
+{
+  "id": "retry-button-localized",
+  "title": "On a German phone every Try Again (RetryButton, Connect your Mac's row) and Connect your Mac's Ask Again read German (Erneut versuchen, Erneut fragen), not English",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileAgentChatTests/ConnectMacApprovalLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/RetryButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift"
+  ]
+}
