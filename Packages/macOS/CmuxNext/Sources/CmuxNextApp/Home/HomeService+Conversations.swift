@@ -155,30 +155,12 @@ extension HomeService {
         return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
     }
 
-    var localAvatarIDs: Set<String> {
-        Set(homeStore.rows.filter { !isCloudConversation($0.id) }
-            .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
-    }
-
-    /// Keep the last faces through a reconnect. A read from the previous owner cannot win.
-    func refreshChiefAvatars() {
-        avatarRead?.cancel()
-        guard let connection else { return }
-        let chiefs = localAvatarIDs
-        guard !chiefs.isEmpty else { return }
-        let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
-                                      registry: DaemonChiefAvatarRegistry(connection: connection))
-        let previous = directory.chiefAvatars
-        // task-owner: one cache check and registry read, cancelled when the owner or roster changes
-        avatarRead = Task { [weak self] in
-            let cached = await HomeChiefAvatars.available(previous)
-            guard !Task.isCancelled, connection === self?.connection else { return }
-            if cached != previous, self?.directory.chiefAvatars == previous {
-                self?.directory.chiefAvatars = cached
-            }
-            let avatars = await reader.read(chiefs: chiefs, retaining: cached)
-            guard let self, !Task.isCancelled, connection === self.connection, directory.chiefAvatars != avatars else { return }
-            directory.chiefAvatars = avatars
+    func followChiefAvatars() {
+        directory.followChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
+                                     connection: { [weak self] in self?.connection }) { [weak self] in
+            guard let self else { return [] }
+            return Set(homeStore.rows.filter { !isCloudConversation($0.id) }
+                .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
         }
     }
 

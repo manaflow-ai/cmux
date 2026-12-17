@@ -384,7 +384,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // Each Chief's tile reads its own brain home: this re-reads them, so only the
         // Chief whose picture changed draws differently (cx-327wl).
         settingsView.onAvatar = { [weak self, weak service] in
-            if self?.control.isCloud == true { self?.loadAvatar() } else { service?.refreshChiefAvatars() }
+            if self?.control.isCloud == true { self?.loadAvatar() } else { service?.directory.refreshChiefAvatars() }
         }
         // A new engine of this Chief: the Home list's badge follows it.
         settingsView.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }
@@ -472,32 +472,13 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         let files = HomeChiefFiles(muxHome: control.brainHome)
         let store = pictureStore()
         card.setPictureStore(store)
-        let service = control.services.home
-        // task-owner: this view, replaced when the conversation changes owner or Chief
-        headerAvatarWatch = Task { [weak self, weak service] in
-            if let chief = store?.chief {
-                for await face in ObservationStream({ [weak service] in service?.chiefFace(of: chief) }) {
-                    guard !Task.isCancelled, self != nil else { return }
-                    await self?.displayAvatar(HomeChiefAvatars.headerAvatar(face: face))
-                }
-            } else {
-                await self?.displayAvatar(HomeChiefAvatars.headerAvatar(files: files))
-            }
+        headerAvatarWatch = control.services.home.directory.watchChiefHeader(chief: store?.chief, files: files) { [weak self] picture, text in
+            guard let self else { return }
+            transcript.setChiefAvatar(picture: picture, text: text)
+            card.setAvatar(picture: picture, text: text ?? transcript.shownMonogram)
+            (control.services.pages.provider(.chiefComputer) as? ChiefComputerPages)?
+                .setAvatar(conversation: control.conversation.rawValue, picture: picture, text: text)
         }
-    }
-
-    private func displayAvatar(_ avatar: (text: String?, picture: Data?)) async {
-        let data = avatar.picture
-        // task-owner: one decode, discarded if the host switched during the read
-        let decoded = await Task.detached(priority: WorkPriority.userBlocking.taskPriority) { data.flatMap(HomePictureDecode.firstFrame) }.value
-        guard !Task.isCancelled else { return }
-        let picture = decoded.map { NSImage(cgImage: $0, size: .zero) }
-        let text = avatar.text  // nil: the header and the hero draw the name's monogram (CH)
-        transcript.setChiefAvatar(picture: picture, text: text)  // the header and the first-run hero
-        card.setAvatar(picture: picture, text: text ?? transcript.shownMonogram)
-        // The expanded computer page shows the same face.
-        (control.services.pages.provider(.chiefComputer) as? ChiefComputerPages)?
-            .setAvatar(conversation: control.conversation.rawValue, picture: picture, text: text)
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
