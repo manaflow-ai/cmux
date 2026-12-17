@@ -155,11 +155,14 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
     let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
 
-    for (prompt_id, expected_results) in [("p-stuck-1", 2), ("p-stuck-2", 4)] {
+    for prompt_id in ["p-stuck-1", "p-stuck-2"] {
         c.send(method::SESSION_PROMPT, prompt(&id, "codex-stuck-turn", Some(prompt_id))).await;
         active_turn_was_recorded(&active_turns).await;
+        let retry_id = format!("{prompt_id}~resume-1");
         until(&hub, &id, "the stuck turn was reconciled and retried", Some(&trace), || {
-            records(&hub, &id, "turn_result").len() == expected_results
+            records(&hub, &id, "turn_result")
+                .iter()
+                .any(|result| result["promptId"] == retry_id && result["status"] == "completed")
         })
         .await;
     }
