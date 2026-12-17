@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50107488007",
+  "recorded_at": "2026-12-17T17:08:13Z",
+  "reason": "cmux-tui 34b6e7fb849d changes the image's cmux-tui (pinned e203c93e7196)",
+  "dry_run": false,
+  "cmux_tui": "34b6e7fb849d25377d7a5689f8750a338fd7349a",
+  "fixes": [
+    {
+      "sha": "34b6e7fb849d25377d7a5689f8750a338fd7349a",
+      "mergedAt": "2026-12-17T08:46:14-08:00",
+      "subject": "Fix remote lane death routing from stale host progress (#82068)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T17:08:13Z",
+    "snapshot_id": "sh-f8d6221ebff94ba9ac32d307e0b778e5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50107488007): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cc6445244d3a9ca97eaddf7f87b9b98f731ba438",
+    "image": "cloud-native-auto-34b6e7fb-50107488007-1",
+    "revision": "ci-50107488007-1",
+    "at": "2026-12-17T17:08:13Z"
+  },
+  "rolled_back": false
+}
