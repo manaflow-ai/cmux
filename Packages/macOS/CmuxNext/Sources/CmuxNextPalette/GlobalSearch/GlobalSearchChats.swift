@@ -73,11 +73,15 @@ public struct GlobalSearchChatSource {
         public let show: String
         public let copyLine: String
         public let noMatches: String
+        /// The subtitle's word for a match in a browser page's text, and in a file tab's file.
+        public let pageText: String
+        public let fileText: String
         public let limited: @MainActor @Sendable (Int) -> String
         public let unreadable: @MainActor @Sendable (Int) -> String
         public let matches: @MainActor @Sendable (Int) -> String
 
         public init(prompt: String, show: String, copyLine: String, noMatches: String,
+                    pageText: String = "Page", fileText: String = "File",
                     limited: @escaping @MainActor @Sendable (Int) -> String,
                     unreadable: @escaping @MainActor @Sendable (Int) -> String,
                     matches: @escaping @MainActor @Sendable (Int) -> String) {
@@ -85,6 +89,8 @@ public struct GlobalSearchChatSource {
             self.show = show
             self.copyLine = copyLine
             self.noMatches = noMatches
+            self.pageText = pageText
+            self.fileText = fileText
             self.limited = limited
             self.unreadable = unreadable
             self.matches = matches

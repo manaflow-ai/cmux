@@ -31,7 +31,9 @@ extension TerminalHandlers {
             case .page, .conversation:
                 guard let home = home(content) else { return ctx.refuse(RefusalStrings.notATerminal) }
                 home.showFind(text: invocation["text"]?.stringValue, takeFocus: invocation.allowsViewChange)
-            case .browser:
+            case .browser(let entry):
+                // A text argument (Search All Windows, the CLI) seeds the bar and finds it.
+                if let text = invocation["text"]?.stringValue, !text.isEmpty { entry.chrome?.showFindBar(seed: text) }
                 guard let window = ctx.services.windowController(showing: pane) else { return }
                 window.focus.send(.focusPane(pane.paneKey, source: .intent))
                 window.focus.send(.focusTarget(.findBar, source: .intent))

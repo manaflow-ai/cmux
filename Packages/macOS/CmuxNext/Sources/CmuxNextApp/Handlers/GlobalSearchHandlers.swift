@@ -2,6 +2,8 @@ import CmuxHomeCore
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentLanes
+import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextDaemon
 import CmuxNextPalette
 import CmuxNextWindowRules
@@ -11,18 +13,22 @@ import Foundation
 /// across every tab on every machine, in all windows and in workspaces no
 /// window shows: tab titles and places, terminal history and screens,
 /// transcripts of Claude Code and Codex sessions in terminals on this Mac,
+/// loaded browser pages' text, markdown and code file tabs' files,
 /// agent chats (open, closed, evicted and remote/peer acpmux sessions plus
 /// indexed local harness chats), and Home/Chief conversations. An optional
 /// `text` argument (the CLI's) is the starting query. Choosing a match shows
-/// its tab (or opens the chat), runs Find for terminal text, and scrolls to
-/// the matching message in agent chats.
+/// its tab (or opens the chat), runs Find for terminal, page and file text, and
+/// scrolls to the matching message in agent chats. An empty query lists the
+/// open tabs, the active workspace's first.
 enum GlobalSearchHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
         registry.bind("globalSearch", invoke: { invocation in
             let query = invocation["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let tabs = searchable(ctx.services.machines.allWorkspaces,
-                                  titles: TabTitleResolver(services: ctx.services),
-                                  agentTabs: ctx.services.agentTabs)
+            let services = ctx.services
+            let tabs = searchable(ordered(services.machines.allWorkspaces, first: ctx.activeWindow?.state.workspaceID),
+                                  titles: TabTitleResolver(services: services),
+                                  agentTabs: services.agentTabs,
+                                  texts: { textSources(of: $0, services: services) })
             let hasChatSources = ctx.services.chatsFeed != nil || AgentLaneStore.shared.socketPath != nil
             guard !tabs.isEmpty || hasChatSources else { return ctx.refuse(GlobalSearchStrings.noTabs) }
             let chats = GlobalSearchChatWiring(
@@ -101,8 +107,40 @@ enum GlobalSearchHandlers {
         ctx.services.windows.afterNextContent(in: controller, showing: located.workspace.id, find)
     }
 
+    /// `workspaces` with workspace `first` (the active window's) at the front, the rest in their order.
+    static func ordered(_ workspaces: [(WorkspaceModel, DaemonService)], first: String?) -> [(WorkspaceModel, DaemonService)] {
+        guard let first else { return workspaces }
+        return workspaces.filter { $0.0.id == first } + workspaces.filter { $0.0.id != first }
+    }
+
+    /// A tab's text beyond its terminal and transcript: a loaded browser page's text (read in an
+    /// isolated world, no gesture), a markdown or code file tab's file (from its machine).
+    @MainActor
+    static func textSources(of tab: TabModel, services: AppServices) -> [GlobalSearchCorpus.TextSource] {
+        let id = tab.id
+        if tab.kind == .browser {
+            guard services.cache.existingBrowser(id) != nil else { return [] }
+            return [GlobalSearchCorpus.TextSource(origin: .page) { @MainActor [weak services] in
+                guard let page = services?.cache.existingBrowser(id)?.tab,
+                      case .string(let text)? = try? await page.evaluate(pageTextScript, world: .isolated, gesture: .cmux)
+                else { return nil }
+                return GlobalSearchCorpus.lines(text)
+            }]
+        }
+        let key = FilePageHandlers.providerKey(id, services)
+        guard let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }) else { return [] }
+        return [GlobalSearchCorpus.TextSource(origin: .file) { @MainActor [weak services] in
+            guard let services else { return nil }
+            return await FilePageHandlers.service(kind, services).searchLines(key)
+        }]
+    }
+
+    /// A page's visible text, as classic's index read it (400,000 characters at most).
+    static let pageTextScript = "(() => { const b = document.body; return b ? String(b.innerText || '').slice(0, 400000) : ''; })()"
+
     static func searchable(_ workspaces: [(WorkspaceModel, DaemonService)], titles: TabTitleResolver,
-                           agentTabs: AgentTabStore? = nil) -> [GlobalSearchPage.Tab] {
+                           agentTabs: AgentTabStore? = nil,
+                           texts: (TabModel) -> [GlobalSearchCorpus.TextSource] = { _ in [] }) -> [GlobalSearchPage.Tab] {
         let adoptedByTab = GlobalSearchChatWiring.adoptedSessionByTab(agentTabs?.adoptions)
         var result: [GlobalSearchPage.Tab] = [], titles = titles
         for (workspace, daemon) in workspaces {
@@ -114,10 +152,11 @@ enum GlobalSearchHandlers {
                         let isTerminal = tab.kind == .pty && tab.remote == nil
                         let terminal = isTerminal ? connection.map { TerminalTextSearch.Target(tabID: tab.id, surface: tab.surface, connection: $0) } : nil
                         let name = titles.title(tab)
-                        let source = GlobalSearchCorpus.Source(
+                        var source = GlobalSearchCorpus.Source(
                             tabID: tab.id, title: searchText(name, of: tab, in: workspace), terminal: terminal,
                             agent: isTerminal && daemon.isLocal ? agentSession(of: tab) : nil,
                             disconnected: isTerminal && terminal == nil, local: daemon.isLocal)
+                        source.texts = texts(tab)
                         result.append(GlobalSearchPage.Tab(
                             source: source, title: name, located: LocatedTab(tab: tab, pane: pane, workspace: workspace),
                             acpmuxSessionID: tab.agentSession?.session ?? agentTabs?.session(of: tab.id),

@@ -2,8 +2,9 @@ import Foundation
 
 /// What Search All Windows looks through, read once when it opens: every
 /// tab's title and place, every terminal's history and screen (from its
-/// daemon, on any machine), and the transcript of each Claude Code or Codex
-/// session in a terminal on this Mac. Each keystroke searches this copy off
+/// daemon, on any machine), the transcript of each Claude Code or Codex
+/// session in a terminal on this Mac, each loaded browser page's text and
+/// each markdown or code file tab's file. Each keystroke searches this copy off
 /// the main actor, so typing never reads a daemon or a file.
 package nonisolated struct GlobalSearchCorpus: Sendable {
     /// One tab to search, as the main actor describes it.
@@ -13,6 +14,8 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         package let title: String
         package let terminal: TerminalTextSearch.Target?
         package let agent: AgentTranscriptText.Session?
+        /// Other text the tab shows: a browser page's text, a file tab's file.
+        package var texts: [TextSource] = []
         /// A terminal whose daemon is not connected: searched by title, counted as not read.
         package var disconnected = false
         /// Read from this Mac (its daemon or transcript file): read before other machines' terminals.
@@ -34,6 +37,79 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         case terminal
         /// The agent session's transcript (`claude`, `codex`).
         case transcript(String)
+        /// A browser page's text.
+        case page
+        /// A markdown or code file tab's file.
+        case file
+
+        /// Find in the tab shows this text: a terminal's, a page's or a file's (not a transcript's,
+        /// whose lines a TUI drew differently or never).
+        package var findable: Bool {
+            switch self {
+            case .terminal, .page, .file: true
+            case .transcript: false
+            }
+        }
+    }
+
+    /// One more text of a tab and how to read it (on the main actor when the reader needs it).
+    package nonisolated struct TextSource: Sendable {
+        package let origin: Origin
+        package let read: @Sendable () async -> [String]?
+
+        package init(origin: Origin, read: @escaping @Sendable () async -> [String]?) {
+            self.origin = origin
+            self.read = read
+        }
+    }
+
+    /// A page or file read that takes longer is left out (the page is busy, the machine slow).
+    package static let textTimeout: Duration = .seconds(2)
+    /// Lines kept per page or file: a 50 MB log never becomes the whole search.
+    package static let maxTextLines = 20_000
+
+    /// `text` as lines, at most `maxTextLines` of its first.
+    package static func lines(_ text: String) -> [String] {
+        var lines: [String] = []
+        text.enumerateLines { line, stop in
+            lines.append(line)
+            if lines.count >= maxTextLines { stop = true }
+        }
+        return lines
+    }
+
+    /// `read`'s lines, or nil when it takes longer than `timeout` (it may run on; its answer is dropped).
+    package static func reading(_ read: @escaping @Sendable () async -> [String]?,
+                                timeout: Duration = textTimeout) async -> [String]? {
+        let once = ResumeOnce()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
+            once.set(continuation)
+            // task-owner: this read; its answer or the timeout resumes once, the other is dropped.
+            Task { once.resume(await read()) }
+            // task-owner: the read's deadline (a timeout, not a wait for state).
+            Task {
+                try? await Task.sleep(for: timeout)
+                once.resume(nil)
+            }
+        }
+    }
+
+    private final class ResumeOnce: @unchecked Sendable {
+        // crash-allow: guarded by `lock`.
+        private var continuation: CheckedContinuation<[String]?, Never>?
+        private let lock = NSLock()
+
+        func set(_ continuation: CheckedContinuation<[String]?, Never>) {
+            lock.withLock { self.continuation = continuation }
+        }
+
+        func resume(_ value: [String]?) {
+            let taken = lock.withLock { () -> CheckedContinuation<[String]?, Never>? in
+                defer { continuation = nil }
+                return continuation
+            }
+            taken?.resume(returning: value)
+        }
     }
 
     package nonisolated struct Content: Sendable {
@@ -67,13 +143,16 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         /// Matching lines in all of the tab's text.
         package let count: Int
         package let titleMatched: Bool
+        /// How well it matches (`score(line:title:words:count:titleMatched:)`): higher first.
+        package var score: Int
 
-        package init(tabID: String, line: String?, origin: Origin?, count: Int, titleMatched: Bool) {
+        package init(tabID: String, line: String?, origin: Origin?, count: Int, titleMatched: Bool, score: Int = 0) {
             self.tabID = tabID
             self.line = line
             self.origin = origin
             self.count = count
             self.titleMatched = titleMatched
+            self.score = score
         }
     }
 
@@ -150,7 +229,7 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         // task-owner: the stream's consumer; onTermination cancels it, which stops queueing reads.
         let task = Task {
             await withTaskGroup(of: Read.self) { group in
-                let ordered = sources.indices.filter { sources[$0].terminal != nil || sources[$0].agent != nil }
+                let ordered = sources.indices.filter { sources[$0].terminal != nil || sources[$0].agent != nil || !sources[$0].texts.isEmpty }
                     .sorted { (sources[$0].local ? 0 : 1, $0) < (sources[$1].local ? 0 : 1, $1) }
                 var queue = ordered.makeIterator()
                 func next() -> Bool {
@@ -160,6 +239,9 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
                         var found: [Content] = []
                         if let agent = source.agent, let lines = await transcript(agent) {
                             found.append(Content(origin: .transcript(agent.harness), lines: lines))
+                        }
+                        for text in source.texts {
+                            if let lines = await reading(text.read) { found.append(Content(origin: text.origin, lines: lines)) }
                         }
                         var unreadable = false
                         if let terminal = source.terminal {
@@ -188,32 +270,60 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
     }
 
     /// The tabs matching every word, at most `limit`: a word may match the
-    /// title and the rest one line of the tab's text. Tabs whose title
-    /// holds every word come first, then the others in source order.
+    /// title and the rest one line of the tab's text. Best first by `score`
+    /// (title, whole words, the typed phrase, how often), ties in source order.
     @concurrent package func hits(_ words: [String], limit: Int = GlobalSearchCorpus.limit) async -> (hits: [Hit], limited: Bool) {
         guard !words.isEmpty else { return ([], false) }
-        var titled: [Hit] = []
-        var others: [Hit] = []
+        var all: [Hit] = []
         for document in documents {
             if Task.isCancelled { break }
             let remaining = words.filter { !document.loweredTitle.contains($0) }
-            var best: (line: String, origin: Origin)?
+            var best: (line: String, lowered: String, origin: Origin)?
             var count = 0
             for text in document.texts {
                 let needs = remaining.isEmpty ? words : remaining
                 for index in text.lowered.indices.reversed() where needs.allSatisfy({ text.lowered[index].contains($0) }) {
-                    if best == nil { best = (text.lines[index], text.origin) }
+                    if best == nil { best = (text.lines[index], text.lowered[index], text.origin) }
                     count += 1
                 }
             }
-            if remaining.isEmpty {
-                titled.append(Hit(tabID: document.tabID, line: best?.line, origin: best?.origin, count: count, titleMatched: true))
-            } else if let best {
-                others.append(Hit(tabID: document.tabID, line: best.line, origin: best.origin, count: count, titleMatched: false))
-            }
+            let titleMatched = remaining.isEmpty
+            guard titleMatched || best != nil else { continue }
+            let score = Self.score(line: best?.lowered, title: document.loweredTitle, words: words, count: count,
+                                   titleMatched: titleMatched)
+            all.append(Hit(tabID: document.tabID, line: best?.line, origin: best?.origin, count: count,
+                           titleMatched: titleMatched, score: score))
         }
-        let all = titled + others
-        return (Array(all.prefix(limit)), all.count > limit)
+        // A stable sort: equal scores keep source order (the active workspace's tabs first).
+        let ranked = all.enumerated().sorted { ($0.element.score, -$0.offset) > ($1.element.score, -$1.offset) }.map(\.element)
+        return (Array(ranked.prefix(limit)), ranked.count > limit)
+    }
+
+    /// A match's rank, as classic's index weighed its fields: every word in the title counts most,
+    /// then each word found whole (or as a word's start) in the title or line over one found
+    /// inside a longer word, the typed phrase as typed, then how many lines match (capped).
+    package nonisolated static func score(line: String?, title: String, words: [String], count: Int, titleMatched: Bool) -> Int {
+        var score = titleMatched ? 1_000 : 0
+        for word in words {
+            if startsWord(word, in: title) { score += 60 } else if let line, startsWord(word, in: line) { score += 40 }
+        }
+        if words.count > 1 {
+            let phrase = words.joined(separator: " ")
+            if title.contains(phrase) || line?.contains(phrase) == true { score += 80 }
+        }
+        return score + min(count, 20)
+    }
+
+    /// `word` occurs in `text` (both lowercased) at the start of a word.
+    package nonisolated static func startsWord(_ word: String, in text: String) -> Bool {
+        var from = text.startIndex
+        while let range = text.range(of: word, range: from..<text.endIndex) {
+            if range.lowerBound == text.startIndex { return true }
+            let before = text[text.index(before: range.lowerBound)]
+            if !(before.isLetter || before.isNumber) { return true }
+            from = text.index(after: range.lowerBound)
+        }
+        return false
     }
 
     /// `line` cut to about `before` characters ahead of the first word and
