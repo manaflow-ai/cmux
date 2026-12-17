@@ -200,6 +200,7 @@ test("the card's chrome is quiet: borderless buttons, no divider, no underline, 
   const card = rule(".cv-link-preview");
   expect(card).not.toContain("background");
   expect(card).not.toContain("box-shadow");
+  expect(rule(".cv-link-preview.acpmux-pr-card")).toContain("width:min(336px,calc(100vw - 24px))");
   expect(rule(".cv-link-preview.ui-card")).toContain("--glass-elevation:");
   expect(styles).not.toMatch(/\.cv-link-preview[^{}]*\{[^}]*--glass-(tint|backdrop):/);
 });

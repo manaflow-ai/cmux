@@ -137,6 +137,7 @@ button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:v
 .acpmux-pr-card__face{flex:none;width:var(--ds-icon-16);height:var(--ds-icon-16);margin-inline:var(--grid-half-step) calc(var(--ds-space-1) + var(--grid-half-step));border-radius:50%;background:var(--ds-surface-hover)}
 .acpmux-pr-card__slot>*{grid-area:1/1}
 .acpmux-pr-card__slot>[data-placeholder]{opacity:0;pointer-events:none}
+.acpmux-pr-card__changes[data-placeholder] .acpmux-pr-card__bar{height:3px}
 .acpmux-pr-card__changes[data-placeholder] .acpmux-pr-card__kindBar{background:var(--ds-surface-hover)}
 /* An issue as GitHub draws one: open green, closed (completed) purple, not planned grey. */
 .acpmux-pr-card__glyph[data-kind=issue][data-state=closed]{color:var(--agent-status-merged)}

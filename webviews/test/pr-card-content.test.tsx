@@ -261,6 +261,14 @@ test("the diff is one bar split by kind, the kinds named on hover", async () => 
   expect(Number(parts[4]!.style.flexGrow)).toBeGreaterThan(Number(parts[0]!.style.flexGrow));
 });
 
+test("the changes placeholder uses the loaded bar height", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const styles = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  expect(styles).toContain(".acpmux-pr-card__kindBar{display:flex;gap:var(--grid-half-step);block-size:3px");
+  expect(styles).toContain(".acpmux-pr-card__changes[data-placeholder] .acpmux-pr-card__bar{height:3px}");
+});
+
 test("one file counts as singular and code-only changes do not show a no-tests pill", async () => {
   const code = [{ path: "webviews/src/agent-session/acpmux/Composer.tsx", additions: 41, deletions: 9 }];
   const oneFile = await card({
