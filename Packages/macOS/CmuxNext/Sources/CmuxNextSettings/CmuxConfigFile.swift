@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 import os
 
@@ -61,27 +61,59 @@ public actor CmuxConfigFile {
     public nonisolated struct LaunchFile: Sendable {
         public let url: URL
         public let createdEmpty: Bool
+        /// cmux ran on this Mac before (``EarlierCmuxInstall``): an update, also when this launch made the file.
+        public var earlierCmux = false
+        /// The once-only repair of an update's window background is due on this launch
+        /// (``SettingsController`` `restoreUpdatedWindowBackground`, ``updateRepairKey``).
+        public var repairsUpdatedWindowBackground = false
+
+        /// A new install: this launch made the file and cmux never ran here before. Only a new install
+        /// takes a new install's defaults (the Glass window): an update from classic makes the file too.
+        public var isNewInstall: Bool { createdEmpty && !earlierCmux }
     }
 
+    /// The defaults key that records the update repair of the window background ran (or was not
+    /// needed), so it runs at most once per install: Material Glass chosen after it stays.
+    public static let updateRepairKey = "settings.updatedWindowBackgroundRepair.v1"
+
     /// Creates NEXT's own empty settings file when needed. This method deliberately does not
-    /// inspect Classic's settings file, so a normal NIGHTLY launch has no Classic content read.
+    /// inspect Classic's settings file, so a normal NIGHTLY launch has no Classic content read; it only
+    /// checks whether classic's files exist (``EarlierCmuxInstall``), so an update is not taken for a new install.
+    ///
+    /// `classic` says where classic's folders are. `repairs` holds ``updateRepairKey``: with an earlier cmux
+    /// and an existing file, the first launch that sees it unset asks for the window background repair, and
+    /// every launch that decides sets it. Nil (tests, an overridden file) asks for none.
     public static func prepareLaunchFile(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        classic: BuildStatePaths = .current,
+        repairs: UserDefaults? = nil
     ) throws -> LaunchFile {
         let next = defaultURL(home: home, environment: environment)
         if environment[overrideKey]?.isEmpty == false {
             return LaunchFile(url: next, createdEmpty: false)
         }
-        guard !fileManager.fileExists(atPath: next.path) else { return LaunchFile(url: next, createdEmpty: false) }
+        let earlier = EarlierCmuxInstall.found(paths: classic, environment: environment, fileManager: fileManager)
+        guard !fileManager.fileExists(atPath: next.path) else { return existing(next, earlier: earlier, repairs: repairs) }
         try fileManager.createDirectory(at: next.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try Data("{}\n".utf8).write(to: next, options: .withoutOverwriting)
-            return LaunchFile(url: next, createdEmpty: true)
+            // A file made now gets no Glass on an update, so there is nothing to repair later.
+            repairs?.set(true, forKey: updateRepairKey)
+            return LaunchFile(url: next, createdEmpty: true, earlierCmux: earlier)
         } catch CocoaError.fileWriteFileExists {
-            return LaunchFile(url: next, createdEmpty: false)
+            return existing(next, earlier: earlier, repairs: repairs)
         }
+    }
+
+    /// The launch file for a settings file that was already there.
+    private static func existing(_ url: URL, earlier: Bool, repairs: UserDefaults?) -> LaunchFile {
+        var file = LaunchFile(url: url, createdEmpty: false, earlierCmux: earlier)
+        guard let repairs, !repairs.bool(forKey: updateRepairKey) else { return file }
+        file.repairsUpdatedWindowBackground = earlier
+        repairs.set(true, forKey: updateRepairKey)
+        return file
     }
 
     /// The stable source path for an explicit Classic settings import.
@@ -98,7 +130,7 @@ public actor CmuxConfigFile {
     /// ``launchURL()`` and whether this launch made the file from nothing (``LaunchFile``).
     public static func launchFile() -> LaunchFile {
         do {
-            return try prepareLaunchFile()
+            return try prepareLaunchFile(repairs: .standard)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "app")
                 .error("cmux-next config bootstrap failed: \(String(describing: error), privacy: .public)")

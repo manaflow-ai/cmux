@@ -54,6 +54,19 @@ public nonisolated enum WindowBackgroundSetting {
         return [(materialPath, .string(freshInstallMaterial.rawValue))]
     }
 
+    /// The repair an updated install's first launch with it makes (`restoreUpdatedWindowBackground`): earlier
+    /// builds wrote ``freshInstallEdits(in:ghosttyMaterial:)`` on the first launch after an update from classic,
+    /// so that write's exact result, Material ``freshInstallMaterial`` with Opacity unset, goes back to unset.
+    /// The removal applies only while the file still holds Glass (`resetUnchanged`).
+    ///
+    /// - Parameter root: The window background keys of the settings file.
+    /// - Returns: The edit, or none when the file holds an Opacity or another material.
+    public static func updateRepairEdits(in root: JSONValue) -> [SettingsFileEdit] {
+        let glass = JSONValue.string(freshInstallMaterial.rawValue)
+        guard root.value(at: opacityPath) == nil, root.value(at: materialPath) == glass else { return [] }
+        return [.resetUnchanged(materialPath, glass)]
+    }
+
     /// A missing key keeps Ghostty's value with no diagnostic; a bad value
     /// keeps it too, plus a diagnostic at the key.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> WindowBackgroundOverride {
