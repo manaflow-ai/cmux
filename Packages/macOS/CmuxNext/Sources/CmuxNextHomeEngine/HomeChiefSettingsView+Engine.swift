@@ -10,6 +10,28 @@ import Foundation
 extension HomeChiefSettingsView {
     // MARK: Engine
 
+    /// The brain this panel shows and sets: this Mac's (the default) or a
+    /// paired server's (a cloud Chief), then a read of it.
+    @discardableResult
+    public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
+        self.source = source
+        engineSourceID = UUID()
+        engineWrite = nil
+        shownEngine = nil
+        changeFailed = false
+        // A named Chief's panel keeps its own files (cx-327wl), never the default's.
+        let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
+        if let files, files.muxHome != muxHome {
+            muxHome = files.muxHome
+            brain.stringValue = String(format: HomeEngineStrings.brainFormat, muxHome.path)
+        }
+        for view in localViews { view.isHidden = !source.isLocal }
+        showHarnessRow()
+        let own = source is HomeChiefHostedEngine ? HomeEngineStrings.runsInCloud : HomeEngineStrings.runsHere
+        place.stringValue = hostPlace ?? source.place.map { String(format: HomeEngineStrings.runsOnServerFormat, $0) } ?? own
+        return refresh()
+    }
+
     /// Re-reads the engine and the last turns (a new message or a turn's
     /// end) off the main actor, then shows them, or why it could not.
     @discardableResult
@@ -34,7 +56,7 @@ extension HomeChiefSettingsView {
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
             }.value
             // A read of the Chief shown before (another conversation) is not shown.
-            guard let self, engineReadID == readID, self.source.isLocal == source.isLocal, self.source.place == source.place, muxHome == home else { return }
+            guard let self, engineReadID == readID, engineWrite == nil, self.source.isLocal == source.isLocal, self.source.place == source.place, muxHome == home else { return }
             switch result {
             case .success(let snapshot): show(snapshot)
             case .failure(let error): say(error, readable: false)
@@ -57,6 +79,7 @@ extension HomeChiefSettingsView {
         let home = muxHome
         changeFailed = false
         engineReadID = UUID()
+        let sourceID = engineSourceID
         let previous = engineWrite
         let writeID = UUID()
         engineWriteID = writeID
@@ -67,15 +90,18 @@ extension HomeChiefSettingsView {
                 do { return .success(try await source.set(fields)) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
             }.value
             // A pick for the Chief shown before (another conversation, or its other host) is not shown.
-            guard let self, engineWriteID == writeID, muxHome == home, self.source.isLocal == source.isLocal,
+            guard let self, engineSourceID == sourceID, muxHome == home, self.source.isLocal == source.isLocal,
                   self.source.place == source.place else { return }
-            engineWrite = nil
+            let latest = engineWriteID == writeID
+            if latest { engineWrite = nil }
+            engineReadID = UUID()
             switch result {
             case .success(let snapshot):
-                engineReadID = UUID()
-                show(snapshot)
+                // Keep the last accepted pick for rollback without moving the controls mid-write.
+                if latest { show(snapshot) } else { shownEngine = snapshot }
                 onEngineChanged()
             case .failure(let error):
+                guard latest else { return }
                 if let shownEngine { show(shownEngine) }
                 say(error, readable: true)
             }
@@ -275,7 +301,7 @@ extension HomeChiefSettingsView {
         }
         // The row that stands for what runs, picked while nothing is chosen, writes nothing: the
         // field keeps following the harness's default when that default changes.
-        if let shownEngine, Self.isStanding(value, of: sender == model ? "model" : sender == effort ? "effort" : nil,
+        if engineWrite == nil, let shownEngine, Self.isStanding(value, of: sender == model ? "model" : sender == effort ? "effort" : nil,
                                             shown: shownEngine, titles: titles(shownEngine)) { return }
         switch sender {
         case harness: pickHarness(value)

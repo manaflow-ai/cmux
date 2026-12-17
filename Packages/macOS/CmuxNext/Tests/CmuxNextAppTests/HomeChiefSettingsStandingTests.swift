@@ -78,6 +78,37 @@ import Testing
         #expect(await received.next() == expected)
     }
 
+    @Test func aQuickReturnToTheOriginalModelIsSaved() async throws {
+        let (writes, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        for model in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+            let index = try #require(view.model.itemArray.firstIndex { $0.representedObject as? String == model })
+            view.model.selectItem(at: index)
+            view.picked(view.model)
+        }
+        await view.engineWrite?.value
+        continuation.finish()
+        var models: [String] = []
+        for await fields in writes {
+            if let model = fields["model"] ?? nil { models.append(model) }
+        }
+        #expect(models == ["claude-sonnet-5-5", "claude-opus-5-5"])
+    }
+
+    @Test func aRefusedSecondPickRestoresTheFirstAcceptedModel() async {
+        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        var changes = 0
+        view.onEngineChanged = { changes += 1 }
+        view.pickModel("claude-sonnet-5-5")
+        await view.pickModel("refused").value
+        #expect(changes == 1)
+        #expect(view.model.selectedItem?.representedObject as? String == "claude-sonnet-5-5")
+        #expect(view.changeFailed)
+    }
+
     @Test func onlyTheRowThatRunsOfAnUnchosenFieldIsStanding() {
         var shown = UnsetChief.start
         let titles = HomeChiefEngineTitles(shown)
@@ -162,6 +193,11 @@ private struct UnsetChief: HomeChiefEngineSource {
 
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
         writes.yield(fields)
-        return start
+        var accepted = start
+        if let model = fields["model"] {
+            if model == "refused" { throw .refused(reason: "invalid_model", message: "refused") }
+            accepted.model = model
+        }
+        return accepted
     }
 }
