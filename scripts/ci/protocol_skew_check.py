@@ -25,14 +25,13 @@ fetched is a refusal instead: the channel holds rather than move unjudged agains
      unknown fields (`deny_unknown_fields`, `additionalProperties: false`, zod `.strict()`), and a resource
      operation the spec newly marks `"unknown_params": "refuse"` (`"extra": false` alone drops the field). Keep one strict on purpose (a token, a signature,
      a local config file) with `skew: strict <why>` on the line or the line above.
-  5. new version gates (RFD 0246 rule 2, "features gate on capabilities, never on a version number"): a line
-     that compares a peer's value with `==`, `!=`, `===` or `!==` against a protocol constant (`PROTOCOL`,
-     `PROTO`, `*_PROTOCOL_VERSION`, `PROVIDER_VERSION`, ...). One such gate means an old peer and a new peer
-     cannot talk at all. The gates already there are counted per file in GATES_ALLOWLIST, which can only
-     shrink: a file over its count fails, a file under it fails until the count is lowered, and the list's total
-     never grows (a rename moves an entry). Only files the pull request touches are read. A peer that is a child
-     process of the same app build says `compat: same-build <why>` on the line or the line above.
-
+  5. new version-equality gates (cmuxterm-hq RFD 0246 rule 2): a line the pull request adds, in Rust, TypeScript,
+     Swift or another supported source, that compares a peer's number to a protocol constant with ==, !=, === or !==
+     (`hello.version != PROTOCOL_VERSION`). One equality means an older and a newer peer cannot talk at all. The
+     gates already there are counted per file in GATES_ALLOWLIST, which can only shrink: a file over its count fails,
+     a file under it fails until the count is lowered, and the list's total never grows. Accept a range
+     (`MIN..=MAX`) and gate the feature on a capability instead. A peer that is a child process of the same app
+     build says `compat: same-build <why>` on the line or the line above.
 
   protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--stable-feed URL] [--head REF]
   protocol_skew_check.py --channel-base URL ...
@@ -312,17 +311,10 @@ def judge_decoders(base: str, head: str) -> list[str]:
 def judge_equality(base: str, head: str) -> list[str]:
     """RFD 0246 rule 2: no new `==`/`!=` between a peer's version and a protocol constant."""
     fail = []
-    test_start: dict[str, int | None] = {}
     for path, number, text, above in added_lines(base, head, (".",), EQUALITY_PATHS):
         if COMMENT.match(text) or TEST_PATH.search(path) or "assert" in text:
             continue
-        if path.endswith(".rs"):
-            if CFG_TEST.match(text):
-                test_start[path] = number
-                continue
-            if number > (test_start.get(path) or 0):
-                continue
-        if is_gate(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
+        if EQUALITY.search(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
             fail.append(f"{path}:{number}: a new equality gate on a protocol version ({text.strip()[:80]}); "
                         f"an older or newer peer is refused outright. Accept a range and gate the feature on a "
                         f"capability (cmuxterm-hq RFD 0246 rule 2), or say `compat: same-build <why>` beside it")
@@ -396,24 +388,15 @@ def judge_gates(base: str, head: str) -> list[str]:
     changed = [p for p in git("diff", "--name-only", "--no-renames", f"{base}...{head}").stdout.splitlines()
                if GATE_PATHS.search(p)]
     allowed, before = allowlist(head), allowlist(base)
-    base_list, head_list = show(base, GATES_ALLOWLIST), show(head, GATES_ALLOWLIST)
-    list_changed = base_list != head_list
     paths = sorted(set(changed) | {p for p in set(allowed) | set(before) if allowed.get(p) != before.get(p)})
     top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
     head_sha = git("rev-parse", f"{head}^{{commit}}").stdout.strip()
-    base_sha = git("rev-parse", f"{base}^{{commit}}").stdout.strip()
     blobs = git_batch.cat_file(Path(top), [f"{head_sha}:{p}" for p in paths]) if paths else {}
-    old_blobs = git_batch.cat_file(Path(top), [f"{base_sha}:{p}" for p in paths]) if paths else {}
     fail: list[str] = []
     for path in paths:
         blob = blobs.get(f"{head_sha}:{path}")
-        old_blob = old_blobs.get(f"{base_sha}:{path}")
         found = gates(path, blob.decode("utf-8", "replace")) if blob else []
-        old_found = gates(path, old_blob.decode("utf-8", "replace")) if old_blob else []
         limit = allowed.get(path, 0)
-        # A pre-existing gate is outside this PR's ratchet unless its allowlist entry or count changes.
-        if not list_changed and len(found) == len(old_found) and (path not in allowed or len(found) == limit):
-            continue
         if len(found) > limit:
             where = "; ".join(f"{path}:{n} ({t[:70]})" for n, t in found)
             fail.append(f"{path}: {len(found)} protocol-version equality gate(s), {limit} allowed ({where}). "
