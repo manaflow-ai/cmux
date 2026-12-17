@@ -703,6 +703,54 @@ def evaluate_decide_gates(
     )
 
 
+def decide_output_strings(
+    *, github: Mapping[str, str], inputs: Mapping[str, str], decide: Mapping[str, str],
+    skip_unchanged: str = "", saved_data_outcome: str = "", rc_prepare_pin: str = "",
+) -> dict[str, str]:
+    """Render the seven derived decide outputs for offline controller comparison.
+
+    The typed policy consumes booleans. Actions also passes through unassigned
+    outputs as empty strings. Preserve that distinction at the wire boundary.
+    """
+    def flag(name: str) -> bool:
+        return decide.get(name, "").lower() == "true"
+
+    dry = inputs.get("rc_dry", "")
+    skip = skip_unchanged.lower() == "true"
+    failed = saved_data_outcome.lower() == "failure"
+    gates = evaluate_decide_gates(
+        repository=github["repository"].lower(), ref=github["ref"].lower(),
+        event_name=github["event_name"].lower(),
+        loop_retry=inputs.get("nightly_next_loop_retry", ""),
+        unsigned_run=inputs.get("nightly_next_unsigned_run", ""),
+        rc_dry=dry, rc_prepare_pin=rc_prepare_pin, skip_unchanged=skip,
+        saved_data_failed=failed, decide_should_build=flag("should_build"),
+        decide_should_publish=flag("should_publish"),
+        decide_decision_reason=decide.get("decision_reason", ""),
+        decide_rc_dry_run=flag("rc_dry_run"), decide_no_publish=flag("no_publish"),
+        decide_fast_build=flag("fast_build"), decide_build_only=flag("build_only"),
+        decide_continue_only=flag("continue_only"),
+        decide_republish_run=decide.get("republish_run", ""),
+        decide_track=decide.get("track", "").lower(), decide_one_job=flag("one_job"),
+        decide_optional_variants=decide.get("optional_variants", ""),
+    )
+    def wire_flag(name: str, value: bool, forced: bool) -> str:
+        raw = decide.get(name, "")
+        if forced or raw in ("true", "false"):
+            return str(value).lower()
+        return raw
+
+    return {
+        "should_build": wire_flag("should_build", gates.should_build, skip or failed) or "false",
+        "decision_reason": gates.decision_reason,
+        "should_publish": wire_flag("should_publish", gates.should_publish, bool(dry) or flag("rc_dry_run") or skip),
+        "no_publish": wire_flag("no_publish", gates.no_publish, bool(dry)),
+        "manual_source_admission": str(gates.manual_source_admission).lower(),
+        "push_like": str(gates.push_like).lower(),
+        "optional_variants": gates.optional_variants,
+    }
+
+
 @dataclass(frozen=True)
 class TailVerdict:
     should_report_failure: bool
