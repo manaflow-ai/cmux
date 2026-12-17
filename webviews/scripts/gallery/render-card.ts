@@ -4,6 +4,7 @@
 // offline HTML document suitable for cmux's RenderCard (`cmux-agent://render/frame`,
 // `connect-src 'none'`, <= 1 MiB).
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,12 +65,31 @@ export type RenderCardOptions = {
   maxBytes: number;
 };
 
+export type CardSourceState = {
+  /** The checkout's HEAD observed at the beginning of the build, or null if unavailable. */
+  head: string | null;
+  /** Git-visible tracked and untracked changes; ignored/generated inputs are not covered. */
+  worktreeAtStart: "clean" | "dirty" | "unknown";
+};
+
 export type RenderCardResult = {
   entry: string;
   variant: string;
   title: string;
   host: GalleryHostKind;
   html: string;
+  /** Digest of the exact UTF-8 HTML artifact, after optional compression. */
+  sha256: string;
+  source: CardSourceState & { entryPath: string; entrySha256: string };
+  /** The requested presentation and the actual theme names selected by the bundler. */
+  presentation: {
+    requestedLocale: string;
+    requestedScheme: RenderCardOptions["scheme"];
+    darkTheme: string;
+    lightTheme: string;
+    width: string | null;
+    bare: boolean;
+  };
   bytes: number;
   rawBytes: number;
   compressed: boolean;
@@ -459,9 +479,29 @@ function ensureGeneratedStrings(): void {
   });
 }
 
+/** Read Git's observable checkout state without including file names or branch names in the receipt. */
+export function readCardSourceState(root: string): CardSourceState {
+  const head = readRevision(root).sha;
+  if (!/^[a-f0-9]{40,64}$/.test(head)) return { head: null, worktreeAtStart: "unknown" };
+  try {
+    const changes = execFileSync("git", ["-C", root, "status", "--porcelain=v1", "--untracked-files=normal"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return { head, worktreeAtStart: changes.trim() ? "dirty" : "clean" };
+  } catch {
+    return { head, worktreeAtStart: "unknown" };
+  }
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
 /** Builds one real gallery entry into a self-contained offline interactive HTML card. */
 export async function buildGalleryCard(options: RenderCardOptions): Promise<RenderCardResult> {
   const started = performance.now();
+  const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
   if (resolved.host === "native") {
@@ -555,6 +595,16 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     title: cardTitle,
     host: resolved.host,
     html: assembled.html,
+    sha256: sha256(assembled.html),
+    source: { ...checkout, entryPath: resolved.relPath, entrySha256: sha256(sourceText) },
+    presentation: {
+      requestedLocale: options.locale,
+      requestedScheme: options.scheme,
+      darkTheme: dark.name,
+      lightTheme: light.name,
+      width: options.width ?? null,
+      bare: options.bare,
+    },
     bytes: assembled.bytes,
     rawBytes: assembled.rawBytes,
     compressed: assembled.compressed,

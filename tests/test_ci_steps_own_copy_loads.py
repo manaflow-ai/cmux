@@ -17,14 +17,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PROBE = r"""
 import sys
+import tempfile
 sys.path.insert(0, sys.argv[1] + "/scripts/ci")
 import ci_steps
 from pathlib import Path
 table = ci_steps.load(Path(sys.argv[1]) / "ci" / "steps.toml")
 own = sorted(s.name for s in table.steps.values() if s.workflow)
 routed = set(sum(ci_steps.route(table, None, tier="full").values(), []))
-print("own", ",".join(own))
 print("routed-own", ",".join(sorted(routed & set(own))))
+
+# The real table can have zero workflow steps (cmux#83621). Exercise the key even then.
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "steps.toml"
+    path.write_text('''[jobs]
+linux = "Linux"
+[step.local]
+job = "linux"
+run = "true"
+[step.external]
+job = "linux"
+run = "true"
+workflow = ".github/workflows/other.yml"
+''', encoding="utf-8")
+    fixture = ci_steps.load(path)
+    print("workflow", fixture.steps["external"].workflow)
+    print("routed", ",".join(ci_steps.route(fixture, None, tier="full")["linux"]))
 """
 
 
@@ -34,8 +51,9 @@ class OwnCopyLoadsOwnTable(unittest.TestCase):
                               timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         lines = dict(line.split(" ", 1) if " " in line else (line, "") for line in proc.stdout.splitlines())
-        self.assertIn("compile-rust-changed", lines.get("own", "").split(","))
-        self.assertEqual(lines.get("routed-own", ""), "", "a step its own workflow runs was routed into ci/run")
+        self.assertEqual(lines["routed-own"], "", "a step its own workflow runs was routed into ci/run")
+        self.assertEqual(lines["workflow"], ".github/workflows/other.yml")
+        self.assertEqual(lines["routed"], "local")
 
 
 if __name__ == "__main__":

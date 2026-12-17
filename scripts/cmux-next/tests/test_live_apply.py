@@ -450,6 +450,44 @@ class PartialCloneTests(unittest.TestCase):
             self.assertLess(fetch, grep)
             self.assertEqual(result["verdict"], "rebuild")  # 30 unchanged callers still call the old symbol
 
+    def changed_rules(self, root):
+        repo = self.partial_clone(root)
+        src = repo.parent / "src"
+        Path(src, VIEW).parent.mkdir(parents=True, exist_ok=True)
+        Path(src, VIEW).write_text("enum Rules {\n    static func row(_ a: Int) -> Int { a }\n}\n")
+        subprocess.run(["git", "-C", str(src), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(src), "commit", "-qm", "rules"], check=True)
+        Path(src, VIEW).write_text("enum Rules {\n    static func row(_ a: Int, b: Int = 0) -> Int { a + b }\n}\n")
+        subprocess.run(["git", "-C", str(src), "commit", "-qam", "change"], check=True)
+        subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], check=True, capture_output=True)
+        return repo
+
+    def test_a_failed_prefetch_never_lets_the_grep_fetch_blob_by_blob(self):
+        # 2026-12-14, an agent host behind a congested line: the prefetch gave up, and the caller grep then fetched
+        # every Swift blob lazily, one round trip each, for 50 minutes at a core with no bound. A grep that cannot read
+        # a blob is an incomplete search (no confinement, a rebuild), never a fetch per blob.
+        with tempfile.TemporaryDirectory() as root:
+            repo = self.changed_rules(root)
+            before = len(self.missing(repo))
+            with mock.patch.object(live_apply, "prefetch_swift_blobs", return_value=0):
+                result = live_apply.classify_range(str(repo), "origin/HEAD~1", "origin/HEAD")
+            self.assertGreaterEqual(len(self.missing(repo)), before - 2)  # only the changed file's two sides
+            self.assertEqual(result["verdict"], "rebuild")
+
+    def test_a_grep_past_its_bound_is_an_incomplete_search(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = self.changed_rules(root)
+            real = subprocess.run
+
+            def run(cmd, *a, **kw):
+                if "grep" in cmd:
+                    self.assertIsNotNone(kw.get("timeout"))
+                    raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+                return real(cmd, *a, **kw)
+            with mock.patch.object(live_apply.subprocess, "run", side_effect=run):
+                result = live_apply.classify_range(str(repo), "origin/HEAD~1", "origin/HEAD")
+            self.assertEqual(result["verdict"], "rebuild")
+
 
 if __name__ == "__main__":
     unittest.main()
