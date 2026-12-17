@@ -381,6 +381,16 @@ any of them add itself.
   out of screenshots, recordings, screen sharing and agents' captures. A program asking again about code the person
   just declined gets no for two minutes, without a card (`code` `declined`; the message says cmux did not ask
   again). A question no one answers ends after three minutes, before the request's own deadline.
+- **The same card says what a helper may use of cmux.** A helper that asks to use cmux itself (`CMUXHelperAccess` in
+  its signed `Info.plist`, see [Using cmux from a helper](#using-cmux-from-a-helper)) gets one more sentence on the
+  card: "It can also see your workspaces, tabs and agent status." or "It can also read and type into your terminals
+  and chats, and run commands." The person's Add gives it that level; there is no second card and no other step. A
+  helper that asks for nothing gets nothing, and so does one whose code is not sealed (its card promises none). The
+  level is kept with the helper in the Keychain list. `remoteLayer.helpers.access {helper, access?}`
+  (`cmux helper access`) reads it or sets it: lowering asks nothing and holds at once, raising shows the card and
+  waits for the person's click, and never goes past what the code asks for. `remoteLayer.helpers.list` and
+  `remoteLayer.helpers.check` report `access`; `check` also reports `access_stated`, and `remoteLayer.state`
+  `access`, `access_stated` and `access_blocked` (`preview` or `not_sealed`). Removing a helper removes its level.
 - **A new build of a helper built on this Mac runs in Preview.** An agent rebuilding its helper needs no click: the
   pane (or a new one `remoteLayer.open` opens) starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
@@ -416,15 +426,41 @@ any of them add itself.
 - A started helper gets only these variables of cmux's environment (`RemoteLayerHelperLauncher.inheritedEnvironment`):
   `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, every `LC_*` and `__CF_USER_TEXT_ENCODING`, and
   `CMUX_REMOTE_LAYER_FD=3`. cmux's own `CMUX_*` variables (where its secrets file, its config and its sockets are) and
-  any tokens in cmux's environment never reach it. A helper that needs more settings takes them as arguments.
-- cmux's control socket, in its `cmuxOnly` access mode (only processes started inside cmux), refuses a started helper
-  and every process it starts, for as long as the helper runs. A started helper is cmux's child, so it would
-  otherwise pass that check, but it is another program. cmux lists its running helpers (`RemoteLayerPanes.helpers`),
-  and the socket refuses any process whose ancestry reaches one, even through cmux's own CLI; a helper's pid leaves
-  the list once its exit is reaped. In the `automation` mode, the default, the socket admits any process of the same
-  user, by design: there any program the person runs may drive cmux. It still refuses a started helper and what it
-  starts: a helper is an app shown in cmux, not a program the person runs. An attached helper is not cmux's child; the
-  socket checks it like any other process.
+  any tokens in cmux's environment never reach it. A helper that needs more settings takes them as arguments. A
+  helper the person let use cmux also gets where cmux is (see [Environment](#environment)): the control socket, the
+  `cmux` executable, and the variables every cmux terminal gets. It still never gets cmux's secrets file or a token.
+- cmux's control socket knows a started helper, and every process it starts, by the kernel's pid: cmux lists its
+  running helpers (`RemoteLayerPanes.helpers`), and a caller whose ancestry reaches one, even through cmux's own CLI,
+  is that helper. A started helper is cmux's child, so it would otherwise pass as cmux; it is another program. A
+  helper's pid leaves the list once its exit is reaped.
+- A helper with no level is refused on the socket, in both access modes (`cmuxOnly`, only processes started inside
+  cmux, and `automation`, the default, any process of the same user). Every helper starts with none.
+- A helper the person gave a level (see [Using cmux from a helper](#using-cmux-from-a-helper)) is admitted in both
+  modes, as that helper and at that level. cmux checks the level on every request, never once per connection: a
+  level the person lowers or removes is gone from the helper's next request, and its open event streams end. The
+  level in effect is the lower of what the person gave and what the running code asks for in its signed
+  `Info.plist`. Code that is not sealed has none, even when shown once: cmux cannot say which code that process
+  loaded. A new build in Preview has none until the person chooses Use This Build, which carries the level over.
+- Every control method has a class for helpers, in one table (`ControlHelperPolicy`): open at `see`, open at
+  `control`, or never. A method the table does not name is refused, so a new method is closed to helpers until
+  someone classes it; a test fails when a registered method has no class. cmux's old text commands are refused,
+  apart from `ping` and `auth`.
+- Some things only the person may do, whatever a helper's level (`person_only`): answering a consent card (those
+  take the person's own click, which no program can make), adding a helper or raising any helper's level, reading
+  or importing cookies, passwords, passkeys, keys and tokens, moving a session to another machine, switching or
+  rolling back the cmux build, another pane's picture or accessibility tree, and every `debug.*` method. Catalog
+  actions about credentials, consent, pairing another machine, signing in, installing an app or choosing which build
+  runs are person-only too. A helper may ask
+  for a higher level (`remoteLayer.helpers.access`); cmux then shows its card, and only the person's click raises it.
+- The terminal daemon holds a helper to the same level. cmux tells the daemon each helper's level, and the daemon
+  names the helper in the credential it gives it (`CMUX_LAUNCH_CREDENTIAL`). The daemon checks every request made
+  with it against the level it was last told, so lowering takes effect there on the next request too, and what the
+  helper does is recorded as the helper's (`helper:<id>`), never as the person's or an agent's.
+- cmux logs each control request a helper makes with the helper's id, the method and whether it was refused, and
+  counts them (`calls`, `calls_refused` in `remoteLayer.state`). There is no rate limit: a helper is an app the
+  person chose, working on their own Mac.
+- An attached helper is not cmux's child; the socket checks it like any other process of the person's (admitted in
+  `automation`, refused in `cmuxOnly`). cmux tells it its level and where cmux is, as it tells a started one.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
   peer has stopped reading, and the connection closes. cmux then ends the helper.
 - Each side reads at most 256 messages ahead of handling them (`RemoteLayerChannel.maxInFlight`). While cmux's main
