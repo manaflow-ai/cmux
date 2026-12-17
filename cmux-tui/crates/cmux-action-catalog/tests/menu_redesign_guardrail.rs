@@ -46,7 +46,7 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("sidebarSection", 7),
         ("terminalSelection", 8),
         ("workspaceGroup", 11),
-        ("sidebarBackground", 6),
+        ("sidebarBackground", 5),
         ("browserPage", 12),
     ];
 
@@ -275,8 +275,49 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
     let bg = menu_entries("sidebarBackground");
     assert!(has_folder(&bg, "sort"), "sidebarBackground should group Sort rows into sort folder");
     let bg_ids = context_menus::referenced_ids(&bg);
-    for gone in ["workspace.archiveIdle", "sidebar.projects.hide", "sidebar.sections.showHidden"] {
+    for gone in [
+        "sidebar.edit",
+        "sidebar.customize",
+        "workspace.archiveIdle",
+        "sidebar.projects.hide",
+        "sidebar.sections.showHidden",
+    ] {
         assert!(!bg_ids.contains(&gone), "sidebarBackground still shows {gone}");
+    }
+}
+
+#[test]
+fn sidebar_background_keeps_group_and_sort_together_then_chief_then_restore() {
+    use Entry::{Action, Folder, Separator};
+    let entries = menu_entries("sidebarBackground");
+    assert!(
+        matches!(
+            entries.as_slice(),
+            [
+                Folder("group", _),
+                Folder("sort", _),
+                Separator,
+                Action("sidebar.home.remove"),
+                Action("sidebar.home.add"),
+                Separator,
+                Action("workspace.restoreArchived")
+            ]
+        ),
+        "{entries:?}"
+    );
+    for (id, label) in [
+        ("workspace.restoreArchived", "Restore Archived Workspaces"),
+        ("sidebar.home.remove", "Remove Chief from Sidebar"),
+        ("sidebar.home.add", "Add Chief to Sidebar"),
+    ] {
+        let place = find(id)
+            .unwrap()
+            .surface_plan
+            .context_menus
+            .iter()
+            .find(|row| row.context == "sidebarBackground")
+            .unwrap();
+        assert_eq!(place.label.unwrap().en, label);
     }
 }
 
