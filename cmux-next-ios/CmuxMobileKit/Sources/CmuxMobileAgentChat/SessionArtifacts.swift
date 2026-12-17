@@ -67,6 +67,12 @@ public struct SessionArtifacts: Sendable {
         return collector.result(limit: limit)
     }
 
+    /// A created file's detail: "Created · 12 lines", one line in the singular ("Created · 1 line"), each
+    /// language's own plural forms (a format String gave every count the English plural).
+    static func createdLabel(lines: Int) -> String {
+        String(localized: "mobile.agentChat.artifacts.created", defaultValue: "Created · \(lines) lines", bundle: .module)
+    }
+
     struct Collector {
         let cwd: String
         var entries: [String: (artifact: TerminalArtifact, weight: Weight)] = [:]
@@ -236,7 +242,7 @@ public struct SessionArtifacts: Sendable {
             }
             for diff in call.diffs {
                 let added = diff.newText.split(separator: "\n", omittingEmptySubsequences: false).count
-                let label = diff.oldText == nil ? String(format: String(localized: "mobile.agentChat.artifacts.created", defaultValue: "Created · %lld lines", bundle: .module), added) : ArtifactsText.edited
+                let label = diff.oldText == nil ? SessionArtifacts.createdLabel(lines: added) : ArtifactsText.edited
                 add(diff.path, line: nil, detail: label + suffix, weight: .edited)
             }
             for location in call.locations {
