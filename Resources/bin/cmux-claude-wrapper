@@ -2426,13 +2426,17 @@ if cmux_claude_computer_use_enabled_for_invocation "$@"; then
     cmux_claude_reconcile_skill_links || true
 fi
 
-# Attach the cmux computer use MCP server. Prepended so a user-supplied
+# Attach the cmux computer use MCP server. It leads the final argv, ahead of
+# the --session-id and --settings this wrapper adds: Claude Code 2.1.347
+# refuses to start when --mcp-config follows other flags
+# (https://github.com/manaflow-ai/cmux/issues/84641). A user-supplied
 # --mcp-config still applies as an additional config (the CLI merges repeated
 # --mcp-config flags). Must be the single-token `--mcp-config=<json>` form:
 # --mcp-config is variadic (`<configs...>`), so a separate value token would
 # make a following positional prompt (`claude "fix this"`) parse as another
 # MCP config. Injected after launch-argv capture on purpose: resume re-runs
 # the wrapper, which re-injects against the machinery present then.
+cmux_claude_leading_args=()
 CMUX_COMPUTER_USE_CONFIG=""
 if ! cmux_computer_use_config "$@"; then
     CMUX_COMPUTER_USE_CONFIG=""
@@ -2442,7 +2446,7 @@ if ! cmux_computer_use_config "$@"; then
     unset CMUX_CUA_SOCKET_AUTH_TOKEN
 fi
 if [[ -n "$CMUX_COMPUTER_USE_CONFIG" ]]; then
-    set -- "--mcp-config=$CMUX_COMPUTER_USE_CONFIG" "$@"
+    cmux_claude_leading_args=("--mcp-config=$CMUX_COMPUTER_USE_CONFIG")
 fi
 
 # One private hook spool and forwarder per session. Queued hooks then publish
@@ -2469,15 +2473,15 @@ fi
 
 if [[ "$SKIP_SESSION_ID" == true ]]; then
     if [[ -n "$CMUX_SETTINGS_PATH" ]]; then
-        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" --settings "$CMUX_SETTINGS_PATH" "$@"
+        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" ${cmux_claude_leading_args[@]+"${cmux_claude_leading_args[@]}"} --settings "$CMUX_SETTINGS_PATH" "$@"
     else
-        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" "$@"
+        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" ${cmux_claude_leading_args[@]+"${cmux_claude_leading_args[@]}"} "$@"
     fi
 else
     SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
     if [[ -n "$CMUX_SETTINGS_PATH" ]]; then
-        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" --session-id "$SESSION_ID" --settings "$CMUX_SETTINGS_PATH" "$@"
+        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" ${cmux_claude_leading_args[@]+"${cmux_claude_leading_args[@]}"} --session-id "$SESSION_ID" --settings "$CMUX_SETTINGS_PATH" "$@"
     else
-        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" --session-id "$SESSION_ID" "$@"
+        cmux_claude_wrapper_exec_resolved_claude "$REAL_CLAUDE" ${cmux_claude_leading_args[@]+"${cmux_claude_leading_args[@]}"} --session-id "$SESSION_ID" "$@"
     fi
 fi
