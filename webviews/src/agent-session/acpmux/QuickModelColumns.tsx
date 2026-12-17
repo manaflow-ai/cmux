@@ -75,6 +75,7 @@ import {
   familyTabs,
   heldTab,
   initialOf,
+  isAntigravityRoute,
   leadRoute,
   menuSizeNames,
   runsOffers,
@@ -868,6 +869,18 @@ function Columns({
       ),
     );
   const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
+  // The shown tab of a harness whose models have not come asks for them now (`checksOnShow`): once
+  // per opening per harness, never for tabs not shown.
+  const checkedOnShow = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) {
+      checkedOnShow.current.clear();
+      return;
+    }
+    if (query || !shown?.checksOnShow || !shown.logIn || checkedOnShow.current.has(shown.id)) return;
+    checkedOnShow.current.add(shown.id);
+    shown.logIn();
+  }, [open, query, shown]);
   // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
   // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
   const shownSetup = shown?.setup ?? setup;
@@ -1570,6 +1583,8 @@ function Columns({
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  // Some harness routes, including Antigravity, have no CLI-login account. Show the route identity in the bubble.
+  const ownerFallbackName = owner && (!onChatTab || isAntigravityRoute(owner.id)) ? owner.name : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
   const shownTargetAuth = shown ? targetAuthMap[shown.id] : undefined;
@@ -1607,6 +1622,7 @@ function Columns({
     shownNeedsLogIn,
     shownLogInCommand,
     shownAwaitsSignIn,
+    ownerLogInCommand,
   } = tabAuth;
   useLayoutEffect(() => {
     if (!open) return;
@@ -1710,7 +1726,7 @@ function Columns({
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
@@ -1721,7 +1737,7 @@ function Columns({
         ? { id: builtinId ?? name, name }
         : signIn
           ? faceOf(undefined, signIn)
-          : (routeFace ?? faceOf(undefined, login));
+          : (routeFace ?? faceOf(undefined, ownerFallbackName ?? login));
     return {
       name,
       detail,
@@ -1752,7 +1768,7 @@ function Columns({
             ? builtinFace
             : signIn
               ? faceOf(undefined, signIn)
-              : (routeFace ?? faceOf(undefined, login));
+              : (routeFace ?? faceOf(undefined, ownerFallbackName ?? login));
   const faceName = planAccount
     ? planAccount
     : notConnected
@@ -1763,7 +1779,7 @@ function Columns({
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
           ? (fallbackActiveLabel ?? activeAccount.name)
-          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? login)));
   const activeKind = activeGroupInfo
     ? activeGroupInfo.kind
     : showAccountsForOwner && activeAccount
@@ -1980,6 +1996,29 @@ function Columns({
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
   const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
+  // Not connected on a harness with no account list of cmux's own (Antigravity, an ACP Registry agent): the
+  // footer is its Log in, never a "No <harness> account" whose chevron opened an accounts view with nothing to
+  // pick (2026-12-16). Its sign-in runs in place when acpmux signs it in (`localAccountSignIn`), else the
+  // harness's own login (`agy acp --login`). Claude and Codex keep their account footer and Add account.
+  const terminalLogIn = ownerLogInCommand && signInCtx?.logIn ? signInCtx.logIn : undefined;
+  const footerLogIn =
+    notConnected &&
+    !!owner &&
+    !owner.notInstalled &&
+    !owner.setUp &&
+    !owner.locked &&
+    !planAccount &&
+    addFamily !== "claude" &&
+    addFamily !== "codex"
+      ? inPlaceAdd
+        ? () => openAdd("models")
+        : terminalLogIn
+          ? () => {
+              close();
+              terminalLogIn(owner.id, ownerLogInCommand!);
+            }
+          : undefined
+      : undefined;
   const openAccountsFromFooter = () => {
     if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
       openAdd("models");
@@ -2946,7 +2985,24 @@ function Columns({
                 data-split={showDirectFooterAdd ? "" : undefined}
                 data-unsigned={unsigned ? "" : undefined}
               >
-                {avatarShown ? (
+                {avatarShown && footerLogIn ? (
+                  <button
+                    type="button"
+                    className="acpmux-cols-profile-bar"
+                    data-log-in=""
+                    aria-label={t("picker.signInTo", { harness: ownerName })}
+                    title={t("picker.signInTo", { harness: ownerName })}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={footerLogIn}
+                  >
+                    <span className="acpmux-cols-profile-lead">
+                      <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                        <UserIcon size={14} />
+                      </span>
+                      <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
+                    </span>
+                  </button>
+                ) : avatarShown ? (
                   showDirectFooterAdd ? (
                     <>
                       <div className="acpmux-cols-profile-foot-main">

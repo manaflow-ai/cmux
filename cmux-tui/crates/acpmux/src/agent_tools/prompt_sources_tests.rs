@@ -31,6 +31,9 @@ fn context_sources_match_the_emitted_mcp_base_and_mode() {
         let expected = if all { BASE_INSTRUCTIONS } else { CODE_MODE_INSTRUCTIONS };
         assert_eq!(base.text.as_deref(), Some(expected));
         assert_eq!(base.tokens, estimated_tokens(expected));
+        for rule in ["in_progress", "idempotency_key", "may have run", "check its effect first"] {
+            assert!(expected.contains(rule), "missing {rule} in {expected}");
+        }
         assert_eq!(base.source_bytes, Some(expected.len() as u64));
         assert_eq!(base.channel.as_deref(), Some("mcp-instructions"));
         assert!(base.included && !base.editable);

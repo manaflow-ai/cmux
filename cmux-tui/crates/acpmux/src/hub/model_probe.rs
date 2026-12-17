@@ -378,6 +378,9 @@ impl Hub {
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
+        // A person's Refresh models (`refresh_models`: waited on, every harness) probes every ACP
+        // harness, the ones a client's start-time list left out included (`probes_when`).
+        let asked = wait && only.is_none();
         let agents: Vec<(String, HarnessProfile)> = {
             let cfg = self.config.read().await;
             // A stale list (served from disk, its profile changed) is probed again all the same
@@ -387,7 +390,7 @@ impl Hub {
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
                         && (force || self.model_lists.acp_freshness(n) != Freshness::Fresh)
-                        && self.probes(n)
+                        && self.probes_when(n, asked)
                         && picked(n)
                 })
                 .map(|(n, p)| (n.clone(), p.clone()))

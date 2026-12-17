@@ -21,10 +21,16 @@
 
 mod block;
 mod chars;
+#[cfg(test)]
+mod differential_tests;
 pub mod encode;
 pub mod ffi;
 mod inline;
 mod inline_fast;
+/// The parser before #84256, kept as the differential oracle (tests and the fuzz crate).
+#[cfg(any(test, feature = "reference"))]
+#[doc(hidden)]
+pub mod reference;
 
 use std::collections::HashMap;
 

@@ -25,7 +25,7 @@ jobs:
   sync-allowlist-pr:
     name: Open or update main REVIEWED_PRODUCERS sync PR
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a write token for a pull request branch
     timeout-minutes: 10
     permissions:
       contents: write
@@ -38,6 +38,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/release.yml
             /scripts/cmux-next/appcast-require-arm64.py
             /.github/scripts/public_release_prepare.py
@@ -89,7 +90,9 @@ jobs:
 
           existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // ""')
           if [ -n "$existing" ]; then
-            gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+            # REST, not `gh pr edit`: that call's GraphQL query reads projectCards, which GitHub now refuses
+            # ("Projects (classic) is being deprecated"), so every update of an open sync PR failed.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f title="$title" -F body=@"$body_file" --silent
           else
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --title "$title" --body-file "$body_file"
           fi

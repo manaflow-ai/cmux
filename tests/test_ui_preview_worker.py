@@ -39,6 +39,42 @@ def request(**over) -> dict:
     return req
 
 
+class ProfileTokenAdmissionTests(unittest.TestCase):
+    def test_display_worker_refuses_registration_without_a_host_bound_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = mock.Mock(state=tmp, public=None, send=None, publish_receipts=None, no_swift=False,
+                             swift_pull=False, swift_peer=None, swift_reach=None, bind="127.0.0.1", port=0,
+                             no_warm=True, follow=False)
+            worker = mock.Mock()
+            worker.swift_on = True
+            worker.public = ""
+            with mock.patch.object(w, "Worker", return_value=worker), \
+                 mock.patch.object(w, "profile_token_admission", return_value=(False, "host-bound profile token missing")):
+                self.assertEqual(w.command_serve(args), 3)
+            worker.start_prewarm.assert_not_called()
+
+    def test_profile_token_probe_rejects_missing_file_before_controller_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = mock.Mock()
+            admitted, reason = w.profile_token_admission(str(Path(tmp) / "profile-token"), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("missing", reason)
+            probe.assert_not_called()
+
+    def test_profile_token_probe_rejects_controller_refusal_without_leaking_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "profile-token"
+            token_path.write_text("cmuxpt_" + ("t" * 43) + "\n")
+            token_path.chmod(0o600)
+            refused = subprocess.CompletedProcess(["cmux-ci"], 3, "", "controller HTTP 403: wrong host")
+            probe = mock.Mock(return_value=refused)
+            admitted, reason = w.profile_token_admission(str(token_path), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("not admitted", reason)
+            self.assertNotIn("cmuxpt_" + ("t" * 43), reason)
+            probe.assert_called_once()
+
+
 class PlanTests(unittest.TestCase):
     def test_a_tabs_file_shoots_the_tabs_scene(self):
         p = w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift"])

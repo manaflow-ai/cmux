@@ -386,7 +386,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `apple.com` | opens | a site the address bar suggests before it is in your history |
 | `developer.apple.com` | opens | a site the address bar suggests before it is in your history |
 | `apps.apple.com` | opens | Apple's App Store subscription management page, opened from the iPhone app's Delete Account warning when StoreKit can't show its own sheet |
-| `testflight.apple.com` | opens | Apple TestFlight invite page for cmux on iOS, encoded as a QR code on the onboarding iPhone step |
 | `www.baidu.com` | opens | a search engine, when you search with it |
 | `bbc.com` | opens | a site the address bar suggests before it is in your history |
 | `bing.com` | opens | a site the address bar suggests before it is in your history |
@@ -450,6 +449,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | pages the iPhone app's tab history demo opens, only when that developer demo is launched |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -526,6 +526,22 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `schemas.microsoft.com` | identifier | the Task Scheduler XML namespace in acpmux's Windows logon task, never fetched |
 | `freestyle.sh` | identifier | a cloud host name the app recognizes |
 | `ac.uk` | identifier | a public suffix, so sites under it are told apart |
+| `me.uk` | identifier | a public suffix, so sites under it are told apart |
+| `ltd.uk` | identifier | a public suffix, so sites under it are told apart |
+| `plc.uk` | identifier | a public suffix, so sites under it are told apart |
+| `ac.jp` | identifier | a public suffix, so sites under it are told apart |
+| `go.jp` | identifier | a public suffix, so sites under it are told apart |
+| `govt.nz` | identifier | a public suffix, so sites under it are told apart |
+| `trycloudflare.com` | identifier | a shared hosting domain, so sites under it are told apart |
+| `turn.cloudflare.com` | identifier | the TURN host the iPhone app names in its message for a network that blocks every way to your Mac, when the link did not report its own; the phone connects only to the TURN servers `mobile-api.cmux.dev` hands it |
+| `particle.ai` | identifier | Particle's API host suffix, matched against a model endpoint's URL so Particle's harness rows stay hidden until its release gate opens; the app connects only to the URL you enter |
+| `netlify.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `appstoreconnect.apple.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `portal.azure.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `dashboard.stripe.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `atlassian.net` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `1password.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
+| `cloudflare.com` | identifier | a signed-in site the iPhone browser shows from your Mac instead of loading it on the phone; compared with the page's host, never fetched |
 | `get.docker.com` | identifier | the Docker installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks Docker, the app never fetches it |
 | `mise.run` | identifier | the mise installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks mise, the app never fetches it |
 | `install.determinate.systems` | identifier | the Nix installer URL written into a migrated Nix project's Cloud machine setup line; the machine runs it when it lacks Nix, the app never fetches it |
@@ -584,6 +600,8 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `red.sh` | not-a-host | a script file name in a Cloud journey repro capsule |
 | `green.sh` | not-a-host | a script file name in a Cloud journey repro capsule |
 | `run.sh` | not-a-host | the runner script file name `cmux-repro` writes |
+| `release.sh` | not-a-host | a script file name in the sample agent turns the iPhone stress replay and the mock Codex show |
+| `sparkles.tv` | not-a-host | an SF Symbols icon name on the iPhone Screen Sharing page |
 | `debug.crash.app` | not-a-host | a method, area or resource kind name |
 | `arrow.down.app` | not-a-host | a symbol or icon name |
 | `arrow.up.forward.app` | not-a-host | a symbol or icon name |

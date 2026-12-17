@@ -26,6 +26,7 @@ async function openPicker(
   ],
   props: Partial<React.ComponentProps<typeof FolderPopover>> = {},
 ) {
+  dom?.window.close();
   dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const globals = {
@@ -43,7 +44,8 @@ async function openPicker(
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
+  // A test that opens the picker twice keeps what was there before the first window, not the first window.
+  if (saved.length === 0) saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
   Object.assign(scope, globals);
   const mount = window.document.querySelector("main")!;
   root = createRoot(mount);

@@ -1557,7 +1557,16 @@ export function waitingAsks(view: Pick<TurnView, "nextSteps" | "rows">): readonl
     // Answered, or the person spoke after it: nothing pins; its card stays answerable.
     if (step.answer !== undefined || spoke) return NO_ASKS;
     // The newest card counts only once a turn came after it: before that it is the chat's last row.
-    if (index === nextSteps.length - 1 && !rows.slice(at + 1).some((row) => row.kind === "user")) return NO_ASKS;
+    if (index === nextSteps.length - 1) {
+      let hasLaterUser = false;
+      for (let i = at + 1; i < rows.length; i += 1) {
+        if (rows[i]!.kind === "user") {
+          hasLaterUser = true;
+          break;
+        }
+      }
+      if (!hasLaterUser) return NO_ASKS;
+    }
     return [card];
   }
   return NO_ASKS;
@@ -2261,7 +2270,9 @@ function foldStarts(rows: readonly AcpmuxRow[], start: number, end: number): num
 /// as its first entry (Leo, 2026-11-07, on received messages: "fold ... into the worked for as well? Like the nearest one?").
 export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOrder = false): FoldSegment[] {
   const drawn = rows.filter((row) => row.kind !== "typing");
-  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[] }[] = [{ anchor: opener, rows: [] }];
+  const pieces: { anchor: AcpmuxRow; rows: AcpmuxRow[]; hasReply: boolean }[] = [
+    { anchor: opener, rows: [], hasReply: false },
+  ];
   for (const row of drawn) {
     const piece = pieces.at(-1)!;
     // A compaction that ended under the person's steer (direct.ts puts its note where its live line stood)
@@ -2270,13 +2281,19 @@ export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOr
     const parent = pieces.at(-2);
     if (inOrder && parent && row.kind === "compaction" && !piece.rows.length && isOwnSteer(piece.anchor)) {
       parent.rows.push(row);
+      if (!parent.hasReply && repliesInFold(row)) parent.hasReply = true;
       continue;
     }
-    if (!inOrder || !startsFold(row, piece.rows.some(repliesInFold))) piece.rows.push(row);
-    else if (isOwnSteer(row)) {
+    if (!inOrder || !startsFold(row, piece.hasReply)) {
       piece.rows.push(row);
-      pieces.push({ anchor: row, rows: [] });
-    } else pieces.push({ anchor: row, rows: [row] });
+      if (inOrder && !piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+    } else if (isOwnSteer(row)) {
+      piece.rows.push(row);
+      if (!piece.hasReply && repliesInFold(row)) piece.hasReply = true;
+      pieces.push({ anchor: row, rows: [], hasReply: false });
+    } else {
+      pieces.push({ anchor: row, rows: [row], hasReply: repliesInFold(row) });
+    }
   }
   // The turn's answer is read over the whole turn, as one fold reads it: the fold holding it ends on
   // it, and later work in that fold folds with the earlier work.
@@ -2991,7 +3008,7 @@ function shapeTurn(
       summary.status === "completed" &&
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
-      work.every(isDialogue);
+      dialogue;
     // Such a line with nothing under it when closed reads as words alone, "Worked for 3s" with no
     // chevron and no toggle (`foldEmpty`, TurnRows.tsx `WorkedFor`), as a failed turn's does: a
     // chevron over nothing promises rows the line never opens to.
@@ -3108,7 +3125,11 @@ function shapeTurn(
             ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
             : [row]
           : dialogue
-            ? [row]
+            ? // A reply-only Worked for already draws these rows when open. A second copy
+              // gives the scroll anchor two positions for the same row ID.
+              holdsHeader
+              ? []
+              : [row]
             : // An unfolded segment's rows draw as they ran; its edits draw in the card (`editsCard`),
               // and an Agent call whose subagent's row is in sight draws as that row alone.
               unlabeled

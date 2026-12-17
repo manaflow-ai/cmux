@@ -206,6 +206,9 @@ export type QuickFamily = {
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;
+  /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
+  /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
+  checksOnShow?: true;
   /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
   /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
@@ -396,7 +399,8 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
     tab.routes.find(
-      (route) => route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
+      (route) =>
+        route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
     ) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??

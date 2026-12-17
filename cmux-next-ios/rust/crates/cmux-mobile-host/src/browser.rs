@@ -856,6 +856,7 @@ pub(crate) async fn splice(
                     packets = state.packets_sent,
                     nacks = state.nacks_received,
                     keyframe_requests = state.keyframe_requests,
+                    frames_refused = state.frames_refused,
                     "browser: media lane"
                 );
             }

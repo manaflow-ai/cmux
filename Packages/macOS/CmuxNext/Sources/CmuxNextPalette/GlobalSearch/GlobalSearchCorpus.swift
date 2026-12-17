@@ -67,6 +67,14 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         /// Matching lines in all of the tab's text.
         package let count: Int
         package let titleMatched: Bool
+
+        package init(tabID: String, line: String?, origin: Origin?, count: Int, titleMatched: Bool) {
+            self.tabID = tabID
+            self.line = line
+            self.origin = origin
+            self.count = count
+            self.titleMatched = titleMatched
+        }
     }
 
     package var documents: [Document] = []
