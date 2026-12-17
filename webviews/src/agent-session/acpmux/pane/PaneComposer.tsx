@@ -30,7 +30,7 @@ import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
-import { type QueueReturns, restoreComposerDraft, restoreComposerPrompts } from "../composerRestore";
+import { restoreComposerDraft, restoreComposerPrompts, type QueueReturns } from "../composerRestore";
 import { openPicker } from "../pickerOpeners";
 import { startRefusalRoute } from "../startRefusal";
 import { paneKnowsNewChat } from "../locationRow";
@@ -1071,7 +1071,7 @@ export function drawPaneComposer({
         {!goalAtFoot && goalNode}
         {!approvedPlanAtFoot && approvedPlanNode}
         <HatQuestions
-          key={shownSessionId}
+          key={snapshot.chatKey ?? shownSessionId}
           questions={hatShows(hatQuestionList) ? hatQuestionList : NO_HAT_QUESTIONS}
           actions={hatQuestionActions}
         />

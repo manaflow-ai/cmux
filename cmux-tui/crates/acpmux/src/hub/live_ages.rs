@@ -12,6 +12,11 @@ use std::time::{Duration, Instant};
 /// How old a live list may be before a read probes its CLI again.
 pub(super) const LIVE_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
+/// How old a failed probe's answer may be before a read probes its harness again. A failure is no
+/// list to keep: Leo Int 2026-12-08 served agy's "Authentication required" from 06:03 for most of
+/// an hour while agy ran signed in, so the Antigravity tab fell back to Gemini CLI's rows.
+pub(super) const FAILED_MAX_AGE: Duration = Duration::from_secs(3 * 60);
+
 /// The time each harness's live probe last started, by profile name.
 #[derive(Debug, Default)]
 pub(crate) struct LiveAges {
@@ -26,30 +31,36 @@ impl LiveAges {
 
     /// The harnesses of `names` whose last probe started `LIVE_MAX_AGE` or
     /// more before `now`, each marked as started now so concurrent reads start
-    /// one probe. A harness never probed is left to the start-up probe. Only the tests call it now:
-    /// the hub reads with each harness's own age ([`Self::claim_due_by`]).
-    #[cfg(all(test, acpmux_tests_hub))]
+    /// one probe. A harness never probed is left to the start-up probe.
     pub(crate) fn claim_due<'a>(
         &mut self,
         names: impl IntoIterator<Item = &'a str>,
         now: Instant,
     ) -> BTreeSet<String> {
-        self.claim_due_by(names, now, |_| LIVE_MAX_AGE)
+        self.claim_due_failing(names, &BTreeSet::new(), now)
     }
 
-    /// [`Self::claim_due`] with each harness's own max age: a harness whose probe failed is
-    /// probed again sooner (`probe_retry::FAILED_REPROBE_AGE`), so a picker open after a
-    /// transient failure looks again instead of showing it unavailable for 15 min.
-    pub(crate) fn claim_due_by<'a>(
+    /// `claim_due`, where a harness of `failed` (its last probe failed) is due after
+    /// [`FAILED_MAX_AGE`] instead.
+    pub(crate) fn claim_due_failing<'a>(
         &mut self,
         names: impl IntoIterator<Item = &'a str>,
+        failed: &BTreeSet<String>,
         now: Instant,
-        max_age: impl Fn(&str) -> Duration,
     ) -> BTreeSet<String> {
         let mut due = BTreeSet::new();
         for name in names {
-            let Some(at) = self.started.get_mut(name) else { continue };
-            if now.saturating_duration_since(*at) >= max_age(name) {
+            let Some(at) = self.started.get_mut(name) else {
+                // A failing harness this daemon never probed (its "default"-only list came from
+                // disk) is due at once, then on the failed clock.
+                if failed.contains(name) {
+                    self.started.insert(name.to_owned(), now);
+                    due.insert(name.to_owned());
+                }
+                continue;
+            };
+            let max_age = if failed.contains(name) { FAILED_MAX_AGE } else { LIVE_MAX_AGE };
+            if now.saturating_duration_since(*at) >= max_age {
                 *at = now;
                 due.insert(name.to_owned());
             }
@@ -76,5 +87,24 @@ mod tests {
         // Once it is old again, it is due again.
         let again = later + LIVE_MAX_AGE;
         assert_eq!(ages.claim_due(["claude"], again), BTreeSet::from(["claude".to_owned()]));
+    }
+
+    #[test]
+    fn a_failed_probe_is_due_after_minutes_and_a_good_list_still_after_its_max_age() {
+        let t0 = Instant::now();
+        let mut ages = LiveAges::default();
+        ages.started("antigravity", t0);
+        ages.started("opencode", t0);
+        let failed = BTreeSet::from(["antigravity".to_owned()]);
+        let soon = t0 + FAILED_MAX_AGE;
+        assert!(FAILED_MAX_AGE < LIVE_MAX_AGE);
+        assert_eq!(
+            ages.claim_due_failing(["antigravity", "opencode"], &failed, soon),
+            BTreeSet::from(["antigravity".to_owned()])
+        );
+        assert!(
+            ages.claim_due_failing(["antigravity"], &failed, soon).is_empty(),
+            "one probe per claim"
+        );
     }
 }

@@ -1,4 +1,3 @@
-import { missingInstaller } from "./harnesses/harnessRows";
 import { installedHere, type HarnessHealth } from "./harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "./model";
 import { picksOwnModel } from "./agents";
@@ -11,17 +10,13 @@ import type { ModelPickerProps } from "./modelPickerLayout";
  *  missing one: its bundled models are the menu's rows, pickable by the catalog id, which is
  *  acpmux's own (Leo 2026-11-08: "we know what the models are"). Only an answered list says
  *  which harness is not installed. */
-
-/// Legacy Gemini CLI (`gemini`): never a harness of the picker. Antigravity (`agy`) replaced it
-/// (Leo, 2026-11-30) and Google no longer serves it to individual sign-ins ("This client is no longer
-/// supported for Gemini Code Assist for individuals"). Listed, its bundled catalog models were the
-/// Antigravity tab's only usable route while `agy` was still being checked after a launch or an
-/// update, so the tab opened on Gemini CLI and a pick started a chat that could never run (Austin
-/// 2026-12-16: "we never use gemini please").
-export const LEGACY_GEMINI_CLI = "gemini";
-
-const isLegacyGeminiCli = (entry: { id: string; acpmuxHarness?: string | null }): boolean =>
-  (entry.acpmuxHarness ?? entry.id) === LEGACY_GEMINI_CLI;
+/// Catalog harnesses whose bundled list is no stand-in before acpmux has answered. The Gemini tab's
+/// catalog list is Gemini CLI's (every Gemini API model: 4 Neon, Carbon, Argon, …), while the route a
+/// Mac usually has is Antigravity (`agy acp`), whose list only acpmux knows and which runs fewer
+/// (Gemini 4 Neon only with a Gemini API key or ADC, not a Google sign-in). Listing the catalog's
+/// first made the tab flip from that list to agy's once acpmux answered, and a pick of a model agy
+/// does not offer never ran (cmux#57125). Until then the tab waits for the reported list.
+const LISTS_ONCE_HARNESSES_LISTED: ReadonlySet<string> = new Set(["gemini"]);
 
 export function composerPickerEntries(
   snapshot: AcpmuxSnapshot,
@@ -40,13 +35,9 @@ export function composerPickerEntries(
   return pickerCatalog
     ? [
         ...pickerCatalog.harnesses
-          .filter((entry) => !isLegacyGeminiCli(entry))
           .filter(
             (entry) =>
-              !entry.unavailable ||
-              entry.probeFailed ||
-              (entry.acpmuxHarness ?? entry.id) === summary?.harness ||
-              (listed && missingInstaller(entry.acpmuxHarness ?? entry.id, health?.[entry.acpmuxHarness ?? entry.id])),
+              !entry.unavailable || entry.probeFailed || (entry.acpmuxHarness ?? entry.id) === summary?.harness,
           )
           // The Chief is no harness to pick a model on (Lucas 2026-11-25: "remove chief as a
           // harness"): it picks its own model and lives on Home. A chat that already runs on it keeps
@@ -55,30 +46,28 @@ export function composerPickerEntries(
           .map((entry) => {
             const id = entry.acpmuxHarness ?? entry.id;
             const kind = kindByHarness.get(id);
-            const missing =
-              listed &&
-              (missingInstaller(id, health?.[id]) || (entry.pickable && !installedHere(entry.installed, health?.[id])));
             return {
               id,
               ...(entry.endpoint ? { endpoint: true as const } : {}),
               ...(kind ? { kind } : {}),
               name: entry.name,
-              models: entry.models,
+              models: !listed && LISTS_ONCE_HARNESSES_LISTED.has(entry.id) ? [] : entry.models,
               auth: authByHarness.get(id),
               ...(entry.family ? { family: entry.family } : {}),
-              ...(!missing && entry.unavailable ? { unavailable: entry.unavailable } : {}),
-              ...(!missing && entry.signInRefusal ? { signInRefusal: true as const } : {}),
-              ...(!missing && entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
-              pickable: !missing && entry.pickable && (entry.acpmuxHarness !== null || !listed),
+              ...(entry.unavailable ? { unavailable: entry.unavailable } : {}),
+              ...(entry.unavailable && entry.probeFailed ? { probeFailed: true as const } : {}),
+              pickable: entry.pickable && (entry.acpmuxHarness !== null || !listed),
               // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
-              ...(missing ? { notInstalled: true as const } : {}),
+              ...(listed && !installedHere(entry.installed, health?.[id]) && entry.pickable
+                ? { notInstalled: true as const }
+                : {}),
               ...(entry.topModels ? { top: entry.topModels } : {}),
             };
           }),
         // The chat folder's own profiles are acpmux's alone; the model catalog never lists them.
-        ...snapshot.catalog.filter((entry) => entry.folder && !isLegacyGeminiCli(entry)),
+        ...snapshot.catalog.filter((entry) => entry.folder),
       ]
-    : snapshot.catalog.filter((entry) => !isLegacyGeminiCli(entry));
+    : snapshot.catalog;
 }
 
 /** Read the chip's harness without selecting one or changing the daemon's default. */

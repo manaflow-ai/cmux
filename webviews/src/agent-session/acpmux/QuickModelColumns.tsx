@@ -9,7 +9,7 @@
 // click outside of it"). Return and a digit land the highlighted row and close it, as does a control
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
-import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdatesSection, HarnessUpdateDismissButton } from "./HarnessUpdates";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
@@ -77,6 +77,7 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
+  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -85,7 +86,6 @@ import {
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
-  otherTabRoutes,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
@@ -1178,9 +1178,15 @@ function Columns({
   // A model the harness cannot start takes no level, provider or Fast.
   const focusOff = !!focus?.disabled;
   /// The row with the check: the pick made here, else another harness's held model, else the running one.
+  /// A pick of another harness's model checks nothing of its own: the check moves once the chat switches to
+  /// that harness (`families.current`), so a pick that never started one (a refused or failed start) leaves
+  /// the check on what runs, as the chip says (Leo Int 2026-12-08: Gemini 4 Neon checked over a chip reading
+  /// GPT-6.2 Sol; Leo: "often we're not reflecting the state").
+  const pendingShown = pending && pending.model.family === families.current ? pending : undefined;
   const isChosen = (model: QuickModel) =>
-    pending
-      ? keyOf(model) === keyOf(pending.model) || !!model.offers?.some((o) => keyOf(o) === keyOf(pending.model))
+    pendingShown
+      ? keyOf(model) === keyOf(pendingShown.model) ||
+        !!model.offers?.some((o) => keyOf(o) === keyOf(pendingShown.model))
       : heldFor
         ? isHeld(model)
         : isRunning(model);
@@ -1295,8 +1301,9 @@ function Columns({
       viaSearch: !!query,
     };
     setPending(pick);
-    if (pick.viaSearch && menu.search) menu.search.pick(pick.model);
-    else menu.families.onPick(pick.model);
+    const result = pick.viaSearch && menu.search ? menu.search.pick(pick.model) : menu.families.onPick(pick.model);
+    // A pick that took no effect (the picker said why) checks nothing: the check stays on what runs.
+    if (result === "refused") setPending(undefined);
   };
   /// Lands `row` as the settings column shows it (`next`): nothing when that is what already runs or is
   /// held. A settings click (`byHand`) on the running model goes through the session's level and Fast;

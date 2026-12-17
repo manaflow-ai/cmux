@@ -1171,6 +1171,128 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     assert!(changes.try_recv().is_err());
 }
 
+/// Leo Int 2026-12-08: agy's probe was refused ("Authentication required") and recorded no list,
+/// so a sign-in after it had no fingerprint to compare and the refusal outlived the sign-in. The
+/// auth files the failed probe started under now stand in: a sign-in or account change after a
+/// failed probe is probed again at once, once per new sign-in state.
+#[tokio::test]
+async fn a_sign_in_after_a_failed_probe_is_probed_again_once() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.26").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    // The refused probe started signed out: no list, its binary and auth files recorded.
+    hub.probed_binaries
+        .lock()
+        .unwrap()
+        .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    hub.model_lists.probed_auths.lock().unwrap().insert(
+        "antigravity".into(),
+        crate::harness_health::agent_files::auth_fingerprint("antigravity", &env).unwrap(),
+    );
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    assert_eq!(hub.model_lists.acp("antigravity"), None);
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "nothing changed yet");
+
+    // The person signs in: agy writes its token.
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    std::fs::write(cli_dir.join("antigravity-oauth-token"), b"signed-in").unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per sign-in");
+}
+
+/// A failed probe's answer is due again after `FAILED_MAX_AGE` (minutes), not `LIVE_MAX_AGE`: a
+/// picker read past it probes the harness again.
+#[tokio::test]
+async fn a_failed_probe_is_due_again_after_minutes() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    let soon = t0 + super::super::live_ages::FAILED_MAX_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(soon).await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+    assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
+}
+
+/// A healthy harness whose kept list names no model (empty, or only "default", as agy answered
+/// before its sign-in reached it) is probed again like a failed probe: due after minutes, and at
+/// once when this daemon never probed it (the list came from disk). A real list keeps its clock.
+#[tokio::test]
+async fn a_list_of_only_default_is_probed_again_like_a_failure() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+        "codex": {"argv": ["codex-acp"]},
+    }));
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp("antigravity", vec![("default".into(), "Default".into())], stamp);
+    hub.model_lists.put_acp("opencode", vec![], stamp);
+    hub.model_lists.put_acp("codex", vec![("gpt-5.5".into(), "GPT-5.5".into())], stamp);
+    assert!(hub.lists_no_models("antigravity"));
+    assert!(hub.lists_no_models("opencode"));
+    assert!(!hub.lists_no_models("codex"));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("codex", t0);
+    // opencode was never probed by this daemon: due at once.
+    assert_eq!(
+        hub.stale_acp_probes(t0).await,
+        std::collections::BTreeSet::from(["opencode".to_owned()])
+    );
+    let soon = t0 + super::super::live_ages::FAILED_MAX_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(soon).await,
+        std::collections::BTreeSet::from(["antigravity".to_owned(), "opencode".to_owned()]),
+        "a list naming no model is due on the failed clock; a real list waits its full age"
+    );
+    assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
+}
+
+/// A probe refused for a sign-in shows the harness signed out in the health rows when its own check
+/// could not tell (agy: auth unknown), so the picker offers Log In instead of a bare "Unavailable".
+#[tokio::test]
+async fn a_probe_refused_for_sign_in_shows_signed_out_health() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let row = |id: &str| -> crate::harness_health::HarnessHealth {
+        serde_json::from_value(json!({
+            "id": id, "program": "agy", "path": null, "channel": "standalone", "package": null,
+            "version": "1.5.26", "latest": null, "latestCheckedAt": null, "outdated": false,
+            "auth": "unknown", "authDetail": null, "login": "agy acp --login", "update": null,
+            "problem": null, "checkedAt": 1, "autoUpdate": true, "lastAutoUpdate": null,
+        }))
+        .unwrap()
+    };
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    hub.record_probe_error("opencode", "the model probe timed out after 60 s".into()).await;
+    let rows = hub.with_probe_sign_in(vec![row("antigravity"), row("opencode")]);
+    assert_eq!(rows[0].auth, crate::harness_health::Auth::SignedOut);
+    assert_eq!(rows[0].auth_detail.as_deref(), Some("Authentication required (code -32000)"));
+    assert_eq!(rows[1].auth, crate::harness_health::Auth::Unknown, "a timeout is no sign-in");
+    hub.clear_probe_error("antigravity").await;
+    let rows = hub.with_probe_sign_in(vec![row("antigravity")]);
+    assert_eq!(rows[0].auth, crate::harness_health::Auth::Unknown);
+}
+
 /// Leo, 2026-12-10: "it seemed to cache a previous version of the agy harness and didnt show
 /// reasoning levels". An Antigravity updated under a running daemon: the first chat on the new
 /// binary reports its levels through its effort option (no `availableModels`), and the picker
@@ -1343,110 +1465,8 @@ for line in sys.stdin:
     assert!(efforts.get("opencode/big-pickle").is_none_or(Vec::is_empty), "{efforts:?}");
 }
 
-/// A signed-out Grok's probe fails and records no list. Before, only its binary stood in, so a
-/// `grok login` (its `auth.json` written) was seen only after Refresh models or the next minute's
-/// read ("for grok i have to press refresh model for the models to load", 2026-12-13). The auth
-/// files that probe saw stand in too: the next read after the sign-in probes it again, once.
-#[tokio::test]
-async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("grok");
-    std::fs::write(&bin, b"grok-2.0.15").unwrap();
-    let home = dir.path().join("grok-home");
-    std::fs::create_dir_all(&home).unwrap();
-    let hub = hub_with_harnesses(json!({
-        "grok": {"argv": [bin, "agent", "stdio"], "env": {"GROK_HOME": home}},
-    }));
-    let env =
-        std::collections::BTreeMap::from([("GROK_HOME".to_owned(), home.display().to_string())]);
-    let signed_out = crate::harness_health::agent_files::auth_fingerprint("grok", &env).unwrap();
-    hub.probe_stamps
-        .binaries
-        .lock()
-        .unwrap()
-        .insert("grok".into(), crate::live_models::CacheKey::of(&bin).unwrap());
-    hub.probe_stamps.auths.lock().unwrap().insert("grok".into(), signed_out);
-    assert_eq!(hub.model_lists.acp("grok"), None, "the signed-out probe listed nothing");
-    assert!(hub.changed_acp_fingerprints().await.is_empty(), "nothing changed");
-
-    std::fs::write(home.join("auth.json"), br#"{"token":"fixture"}"#).unwrap();
-    let changed = hub.changed_acp_fingerprints().await;
-    assert_eq!(changed, std::collections::BTreeSet::from(["grok".to_owned()]), "its login");
-    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per login");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn gemini_background_probe_with_stale_oauth_never_launches_browser_or_retries() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    std::fs::create_dir_all(home.join(".gemini")).unwrap();
-    // Stale cached OAuth file so `setup_owed_refusal` lets the background probe spawn `gemini`.
-    std::fs::write(home.join(".gemini/oauth_creds.json"), r#"{"refresh_token":"stale"}"#).unwrap();
-
-    let browser_opened = dir.path().join("browser-opened");
-    let spawns = dir.path().join("spawns");
-    let fake_gemini = dir.path().join("gemini");
-    let script = format!(
-        r#"#!/bin/sh
-echo "spawned" >> "{spawns}"
-if [ "${{NO_BROWSER:-}}" != "true" ] || [ "${{NO_OPEN_BROWSER:-}}" != "1" ]; then
-    echo "unsolicited-oauth" > "{browser_opened}"
-    exit 1
-fi
-while IFS= read -r line; do
-    case "$line" in
-        *'"initialize"'*)
-            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id"
-            ;;
-        *'"session/new"'*)
-            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-            printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured."}}}}\n' "$id"
-            exit 0
-            ;;
-    esac
-done
-"#,
-        spawns = spawns.display(),
-        browser_opened = browser_opened.display(),
-    );
-    std::fs::write(&fake_gemini, script).unwrap();
-    std::fs::set_permissions(&fake_gemini, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    let hub = hub_with_harnesses(json!({
-        "gemini": {
-            "argv": [fake_gemini, "--experimental-acp"],
-            "family": "gemini",
-            "env": {"HOME": home, "GEMINI_CLI_HOME": home}
-        }
-    }));
-    let only = std::collections::BTreeSet::from(["gemini".to_owned()]);
-    hub.probe_models_with(true, true, Some(only)).await;
-
-    assert!(
-        !browser_opened.exists(),
-        "background gemini model probe must set NO_BROWSER=true and never launch a browser"
-    );
-    let spawn_count = std::fs::read_to_string(&spawns).unwrap_or_default().lines().count();
-    assert_eq!(spawn_count, 1, "stale-auth gemini probe should run once without retrying");
-
-    let catalog = hub.models_catalog().await;
-    let row = catalog["harnesses"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|h| h["harness"] == "gemini")
-        .cloned()
-        .expect("gemini row in models catalog");
-    let err = row["probeError"].as_str().unwrap_or("");
-    assert!(err.contains("Gemini CLI is not signed in"), "{row}");
-    assert_eq!(row["probeSignIn"].as_bool(), Some(true), "{row}");
-    assert_ne!(row["probeStatus"].as_str(), Some("checking"), "{row}");
-}
-
+#[path = "model_probe_deferred_tests.rs"]
+mod deferred;
 #[path = "model_probe_grok_tests.rs"]
 mod grok;
 #[path = "probe_omp_kiro_tests.rs"]
