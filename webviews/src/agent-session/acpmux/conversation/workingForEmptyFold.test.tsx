@@ -1,7 +1,5 @@
 // l10n-allow-file: test fixtures.
-// The running turn's "Working for" shows its chevron only once its fold holds work to open. Before
-// the first step, or while the only step is the call in flight (the live line names it), the
-// chevron's slot stays unseen and the label opens nothing, so the first finished call moves nothing.
+// A running turn keeps its activity rows visible and its "Working for" is not a disclosure control.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
@@ -23,21 +21,7 @@ const header = (rows: AcpmuxRow[]) =>
     (row) => row.kind === WORKED && row.turnPhase === "running",
   )!;
 
-test("no step yet: the header's fold is empty", () => {
-  expect(header([]).foldEmpty).toBe(true);
-});
-
-test("the only step is the call in flight: the header's fold is empty", () => {
-  expect(header([work("w1", 1_000, call("c1", "in_progress"))]).foldEmpty).toBe(true);
-});
-
-test("a finished call: the header's fold has work to open", () => {
-  const row = header([work("w1", 1_000, call("c1", "completed"), call("c2", "in_progress"))]);
-  expect(row.foldOpen).toBe(false);
-  expect(row.foldEmpty).toBeUndefined();
-});
-
-test("a finished discovery call alone shows nothing, so the header's fold stays empty", () => {
+test("a running header never owns a disclosure fold", () => {
   const search = {
     kind: "tool",
     text: "ToolSearch",
@@ -49,13 +33,22 @@ test("a finished discovery call alone shows nothing, so the header's fold stays 
       provenance: { claudeTool: "ToolSearch" },
     },
   };
-  const row = header([work("w1", 1_000, search as ReturnType<typeof call>, call("c1", "in_progress"))]);
-  expect(row.foldEmpty).toBe(true);
+  for (const rows of [
+    [],
+    [work("w1", 1_000, call("c1", "in_progress"))],
+    [work("w1", 1_000, call("c1", "completed"), call("c2", "in_progress"))],
+    [work("w1", 1_000, search as ReturnType<typeof call>, call("c1", "in_progress"))],
+  ]) {
+    expect(header(rows).foldOpen).toBeUndefined();
+    expect(header(rows).foldEmpty).toBeUndefined();
+  }
 });
 
-test("a hidden thought that is no longer quiet gives the fold work to open", () => {
+test("a running header does not acquire a fold when a thought grows", () => {
   const thought = { kind: "thought", text: "Weighing the options ".repeat(10), startedAt: 1_000, endedAt: 4_000 };
-  expect(header([work("w1", 1_000, thought as unknown as ReturnType<typeof call>)]).foldEmpty).toBeUndefined();
+  const row = header([work("w1", 1_000, thought as unknown as ReturnType<typeof call>)]);
+  expect(row.foldOpen).toBeUndefined();
+  expect(row.foldEmpty).toBeUndefined();
 });
 
 const draw = (row: AcpmuxRow) =>
@@ -63,18 +56,14 @@ const draw = (row: AcpmuxRow) =>
     .window.document;
 const running: AcpmuxRow = { id: "worked-p", kind: "worked", version: 1, at: 0, turnPhase: "running" };
 
-test("an empty fold keeps the chevron's slot unseen and the label inert", () => {
-  const doc = draw({ ...running, foldEmpty: true });
-  const toggle = doc.querySelector<HTMLButtonElement>(".cv-worked__toggle")!;
-  expect(toggle.disabled).toBe(true);
-  expect(toggle.hasAttribute("aria-expanded")).toBe(false);
-  const chevron = doc.querySelector(".cv-worked__hug")!.lastElementChild!;
-  expect(chevron.getAttribute("class")).toContain("cv-worked__chevron");
-  expect(chevron.getAttribute("class")).toContain("is-reserved");
+test("a running header without a fold has no disclosure control", () => {
+  const doc = draw(running);
+  expect(doc.querySelector(".cv-worked__toggle")).toBeNull();
+  expect(doc.querySelector(".cv-worked__chevron")?.getAttribute("class")).toContain("is-reserved");
 });
 
-test("a fold with work shows the chevron and toggles", () => {
-  const doc = draw(running);
+test("a completed fold with work still shows the chevron and toggles", () => {
+  const doc = draw({ ...running, foldOpen: false }, () => {});
   const toggle = doc.querySelector<HTMLButtonElement>(".cv-worked__toggle")!;
   expect(toggle.disabled).toBe(false);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");

@@ -17,8 +17,8 @@ export const WorkedRow = memo(
           <WorkingFor
             row={row}
             expanded={expanded}
-            // Under the `folded` live arm (the header carries `foldOpen`) it opens the running turn's work,
-            // under its own id: the key its "Worked for" opens with once the turn ended (#50987).
+            // A running row carries `foldOpen` only when an explicitly folded projection owns the
+            // disclosure; the default active arm keeps its work visible without a toggle.
             onToggle={row.foldOpen === undefined ? undefined : () => onToggleActivity(row.id)}
           />
         </TranscriptDisclosureProvider>

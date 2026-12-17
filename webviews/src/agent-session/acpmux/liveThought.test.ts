@@ -163,7 +163,7 @@ test("thought fast path keeps a thought the open read found under an empty Worki
   markOneRowChange(next.rows, previous.rows, 1);
   const shaped = turnView(next.rows, new Set(), { now: 5_000, working: true });
   const running = shaped.find((shapedRow) => shapedRow.kind === WORKED && shapedRow.turnPhase === "running")!;
-  expect(running.foldEmpty).toBe(true);
+  expect(running.foldEmpty).toBeUndefined();
   expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(false);
   drewThoughts(shaped);
 

@@ -762,8 +762,8 @@ export type AcpmuxRow = {
   folded?: boolean;
   /// A Worked-for row's actual open state, including a provisional key from paged history.
   foldOpen?: boolean;
-  /// A running turn's header whose fold has nothing to open yet (turns.ts `liveFoldHidesWork`): the
-  /// first call still runs on the live line, or no step came. No chevron until work lands.
+  /// A running turn header whose explicitly closed fold has nothing to open yet: the first call still
+  /// runs on the live line, or no step came. No chevron until work lands.
   foldEmpty?: boolean;
   /// A turn's header ("Worked for", turns.ts `turnHeaderId`) is one row for the whole turn: `running`
   /// while it runs ("Working for 32s", clock ticking from `at`, held at `durationMs` once the answer

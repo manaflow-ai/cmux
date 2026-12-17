@@ -167,8 +167,8 @@ export function thoughtOnly(
   // the current thought visible while it streams. `drewThoughts` proves that this row is the one
   // currently drawing it, so its chunks can stay on the row without redrawing the pane.
   const drawnNow = drawnThought(now.id);
-  // Under a closed "Working for" that had nothing to open, the chunk that takes a thought out of the
-  // quiet rule gives it work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header
+  // Under an explicitly closed "Working for" that had nothing to open, the chunk that takes a thought out of the
+  // quiet rule gives it work to open: the pane draws, so the header
   // shows its chevron. Only that chunk: the ones after it found the fold still marked empty and drew
   // the whole pane each (119 pane renders for a 111-chunk thought, agent-pane-stream-renders). Not
   // one the open read found (turns.ts `heldAsRead`): the running turn leaves it out until it ends, so
@@ -177,7 +177,7 @@ export function thoughtOnly(
     if (drewEmptyFold() && isQuietThought(before) && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
-  // A thought the open read found draws nothing while its turn runs, its fold open or shut: the
+  // A thought the open read found draws nothing while its turn runs, whether an explicit fold is open or shut: the
   // running turn leaves it out (turns.ts `withoutReadWork`), however it grows. With the fold open
   // each of its chunks still drew the whole pane: 581 of 1328 pane renders a replay window under load
   // (bench replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn`; goal renderer-main-busy).

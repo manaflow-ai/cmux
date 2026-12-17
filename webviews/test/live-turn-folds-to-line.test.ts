@@ -68,11 +68,12 @@ const calls = (rows: readonly AcpmuxRow[]) =>
     .flatMap((shown) => (shown.kind === "activity" ? (shown.items ?? []) : []))
     .flatMap((item) => (item.tool ? [item.tool.id] : []));
 
-test("a running turn keeps every active row under a closed Working for", () => {
+test("a running turn keeps every active row visible under Working for", () => {
   const view = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
   const header = runningHeader(view);
   expect(header).toBeDefined();
-  expect(header!.foldOpen).toBe(false);
+  expect(header!.foldOpen).toBeUndefined();
+  expect(header!.foldEmpty).toBeUndefined();
   // Finished calls, the thought, reply, notice, and the in-flight call's live status all stay in sight.
   expect(calls(view)).toEqual(["c1", "c2", "c3"]);
   expect(view.some((shown) => shown.id === "n1")).toBe(true);
@@ -87,13 +88,13 @@ test("a running turn keeps every active row under a closed Working for", () => {
   expect(line.doing).toBeDefined();
 });
 
-test("opening the Working for shows every call while the turn runs", () => {
-  const closed = turnView(running, new Set(), { now: START + 30_000, working: true, agentFamily: "claude" });
-  // The header toggles its own id, the key its "Worked for" opens with.
-  const key = runningHeader(closed)!.id;
-  expect(key).toBe(turnHeaderId("u1"));
-  const view = turnView(running, new Set([key]), { now: START + 30_000, working: true, agentFamily: "claude" });
-  expect(runningHeader(view)!.foldOpen).toBe(true);
+test("expanding the completed fold key does not change the live rows", () => {
+  const view = turnView(running, new Set([turnHeaderId("u1")]), {
+    now: START + 30_000,
+    working: true,
+    agentFamily: "claude",
+  });
+  expect(runningHeader(view)!.foldOpen).toBeUndefined();
   expect(calls(view)).toEqual(["c1", "c2", "c3"]);
   expect(view.some((shown) => shown.id === "n1")).toBe(true);
 });
@@ -110,7 +111,7 @@ test("the turn's end keeps the fold the reader left, where the Working for stood
     expect(done[worked]!.id).toBe(live[header]!.id);
     expect(done[worked]!.turnPhase).not.toBe("running");
     expect(done[worked]!.foldOpen === true).toBe(open);
-    // Closed, the work stays out of sight through the end, as it was while the turn ran.
+    // Once the turn ends, the normal completed-turn fold uses the reader's saved key.
     if (!open) expect(calls(done)).toEqual([]);
   }
 });
