@@ -136,7 +136,11 @@ async function mount(rows: unknown[], offer?: UpdateOffer, offered?: (id: string
     [...container.querySelectorAll("[data-harness-update]")].map((row) => row.getAttribute("data-harness-update"));
   const rowOf = (id: string) => container.querySelector<HTMLElement>(`[data-harness-update="${id}"]`);
   const click = (element: Element | null) => act(async () => (element as HTMLElement).click());
-  return { container, calls, log, draw, names, rowOf, click };
+  const expand = async () => {
+    const toggle = container.querySelector<HTMLButtonElement>(".acpmux-harness-updates-toggle");
+    if (toggle && toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+  };
+  return { container, calls, log, draw, names, rowOf, click, expand };
 }
 
 /// Presses or releases Option, as WebKit reports it: a keydown or keyup of "Alt" with `altKey` set.
@@ -166,7 +170,9 @@ test("versions and Skip This Version show only while Option is held", async () =
   expect(text()).not.toContain("→");
   expect(text()).not.toContain("Skip This Version");
   expect(view.container.querySelector(".acpmux-harness-update-versions")).toBeNull();
-  // Each row is its name and its Update, nothing else.
+  // Collapsed at rest for 2+ updates; expanding shows each row as its name and Update, nothing else.
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).toBeNull();
+  await view.expand();
   expect(view.rowOf("codex")!.textContent).toBe("CodexUpdate");
 
   await holdOption(true);
@@ -199,6 +205,7 @@ test("Update all is the one default button; with one row, its Update is", async 
   expect(defaults()).toHaveLength(1);
   expect(defaults()[0]!.textContent).toBe("Update all");
   expect(defaults()[0]!.classList.contains("acpmux-harness-updates-all")).toBe(true);
+  await view.expand();
   for (const id of ["codex", "opencode"])
     expect(view.rowOf(id)!.querySelector(".acpmux-harness-update-run")!.hasAttribute("data-default")).toBe(false);
 
@@ -208,10 +215,9 @@ test("Update all is the one default button; with one row, its Update is", async 
   expect(defaults()[0]!.textContent).toBe("Update");
 });
 
-// a1315 (UI simplification lead, Lawrence: "drastically simplify all parts of the UI"): with one
-// outdated agent there is no heading (its Update is the whole footer); a row's Update shows on hover
-// or focus only, beside a filled Update all; a failed row is one red line, its mark's space empty.
-test("one outdated agent is one row, no heading; row Updates wait for hover beside Update all", async () => {
+// Lucas 2026-12-15 (Lab Studio compact-strip): one outdated agent is one row, no summary bar;
+// two or more collapse to a 36 px summary strip with Update all, expanding rows on click or Option.
+test("one outdated agent is one row, no bar; two or more collapse to a compact strip", async () => {
   const view = await mount([codex]);
   expect(view.container.querySelector(".acpmux-harness-updates-head")).toBeNull();
   expect(view.container.textContent).toBe("CodexUpdate");
@@ -219,27 +225,53 @@ test("one outdated agent is one row, no heading; row Updates wait for hover besi
   const section = view.container.querySelector("section")!;
   expect(section.getAttribute("aria-label")).toBe("Harness updates available");
   expect(section.hasAttribute("title")).toBe(false);
-  // The lone row's Update is always shown: it is the default.
-  expect(view.rowOf("codex")!.querySelector(".acpmux-harness-update-run")!.hasAttribute("data-reveal")).toBe(false);
+  // Dismiss X sits after the row's Update button.
+  const actions = view.rowOf("codex")!.querySelector(".acpmux-harness-update-actions")!;
+  expect(actions.children[0]!.classList.contains("acpmux-harness-update-run")).toBe(true);
+  expect(actions.children[1]!.classList.contains("acpmux-harness-update-dismiss")).toBe(true);
 
   await view.draw([codex, opencode]);
-  expect(view.container.querySelector(".acpmux-harness-updates-head")?.textContent).toBe(
-    "Harness updates availableUpdate all",
-  );
-  for (const id of ["codex", "opencode"])
-    expect(view.rowOf(id)!.querySelector(".acpmux-harness-update-run")!.hasAttribute("data-reveal")).toBe(true);
+  expect(view.container.querySelector(".acpmux-harness-updates-head")?.textContent).toBe("2 harness updatesUpdate all");
+  expect(view.container.querySelector(".acpmux-harness-updates-toggle")?.getAttribute("aria-expanded")).toBe("false");
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).toBeNull();
+
+  await view.expand();
+  expect(view.container.querySelector(".acpmux-harness-updates-toggle")?.getAttribute("aria-expanded")).toBe("true");
+  for (const id of ["codex", "opencode"]) {
+    const run = view.rowOf(id)!.querySelector(".acpmux-harness-update-run")!;
+    expect(run.hasAttribute("data-reveal")).toBe(false);
+  }
+
+  // Clicking the toggle a second time collapses the strip again.
+  await view.click(view.container.querySelector(".acpmux-harness-updates-toggle"));
+  expect(view.container.querySelector(".acpmux-harness-updates-toggle")?.getAttribute("aria-expanded")).toBe("false");
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).toBeNull();
+
+  // Holding Option expands a collapsed strip temporarily and re-collapses on release.
+  await holdOption(true);
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).not.toBeNull();
+  expect(view.rowOf("codex")!.textContent).toContain("0.164.0 → 0.167.2");
+  await holdOption(false);
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).toBeNull();
+
+  // Clicking Update all re-expands even after an explicit collapse so updating progress shows.
+  await view.click(view.container.querySelector(".acpmux-harness-updates-all"));
+  expect(view.container.querySelector(".acpmux-harness-updates-list")).not.toBeNull();
+  expect(view.rowOf("codex")!.getAttribute("data-phase")).toBe("updating");
 });
 
-test("a failed row is one red line: no mark, its Try Again on hover", async () => {
+test("a failed row is one red line: no mark, updates the summary, and keeps the drawer open", async () => {
   const view = await mount([codex, opencode]);
+  await view.expand();
   await view.click(view.rowOf("codex")!.querySelector(".acpmux-harness-update-run"));
   await act(async () => view.calls[0]!.resolve({ ok: false, error: "npm error code EACCES" }));
   const failed = view.rowOf("codex")!;
   expect(failed.getAttribute("data-phase")).toBe("failed");
-  expect(failed.querySelector("svg")).toBeNull();
   expect(failed.querySelector(".agent-mark-empty")).not.toBeNull();
+  expect(failed.querySelector(".acpmux-harness-update-dismiss svg")).not.toBeNull();
+  expect(failed.querySelectorAll("svg")).toHaveLength(1);
   expect(failed.textContent).toBe("Couldn't update Codex.Try Again");
-  expect(failed.querySelector(".acpmux-harness-update-run")!.hasAttribute("data-reveal")).toBe(true);
+  expect(view.container.querySelector(".acpmux-harness-updates-title")?.textContent).toBe("1 update failed");
 });
 
 test("the chat's own offer leads, then the others; each Update runs its own update", async () => {
@@ -255,14 +287,15 @@ test("the chat's own offer leads, then the others; each Update runs its own upda
   };
   // acpmux's rows include the chat's own; it is listed once, as the offer.
   const view = await mount([outdated("claude", "2.1.30", "2.1.34"), codex, opencode], offer);
-  expect(view.names()).toEqual(["claude", "codex", "opencode"]);
-  expect(view.container.textContent).toContain("Harness updates available");
-  expect(view.rowOf("codex")!.textContent).toContain("Codex");
-  // The reason is the heading's tooltip, not a line of its own (Lawrence 2026-11-21: simpler).
+  expect(view.container.textContent).toContain("3 harness updates");
+  // The reason is the summary toggle's tooltip, not a line of its own (Lawrence 2026-11-21: simpler).
   expect(view.container.textContent).not.toContain("New models often need the latest version.");
-  expect(view.container.querySelector(".acpmux-harness-updates-title")?.getAttribute("title")).toBe(
+  expect(view.container.querySelector(".acpmux-harness-updates-toggle")?.getAttribute("title")).toBe(
     "New models often need the latest version.",
   );
+  await view.expand();
+  expect(view.names()).toEqual(["claude", "codex", "opencode"]);
+  expect(view.rowOf("codex")!.textContent).toContain("Codex");
   // Skip This Version shows for every row when Option is held, and every row has a dismiss control at rest.
   await holdOption(true);
   expect(view.rowOf("claude")!.querySelector(".acpmux-harness-update-skip")).not.toBeNull();
@@ -342,6 +375,7 @@ test("a harness the menus do not offer is not listed, and two rows never share a
     undefined,
     (id) => id !== "acme",
   );
+  await view.expand();
   expect(view.names()).toEqual(["opencode", "opencode-v2", "codex"]);
   const label = (id: string) => view.rowOf(id)!.querySelector(".acpmux-harness-update-name")?.textContent;
   expect(label("opencode")).toBe("OpenCode");
@@ -364,6 +398,7 @@ const claudeAt = (id: string, version = "2.1.325"): HarnessHealth => ({
 
 test("two profiles that run one binary are one row, named for that binary, before the catalog says either", async () => {
   const view = await mount([claudeAt("cmux"), claudeAt("claude"), codex]);
+  await view.expand();
   expect(view.names()).toEqual(["claude", "codex"]);
   expect(view.rowOf("claude")!.querySelector(".acpmux-harness-update-name")?.textContent).toBe("Claude Code");
   await view.draw([claudeAt("claude"), claudeAt("cmux"), codex]);
@@ -375,6 +410,7 @@ test("two profiles that run one binary are one row, named for that binary, befor
 
 test("a profile that wraps another agent's binary is never named by its profile id", async () => {
   const view = await mount([claudeAt("cmux"), codex]);
+  await view.expand();
   expect(view.rowOf("cmux")!.querySelector(".acpmux-harness-update-name")?.textContent).toBe("Claude Code");
   expect(view.container.textContent).not.toContain("Cmux");
 });
@@ -390,6 +426,7 @@ test("the chat's own offer covers every profile of its binary", async () => {
     skip: () => undefined,
   };
   const view = await mount([claudeAt("claude"), claudeAt("cmux"), codex], offer);
+  await view.expand();
   expect(view.names()).toEqual(["claude", "codex"]);
 });
 
@@ -428,6 +465,7 @@ test("own-only with the chat's own agent current: no footer at all, not a Codex 
 
 test("own-only off (the default): every outdated agent, as before", async () => {
   const view = await mount(claudeChatRows(), claudeOffer);
+  await view.expand();
   expect(view.names()).toEqual(["claude", "codex", "opencode"]);
 });
 
@@ -447,6 +485,7 @@ const openclaw = outdated("openclaw", "1.2.0", "1.2.3");
 
 test("dismissing a non-own update row (e.g. OpenClaw) persists per harness+version and returns for a newer version", async () => {
   const view = await mount([openclaw, codex]);
+  await view.expand();
   const dismissOpenClaw = view.rowOf("openclaw")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
   expect(dismissOpenClaw).not.toBeNull();
   expect(view.rowOf("codex")!.querySelector("[data-harness-update-dismiss]")).not.toBeNull();
@@ -461,6 +500,7 @@ test("dismissing a non-own update row (e.g. OpenClaw) persists per harness+versi
 
   // A newer version brings the row back.
   await view.draw([outdated("openclaw", "1.2.0", "1.2.4"), codex]);
+  await view.expand();
   expect(view.names()).toEqual(["openclaw", "codex"]);
 });
 
@@ -471,6 +511,7 @@ test("dismissing the last update row removes the footer; dismissing a shared bin
 
   // Shared binary (claude + cmux): dismissing once hides both profiles for that version.
   await view.draw([claudeAt("claude"), claudeAt("cmux"), codex]);
+  await view.expand();
   expect(view.names()).toEqual(["claude", "codex"]);
   await view.click(view.rowOf("claude")!.querySelector("[data-harness-update-dismiss]"));
   expect(view.names()).toEqual(["codex"]);
@@ -492,6 +533,7 @@ test("dismiss is disabled while updating, works on failed rows, and calls offer.
     },
   };
   const view = await mount([openclaw], offer);
+  await view.expand();
 
   // Own offer row has a visible dismiss control at rest.
   const dismissOwn = view.rowOf("claude")!.querySelector<HTMLButtonElement>("[data-harness-update-dismiss]");
@@ -513,6 +555,7 @@ test("dismiss is disabled while updating, works on failed rows, and calls offer.
 
 test("dismissing still hides a row when localStorage.setItem throws over an older skipped version", async () => {
   const view = await mount([openclaw, codex]);
+  await view.expand();
   localStorage.setItem(SKIPPED, JSON.stringify({ openclaw: "1.2.2" }));
   await view.draw([openclaw, codex]);
   expect(view.names()).toEqual(["openclaw", "codex"]);

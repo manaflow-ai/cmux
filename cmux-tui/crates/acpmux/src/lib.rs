@@ -77,6 +77,8 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod antigravity_transcript;
+pub mod api;
 pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
@@ -273,6 +275,9 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+/// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
+#[doc(hidden)]
+pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
@@ -466,10 +471,13 @@ pub mod parent_watch;
 pub mod parse_budget;
 pub mod path_canon;
 pub mod peer;
+pub(crate) use peer::health as peer_health;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
 pub mod peer_verbs;
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds (`remote_circuit.rs`).
+pub mod remote_circuit;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;

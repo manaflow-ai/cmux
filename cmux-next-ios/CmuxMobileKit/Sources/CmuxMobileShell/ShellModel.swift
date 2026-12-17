@@ -28,7 +28,10 @@ private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
 /// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    case chief, workspaces, feed, settings
+    /// `search` is the bar's separate search tab (a `UISearchTab`, drawn apart at the bar's
+    /// trailing end). It is a button, never the selected tab: a tap opens the Workspaces list's
+    /// search (``ShellModel/openWorkspacesSearch()``, `ShellTabBarController`).
+    case chief, workspaces, feed, settings, search
 
     /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
     /// became Chief's conversation, still opens it: older scripts and capture scenes say it.
@@ -78,6 +81,42 @@ final class ShellModel {
             guard !feedEnabled else { return }
             feedPath.removeAll()
             if tab == .feed { tab = .chief }
+        }
+    }
+
+    /// Counts the Search tab's taps (``openWorkspacesSearch()``): each one opens the Workspaces
+    /// list's search field with the keyboard up (`WorkspacesList`'s `searchRequest`).
+    var workspacesSearchRequest = 0
+
+    /// The bar's Search tab was tapped: the Workspaces tab (as it was, when it is the one showing)
+    /// with its list's search field focused. From another tab, a workspace page left open on
+    /// Workspaces goes back to the list first, so the field is there to focus.
+    func openWorkspacesSearch() {
+        if tab != .workspaces, !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        tab = .workspaces
+        workspacesSearchRequest &+= 1
+    }
+
+    /// The selected tab's item was tapped again: what is pushed on its stack closes, back to its
+    /// root, as a tab bar's navigation stack does. A workspace open beside the list stays.
+    /// How many pages are pushed on a tab's stack (none on the wide split's Workspaces).
+    func depth(of tab: RootTab) -> Int {
+        switch tab {
+        case .chief: chiefPath.count
+        case .workspaces: workspacesSplit ? 0 : workspacesPath.count
+        case .feed: feedPath.count
+        case .settings: settingsPath.count
+        case .search: 0
+        }
+    }
+
+    func popToRoot(of tab: RootTab) {
+        switch tab {
+        case .chief: if !chiefPath.isEmpty { chiefPath = NavigationPath() }
+        case .workspaces: if !workspacesSplit, !workspacesPath.isEmpty { workspacesPath.removeAll() }
+        case .feed: if !feedPath.isEmpty { feedPath.removeAll() }
+        case .settings: if !settingsPath.isEmpty { settingsPath.removeAll() }
+        case .search: break
         }
     }
 
@@ -732,7 +771,7 @@ final class ShellModel {
             } else {
                 live.showing(macIDs: nil)
             }
-        case .feed:
+        case .feed, .search:
             live.showing(macIDs: nil)
         case .chief, .settings:
             live.showing(macIDs: [])
@@ -922,6 +961,8 @@ final class ShellModel {
         case .workspaces: split ? 0 : workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
+        // Never selected (``openWorkspacesSearch()``).
+        case .search: 0
         }
     }
 
@@ -1045,7 +1086,7 @@ final class ShellModel {
         switch state {
         case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
         case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
-        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
+        case .denied(let mac)?: .failed("\(mac) did not allow this \(CmuxMobileDevice.name)", identity: identity)
         case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
         // Held: the Mac decides by itself; the link's own loading state shows.
         case .idle?, .held?, .paired?, nil: nil
@@ -1089,7 +1130,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this iPhone only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this \(CmuxMobileDevice.name) only")
             }
         }
     }

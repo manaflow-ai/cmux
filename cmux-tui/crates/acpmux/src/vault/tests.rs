@@ -1019,6 +1019,22 @@ fn the_store_probe_needs_a_write_a_read_and_a_delete() {
     assert_ne!(probe_name(), probe_name());
 }
 
+/// Detector: the once-per-process store check asks the UI-free check before the
+/// `/usr/bin/security` probe write, which may draw a SecurityAgent panel on a Mac
+/// with no default keychain (an unattended CI Mac, 2026-12-16).
+#[test]
+fn the_os_store_check_runs_the_ui_free_check_before_the_security_probe() {
+    let source = include_str!("store.rs");
+    let body = source.split("pub fn os_usable() -> bool {").nth(1).unwrap();
+    let body = &body[..body.find('}').unwrap()];
+    let gate = body.find("os_takes_a_write_without_ui()").expect("the UI-free check");
+    let write = body.find("probe(&OsStore)").expect("the security probe");
+    assert!(
+        gate < write && body[gate..write].contains("&&"),
+        "the probe runs only after the check"
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn the_daemon_memory_store_keeps_and_drops_values_like_the_os_store() {

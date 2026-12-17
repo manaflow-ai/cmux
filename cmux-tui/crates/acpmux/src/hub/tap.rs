@@ -687,6 +687,9 @@ impl Hub {
                     tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
                 tap_hub.subagents_running(&tap_session, count);
             }
+            if background_changed && tap_session.read_meta(super::stream::is_antigravity_meta) {
+                tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+            }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
                 let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
@@ -704,6 +707,9 @@ impl Hub {
                     rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array)
             {
                 tap_hub.observe_subagents(&tap_session, events);
+                if tap_session.read_meta(super::stream::is_antigravity_meta) {
+                    tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+                }
             }
             // A subagent quiet past its bound ages out (`subagents::expiry`), checked at most
             // once a minute as the chat's lines arrive.

@@ -11,6 +11,7 @@ fail() { printf '%s\n' "$@" >&2; exit 1; }
 # shellcheck source=scripts/cmux-next/lib/origin-net.sh
 source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
 export ORIGIN_NET_SLEEP_S=0
+unset CMUX_GITHUB_EGRESS_PROBE
 
 # A stand-in git: ls-remote fails (exit 128, as an unreachable host does) until $TMP/answer-after
 # calls, then prints the refs in $TMP/refs (none: an empty answer, exit 0).
@@ -38,6 +39,16 @@ fi
 cat "$TMP/refs" 2>/dev/null || true
 EOF
 chmod +x "$TMP/bin/git"
+# A stand-in curl for the proxy probe: with $TMP/proxy-refused nothing listens on the proxy (exit 7,
+# "Failed to connect to 127.0.0.1 port"); else the proxy takes the connection and github.com fails
+# behind it (exit 56, "CONNECT tunnel failed"), as a blocked-egress proxy does.
+cat > "$TMP/bin/curl" <<EOF
+#!/usr/bin/env bash
+echo x >> "$TMP/curl-calls"
+[[ -e "$TMP/proxy-refused" ]] && exit 7
+exit 56
+EOF
+chmod +x "$TMP/bin/curl"
 run() { # <failures before an answer> <refs or ""> -> sets out, err, status, calls
   rm -f "$TMP/calls" "$TMP/routes"; echo "$1" > "$TMP/answer-after"; printf '%s' "$2" > "$TMP/refs"
   status=0
@@ -66,8 +77,8 @@ grep -q "the remote did not answer" < <(printf '%s\n' "$err") || fail "names the
 [[ $(tr -d '\n' < "$TMP/routes") == 0000 ]] || fail "no proxy configured: every try is the plain one: $(cat "$TMP/routes")"
 
 # Run 47442234064: the runner's loopback proxy stopped answering while github.com answered direct.
-# The second try goes without the proxy and answers.
-echo "http://127.0.0.1:18440" > "$TMP/proxy"; touch "$TMP/proxy-dead"
+# Nothing listens on the proxy: the second try goes without it and answers.
+echo "http://127.0.0.1:18440" > "$TMP/proxy"; touch "$TMP/proxy-dead" "$TMP/proxy-refused"
 run 0 "$tag"
 [[ $status == 0 && $out == "$tag" && $calls == 2 ]] || fail "dead proxy: status=$status calls=$calls out=$out err=$err"
 grep -q "without the proxy http://127.0.0.1:18440" < <(printf '%s\n' "$err") || fail "names the skipped proxy: $err"
@@ -82,7 +93,21 @@ run 9 "$tag"
 # A proxy that answers after one failure is kept for the third try.
 run 2 "$tag"
 [[ $status == 0 && $calls == 3 && $(tr -d '\n' < "$TMP/routes") == 010 ]] || fail "third try proxied: routes=$(cat "$TMP/routes")"
-rm -f "$TMP/proxy"
+# The proxy takes the connection but github.com fails behind it (the egress control, or a
+# blocked-egress drill, said no): every try stays on the proxy, none goes around it to github.com
+# (the blocked-egress drill, 2026-12-16, saw a direct ls-remote here).
+rm -f "$TMP/proxy-refused"; touch "$TMP/proxy-dead"
+run 0 "$tag"
+[[ $status == 128 && $calls == 4 && $(tr -d '\n' < "$TMP/routes") == 0000 ]] \
+  || fail "a proxy that answers is never bypassed: status=$status routes=$(cat "$TMP/routes")"
+if grep -q "without the proxy" < <(printf '%s\n' "$err"); then fail "says it went direct: $err"; fi
+# CMUX_GITHUB_EGRESS_PROBE=0 (the drill's opt-out): never direct, never probed, even with nothing
+# listening on the proxy.
+touch "$TMP/proxy-refused"; rm -f "$TMP/curl-calls"
+CMUX_GITHUB_EGRESS_PROBE=0 run 0 "$tag"
+[[ $status == 128 && $(tr -d '\n' < "$TMP/routes") == 0000 && ! -e "$TMP/curl-calls" ]] \
+  || fail "probe off stays on the proxy: status=$status routes=$(cat "$TMP/routes")"
+rm -f "$TMP/proxy" "$TMP/proxy-dead" "$TMP/proxy-refused"
 
 # origin_tag keeps a yes: the second read of the same tag at the same commit asks no remote, a
 # missing tag is 1 and kept nowhere, no answer is 2, and a stamp for another commit asks again.

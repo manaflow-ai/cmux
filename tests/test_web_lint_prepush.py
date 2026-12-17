@@ -8,6 +8,7 @@ bare `origin` through the real `git push`, so the installed trusted hook copy is
 what runs.
 """
 import ast
+import atexit
 import io
 import json
 import os
@@ -149,7 +150,12 @@ class WebLintPrePushTests(unittest.TestCase):
         self.addCleanup(environ.stop)
         git_fixture_env.without_auto_maintenance(self.env)
         self.stub_lint_tools()
+        if self.copy_fixture():
+            return
+        self.build_fixture()
+        self.keep_fixture()
 
+    def build_fixture(self):
         git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
         self.repo.mkdir()
         self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
@@ -179,6 +185,46 @@ class WebLintPrePushTests(unittest.TestCase):
         self.git("fetch", "--quiet", "origin")
         installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
         self.assertEqual(installed.returncode, 0, installed.stderr)
+
+    # The fixture (bare origin, a checkout with ~40 copied sources, a commit, a push and the hook install: about ten
+    # git and bash processes) is the same for every test, and built per test it was most of this suite's time: 172
+    # tests ran 343 s on one CPU against the web-lint-hook-tests step's 360 s bound (fleet job 4eeb8d3049642762e37dc56a,
+    # 2026-12-16), a timeout under any load. It is built once per process and class and copied into each test's root.
+    # Its root's path is in what git and the install wrote (origin's url, core.hooksPath), and every root is a
+    # TemporaryDirectory with the same prefix, so the same length: the copy swaps the old root for the new one in place.
+    _fixture_templates = {}
+
+    def keep_fixture(self):
+        template = Path(tempfile.mkdtemp(prefix="cmux-web-lint-template-"))
+        atexit.register(shutil.rmtree, template, True)
+        shutil.copytree(self.root, template / "root", symlinks=True)
+        WebLintPrePushTests._fixture_templates[type(self)] = (template / "root", str(self.root))
+
+    def copy_fixture(self):
+        kept = WebLintPrePushTests._fixture_templates.get(type(self))
+        if kept is None or len(kept[1]) != len(str(self.root)):
+            return False
+        template, old_root = kept
+        old, new = old_root.encode(), str(self.root).encode()
+        shutil.copytree(template, self.root, symlinks=True, dirs_exist_ok=True)
+        for folder, _, files in os.walk(self.root):
+            if "/objects" in folder:  # zlib streams: no plain path in them, and the commits hold none
+                continue
+            for name in files:
+                path = Path(folder) / name
+                if path.is_symlink():
+                    target = os.readlink(path)
+                    if old_root in target:
+                        path.unlink()
+                        path.symlink_to(target.replace(old_root, str(self.root)))
+                    continue
+                data = path.read_bytes()
+                if old in data:
+                    path.write_bytes(data.replace(old, new))
+        # The copy has new inodes and ctimes, so every index entry reads as maybe modified until git looks again:
+        # `sparse-checkout set` then left .gitignore in place ("not up to date") and the sparse test saw a full tree.
+        self.git("update-index", "-q", "--refresh")
+        return True
 
     def stub_lint_tools(self):
         """The cmux-next gate the hook runs after the web lint refuses an install with no lint-tools.lock (#34237),
@@ -2095,6 +2141,9 @@ class TuiBindingsTests(unittest.TestCase):
     """The tui frontend's check runs only after its TypeScript bindings are installed and built."""
 
     setUp = WebLintPrePushTests.setUp
+    build_fixture = WebLintPrePushTests.build_fixture
+    keep_fixture = WebLintPrePushTests.keep_fixture
+    copy_fixture = WebLintPrePushTests.copy_fixture
     copy_sources = WebLintPrePushTests.copy_sources
     stub_lint_tools = WebLintPrePushTests.stub_lint_tools
     git = WebLintPrePushTests.git

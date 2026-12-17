@@ -17,7 +17,40 @@ export type PanelSection = {
 /// (backgroundTasks.ts: running first, oldest first; then ended, latest first); a group that still
 /// runs a nested agent is a running one (`isLive`). The chat's own commands (the `commands` group)
 /// split by their own state instead. N counts what the heading lists. An empty heading is left out.
-export function panelSections(groups: readonly BackgroundGroup[]): PanelSection[] {
+/// Estimated row height in CSS px for O(1) virtualized finished rows (matches `--ds-control-primary`).
+export const FINISHED_ROW_PX = 32;
+/// Small overscan above/below the viewport so expanding keeps mounted rows <= 30 at desktop heights.
+export const FINISHED_OVERSCAN = 4;
+/// Maximum mounted rows in the virtualized finished viewport window.
+export const FINISHED_MAX_WINDOW = 28;
+/// How close to the bottom of loaded finished rows to trigger fetching the next daemon page.
+export const FINISHED_LOAD_MORE_THRESHOLD = 8;
+
+/// Computes the `[start, end)` window of finished rows to mount for a scroll position and viewport.
+export function finishedWindowRange(
+  totalLoaded: number,
+  scrollTop: number,
+  viewportHeight: number,
+  sectionOffsetTop = 0,
+  focusIndex?: number,
+): { start: number; end: number } {
+  if (totalLoaded === 0) return { start: 0, end: 0 };
+  const relativeScroll = Math.max(0, scrollTop - sectionOffsetTop);
+  const viewRows = Math.max(1, Math.ceil(Math.max(200, viewportHeight) / FINISHED_ROW_PX));
+  const rawStart = Math.max(0, Math.floor(relativeScroll / FINISHED_ROW_PX) - FINISHED_OVERSCAN);
+  const maxSpan = Math.min(FINISHED_MAX_WINDOW, viewRows + FINISHED_OVERSCAN);
+  let start = Math.min(rawStart, Math.max(0, totalLoaded - maxSpan));
+  let end = Math.min(totalLoaded, start + maxSpan);
+  if (focusIndex !== undefined && focusIndex >= 0 && focusIndex < totalLoaded) {
+    if (focusIndex < start || focusIndex >= end) {
+      start = Math.max(0, focusIndex - Math.floor(maxSpan / 2));
+      end = Math.min(totalLoaded, start + maxSpan);
+    }
+  }
+  return { start, end };
+}
+
+export function panelSections(groups: readonly BackgroundGroup[], omittedFinished = 0): PanelSection[] {
   const agents = groups.filter((group) => group.kind !== "commands");
   const own = groups.filter((group) => group.kind === "commands");
   return [
@@ -27,5 +60,8 @@ export function panelSections(groups: readonly BackgroundGroup[]): PanelSection[
       groups: agents.filter((group) => !isLive(group)),
       commands: own.flatMap((group) => group.finished),
     },
-  ].filter((section) => section.groups.length + section.commands.length > 0);
+  ].filter(
+    (section) =>
+      section.groups.length + section.commands.length + (section.id === "finished" ? omittedFinished : 0) > 0,
+  );
 }

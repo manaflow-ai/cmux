@@ -518,6 +518,14 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 )
                 .await;
                 super::connections::announce_later(hub);
+            } else if agent == Agent::Antigravity {
+                super::account_sign_in::fallback_default_after_sign_out(
+                    hub,
+                    "antigravity",
+                    super::accounts::ANTIGRAVITY_LOGIN_ID,
+                )
+                .await;
+                super::connections::announce_later(hub);
             }
             serde_json::to_value(done).map_err(|e| RpcError::internal(e.to_string()))
         }
