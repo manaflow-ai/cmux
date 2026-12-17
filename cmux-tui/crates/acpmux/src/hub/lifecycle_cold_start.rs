@@ -485,12 +485,7 @@ impl Hub {
         let supports_resume = init
             .pointer("/agentCapabilities/sessionCapabilities/resume")
             .is_some_and(|v| !v.is_null());
-        let steering = init
-            .get("_meta")
-            .and_then(|m| m.get("steering"))
-            .and_then(|s| s.get("supported"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let steering = super::steer_end::init_supports_steering(&init);
         session.steering.store(steering, Ordering::SeqCst);
         {
             let mut m = session.meta.lock().unwrap();

@@ -79,7 +79,6 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-
 // Cursor and Kiro installed and signed out on a Nightly (2026-12-13): each rail read Checking…
 // with a Refresh models row, and pressing it only closed the picker. Refresh asks again and keeps
 // the picker open; a signed-out harness offers its own login at once.
