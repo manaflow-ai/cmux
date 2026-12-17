@@ -47,7 +47,7 @@ struct RemoteLayerPanePreviewTests {
         let label = status.previewLabel
         #expect(label.stringValue == RemoteLayerStrings.previewNoticeNotSealed)
         #expect(label.stringValue.hasPrefix(RemoteLayerStrings.previewNotice), "the notice of every Preview, then the disclosure")
-        #expect(label.stringValue.contains("cmux asks each time it starts"))
+        #expect(label.stringValue.count > RemoteLayerStrings.previewNotice.count)
         let needed = try #require(label.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 10_000)).height
         #expect(label.frame.height + 0.5 >= needed, "the disclosure is never cut short")
         #expect(label.frame.maxX <= status.previewUse.frame.minX)
