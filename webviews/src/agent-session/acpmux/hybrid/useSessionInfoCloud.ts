@@ -1,11 +1,38 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
+import { callNative } from "../callNative";
+import { useCloudPlan } from "../cloudMachines";
 import { useHeaderState } from "../header/headerState";
+import { keepCountOf, useKeepCountShown, type KeepCount } from "../keep-count/keepCount";
 import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
 import { useCloudToggleOn } from "./useCloudToggleOn";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
+
+const keepCountCache = new Map<string, KeepCount>();
+const keepCountInFlight = new Map<string, Promise<KeepCount | undefined>>();
+
+function keepCountKey(plan: string | null, kept: number, on: boolean): string {
+  return JSON.stringify([plan, kept, on]);
+}
+
+function readKeepCount(key: string, params: Record<string, unknown>): Promise<KeepCount | undefined> {
+  const cached = keepCountCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const existing = keepCountInFlight.get(key);
+  if (existing) return existing;
+  const request = callNative<unknown>("cloud.hybrid.keepCount", params)
+    .then(keepCountOf)
+    .catch(() => undefined)
+    .then((count) => {
+      if (count) keepCountCache.set(key, count);
+      return count;
+    })
+    .finally(() => keepCountInFlight.delete(key));
+  keepCountInFlight.set(key, request);
+  return request;
+}
 
 /// Session Info's cloud control for the tab's own chat: where it may run, and Keep Running with the plan's slots when the
 /// app sends `keep` (a known plan) under Cloud Toggle; without it there is no `setLit`, so that row is not drawn.
@@ -20,6 +47,8 @@ export function useSessionInfoCloud(
   own?: CloudV2Chat,
 ): SessionInfoCloudControl | undefined {
   const toggle = useCloudToggleOn();
+  const keepCountShown = useKeepCountShown();
+  const cloudPlan = useCloudPlan();
   const header = useHeaderState();
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
@@ -35,9 +64,39 @@ export function useSessionInfoCloud(
     [ownBridge, ownPlace, ownPolicy],
   );
   const place = useCloudV2Place(header.place, session, lab, ownChat);
+  const keep = place?.keep;
+  const keepOn = keep ? keep.lit || keep.waiting === true : undefined;
+  const countKey =
+    keepCountShown && session && keep ? keepCountKey(cloudPlan.id, keep.used, keepOn === true) : undefined;
+  const [loadedKeepCount, setLoadedKeepCount] = useState<{ key: string; value: KeepCount } | undefined>();
+  useEffect(() => {
+    if (!countKey || !session || !keep) {
+      setLoadedKeepCount(undefined);
+      return;
+    }
+    const params = {
+      ...(cloudPlan.id ? { plan: cloudPlan.id } : {}),
+      kept: keep.used,
+      on: keepOn === true,
+    };
+    const cached = keepCountCache.get(countKey);
+    if (cached) {
+      setLoadedKeepCount({ key: countKey, value: cached });
+      return;
+    }
+    let current = true;
+    setLoadedKeepCount(undefined);
+    void readKeepCount(countKey, params).then((value) => {
+      if (current && value) setLoadedKeepCount({ key: countKey, value });
+    });
+    return () => {
+      current = false;
+    };
+  }, [cloudPlan.id, countKey, keep, keepOn, session]);
+  const keepCount = countKey && loadedKeepCount?.key === countKey ? loadedKeepCount.value : undefined;
   return useMemo(() => {
     if (!place || !session) return undefined;
-    // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.
+    // The app's offered list is authoritative. The legacy Labs argument remains for older payloads.
     const offered = place.modes?.length ? gatedPlaceModes(place.modes, lab) : [];
     const modes = offered.length ? offered : undefined;
     if (!toggle && !modes) return undefined;
@@ -53,6 +112,7 @@ export function useSessionInfoCloud(
       ...(place.blocked ? { blocked: place.blocked } : {}),
       ...(move ? { move } : {}),
       ...(say ? { say } : {}),
+      ...(keepCount ? { keepCount } : {}),
     };
     if (!keep) return { view: { lit: false, pin: place.mode, at: place.at, used: 0, total: 0 }, ...shared };
     return {

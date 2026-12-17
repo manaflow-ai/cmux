@@ -172,8 +172,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onOpenChatInTerminal: ((String) -> Void)? // `chats.openInTerminal`: a row's right-click menu
     @ObservationIgnored public var onWatchChat: ((String) -> Void)? // `chats.watch`: View Only from a row's right-click menu
     @ObservationIgnored public var onChatsPage: ((AgentPaneChatsQuery) async -> AgentPaneChatsPage?)? // `chats.page` (cx-n0i9)
-    /// The chat's own right-click menu on empty space: detached items the App renders from its placements.
-    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?
+    /// The chat's own right-click menu on empty space: detached items the App renders from its placements; `chatMoveItems`: its move rows the App does not hide (Move to Cloud, Bring Back Local), which #76346 left out of it and the place picker offers (`pane.tabState` `moves`, ``offeredMoves()``; nil: read `chatMenuItems`).
+    @ObservationIgnored public var chatMenuItems: (@MainActor () -> [NSMenuItem])?; @ObservationIgnored public var chatMoveItems: (@MainActor () -> [NSMenuItem])?
     /// The right-click rows of another chat the transcript names (a link, a name, a sender: a
     /// `session` part), after Open on Right and Go to Chat: that chat's sidebar row menu, detached
     /// items the App renders from the catalog's placements. Leo, 2026-11-05: "right clicking on a
@@ -601,9 +601,8 @@ public final class AgentPaneModel {
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
-            let name = String(String(describing: request).prefix { $0 != "(" })
-            if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
-                touchedBy = touchedBy.map { $0 + "," + name } ?? name
+            if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
+                touchedBy = updated
             }
             if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
@@ -822,6 +821,7 @@ public final class AgentPaneModel {
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
+        case .cloudHybridKeepCount(let request): return request.reply()
         case .cloudRepository(let request):
             return await request.reply(remoteChat: remoteChat, sessionID: sessionId,
                                        request: transport.cloudRepository ?? { [host] method, params, timeout in

@@ -46,7 +46,8 @@ extension SettingsController {
         _ = try? await migrateLegacyWorkspaceRowKeys() // `sidebar.showWorkspaceDirectory` / `showCounts` move to `sidebar.workspaceRow.*`
         _ = try? await migrateLegacyPaneToolbarButtons() // `tabs.hiddenButtons` becomes `tabs.toolbarButtons`
         _ = try? await migrateComputerUseDeniedApps() // a copy of the earlier default deny list drops the terminals and cmux
-        // Classic cmux keys next reads under another name (`ClassicSettingRename`).
+        _ = try? await addJoinedBrowserToolbarDefaults(marker: marker) // a list stored before a button joined the defaults gains it (the profile button)
+        // Classic cmux keys next reads under another name (Rust `migrate.classic`).
         _ = try? await migrateClassicSettings()
         // Last, so a value the steps above moved counts too.
         _ = try? await forgetStoredDefaults(marker: marker)

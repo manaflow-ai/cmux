@@ -71,12 +71,12 @@ def png(w: int, h: int, pixel=lambda x, y: (10, 20, 30), alpha: bool = False, fi
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def record(suite="gui-flows", verdict="pass", diffed=True, captures=4, head=HEAD) -> dict:
+def record(suite="gui-flows", verdict="pass", diffed=True, captures=4, head=HEAD, video=True) -> dict:
     return {"kind": proof_record.KIND, "version": 1, "suite": suite, "repo": "o/r", "pr": 7, "head_sha": head,
             "selection": {"flows": []}, "runs": [{"name": "look", "result": "pass" if verdict == "pass" else "fail"}],
             "captures": [{"name": f"after/{i}.png", "verdict": "changed" if diffed else "new"} for i in range(captures)],
             "visual": {"screens": captures, "baselined": captures if diffed else 0, "changed": captures if diffed else 0,
-                       "video": True, "diffed": diffed},
+                       "video": video, "diffed": diffed},
             "verdict": verdict, "timing": {"push_to_proof_s": 240}, "tool": "t"}
 
 
@@ -93,7 +93,8 @@ class PathsTest(unittest.TestCase):
                      "Packages/macOS/Tests/CmuxNextTests/RowTests.swift", "Packages/macOS/Sources/X/Localizable.xcstrings",
                      "scripts/ci/pr_router.py", ".github/workflows/pr-router.yml", "cmux-tui/crates/x/src/lib.rs",
                      "cmux-next-ios/App/Root.swift", "Packages/iOS/Kit/Sources/A.swift", "webviews/bench/a.bench.ts",
-                     "release-notes/next/x.md", "Resources/Info.plist", "Packages/macOS/CmuxNext/app-ffi-pin.json"):
+                     "release-notes/next/x.md", "Resources/Info.plist", "Packages/macOS/CmuxNext/app-ffi-pin.json",
+                     "Native/OptChat/optchat-chief/src/session_dir.rs", "Native/DiffSidecar/src/main.rs"):
             with self.subTest(path=path):
                 self.assertEqual(u.affects([path]), "")
 
@@ -128,12 +129,13 @@ class VerdictTest(unittest.TestCase):
 
     def test_fix_title_without_new_ui_needs_no_look(self) -> None:
         # Leo, 2026-11-28 (c-601949839a): "you dont need to be waiting for screenshots in these cases if logically it
-        # shoul go as you expect".
+        # shoul go as you expect". The fix still shows itself moving (Leo, 2026-12-14): a video in its body.
+        clip = "https://github.com/user-attachments/assets/0f8c2b1e-1111-4a2b-9c3d-123456789abc"
         for title in ("fix(next): preserve New Tab composer through lazy screen loading", "fix: row gap",
                       "Fix sidebar caret jump"):
-            self.assertEqual(u.verdict("app", "", {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
+            self.assertEqual(u.verdict("app", clip, {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
         for title in ("Update cards: fix stale badge", "Gallery health fix: shard timeouts", "Sidebar: fixes caret"):
-            self.assertEqual(u.verdict("app", "", {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
+            self.assertEqual(u.verdict("app", clip, {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
         for title in ("Popup windows: no omnibar focus ring", "Prefix: add a fixture panel", "Suffix: fixture"):
             self.assertEqual(u.verdict("app", "", {}, [], 7, title=title)[0], "pending", title)
         self.assertEqual(u.verdict("app", "", {}, [], 7, title="Split New Tab: composer pre-rendered")[0], "pending")
@@ -397,6 +399,16 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([self.P], read=unread), "app")
         self.assertEqual(u.affects([self.P]), "app")
         self.assertEqual(self.affects("import Foundation\n", base="import SwiftUI\nstruct V: View {}"), "app")
+
+    def test_a_comment_only_change_is_not_visual(self) -> None:
+        # cmux#80531: trailing `// timeout:` reasons on SwiftUI files held the PR for a look that failed.
+        base = "import SwiftUI\nlet x = f(timeout: .seconds(1))\n/* a */\n"
+        self.assertEqual(self.affects("import SwiftUI\nlet x = f(timeout: .seconds(1)) // timeout: why\n/* b */\n", base), "")
+        # Code, a string literal (a `//` inside one is not a comment) or a new comment line's blank stays visual.
+        self.assertEqual(self.affects("import SwiftUI\nlet x = f(timeout: .seconds(2))\n/* a */\n", base), "app")
+        self.assertEqual(self.affects('import SwiftUI\nlet s = "// x"\n', 'import SwiftUI\nlet s = "// y"\n'), "app")
+        self.assertEqual(self.affects("import SwiftUI\n// new\nlet x = f(timeout: .seconds(1))\n/* a */\n", base), "app")
+        self.assertEqual(self.affects(base), "app")
 
     def test_only_swift_under_a_visual_root_is_read(self) -> None:
         def boom(path):

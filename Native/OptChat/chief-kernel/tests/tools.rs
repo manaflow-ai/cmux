@@ -38,6 +38,32 @@ fn the_list_is_the_one_the_host_offers_today() {
     assert_eq!(tool_list(true, &no_record), golden("subagent"));
 }
 
+#[test]
+fn mcp_schema_describes_how_to_discover_and_call_tools() {
+    let tools = tool_list(false, &no_record);
+    let mcp = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "mcp")
+        .unwrap();
+    let properties = &mcp["inputSchema"]["properties"];
+    for (field, marker) in [
+        ("action", "operation"),
+        ("server", "exact saved server name"),
+        ("tool", "exact tool name"),
+        ("query", "search"),
+        ("op", "task"),
+        ("uri", "resource URI"),
+    ] {
+        let description = properties[field]["description"].as_str().unwrap_or("");
+        assert!(
+            description.contains(marker),
+            "mcp.{field} should explain discovery usage: {description:?}"
+        );
+    }
+}
+
 fn names(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap()

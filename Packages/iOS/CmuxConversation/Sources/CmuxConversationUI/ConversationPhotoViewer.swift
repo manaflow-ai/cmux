@@ -7,14 +7,21 @@ import UIKit
 ///
 /// iOS 26 (Quick Look, measured in the 26.5 simulator): the photo opens
 /// aspect-fit on black with the chrome and status bar hidden; a tap shows a
-/// "Photo" title with a glass close button at the trailing edge, Tapback and
-/// Reply (a glass capsule, bottom leading) and Share (bottom trailing) on the
-/// system background. Dragging down shrinks the photo and fades the black
+/// "Photo" title with a glass close button at the trailing edge, Reply
+/// (bottom leading) and Share (bottom trailing) on the system background.
+/// Messages puts Tapback beside Reply there; this viewer leaves it out
+/// (Aziz, 2026-12-14: "the bottom left quoted + button is unnecessary"), and a
+/// long press on the message still offers it. Dragging down shrinks the photo and fades the black
 /// veil; letting go flies it back into its bubble.
 ///
-/// iOS 27 (a real iPhone): UIKit's zoom transition carries the whole viewer,
-/// a rounded card, out of the bubble and back, and drags it down to dismiss;
-/// the chrome is a close button and Share at the ends of the top bar.
+/// iOS 27 (a real iPhone): the chrome is a close button and Share at the ends
+/// of the top bar. The photo flies and drags on iOS 26's springs, alone and
+/// opaque: UIKit's zoom transition carried the whole viewer page out of the
+/// bubble and back, and on the way back the page showed as a gray rounded
+/// rectangle around the photo, over the messages beside it (Aziz, 2026-12-15,
+/// from a recording of an iPhone: "there's a gray rect background when the
+/// video / image returns to position briefly"). The picture itself stayed
+/// visible all the way in that zoom, and it still does.
 /// Pinch and double-tap zoom on both.
 ///
 /// A video opens the same way, out of its bubble's poster, and plays as it
@@ -22,7 +29,7 @@ import UIKit
 /// it, the chrome hidden; a tap shows a "Video" title, the close button, a
 /// large play/pause button on the video between skip back and skip forward
 /// 10 seconds, a scrubber capsule with the elapsed and remaining time, and
-/// the same Tapback, Reply and Share. Its backdrop stays black.
+/// the same Reply and Share. Its backdrop stays black.
 final class ConversationPhotoViewerController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private let image: UIImage
     /// A video's file: the viewer plays it over `image`, its poster.
@@ -46,8 +53,6 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
-    private let actionsBar = UIView()
-    private let tapbackButton = UIButton(type: .system)
     private let replyButton = UIButton(type: .system)
     let style: ConversationPhotoViewerLayout.Style
     private var chromeHidden: Bool
@@ -59,15 +64,14 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// Hides (true) or shows the photo's bubble while the photo is dragged
     /// away from it, so the photo never shows twice.
     var hidesSource: ((Bool) -> Void)?
-    /// Tapback and Reply act on the photo's message once the viewer closes.
-    var onTapback: (() -> Void)?
+    /// Reply acts on the photo's message once the viewer closes.
     var onReply: (() -> Void)?
 
     init(image: UIImage, video: URL? = nil) {
         self.image = image
         videoURL = video
-        if #available(iOS 27.0, *) {
-            style = .zoom27
+        if #available(iOS 27.0, *), !Self.forcesQuickLook26 {
+            style = .topBar27
         } else {
             style = .quickLook26
         }
@@ -77,6 +81,17 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         modalPresentationCapturesStatusBarAppearance = true
         // A video's viewer is black with light controls in both appearances.
         if video != nil { overrideUserInterfaceStyle = .dark }
+    }
+
+    /// `-cmux-conversation-photo-viewer-26 YES` in a DEBUG build: iOS 26's viewer (its title, and
+    /// Reply and Share at the bottom) on a newer system, so a simulator run on the newest runtime
+    /// shows and tests the chrome an iOS 26 phone gets.
+    private static var forcesQuickLook26: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "cmux-conversation-photo-viewer-26")
+        #else
+        return false
+        #endif
     }
 
     /// The viewer shows a video (it plays over its poster).
@@ -90,20 +105,33 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     /// 60 fps: the second frame of the drag), not when the photo is let go.
     override var prefersStatusBarHidden: Bool { style == .quickLook26 && chromeHidden && dragStart == nil }
 
-    /// UIKit's zoom transition drives the presentation (iOS 27).
-    var usesSystemZoom: Bool { style == .zoom27 }
-
-    /// Where the bubble's photo lands in the viewer, for the zoom transition.
-    var photoAlignmentRect: CGRect {
-        view.layoutIfNeeded()
-        return imageView.convert(imageView.bounds, to: view)
-    }
-
-    /// The system drag to dismiss waits while the photo is zoomed in.
-    var allowsInteractiveDismiss: Bool { !isZoomed }
-
     /// The photo's on-screen view, the zoom flight's end point.
     var photoView: UIImageView { imageView }
+
+    /// The video's own surface, lent to an opaque flight back: the frame on
+    /// screen flies and gives way to the bubble's poster, it does not jump to it.
+    func lendVideoSurface() -> UIView? {
+        guard isVideo else { return nil }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // As the poster under it: filling the flight's frame.
+        videoSurface.playerLayer?.videoGravity = .resizeAspectFill
+        CATransaction.commit()
+        videoSurface.autoresizingMask = []
+        return videoSurface
+    }
+
+    func takeBackVideoSurface() {
+        guard isVideo else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoSurface.playerLayer?.videoGravity = .resizeAspect
+        CATransaction.commit()
+        videoSurface.alpha = 1
+        videoSurface.frame = imageView.bounds
+        videoSurface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.addSubview(videoSurface)
+    }
 
     /// 0...1: how much of the viewer (background and chrome) shows, for the
     /// zoom flight and the drag to dismiss.
@@ -116,7 +144,7 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     }
 
     private var chromeViews: [UIView] {
-        [titleLabel, closeButton, shareButton, actionsBar] + (isVideo ? [playButton, backButton, forwardButton, scrubberBar] : [])
+        [titleLabel, closeButton, shareButton, replyButton] + (isVideo ? [playButton, backButton, forwardButton, scrubberBar] : [])
     }
 
     override func viewDidLoad() {
@@ -151,29 +179,9 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         configure(shareButton, symbol: "square.and.arrow.up", symbols: symbols, label: String(localized: "conversation.photoViewer.share", defaultValue: "Share", bundle: .module), id: "conversation.photoViewer.share")
         shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
 
-        // Tapback and Reply share one glass capsule, as in Messages.
-        if #available(iOS 26.0, *) {
-            let glass = UIVisualEffectView(effect: UIGlassEffect())
-            glass.isUserInteractionEnabled = false
-            actionsBar.addSubview(glass)
-        } else {
-            actionsBar.backgroundColor = .secondarySystemBackground
-        }
-        actionsBar.clipsToBounds = true
-        let actions: [(UIButton, String, String, String)] = [
-            (tapbackButton, "plus.bubble", String(localized: "conversation.photoViewer.tapback", defaultValue: "Tapback", bundle: .module), "conversation.photoViewer.tapback"),
-            (replyButton, "arrowshape.turn.up.left", String(localized: "conversation.photoViewer.reply", defaultValue: "Reply", bundle: .module), "conversation.photoViewer.reply"),
-        ]
-        for (button, symbol, label, id) in actions {
-            button.setImage(UIImage(systemName: symbol, withConfiguration: symbols), for: .normal)
-            button.tintColor = .label
-            button.accessibilityLabel = label
-            button.accessibilityIdentifier = id
-            actionsBar.addSubview(button)
-        }
-        tapbackButton.addAction(UIAction { [weak self] _ in self?.closeThen(self?.onTapback) }, for: .touchUpInside)
+        // Reply alone, bottom leading: the same glass button as Share across from it.
+        configure(replyButton, symbol: "arrowshape.turn.up.left", symbols: symbols, label: String(localized: "conversation.photoViewer.reply", defaultValue: "Reply", bundle: .module), id: "conversation.photoViewer.reply")
         replyButton.addAction(UIAction { [weak self] _ in self?.closeThen(self?.onReply) }, for: .touchUpInside)
-        view.addSubview(actionsBar)
         if isVideo { setUpVideo() }
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
@@ -182,12 +190,10 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(tap)
-        if !usesSystemZoom {
-            let drag = TouchUpPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
-            drag.delegate = self
-            drag.name = "conversation.photoViewer.dismissDrag"
-            view.addGestureRecognizer(drag)
-        }
+        let drag = TouchUpPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+        drag.delegate = self
+        drag.name = "conversation.photoViewer.dismissDrag"
+        view.addGestureRecognizer(drag)
         titleLabel.isHidden = !ConversationPhotoViewerLayout.showsTitle(style)
         let chrome: CGFloat = chromeHidden ? 0 : 1
         for view in chromeViews { view.alpha = chrome }
@@ -382,24 +388,20 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         // Measured in Messages (402 x 874 pt): on iOS 26 a 44 pt close button
         // 16 pt in from the trailing edge at the safe-area top, the title
         // centered on it, and 48 pt bottom controls whose centers sit 52 pt
-        // above the bottom edge (the Tapback/Reply capsule is 111 pt wide,
-        // 28 pt in). See ConversationPhotoViewerLayout for iOS 27.
+        // above the bottom edge, 28 pt in (Reply leading, Share trailing).
+        // See ConversationPhotoViewerLayout for iOS 27.
         // The chrome stays inside each side's own safe-area inset (a Duo's
         // vertical system bar); the photo and backdrop stay full screen.
         let sides = ConversationSideInsets(left: safe.left, right: safe.right)
         titleLabel.frame = ConversationPhotoViewerLayout.titleFrame(width: width, safeTop: safe.top, sides: sides)
         closeButton.frame = ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: safe.top, sides: sides)
         shareButton.frame = ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: safe.top, bottom: view.bounds.height, sides: sides)
-        actionsBar.frame = ConversationPhotoViewerLayout.actionsFrame(bottom: view.bounds.height, sides: sides)
-        actionsBar.layer.cornerRadius = 24
-        actionsBar.subviews.first { $0 is UIVisualEffectView }?.frame = actionsBar.bounds
-        tapbackButton.frame = CGRect(x: 6, y: 0, width: 48, height: 48)
-        replyButton.frame = CGRect(x: 57, y: 0, width: 48, height: 48)
-        actionsBar.isHidden = !ConversationPhotoViewerLayout.showsActions(style) || (onTapback == nil && onReply == nil)
+        replyButton.frame = ConversationPhotoViewerLayout.replyFrame(bottom: view.bounds.height, sides: sides)
+        replyButton.isHidden = !ConversationPhotoViewerLayout.showsReply(style) || onReply == nil
         if isVideo {
             // Above the bottom controls on iOS 26; on iOS 27 (controls in the top bar) 12 pt above the safe area.
             let controlsTop = style == .quickLook26
-                ? actionsBar.frame.minY
+                ? replyButton.frame.minY
                 : view.bounds.height - safe.bottom - 12 + ConversationVideoViewerLayout.scrubberGap
             layoutVideo(controlsTop: controlsTop, sides: sides)
         }
@@ -558,6 +560,11 @@ struct ConversationPhotoSource {
 /// center springs back with the finger's velocity and its size lands with a
 /// little bounce. Its outline morphs continuously between the bubble
 /// (continuous corners and tail) and the square full-screen picture.
+///
+/// That fading is iOS 26's. On iOS 27 the picture is opaque both ways, on
+/// the same springs: a video's play button fades out as it leaves and in as
+/// it returns, and the frame that was playing flies back and gives way to
+/// the poster.
 @MainActor
 final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitioningDelegate, UIViewControllerAnimatedTransitioning {
     let source: ConversationPhotoSource
@@ -613,10 +620,14 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
         let bubbleFrame = sourceView.convert(sourceView.bounds, to: container)
         let photoFrame = viewer.photoView.convert(viewer.photoView.bounds, to: container)
         let presenting = presenting
+        let style = viewer.style
+        let fades = ConversationPhotoViewerLayout.flightFades(style)
         // A video flies back as its bubble shows it: the poster under its play button.
+        // An opaque flight carries the play button out too, and the playing frame back.
         let flight = ConversationPhotoFlightView(
             image: viewer.photoView.image, side: source.side, tailed: source.tailed,
-            playButtonWidth: !presenting && source.isVideo ? bubbleFrame.width : nil)
+            playButtonWidth: (!presenting || !fades) && source.isVideo ? bubbleFrame.width : nil,
+            live: !presenting && !fades ? viewer.lendVideoSurface() : nil)
         container.addSubview(flight)
         let startProgress = presenting ? 0 : viewer.presentationProgress
         // Alpha, not isHidden: a row reconfigured mid-flight (a new message
@@ -635,14 +646,15 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
             let p = ConversationPhotoFlight.progress(at: t, omega: omega)
             if presenting {
                 flight.place(frame: ConversationPhotoFlight.interpolate(bubble, photoFrame, p), radius: radius * (1 - p))
-                flight.alpha = ConversationPhotoFlight.openOpacity(progress: p)
+                flight.alpha = ConversationPhotoFlight.openOpacity(progress: p, style: style)
                 viewer.presentationProgress = p
             } else {
                 let veil = startProgress * (1 - p)
                 flight.place(frame: ConversationPhotoFlight.closeFrame(from: photoFrame, to: bubble, velocity: velocity, at: t), radius: radius * p)
-                flight.alpha = ConversationPhotoFlight.closeOpacity(veil: veil)
+                flight.alpha = ConversationPhotoFlight.closeOpacity(veil: veil, style: style)
                 viewer.presentationProgress = veil
             }
+            if !fades { flight.bubbleContent = ConversationPhotoFlight.bubbleContentOpacity(progress: p, opening: presenting) }
             sourceView?.alpha = 0
         }
         // A released drag is already on its way back in the first frame
@@ -655,6 +667,7 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
         let driver = ConversationPhotoFlightDriver(duration: flightDuration, lift: lift, step: apply) { [weak sourceView] in
             sourceView?.alpha = sourceAlpha
             viewer.photoView.isHidden = false
+            if flight.carriesLiveVideo { viewer.takeBackVideoSurface() }
             flight.removeFromSuperview()
             context.completeTransition(!context.transitionWasCancelled)
         }
@@ -688,6 +701,17 @@ final class ConversationPhotoZoomTransition: NSObject, UIViewControllerTransitio
 /// its way back carries its bubble's play button, sized with the flight.
 final class ConversationPhotoFlightView: UIView {
     private let imageView = UIImageView()
+    /// A video's own surface over its poster (an opaque flight back).
+    private let live: UIView?
+    var carriesLiveVideo: Bool { live != nil }
+    /// 0...1: how much of the bubble's own content shows, the play button and
+    /// the poster over the live frame. 1 unless an opaque flight sets it.
+    var bubbleContent: CGFloat = 1 {
+        didSet {
+            playButton?.alpha = bubbleContent
+            live?.alpha = 1 - bubbleContent
+        }
+    }
     private let outline = CAShapeLayer()
     private let side: ConversationBubbleGeometry.Side
     private let tailed: Bool
@@ -695,10 +719,11 @@ final class ConversationPhotoFlightView: UIView {
     /// The bubble's width, where the play button has its own size.
     private let playButtonWidth: CGFloat
 
-    init(image: UIImage?, side: BubbleShape.Side, tailed: Bool, playButtonWidth: CGFloat? = nil) {
+    init(image: UIImage?, side: BubbleShape.Side, tailed: Bool, playButtonWidth: CGFloat? = nil, live: UIView? = nil) {
         self.side = side == .leading ? .leading : .trailing
         self.tailed = tailed
         self.playButtonWidth = max(1, playButtonWidth ?? 1)
+        self.live = live
         playButton = playButtonWidth == nil ? nil : ConversationVideoOverlay()
         super.init(frame: .zero)
         isUserInteractionEnabled = false
@@ -706,6 +731,10 @@ final class ConversationPhotoFlightView: UIView {
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         addSubview(imageView)
+        if let live {
+            live.alpha = 0
+            addSubview(live)
+        }
         if let playButton {
             playButton.poster = image
             addSubview(playButton)
@@ -721,6 +750,7 @@ final class ConversationPhotoFlightView: UIView {
         CATransaction.setDisableActions(true)
         self.frame = frame
         imageView.frame = bounds
+        live?.frame = bounds
         outline.frame = bounds
         outline.path = ConversationPhotoFlight.outline(in: bounds, radius: radius, side: side, tailed: tailed)
         if let playButton {

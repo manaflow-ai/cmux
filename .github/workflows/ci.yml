@@ -86,7 +86,6 @@ on:
   # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
   # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
   workflow_call:
-  merge_group:
   workflow_dispatch:
     inputs:
       cache_backend:
@@ -147,11 +146,11 @@ jobs:
     # (tests/test_ci_label_events_skip_full_ci.py). Other bases keep re-running,
     # since main's required ci-status must not be superseded by a skip.
     if: ${{ always() && !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) && !(vars.CI_CONTROLLER_PR_GATES == '1' && (vars.CI_LAND_TIER || '1') != '0' && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_DRAFT_CHEAP_TIER || '1') != '0' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'dev-build') && !contains(github.event.pull_request.labels.*.name, 'ready-to-land')) }}
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # The run's router mints GLAEDA_ROUTE_APP_KEY tokens for GitHub API reads only (no signing or release
     # secret). Fork pull requests stay on hosted Ubuntu. Trusted internal pull requests use the one-job JIT
     # runner to avoid the owned-pool admission tail; non-PR events keep the base's persistent light runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: root PR router runs hosted so PRs never wait behind the shared pool
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -160,6 +159,7 @@ jobs:
       # (scripts/ci/next_line.sh); the legacy lanes below skip it.
       next_line: ${{ steps.line.outputs.next_line }}
       macos: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.next-route.outputs.macos || steps.detect.outputs.macos) }}
+      head_tier: ${{ steps.tier.outputs.tier }}
       # The last green head a merge-only head was routed from; empty otherwise.
       delta_base_sha: ${{ steps.delta.outputs.base_sha }}
       browser: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.standalone.outputs.browser) }}
@@ -215,31 +215,31 @@ jobs:
       # it (" admission cli-product ... "); every other job takes the retry runner.
       macos_pr_owned_jobs: ${{ steps.macos-pool.outputs.owned_jobs }}
       # Set only when the pool is persistent and CI_OWNED_POOL_SLOTS gives it
-      # a root count: glaeda-root-<class>-xcode-<version>, the one runner per
+      # a root count (pr_runner_pool.py root label), the one runner per
       # mini that takes a canonical-root job. The root jobs in
       # macos_pr_owned_jobs (admission, cli-product) take it in
       # place of the pool label, on attempt 1 and after a refusal.
       macos_pr_root_runner: ${{ steps.macos-pool.outputs.root_runner }}
       # Set only beside a root runner, when the pool has machines beyond its
-      # root runners: glaeda-side-<class>-xcode-<version>, the minis' other
+      # root runners (pr_runner_pool.py side label), the minis' other
       # runners. The side lanes in macos_pr_owned_jobs (remote-daemon,
       # swift-package) take it in place of the pool label, so they never hold
       # a root runner.
       macos_pr_side_runner: ${{ steps.macos-pool.outputs.side_runner }}
       # Set only when some side lanes take the light minis' idle side runners
-      # (pr_runner_pool.light_side_lanes()): glaeda-side-light-xcode-<version>,
+      # (pr_runner_pool.light_side_lanes()): the light pool's side label,
       # which the side lanes in macos_pr_light_side_jobs (" swift-package ")
       # take in place of macos_pr_side_runner, one lane per idle runner.
       macos_pr_light_side_runner: ${{ steps.macos-pool.outputs.light_side_runner }}
       macos_pr_light_side_jobs: ${{ steps.macos-pool.outputs.light_side_jobs }}
       # Set only beside a root runner, when CI_OWNED_POOL_SLOTS gives the gui
-      # label a count: glaeda-gui-<class>-xcode-<version>, the one runner per
+      # label a count (pr_runner_pool.py gui label), the one runner per
       # mini that takes a gui-token job (the mini has one gui token). The
       # gui-token job in macos_pr_owned_jobs (cli-product) takes it in place of
       # the root label, so GitHub never hands a mini a second one to refuse.
       macos_pr_gui_runner: ${{ steps.macos-pool.outputs.gui_runner }}
       # Set only beside a root runner, when the snapshot calls an idle one warm
-      # for this run's merge base: ["<root label>", "glaeda-runner-<name>"],
+      # for this run's merge base: ["<root label>", "<runner label>"],
       # the labels compile admission's attempt 1 takes instead.
       macos_pr_admission_runner: ${{ steps.macos-pool.outputs.admission_runner }}
       # The picker's costs behind that pin (candidates, chosen, predicted),
@@ -473,7 +473,7 @@ jobs:
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
           # Empty unless the delta step found a green head to diff from.
@@ -498,7 +498,7 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           }
 
-          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             # Checkout depth 2 contains the synthetic merge commit and its
             # base parent, even when base/head histories are shallow boundaries.
             # The event's base SHA is where the pull request last synced. Once
@@ -1355,14 +1355,16 @@ jobs:
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
@@ -1383,7 +1385,7 @@ jobs:
       - name: Run the fast guard tests
         if: steps.line.outputs.next_line != 'true'
         env:
-          CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
+          CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
         run: scripts/ci/guards-local.sh --no-stamp --jobs 8
   static-preflight:
     name: Fast static checks
@@ -1394,14 +1396,16 @@ jobs:
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # HEAD^1 is the diff base lint-feature-flags uses to fail an expired
@@ -1528,6 +1532,7 @@ jobs:
       web: ${{ needs.changes.outputs.web }}
       macos: ${{ needs.changes.outputs.macos }}
       agent_session_web: ${{ needs.changes.outputs.agent_session_web }}
+      head_tier: ${{ needs.changes.outputs.head_tier }}
 
   # macOS compile admission starts as soon as `changes` and the static stage
   # pass, beside the fast Linux-only jobs instead of behind them. Over 75 gated
@@ -1635,14 +1640,17 @@ jobs:
     # This job exists only to admit macOS work after the cheap layer passes.
     # This replaces the old unconditional `if: ${{ always() }}`: if the change
     # router explicitly says macOS is irrelevant, skip the runner allocation.
+    # A GhosttyKit-only dispatch deliberately skips the change router and the
+    # other Linux checks this job consumes.
     # Missing/invalid route output fails open by running the preflight.
-    if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}
+    if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
     # It runs on the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container
     # jobs. The label is named, not read from CI_LINUX_SPLIT or CI_CTL_LINUX (goal linux-pickers-gone,
     # tests/test_ci_linux_runs_on_no_variable.py). Fork and non-manaflow runs get ubuntu-24.04 and no container.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}
-    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
-    timeout-minutes: 5
+    # Secret-free: with CI_OVERFLOW_LINUX on it runs there, no container, not waiting on a full pool (cmux-linux).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}
+    container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !vars.CI_OVERFLOW_LINUX && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
+    timeout-minutes: 27
     steps:
       - name: Check routed Linux results
         env:
@@ -1757,6 +1765,7 @@ jobs:
     steps:
       - name: Checkout the exact pull-request head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 1

@@ -3,17 +3,17 @@ import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useConnectionQuiet } from "../../../ui/lasting";
-import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
+import { useSettingsSelector, useStore } from "../context";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
-  defaultAccountLabel,
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
   useAccountLabels,
+  stackAccountLabel,
 } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow, ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
@@ -26,6 +26,9 @@ import { SETTINGS_SENTENCES, type ModelConnection, type ProviderAccount } from "
 import { endpointPresetId, providerById, type CatalogProvider, ENDPOINT_MARK } from "../providerCatalog";
 import { locale, t } from "../strings";
 import { ModelAccess, useModelAccess } from "./ModelConnectionFields";
+import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
+import { AccountUsageCells } from "./AccountUsageLine";
+import { usageOut } from "../../shared/accountUsage";
 import { ModelProviderMark } from "./ModelProviderMark";
 import {
   isCloudSubscription,
@@ -36,6 +39,7 @@ import {
   modelEndpointBackend,
 } from "./modelConnections";
 import { connectionMethodLabel, type StackItem } from "./modelStacks";
+import { NATIVE_SIGN_OUT_IDS } from "./modelStackActions";
 
 export type RowAction =
   | {
@@ -69,9 +73,8 @@ export function ModelConnectionRow({
   onAction,
   onCloudChange,
   stackChild,
+  accountNumber,
   harnessAccount,
-  isDefault,
-  onSetDefault,
   members,
   mergedPlan,
   mergedEnabled,
@@ -80,6 +83,7 @@ export function ModelConnectionRow({
   onToggleMerged,
   onRenameMerged,
   onDisconnectMerged,
+  usage,
 }: {
   connection: ModelConnection;
   index: number;
@@ -100,8 +104,6 @@ export function ModelConnectionRow({
   onCloudChange?(): void;
   stackChild?: boolean;
   harnessAccount?: ProviderAccount;
-  isDefault?: boolean;
-  onSetDefault?(): void;
   members?: StackItem[];
   mergedPlan?: string | null;
   mergedEnabled?: boolean;
@@ -110,6 +112,10 @@ export function ModelConnectionRow({
   onToggleMerged?(on: boolean): void | Promise<void>;
   onRenameMerged?(name: string): Promise<string | null>;
   onDisconnectMerged?(): void;
+  /** The row's plan usage at rest (a stack child's account), drawn under its email. */
+  usage?: AcpmuxUsageLimits | null;
+  /** The row's place in its stack, from 1: "Account N" names an account with no email. */
+  accountNumber?: number;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const nameId = useId();
@@ -118,7 +124,7 @@ export function ModelConnectionRow({
     if (focusRequest) revealRow(row.current);
   }, [focusRequest]);
   const store = useStore();
-  const listed = useSettingsState().accounts?.signInAccounts;
+  const listed = useSettingsSelector((state) => state.accounts?.signInAccounts);
   const signIn = useSettingsSignIn(() => {
     void store.refreshModels();
     if (!cloud) void store.runHarnesses({ action: "refresh" });
@@ -178,8 +184,13 @@ export function ModelConnectionRow({
           ? "gemini"
           : undefined
       : undefined;
-  const reauthProvider =
-    connection.id === "claude-cloud-login" || legacyClaude
+  const localAgy =
+    !cloud &&
+    (connection.id === "antigravity-login" ||
+      (connection.kind === "subscription" && connection.families.includes("antigravity")));
+  const reauthProvider = localAgy
+    ? "antigravity"
+    : connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -192,9 +203,12 @@ export function ModelConnectionRow({
             : connection.kind === "subscription"
               ? connection.families[0] === "claude"
                 ? "claude-login"
-                : "codex-login"
+                : connection.families[0] === "antigravity"
+                  ? "antigravity"
+                  : "codex-login"
               : nativeReauthProvider;
-  const reauthTarget = (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
+  const reauthTarget =
+    localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const canDaemonRename =
     tools &&
@@ -207,14 +221,15 @@ export function ModelConnectionRow({
     (members?.some((m) =>
       m.kind === "connection"
         ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
-        : m.account.id === "claude-login",
+        : m.account.id === "claude-login" || m.account.id === "antigravity-login",
     ) ??
       false);
   const disconnect = isMergedMulti
     ? true
     : cloud
       ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
-      : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
+      : ((localAgy || (nativeLogin && NATIVE_SIGN_OUT_IDS.has(connection.id))) && effectiveSignedIn) ||
+        (!nativeLogin && !builtin && (!endpoint || !!connection.endpoint));
   const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !effectiveEnabled;
   const status =
     !effectiveEnabled && connection.kind === "claude-token"
@@ -240,7 +255,13 @@ export function ModelConnectionRow({
     emailSuffix && connection.label.endsWith(emailSuffix)
       ? connection.label.slice(0, -emailSuffix.length)
       : connection.label;
-  const defaultLabel = defaultAccountLabel(connection.id, baseLabel, effectiveEmail);
+  const defaultLabel = stackAccountLabel(
+    connection.id,
+    baseLabel,
+    effectiveEmail,
+    stackChild ? accountNumber : undefined,
+    (n) => t("settingsWindow.models.account.numbered", String(n)),
+  );
   const label = resolveAccountLabel(connection.id, defaultLabel, accountLabels);
   const showEmail = Boolean(effectiveEmail && effectiveEmail.toLowerCase() !== label.toLowerCase());
   const details = [
@@ -258,9 +279,7 @@ export function ModelConnectionRow({
   const canCheck = tools && connection.canCheckAccess;
   const methodTag = stackChild ? connectionMethodLabel(connection, plan) : undefined;
   const stackMetaParts = stackChild ? [showEmail ? effectiveEmail : null].filter((part): part is string => !!part) : [];
-  const canSetDefault = Boolean(stackChild && !isDefault && onSetDefault && effectiveEnabled && effectiveSignedIn);
   const hasPrimaryActions = Boolean(
-    canSetDefault ||
     (legacyClaude && connection.credentialInstance) ||
     onCloudChange ||
     edit ||
@@ -440,6 +459,8 @@ export function ModelConnectionRow({
       </form>
     ) : undefined;
 
+  // An account's usage numbers show once it is signed in and the row has nothing else to say.
+  const usageShown = Boolean(stackChild && !(renameError ?? status) && effectiveSignedIn);
   return (
     <div
       className={stackChild ? "row models-connection models-stack-child" : "row models-connection"}
@@ -452,9 +473,16 @@ export function ModelConnectionRow({
         label={label}
         labelEditor={inlineRenameForm}
         nameId={nameId}
-        roleTag={stackChild ? (isDefault ? t("settingsWindow.harnesses.accounts.default") : undefined) : undefined}
-        methodTag={methodTag}
-        // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+        // The plan on its own line under the name, no kind ("Subscription"): the mark and name say
+        // what it is (RFD 0129). Out of usage takes its place.
+        plan={
+          stackChild
+            ? usageShown && usageOut(usage, now)
+              ? t("settingsWindow.models.usage.exhaustedNoTime")
+              : methodTag
+            : undefined
+        }
+        planOut={stackChild && usageShown && usageOut(usage, now)}
         detail={stackChild ? stackMetaParts[0] : undefined}
         account={
           stackChild
@@ -466,6 +494,7 @@ export function ModelConnectionRow({
         noSep={stackChild}
         status={renameError ?? status}
         warning={renameError ?? warning}
+        aside={usageShown ? <AccountUsageCells usage={usage} nowMs={now} /> : undefined}
         loading={connecting || checking || signingOut}
         checking={checking}
       >
@@ -539,12 +568,6 @@ export function ModelConnectionRow({
             </MenuButton>
             <MenuPopup align="end" className="models-row-menu">
               {details && <div className="ui-menu-group-label models-menu-details">{details}</div>}
-              {canSetDefault && (
-                <MenuItem data-value="default" onSelect={onSetDefault}>
-                  <Icon name="checkmark" />
-                  {t("settingsWindow.harnesses.accounts.makeDefault")}
-                </MenuItem>
-              )}
               {legacyClaude && connection.credentialInstance && (
                 <MenuItem
                   data-value="replaceClaudeToken"
@@ -596,6 +619,17 @@ export function ModelConnectionRow({
                         .flatMap((raw) => parseAccountRow(raw) ?? [])
                         .find((account) => account.family === "claude" && account.builtin);
                       return signIn.begin("claude", own?.id ?? "claude-login", fallback);
+                    }
+                    if (
+                      !cloud &&
+                      (connection.id === "antigravity-login" ||
+                        (connection.kind === "subscription" && connection.families[0] === "antigravity"))
+                    ) {
+                      const fallback = () => {
+                        if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
+                      };
+                      if (!signIn.inPlace) return fallback();
+                      return signIn.begin("antigravity", connection.id, fallback);
                     }
                     if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
                   }}
@@ -740,21 +774,38 @@ export function ModelConnectionRow({
             </MenuPopup>
           </Menu>
         )}
-        {((!cloud && !nativeLogin && !endpoint) || legacyClaude) && (
+        {/* No on/off switch: every account shows in the model picker, and Disconnect drops one. An
+            account turned off before (or a disconnected CLI login signed in again from a terminal)
+            offers Turn On, so it never stays hidden. */}
+        {/* Cloud Models keeps its switch: a saved setup token there can rest off without removal. */}
+        {cloud && legacyClaude && (
           <Switch
             checked={effectiveEnabled}
             disabled={rowBusy}
             labelId={nameId}
-            onToggle={(on) => {
+            onToggle={(on) => void run({ action: "enable", id: connection.id, on })}
+          />
+        )}
+        {!cloud && !nativeLogin && !endpoint && !effectiveEnabled && effectiveSignedIn && (
+          <Button
+            type="button"
+            variant="solid"
+            size="sm"
+            disabled={rowBusy}
+            aria-describedby={nameId}
+            data-turn-on=""
+            onClick={() => {
               if (onToggleMerged) {
-                void onToggleMerged(on);
+                void onToggleMerged(true);
                 return;
               }
-              void run({ action: "enable", id: connection.id, on }).then(() => {
+              void run({ action: "enable", id: connection.id, on: true }).then(() => {
                 if (!cloud) void store.runHarnesses({ action: "refresh" });
               });
             }}
-          />
+          >
+            {t("settingsWindow.connections.enable")}
+          </Button>
         )}
       </ModelRow>
       {signIn.running && (
@@ -779,12 +830,13 @@ export function ModelRow({
   label,
   labelEditor,
   nameId,
-  roleTag,
-  methodTag,
   detail,
   account,
   noSep,
   status,
+  plan,
+  planOut,
+  aside,
   warning,
   loading,
   checking,
@@ -794,12 +846,15 @@ export function ModelRow({
   label: string;
   labelEditor?: ReactNode;
   nameId?: string;
-  roleTag?: string;
-  methodTag?: string;
   detail?: string;
   account?: string;
   noSep?: boolean;
   status?: string;
+  /** An account's plan, or "Out of usage" in red (`planOut`), on its own line under the name. */
+  plan?: string;
+  planOut?: boolean;
+  /** At the row's end, before its controls: an account's usage numbers. */
+  aside?: ReactNode;
   warning?: string;
   loading?: boolean;
   checking?: boolean;
@@ -823,22 +878,11 @@ export function ModelRow({
             <div className="row-title models-connection-name" id={nameId}>
               {label}
             </div>
-            {roleTag && (
-              <>
-                <span className="models-row-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="models-stack-role">{roleTag}</span>
-              </>
-            )}
-            {methodTag && (
-              <>
-                <span className="models-row-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="models-stack-role">{methodTag}</span>
-              </>
-            )}
+          </div>
+        )}
+        {plan && (
+          <div className="row-help models-row-plan" data-out={planOut ? "" : undefined}>
+            {plan}
           </div>
         )}
         {(detail || account) && (
@@ -869,6 +913,7 @@ export function ModelRow({
             {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
           </span>
         </Tooltip>
+        {aside}
         {children}
       </div>
     </div>

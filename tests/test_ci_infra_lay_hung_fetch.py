@@ -11,6 +11,12 @@ This test runs the action's real script with a git whose fetch never answers and
 - prints each attempt and names the cause,
 - lays the newest warm cached copy when one exists, else keeps the checkout's copy with a warning,
 - and that the default budget fits a 2-minute step with margin.
+
+It runs the script the way Actions runs `shell: bash` (`bash --noprofile --norc -eo pipefail`). Under plain
+`bash -c` the lay's fallback passed here, but on a runner its `ls` of an empty cache, piped under pipefail, ended
+the step with exit 1 and no message (cmux App Review gate run 49199962155, both reviewer legs). Those legs ran on
+a macOS 26 image with no `timeout` command, so ls-remote never ran and every lay there took the fallback; the lay
+bounds its calls without needing `timeout` on PATH.
 """
 from __future__ import annotations
 
@@ -28,6 +34,11 @@ GIT = shutil.which("git")
 NEW_SHA = "1" * 40
 OLD_SHA = "2" * 40
 BUDGET_S = 8
+# What `shell: bash` runs a step with on GitHub Actions.
+ACTIONS_BASH = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+# Every command the lay calls, so a PATH of only these has no `timeout` or `gtimeout` (a macOS 26 image).
+LAY_TOOLS = ["bash", "sh", "date", "ls", "head", "cut", "mkdir", "cp", "rm", "mv", "tar", "base64", "tr", "perl",
+             "sleep", "cat", "mktemp", "python3", "env", "printf", "dirname", "basename", "kill"]
 
 
 def lay_script() -> str:
@@ -68,17 +79,28 @@ class LayHungFetch(unittest.TestCase):
         (d / "scripts/ci/build_result.py").write_text(body)
         (d / ".done").write_text("")
 
-    def run_lay(self, budget: int | None = BUDGET_S) -> tuple[subprocess.CompletedProcess, float]:
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
+    def no_timeout_path(self) -> str:
+        """A PATH with the fake git and the lay's tools but no `timeout` or `gtimeout`."""
+        tools = self.bin.parent / "tools"
+        tools.mkdir(exist_ok=True)
+        for name in LAY_TOOLS:
+            found = shutil.which(name)
+            if found and not (tools / name).exists():
+                (tools / name).symlink_to(found)
+        (tools / "git").symlink_to(self.bin / "git")
+        return str(tools)
+
+    def run_lay(self, budget: int | None = BUDGET_S, path: str | None = None) -> tuple[subprocess.CompletedProcess, float]:
+        env = {**os.environ, "PATH": path or f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
                "LAY_WHAT": "scripts", "LAY_PIN": "", "LAY_TOKEN": "", "GIT_TERMINAL_PROMPT": "0",
-               "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": "/nonexistent",
+               "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": "/nonexistent", "CMUX_CI_INFRA_LAY_MIRRORS": "/nonexistent/cmux.git",
                "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_OUTPUT": str(self.out)}
         if budget is not None:
             env["CMUX_CI_INFRA_LAY_BUDGET_S"] = str(budget)
         t0 = time.monotonic()
         # A lay that ignores its budget hangs here past the limit (the 2-minute step in miniature).
-        r = subprocess.run(["bash", "-c", lay_script()], env=env, capture_output=True, text=True,
+        r = subprocess.run([*ACTIONS_BASH, lay_script()], env=env, capture_output=True, text=True,
                            timeout=BUDGET_S * 3)
         return r, time.monotonic() - t0
 
@@ -101,6 +123,24 @@ class LayHungFetch(unittest.TestCase):
         self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# the checkout's stale copy\n")
         self.assertRegex(r.stdout, r"::warning::ci-infra lay: fetch of 1{12}")
         self.assertNotIn("ref=", self.out.read_text())
+
+    def test_no_timeout_command_still_resolves_ci_infra_stable(self):
+        # The stable sha is cached, and an older-named but newer-touched copy is too: a lay that never ran ls-remote
+        # falls back to the newest copy, the wrong one.
+        self.warm(NEW_SHA, "# ci-infra/stable copy\n")
+        time.sleep(1.1)
+        self.warm(OLD_SHA, "# some other cached copy\n")
+        r, _ = self.run_lay(path=self.no_timeout_path())
+        self.assertEqual(r.returncode, 0, f"{r.stdout}{r.stderr}")
+        self.assertIn(f"ref={NEW_SHA}", self.out.read_text(), f"ls-remote did not run without `timeout`:\n{r.stdout}{r.stderr}")
+        self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# ci-infra/stable copy\n")
+
+    def test_no_timeout_command_bounds_a_hung_fetch_and_keeps_the_checkouts_copy(self):
+        r, took = self.run_lay(path=self.no_timeout_path())
+        self.assertEqual(r.returncode, 0, f"{r.stdout}{r.stderr}")
+        self.assertLess(took, BUDGET_S + 4, f"the lay ran {took:.1f} s on a {BUDGET_S} s budget:\n{r.stdout}")
+        self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# the checkout's stale copy\n")
+        self.assertRegex(r.stdout, r"::warning::ci-infra lay: ")
 
     def test_default_budget_fits_a_two_minute_step_with_margin(self):
         m = re.search(r"CMUX_CI_INFRA_LAY_BUDGET_S:-(\d+)", lay_script())

@@ -22,3 +22,23 @@ fn a_send_confirmation_names_the_target_by_its_given_name() {
     by_given["to"] = json!("Mango");
     assert_eq!(sent_line(&by_given), "Sent to Mango: it started a turn with it (promptId p1).");
 }
+
+#[test]
+fn a_send_confirmation_distinguishes_inbox_from_turn_queue() {
+    let row = |accepted| {
+        json!({"ok": true, "to": "coord", "promptId": "p1", "deliveryId": "d1",
+               "status": "delivered", "delivery": "queued", "accepted": accepted})
+    };
+    assert_eq!(
+        sent_line(&row(json!({"queued": true, "inbox": true, "heldInInbox": true}))),
+        "Sent to coord: held in its inbox (receiver idle, not woken) (promptId p1)."
+    );
+    assert_eq!(
+        sent_line(&row(json!({"queued": true, "inbox": true}))),
+        "Sent to coord: accepted into its inbox (promptId p1)."
+    );
+    assert_eq!(
+        sent_line(&row(json!({"queued": true}))),
+        "Sent to coord: queued behind its running turn: it reads it when that turn ends (promptId p1)."
+    );
+}

@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -55,20 +54,17 @@ class ColdDarwinReroute(unittest.TestCase):
         names = [step.get("name", "") for step in build_steps()]
         step = build_steps()[names.index(STEP)]
         self.assertIn("vars.CMUX_TUI_DARWIN_CROWDED_LOAD", step["env"]["CROWDED_LOAD"])
-        # 2026-12-09: an owned host at load 300 on 96 cores took 49-54 min; a warm-route runner sits near 0.
-        for load, threshold, stops in (("300.0", "0.5", True), ("60.0", "0.5", True), ("10.0", "0.5", False),
-                                       ("300.0", "0", False)):
-            with tempfile.TemporaryDirectory() as tmp:
-                loadavg = Path(tmp) / "loadavg"
-                loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
-                env = {**os.environ, "COLD": "false", "CROWDED_LOAD": threshold, "LOADAVG": str(loadavg),
-                       "CORES": "96"}
-                done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
-            self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
+        # 2026-12-09: an owned host with every one of its 96 cores busy took 49-54 min; a warm-route runner sits near 0.
+        for busy, threshold, stops in (("100.0", "0.5", True), ("62.5", "0.5", True), ("10.0", "0.5", False),
+                                       ("100.0", "0", False)):
+            env = {**os.environ, "COLD": "false", "CROWDED_LOAD": threshold, "CPU_BUSY": busy, "CORES": "96"}
+            done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode != 0, stops, (busy, threshold, done.stdout))
             self.assertIn("crowded: " if stops else "room: ", done.stdout)
+            self.assertIn(f"CPU {100 - float(busy):.0f}% idle on 96 cores", done.stdout)
 
     def test_a_crowded_host_hands_off_before_the_restores(self) -> None:
-        # Run 49073368658 (2026-12-13): 17 min of restores on a host at 1.90 load per core, then the late check spilled.
+        # Run 49073368658 (2026-12-13): 17 min of restores on an oversubscribed host, then the late check spilled.
         steps = build_steps()
         names = [step.get("name", "") for step in steps]
         early = names.index(EARLY)
@@ -78,23 +74,21 @@ class ColdDarwinReroute(unittest.TestCase):
         step = steps[early]
         self.assertEqual(step["if"], steps[names.index(STEP)]["if"])
         self.assertNotIn("COLD", step["env"])
-        for load, threshold, stops in (("242.9", "0.5", True), ("10.0", "0.5", False), ("300.0", "0", False)):
-            with tempfile.TemporaryDirectory() as tmp:
-                loadavg = Path(tmp) / "loadavg"
-                loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
-                env = {**os.environ, "CROWDED_LOAD": threshold, "LOADAVG": str(loadavg), "CORES": "128"}
-                done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
-            self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
+        for busy, threshold, stops in (("99.0", "0.5", True), ("10.0", "0.5", False), ("100.0", "0", False)):
+            env = {**os.environ, "CROWDED_LOAD": threshold, "CPU_BUSY": busy, "CORES": "128"}
+            done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode != 0, stops, (busy, threshold, done.stdout))
             self.assertIn("crowded: " if stops else "room: ", done.stdout)
+            self.assertNotIn("load", done.stdout)
 
     def test_the_plan_reads_the_early_stop_too(self) -> None:
         plan = load(ARTIFACTS)["jobs"]["darwin-fallback-plan"]
         script = next(step["run"] for step in plan["steps"] if step.get("id") == "plan")
         self.assertIn(f'"{EARLY}"', script)
 
-    def test_a_pinned_unit_divides_the_host_load_by_the_host_cores(self) -> None:
-        # Run 49017385773 (2026-12-12): a unit pinned to 6 of 128 CPUs read "load 301.9 on 6 cores" and spilled; the
-        # load is the host's, so its cores are the host's (nproc --all), whatever this process's affinity is.
+    def test_a_pinned_unit_states_the_host_cores(self) -> None:
+        # Run 49017385773 (2026-12-12): a unit pinned to 6 of 128 CPUs read 6 cores and spilled; the CPU read is the
+        # host's (/proc/stat's first line), so its cores are the host's (nproc --all), whatever this process's affinity.
         if not hasattr(os, "sched_setaffinity"):
             self.skipTest("needs Linux affinity")
         cores = int(subprocess.run(["nproc", "--all"], capture_output=True, text=True, check=True).stdout)
@@ -103,16 +97,13 @@ class ColdDarwinReroute(unittest.TestCase):
         names = [step.get("name", "") for step in build_steps()]
         step = build_steps()[names.index(STEP)]
         one = min(os.sched_getaffinity(0))  # a CPU this runner may use: a pinned runner may not have CPU 0
-        load = 0.5 * cores - 0.5  # under the threshold on the host's cores, past it on one pinned CPU
-        with tempfile.TemporaryDirectory() as tmp:
-            loadavg = Path(tmp) / "loadavg"
-            loadavg.write_text(f"{load} 1.0 1.0 1/1 1\n", encoding="utf-8")
-            env = {k: v for k, v in os.environ.items() if k != "CORES"}
-            env.update({"COLD": "false", "CROWDED_LOAD": "0.5", "LOADAVG": str(loadavg)})
-            done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True,
-                                  preexec_fn=lambda: os.sched_setaffinity(0, {one}))
+        env = {k: v for k, v in os.environ.items() if k not in ("CORES", "CPU_BUSY")}
+        env.update({"COLD": "false", "CROWDED_LOAD": "1.01"})  # never crowded: the real read, stated
+        done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True,
+                              preexec_fn=lambda: os.sched_setaffinity(0, {one}))
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn(f"on {cores} cores", done.stdout)
+        self.assertRegex(done.stdout, r"CPU \d+% idle .* RAM [\d.]+ GB unused, swap [\d.?]+ GB used, disk \d+ GB free")
 
     def test_only_the_main_build_asks_for_it_and_the_fallback_never_does(self) -> None:
         jobs = load(ARTIFACTS)["jobs"]

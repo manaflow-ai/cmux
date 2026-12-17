@@ -79,7 +79,7 @@ import Testing
         rig.clock.advance(by: .milliseconds(100))
         try await channel.eventually("the reconnect toast") { rig.live.banner != nil }
         #expect(rig.live.banner?.text == "Reconnecting…")
-        #expect(rig.live.banner?.identity == "m1", "the toast's Retry is this Mac's")
+        #expect(rig.live.banner?.identity == channel.macID, "the toast's Retry is this Mac's")
 
         // Six seconds in, the Mac is back: "Connected" for a moment (1.5 s), then nothing.
         rig.clock.advance(by: .seconds(6) - LinkNoticeGrace.delay)

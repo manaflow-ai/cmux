@@ -94,16 +94,23 @@ export function OfferOptionRows({
     env: useId(),
     folder: useId(),
     worktree: useId(),
+    agent: useId(),
     model: useId(),
     effort: useId(),
     mode: useId(),
   };
   const folder = folderParts(offer.cwd);
-  const same = sameAgent(offer, defaults);
+  const activeHarness = choice.harness ?? offer.harness ?? defaults?.harness;
   // A value the list does not hold (the agent's model id) still shows as picked.
   const withValue = (options: { value: string; name: string; disabled?: boolean }[], value: string | undefined) =>
     value && !options.some((option) => option.value === value) ? [{ value, name: value }, ...options] : options;
-  const models = same ? withValue(defaults.models, choice.model) : [];
+  const availableHarnesses = defaults?.harnesses ?? [];
+  const harnesses = availableHarnesses.length > 0 ? withValue(availableHarnesses, activeHarness) : [];
+  const same = sameAgent(offer, defaults, choice);
+  const rawModels = same
+    ? defaults.models
+    : (availableHarnesses.find((entry) => entry.value === activeHarness)?.models ?? []);
+  const models = withValue(rawModels, choice.model);
   const effort = same ? defaults.effort : undefined;
   const modes = same ? withValue(defaults.modes, choice.mode) : [];
   return (
@@ -137,6 +144,29 @@ export function OfferOptionRows({
           onCheckedChange={(worktree) => onChoice({ ...choice, worktree })}
         />
       </label>
+      {harnesses.length > 1 && (
+        <div className="acpmux-task-option">
+          <span className="acpmux-task-option-label" id={ids.agent}>
+            {t("presetApproval.agent")}
+          </span>
+          <Select
+            label={t("presetApproval.agent")}
+            labelledBy={ids.agent}
+            value={activeHarness ?? ""}
+            placeholder={t("offer.options.default")}
+            options={harnesses.map((option) => ({
+              value: option.value,
+              label: option.name,
+              ...(option.disabled ? { disabled: true } : {}),
+            }))}
+            onChange={(harness) => onPick({ harness })}
+            buttonClassName="ui-btn acpmux-task-option-select"
+            popupClassName="acpmux-task-menu"
+            closeOnPick
+            align="end"
+          />
+        </div>
+      )}
       {models.length > 0 && (
         <div className="acpmux-task-option">
           <span className="acpmux-task-option-label" id={ids.model}>

@@ -3,15 +3,21 @@
 # merged release-notes/next/highlights/chat-reply-fold-clearance.md with neither a tryIt action nor a docs link and
 # scripts/whats-new/test_digest.py went red only on the feat-cmux-next push (nightly-guards; fixed by #68865).
 # test_digest.py reads every highlight in the tree, so a bad one now fails its own pull request, in seconds.
+# land_gate, and one-directory inputs that --pr-scope keeps: a landing head of the affected tier runs only nightly and
+# land_gate steps, and a `**` input is left to the post-merge batch, so #80809, #80663, #80812 and #80642 still merged
+# highlights with no docs link and cmux-next-guards went red on the push (detector:
+# tests/test_python_tests_reading_changes.py LandingHeadRunsWhatReadsItsFilesTests).
 [step.whats-new-highlights]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "What's New highlights validator"
 about = "scripts/whats-new/test_digest.py (every release-notes/next/highlights file has a tryIt action or a docs link), test_validate.py and test_community.py"
 inputs = [
   "scripts/ci/new_red_only.sh",
   "ci/steps.d/whats-new-highlights.toml",
-  "release-notes/next/highlights/**",
+  "release-notes/next/highlights/*",
+  "scripts/whats-new/*",
   "scripts/whats-new/**",
 ]
 run = '''

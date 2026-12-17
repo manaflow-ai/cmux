@@ -31,25 +31,3 @@ export function inHeldOrder<T>(rows: readonly T[], held: ReadonlyMap<string, num
   placed.sort((a, b) => a.rank - b.rank || a.index - b.index);
   return placed.map((entry) => entry.row);
 }
-
-/**
- * Every level any of `ladders` lists, each ladder's order kept (Low to Max, then Ultra or Ultracode):
- * the Reasoning column lists these for every row of a tab, a level the shown model lacks disabled, so
- * the column never gains or loses rows as the highlight moves (Max and Ultra came and went).
- */
-export function mergedLadder<C extends { id: string }>(ladders: readonly (readonly C[])[]): C[] {
-  const merged: C[] = [];
-  for (const ladder of ladders) {
-    let at = -1;
-    for (const choice of ladder) {
-      const found = merged.findIndex((other) => other.id === choice.id);
-      if (found >= 0) {
-        at = found;
-        continue;
-      }
-      merged.splice(at + 1, 0, choice);
-      at += 1;
-    }
-  }
-  return merged;
-}

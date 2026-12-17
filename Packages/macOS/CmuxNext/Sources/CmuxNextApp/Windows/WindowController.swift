@@ -121,7 +121,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         let registry = services.registry
         root.toolbarBand.followToggleDescription(title: { registry.descriptor(for: "toggleSidebar")?.title ?? "" },
                                                  shortcut: { registry.shortcutDisplay(for: "toggleSidebar") })
-        root.toolbarBand.appButtons = services.apps.client.toolbarButtons(in: root.toolbarBand, reveal: root.titlebarReveal, registry: services.registry)
+        root.toolbarBand.appButtons = services.apps.client.toolbarButtons(in: root.toolbarBand.trail, reveal: root.titlebarReveal, registry: services.registry)
         DebugTimings.markLaunch("window.root_made"); let window = ShellWindow(
             contentRect: frame ?? NSRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -395,7 +395,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowWillBeginSheet(_ notification: Notification) { focus.send(.overlayOpened(.sheet)) }
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
-    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
+    func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }; func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { services.onboarding.immersiveController?.lockedFrameForExternalMove(of: sender)?.size ?? frameSize }
     func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
@@ -500,7 +500,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
     private let zoomState = WindowZoom()
-    override func zoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true), !zoomState.zoom(self) { super.zoom(sender) } }; override func performZoom(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performZoom(sender) } }; override func performMiniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performMiniaturize(sender) } }; override func miniaturize(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.miniaturize(sender) } }; override func performClose(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.performClose(sender) } }; override func toggleFullScreen(_ sender: Any?) { if !((windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true) { super.toggleFullScreen(sender) } }
+    private var onboardingController: ImmersiveOnboardingController? { (windowController as? WindowController)?.services.onboarding.immersiveController }; var isLockedByOnboarding: Bool { onboardingController?.isLockingWindow(self) == true }; override func performDrag(with event: NSEvent) { if !isLockedByOnboarding, isMovable { super.performDrag(with: event) } }; override func center() { if !isLockedByOnboarding { super.center() } }; override func zoom(_ sender: Any?) { if !isLockedByOnboarding, !zoomState.zoom(self) { super.zoom(sender) } }; override func performZoom(_ sender: Any?) { if !isLockedByOnboarding { super.performZoom(sender) } }; override func performMiniaturize(_ sender: Any?) { if !isLockedByOnboarding { super.performMiniaturize(sender) } }; override func miniaturize(_ sender: Any?) { if !isLockedByOnboarding { super.miniaturize(sender) } }; override func performClose(_ sender: Any?) { if !isLockedByOnboarding { super.performClose(sender) } }; override func toggleFullScreen(_ sender: Any?) { if !isLockedByOnboarding || onboardingController?.allowsProgrammaticWindowMutation(of: self) == true { super.toggleFullScreen(sender) } }
     override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
     func windowZoomFinished(_ generation: Int) { zoomState.end(generation) }
 
@@ -520,9 +520,9 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     }
 
     /// Every frame stays on the test screen in an agent screenshot launch, whichever path sets it
-    /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`).
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) { ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
+    /// (`WindowPlacement.containedOnTestScreen`), and is kept as given with no display (`constrainsToScreen`); locked during onboarding.
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) { if onboardingController?.clampExternalMove(of: self, apply: { super.setFrame($0, display: flag) }) == true { return }; ResizeStepTimes.windowStep(self) { super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag) } }; override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) { if onboardingController?.clampExternalMove(of: self, apply: { super.setFrame($0, display: flag, animate: false) }) == true { return }; super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag, animate: animateFlag) }; override func setFrameOrigin(_ point: NSPoint) { if onboardingController?.clampExternalMove(of: self, apply: { super.setFrame($0, display: true) }) == true { return }; super.setFrameOrigin(point) }; override func setFrameTopLeftPoint(_ point: NSPoint) { if onboardingController?.clampExternalMove(of: self, apply: { super.setFrame($0, display: true) }) == true { return }; super.setFrameTopLeftPoint(point) }; override func setContentSize(_ size: NSSize) { if onboardingController?.clampExternalMove(of: self, apply: { super.setFrame($0, display: true) }) == true { return }; super.setContentSize(size) }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { if let locked = onboardingController?.lockedFrameForExternalMove(of: self) { return locked }; return WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: WindowPlacementFallback.screenContaining(frameRect, fallback: screen)) : frameRect }
 
     /// The traffic lights, found once (`StandardWindowButtons`, cx-8w027.25).
     private var standardButtons = StandardWindowButtons()

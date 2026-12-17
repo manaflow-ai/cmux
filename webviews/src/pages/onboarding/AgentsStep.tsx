@@ -82,10 +82,14 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
         )
       }
       name={row.name}
-      detail={agentDetail(strings, row)}
+      detail={
+        install?.state === "failed"
+          ? strings.t("onboarding.imm.agents.status.failed")
+          : agentDetail(strings, { ...row, problem: undefined })
+      }
       failed={failed}
       // tooltip-allow: a failed install's reason shows nowhere else.
-      failedTitle={install?.state === "failed" ? (install.message ?? undefined) : undefined}
+      failedTitle={install?.message ?? row.problem ?? undefined}
       done={trailing === "none" && row.auth === "signedIn"}
       vendorURL={vendorURL && (failed || trailing === "install") ? vendorURL : null}
       button={
@@ -114,6 +118,7 @@ function ReadinessListRow({
   name,
   mark,
   agentId,
+  vendorURL,
 }: {
   ready: ReadinessRow;
   look: AgentsLook;
@@ -121,6 +126,7 @@ function ReadinessListRow({
   name: string;
   mark: ReactNode;
   agentId: string;
+  vendorURL?: string | null;
 }) {
   const strings = useSignInStrings();
   const offered = readinessAction(ready.state);
@@ -129,7 +135,9 @@ function ReadinessListRow({
   const labels = (["signIn", "install", "tryAgain", "addAccount"] as const).map((key) =>
     strings.t(READINESS_ACTION_KEY[key]),
   );
-  const signing = ready.state === "signingIn" && ready.view != null;
+  const signing = ready.state === "signingIn";
+  const card =
+    signing || (look === "compact" && ready.family === "codex" && ready.state === "ready") ? ready.view : undefined;
   return (
     <RowShell
       look={look}
@@ -137,14 +145,16 @@ function ReadinessListRow({
         "data-agent": agentId,
         "data-ready-family": ready.family,
         "data-ready-state": ready.state,
-        "data-signing": signing ? "" : undefined,
+        "data-signing": signing && card ? "" : undefined,
+        "data-inline-card": card ? "" : undefined,
       }}
       mark={mark}
       name={name}
-      detail={readinessStatus(strings, ready)}
+      detail={ready.state === "failed" ? strings.t("signIn.failed.other") : readinessStatus(strings, ready)}
       failed={ready.state === "failed"}
+      failedTitle={ready.reason}
       done={ready.state === "ready"}
-      vendorURL={null}
+      vendorURL={action === "install" ? (vendorURL ?? null) : null}
       button={{
         label: action ? strings.t(READINESS_ACTION_KEY[action]) : labels[0]!,
         labels,
@@ -153,9 +163,9 @@ function ReadinessListRow({
       }}
       spinner={ready.state === "installing"}
       below={
-        signing ? (
+        card ? (
           <div className="onb-agent-signin">
-            <DeviceSignInCard family={ready.family} view={ready.view!} look="inline" {...readiness.card} />
+            <DeviceSignInCard family={ready.family} view={card} look="inline" {...readiness.card} />
           </div>
         ) : null
       }
@@ -273,7 +283,7 @@ export function AgentsStep({
   const more = rows.filter(missing);
   const renderRow = (row: AgentRow) => {
     // A row acpmux could not check keeps its own Sign In, not the provider's state.
-    const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
+    const ready = !row.problem && row.install?.state !== "failed" ? readyFor(agentFamily(row.id)) : undefined;
     return ready && readiness ? (
       <ReadinessListRow
         key={row.id}
@@ -282,6 +292,7 @@ export function AgentsStep({
         readiness={readiness}
         name={row.name}
         agentId={row.id}
+        vendorURL={row.install?.vendorURL}
         mark={
           row.icon == null ? (
             <AgentMark agent={row.id} size={24} />

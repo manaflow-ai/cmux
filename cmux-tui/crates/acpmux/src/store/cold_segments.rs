@@ -828,7 +828,7 @@ impl LocalStore {
             // 4: under the writers' lock and the chat's cold lock, only for the segment as it
             // was read.
             let committed = {
-                let _writers = self.writers.lock_or_recover();
+                let _writers = self.lock_writers();
                 let _cold = self.cold.lock(id);
                 let (now, cut_pending, _) = self.listed_files(id)?;
                 let newest = now.last().map_or(0, |(i, _)| *i);
@@ -1092,7 +1092,7 @@ impl LocalStore {
                 // between the rename and the index's removal would take the `.ndjson` for a
                 // crash's leftover beside its committed archive and remove it, and the warm then
                 // the index and the archive (#43562 review F1).
-                let _writers = self.writers.lock_or_recover();
+                let _writers = self.lock_writers();
                 let _cold = self.cold.lock(id);
                 let placeable = crate::home_fs::try_exists_nofollow(&idx)?
                     && !crate::home_fs::try_exists_nofollow(&src)?;

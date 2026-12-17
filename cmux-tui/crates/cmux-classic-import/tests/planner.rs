@@ -472,20 +472,25 @@ fn a_plan_too_large_without_scrollback_is_refused() {
     assert!(error.to_string().contains("too large to import"), "{error}");
 }
 
-/// Cancel on the launch's preview stands, whatever classic saves later; a
-/// run cut off midway still resumes; with the No cleared a new save merges.
+/// The launch no longer asks: a No an earlier build recorded merges the save
+/// it was given on and any later one (unless classic still runs); a run cut
+/// off midway still resumes.
 #[test]
-fn a_declined_preview_is_not_asked_again() {
+fn a_recorded_no_does_not_hold_the_save_back() {
     let mut ledger = Ledger::new(State::Completed);
     ledger.source = Some(source(1.0));
     ledger.declined_at = Some(10.0);
     let nightly = Source { bundle_id: "com.cmuxterm.app.nightly".into(), ..source(2.0) };
-    for later in [source(2.0), nightly] {
+    for later in [source(1.0), source(2.0), nightly] {
         assert_eq!(
             plan::decision(&Load::Ledger(ledger.clone()), Some(&later), false),
-            Decision::Skip(SkipReason::Declined)
+            Decision::Merge
         );
     }
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), true),
+        Decision::Skip(SkipReason::ClassicRunning)
+    );
     ledger.state = State::InProgress;
     assert_eq!(
         plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), false),
@@ -564,14 +569,14 @@ fn classic_window_dock_is_planned_deduped_and_baselined() {
         let next_key = format!("next-{}", ws.key);
         ledger.workspaces.insert(ws.key.clone(), Entry::new(Stage::Done, Some(&next_key), None));
     }
-    let live: BTreeSet<String> = snapshot.windows[0]
-        .workspaces
-        .iter()
-        .map(|ws| format!("next-{}", ws.key))
-        .collect();
+    let live: BTreeSet<String> =
+        snapshot.windows[0].workspaces.iter().map(|ws| format!("next-{}", ws.key)).collect();
     let dock_only = plan::plan(&snapshot, Some(&ledger), &live, &set(&[]), Mode::Manual);
     assert!(dock_only.windows[0].workspaces.is_empty());
-    assert_eq!(dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()), Some("dock:classic-win-0"));
+    assert_eq!(
+        dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()),
+        Some("dock:classic-win-0")
+    );
 
     // Once the dock is recorded done and live, it is skipped as already_migrated.
     let dock_key = "dock:classic-win-0".to_string();

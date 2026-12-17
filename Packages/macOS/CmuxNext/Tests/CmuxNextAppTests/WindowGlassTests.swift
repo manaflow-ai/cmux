@@ -21,13 +21,14 @@ import Testing
         #expect(WindowBackdrop(tokens, selection: Self.work, tintOpacity: 0.2).tintOpacity == 0.2)
     }
 
-    /// The art leads and the desktop shows only a little (Leo, 2026-11-07: "the point is to have the
-    /// art show through and be shown nicely / the desktop ehhh i guess a little"); at 0.55 the
-    /// desktop was nearly half the picture.
+    /// The art leads while the window glass covers the page behind it (Leo, 2026-11-07: "the point is
+    /// to have the art show through and be shown nicely / the desktop ehhh i guess a little"); at 0.55
+    /// the desktop was nearly half the picture. Window Glass keeps enough translucency for a little
+    /// desktop to show while its 0.85 art opacity still counts as covering the page.
     @Test func theArtLeadsAndTheDesktopShowsALittle() {
         let glass = WindowBackdrop(Self.tokens(blur: -2), selection: Self.work)
         #expect(glass.artOpacity >= 0.8)
-        #expect(!glass.hidesWhatIsBehind)
+        #expect(glass.hidesWhatIsBehind)
     }
 
     /// A page's glass (the composer, Session Info, menus) refracts Window Glass's art, as it does
