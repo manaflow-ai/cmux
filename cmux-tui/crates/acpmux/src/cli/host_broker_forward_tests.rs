@@ -706,8 +706,7 @@ fn a_forward_that_reaches_no_owner_for_the_backstop_is_due_a_restart() {
     assert!(why.contains("no owner answered"), "{why}");
     // One owner answering keeps the forward.
     owners.note("b", Ok(Duration::from_millis(90)));
-    let ok_at =
-        owners.records().iter().find(|r| r.owner == "b").and_then(|r| r.ok_at).unwrap();
+    let ok_at = owners.records().iter().find(|r| r.owner == "b").and_then(|r| r.ok_at).unwrap();
     assert_eq!(backstop_verdict(&owners, sock, None, ok_at + 599), None);
     assert!(backstop_verdict(&owners, sock, None, ok_at + 600).is_some());
 }
