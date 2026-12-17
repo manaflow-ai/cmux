@@ -15,6 +15,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/Resources/Localizable.xcstrings",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedSwipe.swift"
   ]
 }

@@ -69,9 +69,9 @@ extension FeedItem {
     @MainActor
     func swipeActions(store: FeedStore, open: @escaping @MainActor () -> Void) -> [FeedSwipeAction] {
         let read = isRead
-            ? FeedSwipeAction(id: "unread", title: "Unread", systemImage: "envelope.badge", tint: FeedSwipeTint.read) { store.markUnread(id) }
-            : FeedSwipeAction(id: "read", title: "Read", systemImage: "envelope.open", tint: FeedSwipeTint.read) { store.markRead(id) }
-        let done = FeedSwipeAction(id: "done", title: "Done", systemImage: "checkmark", tint: FeedSwipeTint.archive, removesRow: true) {
+            ? FeedSwipeAction(id: "unread", title: FeedText.unread, systemImage: "envelope.badge", tint: FeedSwipeTint.read) { store.markUnread(id) }
+            : FeedSwipeAction(id: "read", title: FeedText.read, systemImage: "envelope.open", tint: FeedSwipeTint.read) { store.markRead(id) }
+        let done = FeedSwipeAction(id: "done", title: FeedText.done, systemImage: "checkmark", tint: FeedSwipeTint.archive, removesRow: true) {
             withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.markDone(id) }
         }
         guard resolution == nil else { return [done, read] }
@@ -82,26 +82,26 @@ extension FeedItem {
             let deny = request.options.first(where: { $0.kind == .rejectOnce }) ?? request.options.first(where: { !$0.isAllow })
             var actions: [FeedSwipeAction] = []
             if let deny {
-                actions.append(FeedSwipeAction(id: "deny", title: "Deny", systemImage: "xmark.shield", tint: FeedSwipeTint.destructive) {
+                actions.append(FeedSwipeAction(id: "deny", title: FeedText.deny, systemImage: "xmark.shield", tint: FeedSwipeTint.destructive) {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.respond(id, option: deny) }
                 })
             }
             if let allow {
                 // The allow is signed with the approval key, no prompt (verify/phone-approvals.md).
-                actions.append(FeedSwipeAction(id: "allow", title: "Allow", systemImage: "checkmark.shield", tint: FeedSwipeTint.approve) {
+                actions.append(FeedSwipeAction(id: "allow", title: FeedText.allow, systemImage: "checkmark.shield", tint: FeedSwipeTint.approve) {
                     withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.respond(id, option: allow) }
                 })
             }
             return actions
         case .question(let question) where question.isPending:
-            let answer = FeedSwipeAction(id: "answer", title: "Answer", systemImage: "arrowshape.turn.up.left", tint: FeedSwipeTint.read, action: open)
-            let decline = FeedSwipeAction(id: "decline", title: "Decline", systemImage: "xmark", tint: FeedSwipeTint.destructive) {
+            let answer = FeedSwipeAction(id: "answer", title: FeedText.answer, systemImage: "arrowshape.turn.up.left", tint: FeedSwipeTint.read, action: open)
+            let decline = FeedSwipeAction(id: "decline", title: FeedText.decline, systemImage: "xmark", tint: FeedSwipeTint.destructive) {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.decline(id) }
             }
             return [decline, answer]
         case .needsInput:
             // Answered in the terminal (or on the page a Mac request links): the decision is opening it.
-            let answer = FeedSwipeAction(id: "answer", title: "Open", systemImage: link == nil ? "terminal" : "safari",
+            let answer = FeedSwipeAction(id: "answer", title: FeedText.open, systemImage: link == nil ? "terminal" : "safari",
                                          tint: FeedSwipeTint.read, action: open)
             return [done, answer]
         default:

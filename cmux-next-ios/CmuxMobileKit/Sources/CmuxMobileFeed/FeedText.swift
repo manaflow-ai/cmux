@@ -51,6 +51,13 @@ enum FeedText {
     static var open: String { String(localized: "mobile.feed.open", defaultValue: "Open", bundle: .module) }
     static var share: String { String(localized: "mobile.feed.share", defaultValue: "Share", bundle: .module) }
     static var decline: String { String(localized: "mobile.feed.decline", defaultValue: "Decline", bundle: .module) }
+    /// Swipe actions: mark a read row unread's opposite, and allow a permission ask.
+    static var read: String { String(localized: "mobile.feed.swipe.read", defaultValue: "Read", bundle: .module) }
+    static var allow: String { String(localized: "mobile.feed.swipe.allow", defaultValue: "Allow", bundle: .module) }
+    /// A question card's pager: "2 of 3".
+    static func pageOf(_ page: Int, _ count: Int) -> String {
+        String(localized: "mobile.feed.question.pageOf", defaultValue: "\(page) of \(count)", bundle: .module)
+    }
     static var unread: String { String(localized: "mobile.feed.unread", defaultValue: "Unread", bundle: .module) }
     static var eventActions: String { String(localized: "mobile.feed.eventActions", defaultValue: "Event actions", bundle: .module) }
     static var sendReply: String { String(localized: "mobile.feed.sendReply", defaultValue: "Send reply", bundle: .module) }

@@ -20,6 +20,9 @@ import Testing
         #expect(FeedFold(count: 1, expanded: false).title == "1 earlier update")
         #expect(FeedFold(count: 3, expanded: false).title == "3 earlier updates")
         #expect(FeedText.earlierUpdatesFrom("3 earlier updates", "Claude") == "3 earlier updates from Claude")
+        // The question card's pager and the swipe actions, English literals until 2026-12-17.
+        #expect(FeedText.pageOf(3, 3) == "3 of 3")
+        #expect([FeedText.read, FeedText.allow] == ["Read", "Allow"])
     }
 
     @Test func germanReadsGerman() throws {
@@ -32,11 +35,14 @@ import Testing
         #expect(String.localizedStringWithFormat(de("earlierUpdates"), 1) == "1 frühere Aktualisierung")
         #expect(String.localizedStringWithFormat(de("earlierUpdates"), 3) == "3 frühere Aktualisierungen")
         #expect(String(format: de("earlierUpdatesFrom"), "1 frühere Aktualisierung", "Claude") == "1 frühere Aktualisierung von Claude")
+        #expect(String(format: de("question.pageOf"), 3, 3) == "3 von 3")
+        #expect(de("swipe.read") == "Gelesen")
+        #expect(de("swipe.allow") == "Erlauben")
     }
 
     @Test func everyKeyIsInEveryLanguage() throws {
         let keys = ["filter.all", "filter.needsYou", "filter.finished", "filter.errors", "connecting", "noEvents", "emptyBody",
-                    "markAllRead", "clearAll", "openTab", "markUnread", "needsPermission", "chooseAny", "youReplied", "earlierUpdates", "earlierUpdatesFrom"]
+                    "markAllRead", "clearAll", "openTab", "markUnread", "needsPermission", "chooseAny", "youReplied", "earlierUpdates", "earlierUpdatesFrom", "swipe.read", "swipe.allow", "question.pageOf"]
         for language in ["de", "fr", "es", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
             let path = try #require(FeedText.catalogBundle.path(forResource: language, ofType: "lproj"), "no \(language).lproj")
             let table = try #require(Bundle(path: path))

@@ -613,7 +613,7 @@ private struct FeedRowBuilder {
         var cy: CGFloat = 16
         var card = FeedRowLayout.QuestionCard(frame: .zero, prompt: NSAttributedString(), promptFrame: .zero, options: [], buttons: [])
         if count > 1 {
-            let pagerText = attributed("\(cardState.activeItem + 1) of \(count)", UIFont.monospacedDigitSystemFont(ofSize: styles.font(.footnote).pointSize, weight: .regular), .secondaryLabel)
+            let pagerText = attributed(FeedText.pageOf(cardState.activeItem + 1, count), UIFont.monospacedDigitSystemFont(ofSize: styles.font(.footnote).pointSize, weight: .regular), .secondaryLabel)
             let pagerSize = nativeTextSize(pagerText, width: inner)
             var rowHeight = pagerSize.height
             if let header = item.header {
