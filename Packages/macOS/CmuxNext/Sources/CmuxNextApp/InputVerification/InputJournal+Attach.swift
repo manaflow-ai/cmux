@@ -25,6 +25,9 @@ extension InputJournal {
             case .replayDelivered(let ref):
                 record.event = "replay"
                 record.link = Self.linkID(ref.link)
+            case .sustained(let ref):
+                record.event = "sustained"
+                record.link = Self.linkID(ref.link)
             case .input(let data):
                 record.event = "input"
                 record.bytes = data.count

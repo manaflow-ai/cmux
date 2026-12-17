@@ -246,6 +246,10 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                             cursorDefault: TerminalCursorDefault) async {
         guard let ref = await open(owner: owner, opener: opener, attempt: attempt, size: size) else { return }
         var ended: TerminalChannelCloseReason = .connectionLost("attach stream ended")
+        // Output bytes the view took since this link's replay, until they prove the link holds
+        // (`.sustained`, once per link): nil before the replay and after it was sent.
+        var sinceReplay: Int?
+        var provenHealthy = false
         stream: for await event in ref.link.events {
             guard let queue = owner.value?.queue else { break stream }
             for step in TerminalStreamPlan.steps(for: event, cursorDefault: cursorDefault) {
@@ -260,11 +264,28 @@ public nonisolated final class TerminalAttachDriver<Link: TerminalAttachLink>: S
                 default: break
                 }
                 await queue.push(step)
-                switch step {
-                case .replay: owner.value?.send(.replayDelivered(ref))
+                let isReplay: Bool = switch step {
+                case .replay: true
                 // A link's first READY is its replay; later ones are no-ops there.
-                case .snapshot(let frame) where frame.phase == .ready: owner.value?.send(.replayDelivered(ref))
-                case .grid, .output, .snapshot, .exited, .status, .sizing, .sharing, .digest: break
+                case .snapshot(let frame): frame.phase == .ready
+                default: false
+                }
+                if isReplay {
+                    owner.value?.send(.replayDelivered(ref))
+                    if sinceReplay == nil, !provenHealthy { sinceReplay = 0 }
+                }
+                switch step {
+                case .output(let bytes):
+                    // Pushed means the view took it: a view that falls behind stops the pump here.
+                    guard let taken = sinceReplay.map({ $0 + bytes.count }) else { break }
+                    if taken >= Machine.sustainedOutputBytes {
+                        sinceReplay = nil
+                        provenHealthy = true
+                        owner.value?.send(.sustained(ref))
+                    } else {
+                        sinceReplay = taken
+                    }
+                case .grid, .replay, .snapshot, .exited, .status, .sizing, .sharing, .digest: break
                 }
             }
             if case .closed(let reason) = event {

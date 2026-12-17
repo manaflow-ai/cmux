@@ -62,6 +62,9 @@ extension TerminalAttachMachine {
         case openRefused(attempt: Int)
         /// `link`'s replay reached the consumer.
         case replayDelivered(Link)
+        /// `link` carried ``TerminalAttachMachine/sustainedOutputBytes`` of output past its replay
+        /// and is still open: it holds, so drops of earlier links no longer slow a re-attach.
+        case sustained(Link)
         /// Encoded user input from the surface.
         case input(Data)
         /// The view's settled grid.
@@ -132,8 +135,14 @@ extension TerminalAttachMachine.Event {
 
 // The machine's limits.
 nonisolated extension TerminalAttachMachine {
-    /// Consecutive attaches that may fail to reach `live` before giving up.
+    /// Consecutive attaches that may fail to reach `live`, or live links that may fall behind
+    /// before they prove healthy, before giving up.
     public static var maxAttempts: Int { 8 }
+    /// Output a live link carries past its replay before it counts as holding (``Event/sustained(_:)``):
+    /// twice the daemon's 8 MiB mailbox for a lagging view, so a view that falls behind and
+    /// re-attaches over and over never proves healthy on the output it reads between overflows.
+    /// Bytes, not time: no timer decides it.
+    public static var sustainedOutputBytes: Int { 16 << 20 }
     /// Input held while attaching. Beyond it new input is dropped and counted.
     public static var maxQueuedInputBytes: Int { 4 << 20 }
     /// Self-started re-attaches in a row (about 90 s with the App's backoff)
