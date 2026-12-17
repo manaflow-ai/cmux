@@ -119,7 +119,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
-      transport: ${{ steps.artifact-transport.outputs.transport }}
+      transport: ${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
       GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -155,8 +155,11 @@ jobs:
         id: touched-early
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
+          # The lay step soft-fails (RFD 0284) when ci-infra/stable does not resolve; read the checkout's own copy then.
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          [ -f "$preflight" ] || preflight="$PWD/$(printf 'scripts/%s/compile_preflight.py' ci)"
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I "$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$preflight" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.
@@ -467,7 +470,7 @@ jobs:
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
 
       # Run-scoped artifacts never write the trusted base-branch cache. Forks without an Actions identity
-      # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
+      # use GitHub; an exhausted R2 store outage falls back to GitHub, while artifact errors remain fatal.
       - name: Select the run artifact transport
         id: artifact-transport
         if: steps.touched.outputs.web == 'true' && inputs.publish
@@ -482,6 +485,7 @@ jobs:
         if: steps.touched.outputs.web == 'true' && inputs.publish
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
+        id: r2-upload
         if: steps.artifact-transport.outputs.transport == 'r2'
         uses: ./.github/actions/r2-artifact/upload
         with:
@@ -491,7 +495,7 @@ jobs:
           include-hidden-files: true
           retention-days: 3  # retention-class: report
       - name: Publish this run's web bundles without a fleet identity
-        if: steps.artifact-transport.outputs.transport == 'github'
+        if: steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.artifact-name.outputs.name }}

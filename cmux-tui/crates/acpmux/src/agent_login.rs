@@ -92,6 +92,8 @@ use zeroize::Zeroizing;
 
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
+pub mod antigravity_home;
+pub(crate) mod antigravity_keychain;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
@@ -286,16 +288,16 @@ impl Agent {
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini,
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini,
     /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
             Agent::Codex => Some("CODEX_HOME"),
+            Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
@@ -417,7 +419,7 @@ impl Cli {
             email.contains('@').then(|| email.to_owned())
         };
         match agent {
-            Agent::Antigravity => antigravity_token_paths(self, &store)
+            Agent::Antigravity => antigravity_token_paths(&store)
                 .into_iter()
                 .find_map(|path| read(path, "id_token_email")),
             Agent::Gemini => read(store.join("google_accounts.json"), "active"),
@@ -796,6 +798,7 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
         Agent::Antigravity => {
             store.join("antigravity-acp/acp_token.json").is_file()
                 || store.join("antigravity-cli/antigravity-oauth-token").is_file()
+                || antigravity_keychain::present(store)
                 || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
                     let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
                     dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
@@ -1316,21 +1319,26 @@ pub async fn start_in_flow(
     }
     let folder = Folder::new(agent)
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
-    let args: &[&str] = match agent {
-        Agent::Claude => &["auth", "login", "--claudeai"],
-        Agent::Codex if browser => &["login"],
-        Agent::Codex | Agent::Grok => &["login", "--device-auth"],
-        Agent::Antigravity => &["acp", "--login"],
-        Agent::Gemini => &["-p", "ok"],
-        Agent::Cursor => &["login"],
-        Agent::Github => &GITHUB_LOGIN_ARGS,
-        // Refused above (`signs_in_by_link`).
-        Agent::OpenCode => &[],
+    let store_arg = store.display().to_string();
+    let args: Vec<&str> = match agent {
+        Agent::Claude => vec!["auth", "login", "--claudeai"],
+        Agent::Codex if browser => vec!["login"],
+        Agent::Codex | Agent::Grok => vec!["login", "--device-auth"],
+        Agent::Antigravity => antigravity::login_args(cli, home, &store_arg),
+        Agent::Gemini => vec!["-p", "ok"],
+        Agent::Cursor => vec!["login"],
+        Agent::Github => GITHUB_LOGIN_ARGS.to_vec(),
+        Agent::OpenCode => vec![],
     };
-    let mut cmd = cli.command(args, &folder.0);
+    let mut cmd = cli.command(&args, &folder.0);
     if agent == Agent::Antigravity && home.is_some() {
-        // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
-        cmd.arg("--gemini-dir").arg(&store);
+        // agy keeps a Google sign-in in the person's keychain whatever `--gemini-dir` says: an
+        // added account signs in from a private home, so its token lands in its own store
+        // (antigravity_home.rs) and the default login's is never replaced.
+        let env = antigravity_home::account_env(&store).map_err(|e| {
+            LoginError::new(reason::FAILED, format!("make the account's private home: {e}"))
+        })?;
+        cmd.envs(env);
     }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
@@ -1656,7 +1664,7 @@ pub async fn finish(
     // never reads (`claude_auth.rs`); its exit says it.
     let signed_in = if agent == Agent::Github {
         true
-    } else if cfg!(target_os = "macos") && agent == Agent::Cursor {
+    } else if cfg!(target_os = "macos") && matches!(agent, Agent::Cursor | Agent::Antigravity) {
         let store = store.clone();
         tokio::task::spawn_blocking(move || stored_sign_in(agent, &store, &home, true))
             .await
@@ -1689,42 +1697,16 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
     if agent == Agent::Gemini {
-        // Gemini CLI has no logout command: its Google sign-in is `oauth_creds.json`. A
-        // GEMINI_API_KEY in its `.env` and its settings stay.
-        let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
-        let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
-        if let Some(id) = running {
-            end(&id);
-        }
-        return match crate::home_fs::remove_file(store.join("oauth_creds.json")) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(LoginError::new(reason::FAILED, "Could not disconnect Gemini CLI"))
-            }
-            _ => Ok(()),
-        };
+        return antigravity::sign_out_gemini(cli, home);
     }
     if agent == Agent::Antigravity {
-        let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
-        let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
-        if let Some(id) = running {
-            end(&id);
-        }
-        // Disconnect only OAuth. The machine-wide logout also clears a shared Gemini key.
-        let paths = match home {
-            Some(_) => vec![
-                store.join("antigravity-acp/acp_token.json"),
-                store.join("antigravity-cli/antigravity-oauth-token"),
-            ],
-            None => antigravity_token_paths(cli, &store),
-        };
-        for path in paths {
-            if let Err(e) = crate::home_fs::remove_file(path)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(LoginError::new(reason::FAILED, "Could not disconnect Antigravity"));
-            }
-        }
-        return Ok(());
+        let cli = cli.clone();
+        let home = home.map(Path::to_owned);
+        return tokio::task::spawn_blocking(move || {
+            antigravity::sign_out_in(&cli, home.as_deref())
+        })
+        .await
+        .map_err(|_| LoginError::new(reason::FAILED, "Could not disconnect Antigravity"))?;
     }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(

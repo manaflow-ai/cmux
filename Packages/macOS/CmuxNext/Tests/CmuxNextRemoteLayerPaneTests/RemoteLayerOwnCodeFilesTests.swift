@@ -59,9 +59,9 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
     }
 
     /// With the hardened runtime, a whole copy of cmux's own app at another path is not cmux's own either: only the
-    /// bundle this cmux runs from is, so the card asks for any copy (a DEV build's, without the hardened runtime, is
-    /// still its own wherever it is: checking its files stops nothing there).
-    @Test func aWholeCopyOfOwnCodeElsewhereIsOwnOnlyWithoutTheHardenedRuntime() async throws {
+    /// bundle this cmux runs from is, so the card asks for any copy. Without the hardened runtime (a DEV build's) a
+    /// running copy is not its own anywhere (RemoteLayerOwnCodeUnhardenedTests).
+    @Test func aWholeCopyOfOwnCodeElsewhereIsNotOwnCode() async throws {
         let app = try ReproApp.make()
         let own = RemoteLayerOwnCode(app: [try RemoteLayerCode.file(app.original).get().signer])
         let copy = try app.copy(app.original, to: "elsewhere-whole")
@@ -84,7 +84,9 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         defer { plain.stop() }
         let atPlainCopy = try Self.listener(plain.socket)
         #expect(!atPlainCopy.hardenedRuntime)
-        #expect(plainOwn.owns(atPlainCopy))
+        #expect(plainOwn.isThisApp(atPlainCopy))
+        #expect(!plainOwn.owns(atPlainCopy))
+        #expect(!plainOwn.owns(atPlainCopy, launched: true))
     }
 
     /// The bundle own code runs from: the path itself or a path inside it, never a sibling that only starts the same.

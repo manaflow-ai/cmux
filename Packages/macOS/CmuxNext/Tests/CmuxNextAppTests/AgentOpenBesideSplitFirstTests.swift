@@ -177,6 +177,35 @@ import Testing
         #expect(revealScript.contains(", 4)"))
     }
 
+    /// Both `store.onTabCreated` (daemon echo) and `pending.result` (RPC reply) can invoke `rekey` for
+    /// the same provisional -> real pair. The second call must be a no-op so it never writes a self-alias,
+    /// drops `seenLive`, or replays `revealTurn` twice.
+    @Test(.timeLimit(.minutes(1))) func doubleRekeyIsIdempotentAndDoesNotSelfAliasOrDuplicateReveal() async throws {
+        let session = "s-rekey-twice-\(UUID().uuidString.prefix(8))"
+        let realTab = "tab_real_\(UUID().uuidString.prefix(8))"
+        let provisionalTab = "pending_tab_\(UUID().uuidString.lowercased())"
+        let tabs = SpareSessionAdoptionTests.run(records: [realTab: SpareSessionAdoptionTests.chat(session)])
+        let spare = try await SpareSessionAdoptionTests.connectedSpare(of: tabs)
+        tabs.takeConnectedSpare = { spare }
+        var scripts: [String] = []
+        spare.evaluateScript = { scripts.append($0) }
+        SubagentTabTitles.shared.name("agent-twice", of: session, title: "Twice", tone: 1)
+
+        tabs.revealTurn(AgentSubagentPanes.reveal("agent-twice"), in: provisionalTab)
+        _ = try #require(tabs.view(for: realTab))
+
+        tabs.rekey(provisionalTab, to: realTab)
+        let realKey = tabs.tabKey(realTab)
+        tabs.seenLive.insert(realKey)
+        let revealCountAfterFirst = scripts.filter { $0.contains("subagent:agent-twice") }.count
+        #expect(revealCountAfterFirst == 1)
+
+        tabs.rekey(provisionalTab, to: realTab)
+        #expect(tabs.aliases[realKey] == nil, "second rekey must not create a self-alias on the real tab")
+        #expect(tabs.seenLive.contains(realKey), "second rekey must not drop realTab from seenLive")
+        #expect(scripts.filter { $0.contains("subagent:agent-twice") }.count == 1)
+    }
+
     /// An older daemon (no `conversation-tab-split-v1`) keeps the make-and-move path: no `split`, which it would ignore.
     @Test(.timeLimit(.minutes(1))) func withoutTheCapabilityTheTabIsMadeInTheChatsPane() async throws {
         let (services, tabs, chat, creates) = try Self.chat(capabilities: [.agentSessionTabs, .splitClientKeys])

@@ -1,7 +1,9 @@
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Writes what a link's tunnel says about its repair data to this phone's log: one line each
 /// time the repair data turns on or off, with what turned it (segments sent again, or datagrams
@@ -13,7 +15,9 @@ import os
 /// local log: no timeline row, nothing sent off the device. The Rust core decides when a line
 /// is due; nothing here runs per packet.
 enum LinkRepairLog {
+    #if canImport(os)
     static let log = Logger(subsystem: "dev.cmux.mobile", category: "link-repair")
+    #endif
 
     /// Follows `handle`'s tunnel until it is gone or the task is cancelled; nil for a link with
     /// no tunnel (WebRTC).
@@ -21,7 +25,12 @@ enum LinkRepairLog {
         guard let notes = handle.repairNotes() else { return nil }
         return Task.detached(priority: .utility) {
             while !Task.isCancelled, let note = await notes.next() {
+                #if canImport(os)
                 log.notice("\(line(note), privacy: .public)")
+                #else
+                // Linux (RFD 0051 route 2) has no os.Logger: the same line goes to standard error.
+                FileHandle.standardError.write(Data((line(note) + "\n").utf8))
+                #endif
             }
         }
     }

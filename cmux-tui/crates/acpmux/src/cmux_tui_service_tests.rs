@@ -34,6 +34,19 @@ fn a_plain_pipe_to_a_port_is_held_here() {
     assert_eq!(pipe_service(&plain_broker, 0, b"x"), (CircuitService::LaneGhBroker, false));
 }
 
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds: the held service, and no
+/// hold here (a second hold would answer the host's own resume handshake).
+#[test]
+fn a_circuit_is_the_held_service_unheld() {
+    let pipe = json!({"circuit": true, "daemonId": "far", "port": 22});
+    assert_eq!(pipe_service(&pipe, 22, b""), (CircuitService::CmuxTuiResume { port: 22 }, false));
+    let broker = json!({"circuit": true, "service": crate::hub_carrier::LANE_GH_BROKER_SERVICE, "bulk": true});
+    assert_eq!(
+        pipe_service(&broker, 0, b""),
+        (CircuitService::LaneGhBrokerResume { bulk: true }, false)
+    );
+}
+
 #[test]
 fn only_a_far_machine_without_held_pipes_gets_a_plain_one() {
     assert!(opens_plain_instead("no such service (service.unknown)"));

@@ -120,7 +120,7 @@ public final class RemoteLayerPanes {
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }
-            blocked(block, session: session)
+            blocked(block, key: key, session: session)
         }
         session.onUseBuild = { [weak self, weak session] build, event in
             guard let self, let session else { return }
@@ -138,8 +138,9 @@ public final class RemoteLayerPanes {
 
     public func title(forRoute route: String) -> String? { RemoteLayerHelperSource(route: route)?.displayName }
 
-    /// The tab closed: its helper is asked to quit, then ended.
+    /// The tab closed: its helper is asked to quit, then ended, and a question its pane asked leaves the approval card.
     public func close(_ key: String) {
+        prompt.withdraw(owner: key)
         sessions.removeValue(forKey: key)?.close()
         pending.removeValue(forKey: key)
         icons.removeValue(forKey: key)

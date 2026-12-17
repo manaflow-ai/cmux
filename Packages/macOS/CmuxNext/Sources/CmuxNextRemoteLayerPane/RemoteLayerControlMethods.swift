@@ -9,8 +9,9 @@ public import Foundation
 /// SECURITY: no method adds a helper or trusts a build. `remoteLayer.open` and `remoteLayer.helpers.add` ask the person
 /// on cmux's approval card and wait for their click; the card names the program that asked, from the kernel's peer
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
-/// input reaches, until they click Use This Build on it. `remoteLayer.shot` gives a pane's picture, another app's
-/// content, only to cmux's own code and programs started inside cmux (``readsPictures(_:_:)``).
+/// input reaches, until they click Use This Build on it. `remoteLayer.shot` and `remoteLayer.tree` give a pane's
+/// picture and its accessibility tree, another app's content and what the person typed into it, only to cmux's own
+/// code and programs started inside cmux (``readsPictures(_:_:)``).
 public struct RemoteLayerControlMethods {
     public init() {}
     /// How long `remoteLayer.open` and `remoteLayer.helpers.add` may wait for the person's answer on the card, as an
@@ -43,8 +44,9 @@ public struct RemoteLayerControlMethods {
                 let check = await panes.check(path: path)
                 guard let signer = check.signer else { return try answer(["error": check.problem ?? "not signed", "added": false]) }
                 if check.isAdded { return try answer(["added": true, "already": true]) }
-                let said = await panes.ask(signer, changed: check.changed, requester: requester(await caller(call)))
-                if said != .added { return try answer(refusal(said, path: signer.path).merging(["added": false]) { $1 }) }
+                let asker = requester(await caller(call))
+                let said = await panes.ask(signer, changed: check.changed, requester: asker)
+                if said != .added { return try answer(refusal(said, path: signer.path, asker: asker).merging(["added": false]) { $1 }) }
                 return try answer(["added": true, "answer": said.rawValue])
             }.withDeadline(.fixed(personWait)),
             .async("remoteLayer.helpers.list") { _ in
@@ -69,7 +71,12 @@ public struct RemoteLayerControlMethods {
                 return try answer(["error": "pass path or socket", "code": "invalid_params"])
             },
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
-            .mainActor("remoteLayer.tree") { call in .value(try answer(tab(call, panes.tree(tab:)))) },
+            // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
+            // read by whom the picture is, no one else.
+            .async("remoteLayer.tree") { call in
+                guard readsPictures(call.connection, await caller(call)) else { return try answer(treeOutsideCmux) }
+                return try await tree(panes, call)
+            },
             // A pane's picture is another app's content: only cmux's own code and programs inside cmux get it.
             .async("remoteLayer.shot") { call in
                 guard readsPictures(call.connection, await caller(call)) else { return try answer(outsideCmux) }
@@ -102,6 +109,18 @@ public struct RemoteLayerControlMethods {
          "code": "outside_cmux"]
     }
 
+    /// The refusal a caller outside cmux gets from `remoteLayer.tree`.
+    nonisolated static var treeOutsideCmux: [String: Any] {
+        ["error": "cmux shows a pane's accessibility tree, which holds what is typed in the pane, only to programs started inside "
+            + "cmux: run `cmux helper tree` from a cmux terminal",
+         "code": "outside_cmux"]
+    }
+
+    /// `remoteLayer.tree`'s reply, made on the main actor, where the panes are.
+    @MainActor static func tree(_ panes: RemoteLayerPanes, _ call: ControlCall) throws -> JSONValue {
+        try answer(tab(call, panes.tree(tab:)))
+    }
+
     /// `remoteLayer.shot`'s reply, made on the main actor, where the panes are.
     static func shot(_ panes: RemoteLayerPanes, tab: String) async throws -> JSONValue {
         try answer(await panes.shot(tab: tab))
@@ -131,23 +150,32 @@ public struct RemoteLayerControlMethods {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
+        let who = requester(asker)
         if let signer = check.signer, check.asksEachStart {
-            let answer = await panes.askOnce(signer, requester: requester(asker))
-            return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true))
+            let answer = await panes.askOnce(signer, requester: who)
+            return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, once: true, asker: who))
         }
         if check.isAdded || check.changed { return Admission() }
         guard let signer = check.signer else { return Admission(refusal: ["error": check.problem ?? "not signed", "code": "not_signed"]) }
-        let answer = await panes.ask(signer, changed: check.changed, requester: requester(asker))
-        return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path))
+        let answer = await panes.ask(signer, changed: check.changed, requester: who)
+        return answer == .added ? Admission(once: signer) : Admission(refusal: refusal(answer, path: signer.path, asker: who))
     }
 
     /// The reply for a question the person did not answer with Add: what happened, and its code (`declined`, a repeat
-    /// of a decline too, or `timed_out`). `once`: the question was whether to show an added helper this one time.
-    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String, once: Bool = false) -> [String: Any] {
+    /// of a decline too, `timed_out`, or `withdrawn`). `once`: the question was whether to show an added helper this one
+    /// time. `asker`: who asked; a repeat of a decline says why cmux did not ask again and how the person is asked again.
+    nonisolated static func refusal(_ answer: RemoteLayerApprovalAnswer, path: String, once: Bool = false,
+                                    asker: RemoteLayerApprovalRequester? = nil) -> [String: Any] {
         let message = switch answer {
         case .added, .declined: once ? "the person declined to show \(path) this time" : "the person declined to add \(path)"
-        case .declinedRecently: "the person declined \(path) less than 2 minutes ago; cmux did not ask again"
+        case .declinedRecently: asker == .cmuxTerminal
+            ? "you declined \(path) at cmux's card less than 2 minutes ago, so cmux did not ask again; run this again after that"
+            : "the person declined \(path) less than 2 minutes ago, so cmux did not ask again (a program that repeats a declined "
+                + "question gets no card). cmux asks again after those 2 minutes, or at once when the person runs this command "
+                + "themself at a cmux terminal's prompt"
         case .timedOut: once ? "the person did not answer; \(path) is not shown" : "the person did not answer; \(path) is not added"
+        case .withdrawn: once ? "the request ended before the person answered; \(path) is not shown"
+            : "the request ended before the person answered; \(path) is not added"
         }
         return ["error": message, "code": answer.code]
     }
@@ -163,6 +191,10 @@ public struct RemoteLayerControlMethods {
     public static func noPane(_ key: String?) -> [String: Any] {
         key.map { ["error": "no pane \($0)", "code": "not_found"] } ?? ["error": "no pane"]
     }
+
+    /// The reply of an open whose tab went into a pane of a workspace no window shows: the tab is there, unselected, and
+    /// `parked` says a `focus` the caller asked for moved nothing (the person's window stays on its workspace).
+    public static func parked(_ tab: String) -> [String: Any] { ["tab": tab, "parked": true] }
 
     /// Throws the App's refusal of the call's target (``make(_:appBundle:caller:target:open:)``), read on the main actor.
     static func placed(_ target: @MainActor @Sendable ([String: Any]) -> [String: Any]?, _ call: ControlCall) throws {

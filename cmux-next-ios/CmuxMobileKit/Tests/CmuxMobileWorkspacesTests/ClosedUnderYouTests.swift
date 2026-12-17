@@ -411,5 +411,24 @@ import SwiftUI
         #expect(rig.source.closeNoticeClock == nil, "stopped with the screen")
         #expect(rig.source.closeNotice != nil)
     }
+
+    /// A notices lifetime is counted on the sources clock, not the wall: it stays up through any
+    /// real time short of the lifetime and goes once the clock passes it.
+    @Test func aNoticeGoesAfterItsLifetimeOnTheSourcesClock() async {
+        let rig = Self.rig()
+        rig.store.noteClosed(macID: Self.mac, tabs: ["t-zsh": "ws-cmux"], workspaces: [])
+        Self.publish(rig.store, without: ["t-zsh"])
+        rig.source.refreshTabs()
+        guard let lifetime = rig.source.closeNotice?.lifetime else {
+            Issue.record("a plain close notice has a lifetime"); return
+        }
+        await Self.settle()
+        rig.clock.advance(by: lifetime - .milliseconds(1))
+        await Self.settle()
+        #expect(rig.source.closeNotice != nil, "still up a moment before its lifetime")
+        rig.clock.advance(by: .milliseconds(1))
+        await Self.settle()
+        #expect(rig.source.closeNotice == nil, "gone once the clock passes its lifetime")
+    }
 }
 #endif

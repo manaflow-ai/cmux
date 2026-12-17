@@ -160,7 +160,7 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        setPreview(handle.preview)
+        setPreview(handle.preview, notSealed: handle.previewNotSealed)
         if let app = handle.app { onApp?(app) }
         let peek = resizing.started()
         channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in

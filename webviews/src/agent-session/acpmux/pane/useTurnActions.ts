@@ -487,7 +487,8 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       promptTurns: stablePromptSeqs,
     }),
     forkSeq,
-    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.resolve(undefined),
+    // No client yet (a reload, a reconnect) is a read to try again, never "acpmux has no such image".
+    promptImage: (id: string) => directClient.current?.promptImage(id) ?? Promise.reject(new Error("no_client")),
     ...(stableEditSeqs.size > 0 && {
       edit: {
         seqs: stableEditSeqs,

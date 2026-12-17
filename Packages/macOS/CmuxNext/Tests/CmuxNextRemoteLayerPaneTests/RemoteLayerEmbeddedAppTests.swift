@@ -4,8 +4,10 @@ import Foundation
 import Testing
 
 /// Another cmux as this one's helper (``RemoteLayerEmbeddedApp``): it starts listening on a socket, and cmux reaches it
-/// there as its own code, by its signature (``RemoteLayerOwnCode``), without the approval card; the socket takes only
-/// this app's code; cmux never launches itself as a helper.
+/// there as its own code, by its signature (``RemoteLayerOwnCode``), without the approval card when it runs with the
+/// hardened runtime (without it the card asks: RemoteLayerOwnCodeUnhardenedTests); the socket takes only this app's
+/// code; cmux never launches itself as a helper. This test process stands in for that other cmux, and the tests of
+/// reaching it follow whether the test process runs with the hardened runtime.
 @Suite(.serialized)
 nonisolated struct RemoteLayerEmbeddedAppTests {
     @Test func theListenArgumentTakesAnAbsolutePath() {
@@ -21,19 +23,22 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
     @Test func ownCodeIsThisAppBySignature() throws {
         let own = RemoteLayerOwnCode.of(.main)
         let me = try RemoteLayerCode.process(getpid()).get()
-        #expect(own.owns(me))
+        #expect(own.owns(me, launched: true))
+        #expect(own.owns(me) == me.hardenedRuntime)
         #expect(own.isThisApp(me))
         #expect(!own.owns(try RemoteLayerCode.file("/bin/sleep").get()))
         #expect(!RemoteLayerOwnCode.none.owns(me))
     }
 
-    /// Own code without the hardened runtime is known by its signature wherever its file is: a copy at another path is
-    /// still cmux's own (with it, only the bundle this cmux runs from is: RemoteLayerOwnCodeFilesTests).
-    @Test func ownCodeIsTheSignatureNotThePath() throws {
+    /// A helper cmux carries is its own as the file cmux is about to start, from where cmux runs; a copy of that file
+    /// at another path is code like any other, though its signature is the same. It was once own wherever its file was.
+    @Test func ownCodeIsTheSignatureAndWhereCmuxRunsFrom() throws {
         let own = RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/bin/sleep").get().signer])
-        let copy = try Self.copy("/bin/sleep")
-        #expect(own.owns(try RemoteLayerCode.file(copy).get()))
-        #expect(!own.isThisApp(try RemoteLayerCode.file(copy).get()))
+        #expect(own.owns(try RemoteLayerCode.file("/bin/sleep").get(), launched: true))
+        let copy = try RemoteLayerCode.file(try Self.copy("/bin/sleep")).get()
+        #expect(!own.owns(copy, launched: true))
+        #expect(!own.owns(copy))
+        #expect(!own.isThisApp(copy))
     }
 
     /// A process listening on a socket, read as code by the kernel's audit token for it: this test process stands in
@@ -54,6 +59,11 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
                                                     ownCode: RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/usr/bin/true").get().signer]))
         await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await someoneElse.start(.attach(socket: path)) }
         let own = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs(), approvals: approvals, ownCode: RemoteLayerOwnCode(app: [me]))
+        guard try RemoteLayerCode.process(getpid()).get().hardenedRuntime else {
+            // A running cmux without the hardened runtime is code like any other: the card asks (here, refused).
+            await #expect(throws: RemoteLayerHelperLauncher.Failure.self) { _ = try await own.start(.attach(socket: path)) }
+            return
+        }
         let handle = try await own.start(.attach(socket: path))
         Darwin.close(handle.fd)
         #expect(handle.preview == nil)
@@ -81,6 +91,12 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         #expect(!notOwn.isAdded)
         let own = await RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode(app: [me]))
             .check(socket: path)
+        #expect(other.json["own"] as? Bool == false)
+        guard try RemoteLayerCode.process(getpid()).get().hardenedRuntime else {
+            // A running cmux without the hardened runtime is code like any other: `remoteLayer.open` asks.
+            #expect(!own.own && !own.isAdded)
+            return
+        }
         #expect(own.own)
         #expect(own.isAdded)
         // Its reply says it is cmux's own and who signed it: it once said `"signed": false` for own code, which is

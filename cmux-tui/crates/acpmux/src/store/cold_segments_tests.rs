@@ -251,7 +251,7 @@ fn results_back(store: &LocalStore) -> (Vec<u64>, u64) {
 fn a_read_back_for_indexed_kinds_reads_cold_segments_copies_not_their_chunks() {
     let (_home, sessions, store) = chat_with_turns(1500);
     let want: Vec<u64> = (1..=1500).rev().filter(|s| s % 50 == 0).collect();
-    // The first indexed read makes the copies before the segments go cold.
+    // Every sealed segment has its copy (the append path's, `store/segment_writer.rs`).
     assert_eq!(results_back(&store).0, want);
     let moved = move_all(&store);
     assert!(moved > 3, "{moved} segments went cold");

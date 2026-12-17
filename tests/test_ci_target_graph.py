@@ -714,5 +714,43 @@ class HistoryEditSetsCase(unittest.TestCase):
                 load_graph_module().history_edit_sets(self.graph, [self.a], invalid, self.root, "Package")
 
 
+class LocalPackageDumpedInAnotherCheckoutCase(unittest.TestCase):
+    """A dump made in another checkout still names this checkout's local packages."""
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        self.package.mkdir(parents=True)
+        for local in ("Packages/Shared/CmuxTheme", "Packages/macOS/CmuxUpdater"):
+            (self.root / local).mkdir(parents=True)
+            (self.root / local / "Package.swift").write_text("// swift-tools-version:6.0\n", encoding="utf-8")
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def manifest(*paths: str) -> dict:
+        return {
+            "dependencies": [{"fileSystem": [{"identity": Path(p).name.lower(), "path": p}]} for p in paths],
+            "targets": [{"name": "Design", "type": "regular",
+                         "dependencies": [{"product": ["CmuxTheme", "CmuxTheme", None, None]}]}],
+        }
+
+    def test_a_package_dumped_under_another_checkout_is_this_checkouts(self):
+        manifest = self.manifest("/home/runner/_work/cmux/cmux/Packages/Shared/CmuxTheme",
+                                 str(self.root / "Packages/macOS/CmuxUpdater"))
+        self.assertEqual(self.graph.local_packages(manifest), {
+            "CmuxTheme": "Packages/Shared/CmuxTheme", "CmuxUpdater": "Packages/macOS/CmuxUpdater"})
+        self.assertEqual(self.graph.build_graph(manifest)["targets"]["Design"]["packages"], ["CmuxTheme"])
+
+    def test_a_package_in_no_directory_of_this_checkout_writes_nothing(self):
+        with self.assertRaisesRegex(SystemExit, "/elsewhere/Vendor/NotHere"):
+            self.graph.local_packages(self.manifest("/elsewhere/Vendor/NotHere"))
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

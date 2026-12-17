@@ -70,18 +70,11 @@ html.cmux-immersive #root {
     0 -8px 56px var(--imm-hero-frame-glow),
     inset 0 1px 0 color-mix(in srgb, white 24%, transparent),
     inset 0 0 0 0.5px color-mix(in srgb, white 12%, transparent);
-  --imm-plan-border: inset 0 0 0 1px color-mix(in srgb, white 8.5%, transparent);
-  --imm-plan-border-hover: inset 0 0 0 1px color-mix(in srgb, white 14%, transparent);
-  --imm-plan-featured-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, white 9.5%, transparent) 0%,
-    color-mix(in srgb, white 4%, transparent) 100%
-  );
-  --imm-plan-featured-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 16%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, white 22%, transparent),
-    0 10px 28px color-mix(in srgb, black 28%, transparent);
-  --imm-plan-cta-shadow: 0 2px 10px color-mix(in srgb, black 25%, transparent);
+  --imm-splash-icon-size: 42px;
+  --imm-splash-icon-shadow: 0 10px 24px color-mix(in srgb, black 52%, transparent);
+  --imm-splash-icon-vessel-shadow:
+    inset 0 0 0 0.5px color-mix(in srgb, white 14%, transparent),
+    var(--imm-splash-icon-shadow);
   --imm-mobile-min-h: 472px;
   --imm-mobile-left-pad: 28px 32px 24px;
   --imm-mobile-phone-tuck: -28px;
@@ -2893,18 +2886,16 @@ html.cmux-immersive cmux-live-note {
   color: rgba(255, 255, 255, 0.54);
 }
 
-/* Single unified 54x54 #171717 macOS squircle matching the exact opaque cmux icon bounds 1:1 */
+/* Single unified 42x42 #171717 macOS squircle matching the exact opaque cmux icon bounds 1:1 */
 .imm-bb-icon-vessel {
   position: absolute;
   z-index: 13;
-  width: 54px;
-  height: 54px;
-  border-radius: 12.5px;
+  width: var(--imm-splash-icon-size);
+  height: var(--imm-splash-icon-size);
+  border-radius: var(--imm-rad-10);
   overflow: hidden;
   background: linear-gradient(160deg, #1a1a1c 0%, #171717 100%);
-  box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
-    0 12px 26px rgba(0, 0, 0, 0.56);
+  box-shadow: var(--imm-splash-icon-vessel-shadow);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0.92);
@@ -2912,9 +2903,7 @@ html.cmux-immersive cmux-live-note {
 
 .imm-bb-icon-vessel[data-sliced="true"] {
   background: transparent;
-  box-shadow:
-    0 14px 32px rgba(0, 0, 0, 0.64),
-    0 0 28px rgba(72, 148, 255, 0.16);
+  box-shadow: var(--imm-splash-icon-shadow);
 }
 
 .imm-bb-logo-icon-sliced {
@@ -2927,7 +2916,7 @@ html.cmux-immersive cmux-live-note {
   pointer-events: none;
 }
 
-/* Wordmark & Tagline beneath the 54x54 squircle vessel */
+/* Wordmark & Tagline beneath the 42x42 squircle vessel */
 .imm-bb-logo {
   position: absolute;
   z-index: 15;
@@ -2943,25 +2932,23 @@ html.cmux-immersive cmux-live-note {
 .imm-bb-logo-wordmark {
   margin: 0;
   font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
-  font-size: 36px;
+  font-size: 23px;
   font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.04;
-  background: linear-gradient(180deg, #ffffff 30%, rgba(236, 242, 255, 0.78) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--imm-ink-96);
   opacity: 0;
   transform: translateY(6px);
 }
 
 .imm-bb-logo-tagline {
-  margin: 7px 0 0;
+  margin: var(--imm-gap-5) 0 0;
   font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 400;
-  letter-spacing: -0.01em;
-  color: rgba(232, 238, 250, 0.58);
+  letter-spacing: 0;
+  line-height: 1.35;
+  color: var(--imm-ink-50);
   opacity: 0;
   transform: translateY(6px);
 }
@@ -3132,44 +3119,12 @@ html.cmux-immersive cmux-live-note {
   display: block;
 }
 
-.imm-mobile-copy-btn {
-  position: relative;
-  border: none;
-  background: transparent;
-  padding: 4px 0;
+.imm-mobile-url {
   color: var(--imm-ink-56);
   font-size: 12px;
   font-weight: var(--weight-medium, 500);
-  font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--imm-gap-5);
-  min-width: 112px;
+  line-height: 1.4;
   white-space: nowrap;
-  transition: color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-mobile-copy-btn::before {
-  content: "";
-  position: absolute;
-  inset: var(--imm-inset-hit);
-}
-
-.imm-mobile-copy-btn .imm-row-detail {
-  margin-top: 0;
-  font-size: inherit;
-  color: inherit;
-}
-
-.imm-mobile-copy-btn[data-copied="true"] {
-  color: var(--imm-ink-94);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .imm-mobile-copy-btn:hover {
-    color: var(--imm-ink-94);
-  }
 }
 
 .imm-mobile-right {
@@ -3208,278 +3163,8 @@ html.cmux-immersive cmux-live-note {
   }
 }
 
-/* Stage 8: Studio Plans Showcase (3 monochrome dark-glass cards + Cloud highlights + Free footer) */
-.imm-glass-card.imm-plans-card {
-  width: min(820px, calc(100vw - 48px));
-  padding: var(--imm-pad-26) var(--imm-pad-26) var(--imm-pad-22);
-  gap: var(--imm-gap-18);
-}
-
-.imm-plans-sub {
-  max-width: 520px;
-}
-
-.imm-plans-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.imm-plan-tier {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  padding: var(--imm-pad-18) 16px 16px;
-  border-radius: var(--imm-rad-14);
-  background: var(--imm-fill-035);
-  box-shadow: var(--imm-plan-border);
-  transition:
-    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-@media (hover: hover) {
-  .imm-plan-tier:hover:not([data-featured="true"]) {
-    background: var(--imm-fill-055);
-    box-shadow: var(--imm-plan-border-hover);
-  }
-}
-
-.imm-plan-tier[data-featured="true"] {
-  background: var(--imm-plan-featured-bg);
-  box-shadow: var(--imm-plan-featured-shadow);
-}
-
-.imm-plan-tier-head {
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.imm-plan-tier-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--imm-ink-96);
-}
-
-.imm-plan-tier-badge {
-  display: inline-flex;
-  align-items: center;
-  height: var(--imm-h-19);
-  padding: 0 var(--imm-badge-pad-x);
-  border-radius: 999px; /* radius-allow: approved full-screen onboarding studio control */
-  background: var(--imm-fill-09);
-  border: 0.5px solid var(--imm-stroke-14);
-  font-size: 10.5px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-82);
-}
-
-.imm-plan-tier-price {
-  margin-top: 12px;
-  display: flex;
-  align-items: baseline;
-  gap: var(--imm-gap-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.imm-plan-tier-price strong {
-  font-size: 29px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.03em;
-  color: var(--imm-white);
-}
-
-.imm-plan-tier-price span {
-  font-size: 12.5px;
-  color: var(--imm-ink-46);
-}
-
-.imm-plan-tier-tagline {
-  margin: 8px 0 0;
-  min-height: var(--imm-h-34);
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--imm-ink-56);
-}
-
-.imm-plan-tier-specs {
-  list-style: none;
-  margin: var(--imm-pad-14) 0 var(--imm-pad-18);
-  padding: var(--imm-pad-14) 0 0;
-  border-top: 0.5px solid var(--imm-stroke-09);
-  display: flex;
-  flex-direction: column;
-  gap: var(--imm-gap-7);
-  font-size: 12px;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-  color: var(--imm-ink-72);
-}
-
-.imm-plan-tier[data-featured="true"] .imm-plan-tier-specs {
-  border-top-color: var(--imm-stroke-12);
-  color: var(--imm-ink-86);
-}
-
-.imm-plan-tier-specs li {
-  display: flex;
-  align-items: center;
-  gap: var(--imm-gap-7);
-}
-
-.imm-plan-tier-specs svg {
-  flex: none;
-  color: var(--imm-ink-44);
-}
-
-.imm-plan-tier[data-featured="true"] .imm-plan-tier-specs svg {
-  color: var(--imm-ink-76);
-}
-
-.imm-plan-tier-cta {
-  margin-top: auto;
-}
-
-.imm-plan-cta-btn {
-  width: 100%;
-  height: var(--imm-h-34);
-  border-radius: var(--imm-rad-9); /* radius-allow: approved full-screen onboarding studio control */
-  border: 0.5px solid var(--imm-stroke-12);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  background: var(--imm-fill-075);
-  color: var(--imm-ink-90);
-  transition:
-    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
-    opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-plan-cta-btn:hover {
-  background: var(--imm-fill-13);
-}
-
-.imm-plan-cta-btn[data-featured="true"] {
-  border-color: transparent;
-  background: var(--imm-fill-95);
-  color: var(--imm-ink-on-light);
-  box-shadow: var(--imm-plan-cta-shadow);
-}
-
-.imm-plan-cta-btn[data-featured="true"]:hover {
-  opacity: 0.92;
-  background: var(--imm-fill-95);
-}
-
-.imm-plan-cta-btn:active {
-  background: var(--imm-fill-15);
-}
-
-.imm-plans-perks {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--imm-gap-14);
-  padding: var(--imm-pad-14) 4px 0;
-  border-top: 0.5px solid var(--imm-stroke-09);
-}
-
-.imm-plans-perk {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--imm-gap-9);
-}
-
-.imm-plans-perk svg {
-  flex: none;
-  margin-top: var(--imm-nudge-pos);
-  color: var(--imm-ink-58);
-}
-
-.imm-plans-perk-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--grid-half-step);
-  min-width: 0;
-}
-
-.imm-plans-perk-title {
-  font-size: 12px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-90);
-}
-
-.imm-plans-perk-detail {
-  font-size: 11px;
-  line-height: 1.38;
-  color: var(--imm-ink-48);
-}
-
-.imm-plans-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--imm-gap-14);
-  padding-top: var(--imm-pad-14);
-  border-top: 0.5px solid var(--imm-stroke-09);
-}
-
-.imm-plans-signin-link {
-  padding: 4px var(--grid-half-step);
-  font-size: 12.5px;
-}
-
-.imm-plans-signed-in {
-  font-size: 12.5px;
-  font-weight: var(--weight-medium, 500);
-  color: var(--imm-ink-72);
-}
-
-.imm-plans-free-btn {
-  height: var(--imm-h-36);
-  padding: 0 16px;
-  border-radius: var(--imm-rad-10); /* radius-allow: approved full-screen onboarding studio control */
-  border: 0.5px solid var(--imm-stroke-14);
-  background: var(--imm-fill-08);
-  color: var(--imm-ink-94);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: var(--weight-medium, 500);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-plans-free-btn:hover {
-  background: var(--imm-fill-14);
-}
-
-.imm-plans-free-btn:active {
-  background: var(--imm-fill-20);
-}
-
-.imm-plans-free-btn .imm-enter-cap {
-  background: var(--imm-fill-10);
-  color: var(--imm-ink-68);
-}
-
-@media (max-width: 720px) {
-  .imm-plans-grid,
-  .imm-plans-perks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .imm-mobile-copy-btn,
-  .imm-plan-tier,
-  .imm-plan-cta-btn,
-  .imm-plans-free-btn,
   .imm-bb-stage[data-expanding="true"] .imm-bb-icon-vessel,
   .imm-bb-stage[data-expanding="true"] .imm-bb-logo,
   .imm-bb-stage[data-expanding="true"] .imm-bb-cta-dock,

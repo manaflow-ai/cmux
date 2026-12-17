@@ -178,6 +178,21 @@ fn open_moves_the_focus_only_when_asked() {
     assert!(refused(&["helper", "open", "/h", "--focus", "--no-focus"]).contains("--no-focus"));
 }
 
+/// A tab opened in a pane of a workspace no window shows is parked: the reply says so, and the
+/// CLI says what that means for a `--focus` (it moved nothing) instead of dropping it unsaid.
+#[test]
+fn a_parked_open_says_the_focus_did_not_move() {
+    let parked = json!({"tab": "remote-layer:1", "parked": true});
+    let note = super::parked_note("remoteLayer.open", &parked).expect("a note");
+    assert!(note.starts_with("Parked:"), "{note}");
+    assert!(note.contains("no focus"), "{note}");
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"tab": "remote-layer:1"})), None);
+    assert_eq!(super::parked_note("remoteLayer.open", &json!({"parked": false})), None);
+    assert_eq!(super::parked_note("remoteLayer.state", &parked), None);
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    assert!(help.contains("parked"), "{help}");
+}
+
 #[test]
 fn open_and_check_take_one_of_a_path_and_a_socket() {
     for verb in ["open", "check"] {
@@ -273,6 +288,13 @@ fn helper_has_its_help() {
     for verb in super::VERBS {
         assert!(help.contains(&format!("cmux helper {verb}")), "{verb}\n{help}");
     }
+}
+
+/// The help says where `tree` and `shot` answer: the app refuses both from outside cmux.
+#[test]
+fn the_help_says_tree_and_shot_answer_only_inside_cmux() {
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    assert!(help.contains("answers `tree` and `shot` only from inside cmux"), "{help}");
 }
 
 /// `helper list` with nothing added says so instead of printing nothing.

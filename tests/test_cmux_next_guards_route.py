@@ -414,15 +414,19 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches take the owned ctl-linux slots (#78308), named literally: no variable read (goal
-        # linux-pickers-gone, tests/test_ci_linux_runs_on_no_variable.py). Fork pull requests and other owners stay on
+        # Own branches take the owned ctl-linux slots (#78308), named literally. The one variable read is the
+        # overflow switch (#84377: a secret-free check on the packed slot waited in its hook for a pool machine while
+        # the pool was full), with the ctl label as its fallback and no container while it is on: the one form
+        # tests/test_ci_linux_runs_on_no_variable.py allows. Fork pull requests and other owners stay on
         # GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-ctl-linux-x64"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
+        self.assertTrue(job["runs-on"].endswith("|| vars.CI_OVERFLOW_LINUX || 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertIn("!vars.CI_OVERFLOW_LINUX && ", job["container"])
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r

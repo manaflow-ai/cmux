@@ -131,10 +131,13 @@ pub(super) const RECIPES: &[Recipe] = &[
             "cmux terminal alpha screen read",
         ],
         read: "wait --until ready: `state` `ready`, or `blocked` with `dialog` and `reason` \
-               (exit 4). terminal list --agents: one record per agent with `name`, `harness`, \
-               `status` (blocked, working, done, idle, unknown; null when the session \
-               ended; `state` is a deprecated alias), `tab_id`, `pane_id` and `last_reply` \
-               (the agent's last answer, one line, at most 200 characters). screen read prints the screen as text \
+               (exit 4). terminal list --agents gives `name`, `harness`, `terminal`, \
+               `status` (blocked, working, done, idle, unknown, ended), `tab_id`, `pane_id` \
+               and `last_reply` \
+               (the agent's last answer, one line, at most 200 characters). \
+               `done` means a finished turn nobody has viewed. `ended` means the agent \
+               exited. Do not send to that terminal. `state` is a deprecated alias of `status`. \
+               screen read prints the screen as text \
                (--details or --json for the whole record).",
     },
     Recipe {

@@ -44,7 +44,7 @@
 #    checks it was found under: when the refresh (0b) then moves the checks copy or rewrites an entry point beside it,
 #    the push is judged again, after a turn in the queue (0a) when the hit skipped it. That turn runs the hook again
 #    from the top: the extras (0) run a second time, and its hook-times line names only the second run's phases.
-# Loaded host (always): when the 1-minute load average is at CMUX_PREPUSH_DEFER_LOAD_PER_CPU [1] per core or past it,
+# Busy host (always): when the CPU reads CMUX_PREPUSH_DEFER_CPU_PCT [90] % busy or more (never a load average),
 #    the gate leaves the layers the PR's fast-gates CI job runs with the same refusal (scanners, ast-grep, SwiftLint:
 #    the gate's --base/--head run) to that job, for a push of a branch other than feat-cmux-next, main and perf/*;
 #    every hook-only layer still runs here. A pass recorded that way answers only another loaded run.
@@ -192,22 +192,28 @@ PYTHON3_BIN="$HOOK_PYTHON"
 # The gate's PyYAML refusal names these, so its fix is not for one interpreter alone.
 export CMUX_HOOK_PYTHON_TRIED="$HOOK_PYTHON_TRIED"
 
-# Loaded host (header): the 1-minute load average at CMUX_PREPUSH_DEFER_LOAD_PER_CPU per core or past it. Builtins and
-# sysctl only: this runs before the queue, on a host already short of CPU.
+# Busy host (header): the CPU at CMUX_PREPUSH_DEFER_CPU_PCT % busy or more. Linux: /proc/stat over 0.2 s, builtins
+# only; macOS: one `ps`, its processes' CPU % over the cores. This runs before the queue, on a host already short of
+# CPU. Never a load average (runnable threads, I/O waits and VM vCPUs, not CPU): Leo, 2026-12-16: "\"load \" is
+# meaningless we cant keep doing load".
 LOADED=0
 CPUS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 0)"
-LOAD1=""
-if [[ -r /proc/loadavg ]]; then
-    read -r LOAD1 _ < /proc/loadavg || true
-else
-    LOAD1="$(sysctl -n vm.loadavg 2>/dev/null || true)"  # "{ 192.70 189.32 175.14 }"
-    LOAD1="${LOAD1#\{ }"
-    LOAD1="${LOAD1%% *}"
+CPU_BUSY=""
+if [[ -r /proc/stat ]]; then
+    read -r _ u1 n1 s1 i1 w1 q1 r1 t1 _ < /proc/stat || true
+    sleep 0.2
+    read -r _ u2 n2 s2 i2 w2 q2 r2 t2 _ < /proc/stat || true
+    if [[ "${t1:-}" =~ ^[0-9]+$ && "${t2:-}" =~ ^[0-9]+$ ]]; then
+        CPU_TOTAL=$(( (u2 + n2 + s2 + i2 + w2 + q2 + r2 + t2) - (u1 + n1 + s1 + i1 + w1 + q1 + r1 + t1) ))
+        CPU_IDLE=$(( (i2 + w2) - (i1 + w1) ))
+        (( CPU_TOTAL <= 0 )) || CPU_BUSY=$(( 100 * (CPU_TOTAL - CPU_IDLE) / CPU_TOTAL ))
+    fi
+elif [[ "$CPUS" =~ ^[0-9]+$ ]] && (( CPUS > 0 )); then
+    CPU_BUSY="$(ps -A -o %cpu= 2>/dev/null | awk -v c="$CPUS" '{ s += $1 } END { printf "%d", s / c }' || true)"
 fi
-LOAD1="${CMUX_PREPUSH_LOAD_FOR_TEST:-$LOAD1}"
-PER_CPU="${CMUX_PREPUSH_DEFER_LOAD_PER_CPU:-1}"
-if [[ "${LOAD1%%.*}" =~ ^[0-9]+$ && "$CPUS" =~ ^[0-9]+$ && "$PER_CPU" =~ ^[0-9]+$ ]] && (( PER_CPU > 0 && CPUS > 0 )) \
-        && (( ${LOAD1%%.*} >= CPUS * PER_CPU )); then
+CPU_BUSY="${CMUX_PREPUSH_CPU_BUSY_FOR_TEST:-$CPU_BUSY}"
+BUSY_PCT="${CMUX_PREPUSH_DEFER_CPU_PCT:-90}"
+if [[ "$CPU_BUSY" =~ ^[0-9]+$ && "$BUSY_PCT" =~ ^[0-9]+$ ]] && (( BUSY_PCT > 0 && CPU_BUSY >= BUSY_PCT )); then
     LOADED=1
 fi
 
