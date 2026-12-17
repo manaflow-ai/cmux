@@ -1,5 +1,5 @@
-import Foundation
-import CmuxNextDaemon
+public import Foundation
+public import CmuxNextDaemon
 
 /// Launch-boundary checks for the daemon's sibling app host.
 public enum DaemonAppHostLaunchSupport {
