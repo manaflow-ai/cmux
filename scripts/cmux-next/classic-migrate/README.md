@@ -143,7 +143,7 @@ Read MIGRATION-PLAN.md first: the mapping of every customer-visible object, the 
 ```
 bun scripts/cmux-next/classic-migrate/main.ts census [--out DIR] [--allow-production-read] [--json]
 bun scripts/cmux-next/classic-migrate/main.ts batch (--subject user:ID|team:ID ... | --all-live) --ledger-dir DIR \
-  [--execute --test-email REGEX] [--allow-real-customers --approval REF] [--max-failures N]
+  [--execute --test-tag migration-test-LABEL] [--allow-real-customers --approval REF] [--max-failures N]
 bun scripts/cmux-next/classic-migrate/e2e.ts --out DIR --tag migration-test-<label> [--teardown-only]
 ```
 
@@ -156,7 +156,7 @@ bun scripts/cmux-next/classic-migrate/e2e.ts --out DIR --tag migration-test-<lab
   `admission-census-batch.test.ts` pins each row.
 - `batch` plans each subject, checks admission (with `STACK_SECRET_SERVER_KEY` set it reads plan metadata live from
   the sign-in service, GET only, because classic's mirror can lag it), and sends only admitted copies. It is a dry run
-  unless `--execute`; `--execute` refuses any subject with a user outside `--test-email`. One ledger per subject in
+  unless `--execute`; `--execute` refuses any subject with a user who is not an e2e account of `--test-tag`. A copy that apply skips makes the subject `partial` (exit 1). One ledger per subject in
   `--ledger-dir`, so a killed batch resumes.
 - `e2e.ts` is the customer journey on classic staging and NEXT staging with tagged test accounts: Pro in the payment
   provider's TEST mode plus the `cmuxVmPlan` comp grant, two classic VMs with a git repository, settings and a 2 MiB

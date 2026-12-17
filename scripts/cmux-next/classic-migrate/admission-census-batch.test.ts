@@ -3,10 +3,12 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { admit, cloudPlanId, DEFAULT_MACHINE, effectiveSize, emailDomain, NEXT_SIZE_LIMITS, nextPlanFor } from "./admission.ts"
-import { admittedPlan, admissionsOf, isTestSubject, runBatch } from "./batch.ts"
+import { admittedPlan, admissionsOf, isTestSubject, runBatch, testEmailFor } from "./batch.ts"
+import { rollback } from "./apply.ts"
+import { Ledger } from "./ledger.ts"
 import { buildCensus, readCensusInput, renderCensusMarkdown, ruleShape, subjectsOf, verdictOf, type CensusVmRow } from "./census.ts"
 import type { PlatformImports } from "./clients.ts"
-import { renderChecks, sameManifest, verdict, writeWorkspaceScript, manifestScript, type Check } from "./e2e.ts"
+import { noEmail, renderChecks, sameManifest, verdict, writeWorkspaceScript, manifestScript, type Check } from "./e2e.ts"
 import { buildPlan } from "./plan.ts"
 import { assertSelectOnly, fixtureSource, ReadOnlyViolation, withReadOnlyTransaction, type ClassicSource, type ClassicVm, type FixtureFile, type PgConnection, type SubjectRows } from "./source.ts"
 
@@ -234,7 +236,7 @@ describe("batch: dry run by default, test accounts only, refused copies never se
     stackProjectId: PROJECT,
     ledgerDir: join(tmp, `ledgers-${Math.random().toString(16).slice(2)}`),
     execute: false,
-    testEmail: /^cmux-staging-smoke\+migration-test-/,
+    testEmail: testEmailFor("migration-test-x"),
     allowRealCustomers: false,
     maxFailures: 3,
     ...over,
@@ -287,6 +289,33 @@ describe("batch: dry run by default, test accounts only, refused copies never se
     expect(asked).toEqual(["user:u1"])
   })
 
+  test("the test guard is a fixed shape from a validated tag, never an operator regex", () => {
+    const re = testEmailFor("migration-test-x")
+    expect(re.test("cmux-staging-smoke+migration-test-x-owner-1-ab12@manaflow.dev")).toBe(true)
+    for (const real of ["contest@gmail.com", "cmux-staging-smoke+migration-test-x-owner@gmail.com", "a.cmux-staging-smoke+migration-test-x-o@manaflow.dev", "cmux-staging-smoke+migration-test-xy@manaflow.dev"])
+      expect(re.test(real)).toBe(false)
+    for (const bad of ["test", ".", "migration-test-", "migration-test-x.*", "migration-test-X", `migration-test-${"a".repeat(41)}`]) expect(() => testEmailFor(bad)).toThrow()
+  })
+
+  test("a copy that apply skips (rolled back in this attempt) makes the subject partial, never applied", async () => {
+    const { sent, p } = recordingPlatform()
+    const o = opts({ execute: true })
+    const first = await runBatch([{ kind: "user", id: "u1" }], source, { platform: p }, o)
+    expect(first.subjects[0]!.outcome).toBe("applied")
+    const ledger = new Ledger(join(o.ledgerDir, readdirSync(o.ledgerDir)[0]!))
+    await rollback(ledger, { platform: p })
+    const again = await runBatch([{ kind: "user", id: "u1" }], source, { platform: p }, o)
+    expect(again.subjects[0]).toMatchObject({ outcome: "partial", sent: 0, skipped: [expect.objectContaining({ classic_vm_id: "v1" })] })
+    expect(sent).toEqual(["v1"])
+  })
+
+  test("a null live answer (deleted or downgraded record) wins over a mirror that still says Pro", async () => {
+    const rows = (await source.read({ kind: "user", id: "u1" })) as SubjectRows
+    const plan = buildPlan(rows, PROJECT, "fixture")
+    expect((await admissionsOf(plan, rows)).get("v1")).toEqual({ ok: true, plan: "pro" })
+    expect((await admissionsOf(plan, rows, async () => null)).get("v1")).toMatchObject({ ok: false, code: "cloud.plan.required" })
+  })
+
   test("isTestSubject needs every user to match", async () => {
     const rows = (await source.read({ kind: "user", id: "u2" })) as SubjectRows
     expect(isTestSubject(rows, /^cmux-staging-smoke\+/)).toBe(false)
@@ -301,13 +330,13 @@ describe("batch: dry run by default, test accounts only, refused copies never se
       deleteMachine: async () => ({ status: "deleted" }) as never,
       list: async () => [] as never,
     }
-    const both = { ...fixture, tables: { ...fixture.tables, hexclave_users: fixture.tables.hexclave_users!.map((u) => ({ ...u, primary_email: "cmux-staging-smoke+migration-test-x@manaflow.dev" })) } }
+    const both = { ...fixture, tables: { ...fixture.tables, hexclave_users: fixture.tables.hexclave_users!.map((u) => ({ ...u, primary_email: "cmux-staging-smoke+migration-test-x-u@manaflow.dev" })) } }
     const r = await runBatch([{ kind: "user", id: "u1" }, { kind: "user", id: "u2" }], fixtureSource(both, "f"), { platform: failing }, opts({ execute: true, maxFailures: 1 }))
     expect(r.subjects.map((s) => s.outcome)).toEqual(["failed", "not-started"])
     expect(r.stopped_early).toBe(true)
   })
 
-  test("the CLI refuses --execute without --test-email, and real customers without an approval", async () => {
+  test("the CLI refuses --execute without --test-tag, a loose --test-tag, and real customers without an approval", async () => {
     const cli = async (args: string[]) => {
       const p = Bun.spawn(["bun", join(import.meta.dirname, "main.ts"), "batch", ...args], {
         env: { PATH: process.env["PATH"] ?? "", CLASSIC_DATABASE_URL: "postgres://x:y@staging.example/db", CLASSIC_DB_HOST_ALLOW: "staging.example" },
@@ -316,12 +345,18 @@ describe("batch: dry run by default, test accounts only, refused copies never se
       })
       return { code: await p.exited, err: await new Response(p.stderr).text() }
     }
-    expect(await cli(["--subject", "user:u1", "--execute", "--ledger-dir", tmp])).toMatchObject({ code: 2, err: expect.stringContaining("--test-email") })
+    expect(await cli(["--subject", "user:u1", "--execute", "--ledger-dir", tmp])).toMatchObject({ code: 2, err: expect.stringContaining("--test-tag") })
+    expect(await cli(["--subject", "user:u1", "--execute", "--test-tag", "test", "--ledger-dir", tmp])).toMatchObject({ code: 2, err: expect.stringContaining("--test-tag") })
     expect(await cli(["--subject", "user:u1", "--allow-real-customers", "--ledger-dir", tmp])).toMatchObject({ code: 2, err: expect.stringContaining("--approval") })
   })
 })
 
 describe("e2e harness pieces", () => {
+  test("check details name no account by email", () => {
+    expect(noEmail("user cmux-staging-smoke+migration-test-x-owner-1@manaflow.dev gone; a.b@example.com")).toBe("user [email] gone; [email]")
+  })
+
+
   test("only all-pass is a pass: blocked and not-run make the run incomplete", () => {
     const c = (result: Check["result"]): Check => ({ step: "s", name: "n", result, detail: "", seconds: 0 })
     expect(verdict([c("pass"), c("pass")]).ok).toBe(true)

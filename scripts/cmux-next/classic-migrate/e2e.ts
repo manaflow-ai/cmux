@@ -41,6 +41,9 @@ export interface Check {
 }
 
 /** The run passes only when every check passed: a blocked or not-run check is not a pass. */
+/** The log and the uploaded artifact name no account by email, test accounts included. */
+export const noEmail = (s: string): string => s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]")
+
 export const verdict = (checks: Check[]) => {
   const n = (r: CheckResult) => checks.filter((c) => c.result === r).length
   return {
@@ -193,11 +196,11 @@ const run = async (checks: Check[], step: string, name: string, fn: () => Promis
   try {
     const detail = await fn()
     checks.push({ step, name, result: "pass", detail, seconds: (performance.now() - t0) / 1000 })
-    console.log(`pass    ${step} / ${name}: ${detail}`)
+    console.log(`pass    ${step} / ${name}: ${noEmail(detail)}`)
     return true
   } catch (e) {
     checks.push({ step, name, result: "fail", detail: message(e), seconds: (performance.now() - t0) / 1000 })
-    console.log(`FAIL    ${step} / ${name}: ${message(e)}`)
+    console.log(`FAIL    ${step} / ${name}: ${noEmail(message(e))}`)
     return false
   }
 }
@@ -505,7 +508,7 @@ const e2e = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): P
       async () => {
         state.migrated = true
         save(state)
-        const r = JSON.parse(await cliOk(cfg, ["batch", ...subjects().flatMap(([k, id]) => ["--subject", `${k}:${id}`]), "--ledger-dir", state.ledgerDir, "--stack-project", cfg.keys.project, "--execute", "--test-email", `^cmux-staging-smoke\\+${cfg.tag}-`, "--json"])) as { totals: Record<string, number> }
+        const r = JSON.parse(await cliOk(cfg, ["batch", ...subjects().flatMap(([k, id]) => ["--subject", `${k}:${id}`]), "--ledger-dir", state.ledgerDir, "--stack-project", cfg.keys.project, "--execute", "--test-tag", cfg.tag, "--json"])) as { totals: Record<string, number> }
         for (const p of Object.values(plans)) {
           const v = JSON.parse(await cliOk(cfg, ["verify", "--ledger", join(state.ledgerDir, `${p!.migration_id}.jsonl`), "--json"])) as { ok: boolean }
           if (!v.ok) throw new Error(`verify ${p!.migration_id} failed`)
@@ -540,7 +543,7 @@ const e2e = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): P
       "migrate",
       "re-running the batch sends nothing (idempotent, resumable)",
       async () => {
-        const r = JSON.parse(await cliOk(cfg, ["batch", ...subjects().flatMap(([k, id]) => ["--subject", `${k}:${id}`]), "--ledger-dir", state.ledgerDir, "--stack-project", cfg.keys.project, "--execute", "--test-email", `^cmux-staging-smoke\\+${cfg.tag}-`, "--json"])) as { totals: Record<string, number> }
+        const r = JSON.parse(await cliOk(cfg, ["batch", ...subjects().flatMap(([k, id]) => ["--subject", `${k}:${id}`]), "--ledger-dir", state.ledgerDir, "--stack-project", cfg.keys.project, "--execute", "--test-tag", cfg.tag, "--json"])) as { totals: Record<string, number> }
         if (r.totals["sent"] !== 0) throw new Error(`second batch sent ${r.totals["sent"]}`)
         return "sent 0"
       },
@@ -623,6 +626,7 @@ const e2e = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): P
 const teardown = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): Promise<string> => {
   const notes: string[] = []
   const failures: string[] = []
+  if (state.migrated && !cfg.internalToken) failures.push("NEXT machines were copied but INTERNAL_TOKEN is missing: run --teardown-only again with it (NEXT rollback not done)")
   if (state.migrated && cfg.internalToken) {
     for (const f of existsSync(state.ledgerDir) ? (await Array.fromAsync(new Bun.Glob("*.jsonl").scan(state.ledgerDir))) : []) {
       const r = await cli(cfg, ["rollback", "--ledger", join(state.ledgerDir, f)])
@@ -661,8 +665,11 @@ const teardown = async (cfg: Config, state: E2eState, save: (s: E2eState) => voi
     const r = await http("GET", `${cfg.ep.stackApi}/api/v1/teams?user_id=${encodeURIComponent(u.id)}`, undefined, stackH)
     for (const t of (r.body?.items ?? []) as { id: string; display_name?: string }[]) {
       if (!String(t.display_name ?? "").startsWith(`${cfg.tag} `) || state.autoTeams.includes(t.id)) continue
-      const m = await http("GET", `${cfg.ep.stackApi}/api/v1/users?team_id=${encodeURIComponent(t.id)}`, undefined, stackH)
-      if (((m.body?.items ?? []) as { id: string }[]).every((x) => ours.has(x.id))) state.autoTeams.push(t.id)
+      // Fail closed: a failed read, a missing list or a second page keeps the team (a leftover, never a wrong delete).
+      const m = await http("GET", `${cfg.ep.stackApi}/api/v1/users?team_id=${encodeURIComponent(t.id)}&limit=100`, undefined, stackH)
+      const members = m.status === 200 && Array.isArray(m.body?.items) && !m.body?.pagination?.next_cursor ? (m.body.items as { id: string }[]) : null
+      if (members === null) failures.push(`sign-up team ${t.id}: could not read its members (HTTP ${m.status}); left in place`)
+      else if (members.length > 0 && members.every((x) => ours.has(x.id))) state.autoTeams.push(t.id)
     }
   }
   save(state)
@@ -706,7 +713,7 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
   }
   const out = values.out ?? "classic-migration-e2e"
   mkdirSync(out, { recursive: true })
-  const tag = values.tag ?? "migration-test"
+  const tag = values.tag ?? ""
   if (!/^migration-test-[a-z0-9-]{1,40}$/.test(tag)) throw new Error("--tag must look like migration-test-<label>")
   const cfg: Config = {
     out,
@@ -728,7 +735,7 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
   if (values["teardown-only"]) {
     if (!existsSync(statePath)) return 0
     const state = JSON.parse(readFileSync(statePath, "utf8")) as E2eState
-    console.log(await teardown(cfg, state, save))
+    console.log(noEmail(await teardown(cfg, state, save)))
     return 0
   }
   const state: E2eState = {
@@ -747,6 +754,9 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
   let checks: Check[] = []
   try {
     checks = await e2e(cfg, state, save)
+  } catch (e) {
+    // Keep the verdict and the exit code in step: an escaped error is a failed check, never a lost run.
+    checks.push({ step: "harness", name: "the run finished without an escaped error", result: "fail", detail: message(e), seconds: 0 })
   } finally {
     const t1 = performance.now()
     try {
@@ -756,7 +766,11 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
       checks.push({ step: "teardown", name: "every tagged test resource deleted", result: "fail", detail: message(e), seconds: (performance.now() - t1) / 1000 })
     }
     const hidden = [cfg.keys.serverKey, cfg.internalToken ?? "", cfg.stripeKey ?? "", cfg.databaseUrl].filter((x) => x.length >= 8)
-    for (const c of checks) for (const h of hidden) c.detail = c.detail.split(h).join("[hidden]")
+    for (const c of checks) {
+      for (const h of hidden) c.detail = c.detail.split(h).join("[hidden]")
+      // The uploaded artifact names no account by email, test accounts included.
+      c.detail = noEmail(c.detail)
+    }
     const meta = { tag: cfg.tag, run: state.tag, classic: cfg.ep.classic, "NEXT API": cfg.nextApi, platform: cfg.platform, minutes: ((performance.now() - t0) / 60000).toFixed(1) }
     writeFileSync(join(out, "e2e.json"), `${JSON.stringify({ verdict: verdict(checks), meta, checks }, null, 2)}\n`)
     const md = renderChecks(checks, meta)

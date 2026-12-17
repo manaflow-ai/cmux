@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { apply, rollback, status, verify } from "./apply.ts"
 import { httpLegacyVmApi, httpPlatform, type PlatformImports } from "./clients.ts"
-import { runBatch } from "./batch.ts"
+import { runBatch, testEmailFor } from "./batch.ts"
 import { buildCensus, readCensusInput, renderCensusMarkdown, subjectsOf } from "./census.ts"
 import { Ledger } from "./ledger.ts"
 import { buildPlan, renderPlanMarkdown, renderPlanText, type Plan } from "./plan.ts"
@@ -35,9 +35,9 @@ const USAGE = `usage: bun scripts/cmux-next/classic-migrate/main.ts <command> [o
   census    [--out DIR] [--allow-production-read] [--reveal-ids] [--salt S] [--json]
             every classic account at once, counts and shapes only (READ ONLY)
   batch     (--subject user:ID|team:ID ... | --all-live) --ledger-dir DIR [--stack-project ID]
-            [--execute --test-email REGEX] [--allow-real-customers --approval REF] [--max-failures N]
+            [--execute --test-tag migration-test-LABEL] [--allow-real-customers --approval REF] [--max-failures N]
             plans each subject, checks NEXT admission, and (only with --execute) applies the admitted copies.
-            Dry run by default; --execute refuses any subject with a user outside --test-email.
+            Dry run by default; --execute refuses any subject with a user who is not an e2e account of --test-tag.
 
 env: CLASSIC_DATABASE_URL, CLASSIC_DB_HOST_ALLOW (plan --source postgres);
      CMUX_PLATFORM_ORIGIN, INTERNAL_TOKEN (apply, rollback, verify);
@@ -91,7 +91,7 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
       "all-live": { type: "boolean" },
       "ledger-dir": { type: "string" },
       execute: { type: "boolean" },
-      "test-email": { type: "string" },
+      "test-tag": { type: "string" },
       "allow-real-customers": { type: "boolean" },
       approval: { type: "string" },
       "max-failures": { type: "string" },
@@ -251,8 +251,15 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
       const execute = values.execute ?? false
       const real = values["allow-real-customers"] ?? false
       if (real && !values.approval) throw new UsageError("--allow-real-customers needs --approval REF (the written go-ahead)")
-      if (execute && !values["test-email"] && !real) throw new UsageError("--execute needs --test-email REGEX (test accounts only)")
-      const testEmail = values["test-email"] ? new RegExp(values["test-email"]) : null
+      if (execute && !values["test-tag"] && !real) throw new UsageError("--execute needs --test-tag migration-test-LABEL (the e2e harness's accounts only)")
+      let testEmail: RegExp | null = null
+      if (values["test-tag"]) {
+        try {
+          testEmail = testEmailFor(values["test-tag"])
+        } catch (e) {
+          throw new UsageError(`--test-tag: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
       const connect = bunPostgresConnect(url)
       const source = postgresSource(connect, `postgres ${host} (read only, ${via})`)
       let subjects: Subject[]
@@ -294,7 +301,7 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
           )
         process.stdout.write(`${Object.entries(report.totals).map(([k, n]) => `${k} ${n}`).join(", ")}${report.stopped_early ? " (stopped early: --max-failures)" : ""}\n`)
       }
-      return report.subjects.some((r) => r.outcome === "failed") || report.stopped_early ? 1 : 0
+      return report.subjects.some((r) => r.outcome === "failed" || r.outcome === "partial") || report.stopped_early ? 1 : 0
     }
     default:
       throw new UsageError(`unknown command ${cmd}`)

@@ -3,7 +3,7 @@
 // Safety, in order:
 // 1. Dry run by default. Nothing is sent unless `execute` is true (the CLI's --execute).
 // 2. Test accounts only by default. Every user of a subject must match `testEmail` (a RegExp the operator passes;
-//    the CLI requires --test-email when --execute is set, and refuses any subject with one non-matching user). A
+//    the CLI requires --test-tag when --execute is set, and refuses any subject with one non-matching user). A
 //    real-customer run needs `allowRealCustomers`, which the CLI takes only with --allow-real-customers and an
 //    approval reference; this file never defaults it on.
 // 3. Admission preflight: a copy NEXT would refuse (admission.ts: plan required, size locked) is not sent. It is
@@ -23,7 +23,7 @@ import type { ClassicSource, Subject, SubjectRows } from "./source.ts"
 /**
  * The sign-in service record's plan metadata, read live (a GET, never a write). NEXT admits a copy under the live
  * record, while classic's hexclave mirror can lag it (it follows the sign-in service by webhook): the e2e run found a
- * Pro owner whose mirror row still had no plan. Absent: the mirror's copy is used.
+ * Pro owner whose mirror row still had no plan. When given, its answer wins, even null; absent, the mirror is used.
  */
 export type LiveMeta = (kind: "user" | "team", id: string) => Promise<Record<string, unknown> | null>
 
@@ -46,9 +46,11 @@ export interface SubjectReport {
   refused: { classic_vm_id: string; code: string; why: string }[]
   needs_decision: number
   guard: "test-account" | "real-customer-allowed" | "refused-not-test-account"
-  outcome: "dry-run" | "applied" | "failed" | "guard-refused" | "nothing-to-copy" | "not-started"
+  outcome: "dry-run" | "applied" | "partial" | "failed" | "guard-refused" | "nothing-to-copy" | "not-started"
   sent: number
   failed: { classic_vm_id: string; error: string }[]
+  /** Copies apply skipped (rolled back in this attempt, or an unfinished ledger from the earlier CLI): not copied. */
+  skipped: { classic_vm_id: string; why: string }[]
 }
 
 export interface BatchReport {
@@ -56,6 +58,13 @@ export interface BatchReport {
   subjects: SubjectReport[]
   totals: Record<string, number>
   stopped_early: boolean
+}
+
+/** The only email shape --execute accepts without an approval: the e2e harness's own accounts for one tag. */
+export const TEST_TAG = /^migration-test-[a-z0-9-]{1,40}$/
+export const testEmailFor = (tag: string): RegExp => {
+  if (!TEST_TAG.test(tag)) throw new Error(`test tag ${JSON.stringify(tag)}: want migration-test-[a-z0-9-]{1,40}`)
+  return new RegExp(`^cmux-staging-smoke\\+${tag}-[a-z0-9-]+@manaflow\\.dev$`)
 }
 
 /** Every user email of the subject matches the test pattern (and there is at least one). */
@@ -73,7 +82,8 @@ export const admissionsOf = async (plan: Plan, rows: SubjectRows, liveMeta?: Liv
     if (!liveMeta) return mirror as never
     const k = `${kind}:${id}`
     if (!live.has(k)) live.set(k, await liveMeta(kind, id))
-    return (live.get(k) ?? mirror) as never
+    // The live answer wins even when it is null (no record, or no metadata): a stale mirror never admits a copy.
+    return live.get(k) as never
   }
   for (const c of copiesOf(plan)) {
     const vm = rows.cloud_vms.find((v) => v.id === c.classic_vm_id)
@@ -125,7 +135,7 @@ export const runBatch = async (
     } catch (e) {
       report = { ...blank(subject, "failed"), failed: [{ classic_vm_id: "(subject)", error: e instanceof Error ? e.message : String(e) }] }
     }
-    if (report.outcome === "failed") failures++
+    if (report.outcome === "failed" || report.outcome === "partial") failures++
     reports.push(report)
   }
   const totals: Record<string, number> = {}
@@ -151,6 +161,7 @@ const blank = (subject: Subject, outcome: SubjectReport["outcome"]): SubjectRepo
   outcome,
   sent: 0,
   failed: [],
+  skipped: [],
 })
 
 const oneSubject = async (subject: Subject, source: ClassicSource, clients: Deps, opts: BatchOptions): Promise<SubjectReport> => {
@@ -173,11 +184,14 @@ const oneSubject = async (subject: Subject, source: ClassicSource, clients: Deps
     outcome: "dry-run",
     sent: 0,
     failed: [],
+    skipped: [],
   }
   if (!opts.execute) return base
   if (guard === "refused-not-test-account") return { ...base, outcome: "guard-refused" }
   if (admitted.length === 0) return { ...base, outcome: "nothing-to-copy" }
   const ledger = new Ledger(join(opts.ledgerDir, `${plan.migration_id}.jsonl`))
   const r = await apply(admittedPlan(plan, admissions), ledger, clients, { dryRun: false, fresh: false })
-  return { ...base, outcome: r.failed.length > 0 ? "failed" : "applied", sent: r.sent, failed: r.failed }
+  // A skipped copy was not copied (rolled back in this attempt, or an earlier CLI's unfinished ledger): never "applied".
+  const outcome = r.failed.length > 0 ? "failed" : r.skipped.length > 0 ? "partial" : "applied"
+  return { ...base, outcome, sent: r.sent, failed: r.failed, skipped: r.skipped }
 }

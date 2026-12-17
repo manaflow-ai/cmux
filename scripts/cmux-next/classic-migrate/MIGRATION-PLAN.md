@@ -48,7 +48,7 @@ test-account guard, plus an end-to-end harness (`e2e.ts`) that proves the custom
 - Every NEXT write carries migration provenance; rollback deletes only rows with that provenance (platform
   `ClassicMigration.ts`).
 - `batch` is a dry run unless `--execute`. With `--execute` it refuses any subject that has a user outside
-  `--test-email`; real customers need `--allow-real-customers --approval REF`. It never sends a copy NEXT would
+  `--test-tag migration-test-LABEL` (only the e2e harness's `cmux-staging-smoke+<tag>-…@manaflow.dev` accounts); real customers need `--allow-real-customers --approval REF`. It never sends a copy NEXT would
   refuse.
 - The production census (`--allow-production-read`) prints counts and salted hashes only, never ids, emails or
   names, and `--reveal-ids` is refused with it.

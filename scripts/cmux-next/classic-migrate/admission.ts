@@ -8,7 +8,7 @@
 //
 // Pinned copy of cmux-platform `src/server/cloud/domain/Plan.ts` (origin/main 399c50288, 2026-12-17):
 // cloudPlanId, PAID_PLAN_LIMITS sizes, COMPANY_EMAIL_DOMAINS, DEFAULT_SIZE / DEFAULT_MEMORY_MB, and the size check.
-// The platform is a private repository, so the values are copied, not imported; admission.test.ts pins each row
+// The platform is a private repository, so the values are copied, not imported; admission-census-batch.test.ts pins each row
 // and fails when someone edits one here without the platform.
 
 import type { MachineSize } from "./clients.ts"
