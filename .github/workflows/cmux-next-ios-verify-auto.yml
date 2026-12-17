@@ -672,13 +672,28 @@ jobs:
           CATCH_UP_VERIFY_BACKOFF_S: '600'
         run: |
           set -uo pipefail
+          # GitHub's Linux runners have GNU date, while the macOS runners used by
+          # this workflow have BSD date. Keep the catch-up path portable because
+          # a date parse failure otherwise prevents every refused request from
+          # being rerun.
+          utc_hours_ago() {
+            date -u -d "-${1} hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+              date -u -v-"${1}"H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
+          }
+          utc_epoch() {
+            date -u -d "$1" +%s 2>/dev/null ||
+              date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$1" +%s 2>/dev/null
+          }
           # The rate_limit endpoint costs no request against the limit it reports.
           left="$(GH_TOKEN="$JOB_TOKEN" gh api rate_limit --jq '.resources.core.remaining' 2>/dev/null || echo 0)"
           if ! [ "${left:-0}" -ge "$CATCH_UP_POOL_FLOOR" ] 2>/dev/null; then
             echo "job-token pool at ${left:-?} calls (floor $CATCH_UP_POOL_FLOOR): no reruns this time" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          since="$(date -u -d "-${CATCH_UP_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)"
+          since="$(utc_hours_ago "$CATCH_UP_HOURS")" || {
+            echo "::warning title=cmux ios verify (auto)::could not calculate the catch-up window; no reruns this time"
+            exit 0
+          }
           # Newest first: the first run of a branch is its newest head's; an older head's red is superseded.
           runs="$(gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
             -f event=pull_request -f created=">=$since" -f per_page=100 \
@@ -733,7 +748,7 @@ jobs:
             # after the controller came back. A failed attempt waits BACKOFF x its attempt number (10, then 20 min),
             # so three attempts span a half-hour outage. A later dispatch's catch-up picks up a run skipped here;
             # an unreadable completion time reruns as before.
-            if done_s="$(date -u -d "$done_at" +%s 2>/dev/null)" && [[ -n "$done_at" ]]; then
+            if done_s="$(utc_epoch "$done_at")" && [[ -n "$done_at" ]]; then
               wait_s=$(( CATCH_UP_VERIFY_BACKOFF_S * attempt - ($(date -u +%s) - done_s) ))
               if (( wait_s > 0 )); then
                 echo "- verify job $job of $id ($title, attempt $attempt) waits ${wait_s}s more before its rerun" >> "$GITHUB_STEP_SUMMARY"
