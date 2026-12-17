@@ -41,7 +41,7 @@ import UIKit
             NSAttributedString.Key("NSLanguage"): "de",
         ])
         let layout = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: 300, height: .greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
