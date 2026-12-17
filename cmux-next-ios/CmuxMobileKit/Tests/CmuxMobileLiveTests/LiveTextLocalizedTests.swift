@@ -7,7 +7,7 @@ import Testing
 /// CmuxMobileLive looked 80 sentences up with no catalog of its own, so a German phone read "This Mac's
 /// identity changed…", "Nobody answered on the Mac in time…", "This was already answered." and "3 Photos" in
 /// English. They come from the module's catalog now; English is unchanged.
-@Suite struct LiveTextLocalizedTests {
+@MainActor @Suite struct LiveTextLocalizedTests {
     static func table(_ language: String) throws -> Bundle {
         let path = try #require(LiveText.catalogBundle.path(forResource: language, ofType: "lproj"), "no \(language).lproj")
         return try #require(Bundle(path: path))

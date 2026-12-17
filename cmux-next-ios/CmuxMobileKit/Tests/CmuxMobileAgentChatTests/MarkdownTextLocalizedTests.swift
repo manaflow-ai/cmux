@@ -5,7 +5,7 @@ import Testing
 
 /// A code card's "Show all N lines", its copy button's VoiceOver label and the Select text sheet's title read
 /// English on every phone: CmuxMobileMarkdown had no string catalog. They come from its own catalog now.
-@Suite struct MarkdownTextLocalizedTests {
+@MainActor @Suite struct MarkdownTextLocalizedTests {
     @Test func everyWordIsTranslated() throws {
         let keys = ["selectText", "copied", "copyCode", "showAllLines"].map { "mobile.markdown.\($0)" }
         for language in ["de", "fr", "es", "ar", "ja", "ko", "zh-Hans", "zh-Hant"] {
