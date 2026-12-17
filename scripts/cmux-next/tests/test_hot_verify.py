@@ -734,6 +734,14 @@ class PlanTest(unittest.TestCase):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CMUXCommit": commit, "CFBundleVersion": "1"}))
         return app
 
+    def fake_web_app(self, commit: str) -> Path:
+        """A fake app that declares the fixture's web ABI, so a web-only change plans no build."""
+        app = self.fake_app(commit)
+        abi = app / hv.hot().APP_ABI
+        abi.parent.mkdir(parents=True, exist_ok=True)
+        abi.write_text('{"abi": 3}\n')
+        return app
+
     def test_run_on_uncarried_app_change_exits_3_with_its_plan_and_makes_no_copy(self):
         """A resource or manifest change still needs a complete build and makes no copy."""
         head = self.fx.change({"Packages/macOS/CmuxNext/Resources/Info.plist": "plist\n"})
@@ -748,6 +756,66 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(any("Swift" in why for why in result["plan"]["build"]), result["plan"]["build"])
         self.assertEqual((result["side"], result["copy"]), ("try-test", None))
         self.assertEqual(made, [])
+
+    def test_failed_run_plan_preserves_the_existing_copy(self):
+        app = self.fake_app(self.fx.base)
+        with unittest.mock.patch.object(hv, "plan", side_effect=hv.LookError("plan unavailable")), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop:
+            code, text = self.cli("run", "--source", f"sha:{self.fx.base}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("plan unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_copy_inspection_preserves_the_existing_copy(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        with unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                unittest.mock.patch.object(hv.Side, "exists", return_value=True), \
+                unittest.mock.patch.object(hv.Side, "state", side_effect=OSError("state unavailable")), \
+                unittest.mock.patch.object(hv.Side, "stop", return_value=[]) as stop, \
+                unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                  "--repo", str(self.fx.repo), "--side", "try-test")
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("state unavailable", text)
+        stop.assert_not_called()
+
+    def test_failed_existing_copy_stop_aborts_replacement(self):
+        app = self.fake_web_app(self.fx.base)
+        head = self.fx.change({"webviews/src/app.tsx": "export const title = 'new'\n"})
+        for remake in (None, "another golden app"):
+            for raises in (False, True):
+                with self.subTest(remake=remake, raises=raises):
+                    side = unittest.mock.Mock()
+                    side.name = "try-test"
+                    side.exists.return_value = True
+                    side.state.return_value = {}
+                    side.running_pid.return_value = None
+                    side.run.return_value = "try-test: pid 123"
+                    side.app.return_value = app
+                    side.socket.return_value = "/tmp/try-test.sock"
+                    if raises:
+                        side.stop.side_effect = [OSError("stop failed"), []]
+                    else:
+                        side.stop.return_value = ["stop failed"]
+                    with unittest.mock.patch.object(hv, "Side", return_value=side), \
+                            unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo), \
+                            unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                            unittest.mock.patch.object(hv, "reusable_copy", return_value=remake), \
+                            unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/try-test.sock"), \
+                            unittest.mock.patch.object(hv, "apply_web", return_value={}) as apply_web, \
+                            unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+                        code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
+                                              "--repo", str(self.fx.repo), "--side", "try-test")
+                    self.assertEqual(code, hv.EXIT_FAILED)
+                    self.assertIn("stop failed", text)
+                    side.stop.assert_called_once()
+                    side.run.assert_not_called()
+                    side.remember.assert_not_called()
+                    apply_web.assert_not_called()
 
     def test_swift_app_fallback_is_only_for_the_carried_swift_layer(self):
         self.assertTrue(hv.can_build_swift_app({"needs_build": True, "build": {"Swift": ["App.swift"]}}))
@@ -1151,6 +1219,7 @@ class PlanTest(unittest.TestCase):
         app = self.fake_app(self.fx.base)
         head = self.fx.change({"cmux-tui/crates/cmux-tui/src/lib.rs": "pub fn broken() {}\n"})
         launched = []
+        stopped = []
         tmp = self.tmp.name
 
         class FakeSide:
@@ -1172,6 +1241,7 @@ class PlanTest(unittest.TestCase):
                 return Path(tmp) / "try-test.app"
 
             def stop(self, keep_dev_server_of=None):
+                stopped.append(self.name)
                 return []
 
         with unittest.mock.patch.object(hv, "Side", FakeSide), \
@@ -1183,10 +1253,17 @@ class PlanTest(unittest.TestCase):
                                   "--repo", str(self.fx.repo), "--side", "try-test")
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertEqual(launched, [])
+        self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertIsNone(result["run_to_socket_s"])
+        self.assertIsNone(result["run_to_apply_complete_s"])
+
+    def test_run_receipt_retains_socket_time_when_web_apply_fails(self):
+        self.assert_run_app_case(swift=False, fail_overlay=True)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
-                            owner_pid_env="", expected_owner_pid=None):
+                            owner_pid_env="", expected_owner_pid=None, fail_overlay=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1200,6 +1277,7 @@ class PlanTest(unittest.TestCase):
         (built / "Contents").mkdir(parents=True)
         calls = []
         stops = []
+        clock_s = [100.0]
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1215,6 +1293,10 @@ class PlanTest(unittest.TestCase):
 
             def run(self, *args, **kwargs):
                 calls.append(args)
+                if args[0] == "make":
+                    clock_s[0] += 4
+                if args[0] == "launch":
+                    clock_s[0] += 2
                 return "try-test: pid 123" if args[0] == "launch" else ""
 
             def remember(self, **fields):
@@ -1240,25 +1322,46 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
             scratch_paths.append(scratch)
+            clock_s[0] += 7
+            if fail_overlay:
+                raise hv.LookError("test overlay failed")
             return {"how": "test overlay"}
 
+        def answer_socket(*args):
+            clock_s[0] += 3
+            return "/tmp/try-test.sock"
+
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "time", wraps=hv.time) as clock, \
                 unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
                 unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
-                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv, "control_socket", side_effect=answer_socket), \
                 unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            clock.monotonic.side_effect = lambda: clock_s[0]
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
-        self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        socket_s = 5 + (4 if any(call[0] == "make" for call in calls) else 0)
+        self.assertEqual(result["run_to_socket_s"], socket_s)
+        if fail_overlay:
+            self.assertEqual(code, hv.EXIT_FAILED)
+            self.assertIsNone(result["run_to_apply_complete_s"])
+            self.assertIsNone(result["edit_to_live_s"])
+            self.assertIn("test overlay failed", text)
+            return stops
+        self.assertEqual(code, 0)
         if nothing:
             rules_for.assert_not_called()
         else:
             rules_for.assert_called()
+        apply_s = 0 if swift or nothing else 7
+        self.assertEqual(result["run_to_apply_complete_s"], socket_s + apply_s)
+        self.assertEqual(result["edit_to_live_s"], apply_s)
+        self.assertLessEqual(result["run_to_apply_complete_s"], result["phases"]["total"])
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
@@ -1552,7 +1655,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         ran = []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
@@ -1630,7 +1733,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv, "starting_dev_server", return_value=True), \
                 unittest.mock.patch.object(hv.os, "killpg", side_effect=lambda pid, sig: order.append(("kill", pid))), \
                 unittest.mock.patch.object(hv.subprocess, "run",
-                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[1:3]))):
+                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[2:4]))):
             self.assertEqual(side.stop(), [])
         self.assertEqual(order, [("kill", 99), ("server", "off")])
         self.assertIsNone(remember.call_args.kwargs["dev_server_starter_pid"])
@@ -2013,7 +2116,7 @@ class KeptWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append(Path(argv[0]).name)
+                ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
                 return subprocess.CompletedProcess(argv, 0, "", "")
             with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
                     unittest.mock.patch.object(hv, "tree_web_key", return_value=self.KEY), \
@@ -2073,7 +2176,7 @@ class WebPrefetchTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, tree, self.side(), Path("/s"), settle=False,
                                 prefetch=prefetch)
         self.assertEqual(done["key"], self.KEY)
-        self.assertEqual(ran[0][:3], [str(hv.HERE / "web-overlay.sh"), "install", "/b"])
+        self.assertEqual(ran[0][:4], ["bash", str(hv.HERE / "web-overlay.sh"), "install", "/b"])
         self.assertTrue({"key", "fetch", "waited", "install"} <= set(done["steps_ms"]), done["steps_ms"])
 
     def test_no_published_pointer_hashes_without_reading_the_pointers_again(self):
@@ -2190,7 +2293,7 @@ class KeptDevServerTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
         self.assertEqual(done["port"], 5173)
         self.assertIn("reused", done)
-        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        served = [argv for argv in ran if argv[0] == "bash" and Path(argv[1]).name == "web-overlay.sh"]
         self.assertEqual(len(served), 1)
         self.assertEqual(served[0][-1], "5173")
         self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
@@ -2319,7 +2422,7 @@ class GoldenCopyTest(unittest.TestCase):
         ran, slept = [], []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[1] if argv[0] == sys.executable else argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] in (sys.executable, "bash") else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, key + "\n" if argv[0] == sys.executable else "", "")
 
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}), \
@@ -2336,7 +2439,7 @@ class GoldenCopyTest(unittest.TestCase):
         # tree id the apply records for a repeat try. Not added by the kept dev server change.
         self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
-        self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
+        self.assertEqual(popen.call_args.args[0][:5], ["bash", str(hv.HERE / "web-overlay.sh"), "server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
         side.remember.assert_called_with(dev_server_starter_pid=4242)
 
@@ -3666,6 +3769,31 @@ class IsolatedHarnessTest(unittest.TestCase):
             state.write_text(json.dumps({"fakeHarness": True, "steps": [{"shot": "chat"}]}))
             with self.assertRaisesRegex(hv.Usage, "fakeHarness.*kit"):
                 hv.load_steps(str(state), None)
+
+
+    def test_a_look_flows_fake_harness_reaches_the_kit_without_a_steps_file(self):
+        # cmux#74932: a flow-picked look has no --state, so a flow's fakeHarness must come from the flow.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
+                                   env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
+            asked = []
+            fake = SimpleNamespace(normalize=lambda value: asked.append(value) or (dict(value) if value else None),
+                                   AGENT_PATH="tests/fake_agent.py", SIBLINGS=())
+            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            def prepare(env, bundle, capture, **kw):
+                config = capture / "settings.json"
+                config.write_text("{}")
+                env["CMUX_NEXT_CONFIG_FILE"] = str(config)
+                return prepared
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
+                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
+                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
+            with unittest.mock.patch.object(hv, "git", return_value="agent at head"):
+                hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake={"id": "claude"})
+            self.assertEqual(asked, [{"id": "claude"}])
+            self.assertEqual(json.loads((root / "capture/kit/fake_harness.json").read_text()), {"id": "claude"})
 
 
     def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):

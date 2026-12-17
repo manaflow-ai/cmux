@@ -21,7 +21,7 @@ private struct PermissionsOnboardingRow: View {
     var body: some View {
         if let variant = PermissionsOnboardingVariant(rawValue: value) {
             Button { shown = variant } label: {
-                SettingsLabel(verbatim: "Permissions Page…", symbol: "hand.raised",
+                SettingsLabel(verbatim: "Permissions Page…",
                               value: DevSwitch.onboardingPermissions.label(of: variant.rawValue))
             }
             .accessibilityIdentifier("settings.developer.permissionsPage")

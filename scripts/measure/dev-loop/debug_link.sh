@@ -11,9 +11,9 @@
 # Arms: DLC_LINK_ARMS, `;`-separated; each arm is `name=SETTING=VALUE,SETTING=VALUE` (no settings: the checkout's
 # own Debug settings), handed to reload.sh as CMUX_RELOAD_XCODEBUILD_SETTINGS. Default: below. Every
 # arm builds in one DerivedData, one after another on one Mac: a cold build first, then one switch build per arm
-# (its settings in place, not timed as a round), then N rounds of one private declaration appended to a leaf UI
-# file (CmuxNextDesign, which the app and most UI modules import) and a rebuild. Its interface does not change, so
-# the round is the floor a Swift UI edit pays: one module's compile, the framework's relink, embed, sign.
+# (its settings in place, not timed as a round), then N rounds appending a private file-scope declaration.
+# dev-loop-ceiling.sh OUT N debug_link compare-edits compares that edit with changing a literal inside
+# the existing private blur() body, both with the checkout's settings. Each arm starts from the original file.
 # Writes OUT/debug_link.json (schema dev-loop-ceiling/loop/v1) and OUT/debug_link-<arm>-<round>.log.
 set -uo pipefail
 
@@ -36,8 +36,18 @@ backup="$out/TitleRoll.swift.orig"
 # every swiftmodule, so a private edit may change what each importer of CmuxNextDesign sees and recompile them), and
 # explicit modules back on, the setting before reload.sh dropped it. Each build prints which targets re-ran
 # SwiftCompile (cascade.py tasks) and seconds per module from its activity log (cascade.py times).
-default_arms="base=;notest=ENABLE_TESTABILITY=NO;explicit=SWIFT_ENABLE_EXPLICIT_MODULES=YES,CLANG_ENABLE_EXPLICIT_MODULES=YES"
+# 2026-12-15 step 4342a8a2 (bb16edd, M4 Pro): base, ENABLE_TESTABILITY=NO and explicit modules each rebuilt the same
+# 83 Swift targets, ~8,510 SwiftCompile tasks, for one private line in CmuxNextDesign: every file of every
+# importer. These arms test the swift-driver's view of an upstream module: content hashes instead of mtimes
+# (-enable-incremental-file-hashing), and cross-module incremental builds, which put each module's dependency
+# graph in its swiftmodule so an importer recompiles only the files that use what changed. An item that starts
+# with "swift:" is a Swift compiler flag (CMUX_RELOAD_SWIFT_FLAGS). Each edit round also prints whether
+# CmuxNextDesign's swiftmodule, swiftdoc, abi.json and swiftsourceinfo bytes changed (cascade.py hashes).
+default_arms="base=;hash=swift:-enable-incremental-file-hashing;hashxmod=swift:-enable-incremental-file-hashing,swift:-enable-experimental-cross-module-incremental-build;hashxmodnotest=swift:-enable-incremental-file-hashing,swift:-enable-experimental-cross-module-incremental-build,ENABLE_TESTABILITY=NO"
 arms="${DLC_LINK_ARMS:-$default_arms}"
+if [[ "${DLC_LINK_COMPARE_EDITS:-0}" == 1 ]]; then
+  arms="base=;body="
+fi
 # Beside OUT, not in it: `cmux-ci run --artifact OUT` tars OUT's regular files, and a DerivedData is tens of GB.
 dd="$(dirname "$out")/$(basename "$out")-DerivedData"
 
@@ -55,13 +65,15 @@ rows="$out/debug_link.rows"
 : >"$rows"
 
 build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
-  local arm="$1" settings="" flags="" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc word
+  local arm="$1" settings="" flags="" swiftflags="" label="$3" log="$out/debug_link-$1-$3.log" t0 t1 rc word
   for word in $2; do
-    if [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
+    if [[ "$word" == swift:* ]]; then swiftflags+="${swiftflags:+ }${word#swift:}"
+    elif [[ "$word" == -* ]]; then flags+="${flags:+ }$word"; else settings+="${settings:+ }$word"; fi
   done
   : >"$log.start"
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" hashes "$dd" CmuxNextDesign >"$log.hashes" 2>/dev/null || true
   t0=$(/usr/bin/python3 -c 'import time; print(time.time())')
-  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" \
+  CMUX_RELOAD_XCODEBUILD_SETTINGS="$settings" CMUX_RELOAD_XCODEBUILD_FLAGS="$flags" CMUX_RELOAD_SWIFT_FLAGS="$swiftflags" \
     scripts/reload.sh --tag dlc-link --build-only --no-global-cli-links --derived-data "$dd" >"$log" 2>&1
   rc=$?
   t1=$(/usr/bin/python3 -c 'import time; print(time.time())')
@@ -82,6 +94,8 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
     /usr/bin/python3 -I "$here/debug_link/cascade.py" times "$alog" 12 || true
   fi
   rm -f "$log.start"
+  /usr/bin/python3 -I "$here/debug_link/cascade.py" hashes "$dd" CmuxNextDesign "$log.hashes" || true
+  rm -f "$log.hashes"
   return "$rc"
 }
 
@@ -100,7 +114,21 @@ for spec in "${arm_list[@]}"; do
   build "$arm" "$settings" switch || rc=1
   build "$arm" "$settings" noop || rc=1
   for ((i = 1; i <= n; i++)); do
-    printf '\nprivate let dlcDebugLinkEdit%s = %s\n' "$i" "$RANDOM" >>"$edited"
+    if [[ "${DLC_LINK_COMPARE_EDITS:-0}" == 1 && "$arm" == body ]]; then
+      # Always start from the backup. Refuse a stale edit site instead of timing a no-op.
+      /usr/bin/python3 -I - "$backup" "$edited" "$i" <<'PY' || exit 1
+from pathlib import Path
+import sys
+
+data = Path(sys.argv[1]).read_bytes()
+needle = b"kCIInputRadiusKey: 0]"
+if data.count(needle) != 1:
+    sys.exit("debug_link: expected one blur radius in TitleRoll.swift")
+Path(sys.argv[2]).write_bytes(data.replace(needle, b"kCIInputRadiusKey: " + sys.argv[3].encode() + b"]"))
+PY
+    else
+      printf '\nprivate let dlcDebugLinkEdit%s = %s\n' "$i" "$RANDOM" >>"$edited"
+    fi
     build "$arm" "$settings" "edit$i" || rc=1
   done
 done

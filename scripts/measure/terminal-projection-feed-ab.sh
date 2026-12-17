@@ -37,9 +37,16 @@ for line in sys.stdin:
         print(m["executable"])' "$t" | tail -n 1 | xargs -I{} cp {} "$out/$1-$t"
   done
 }
-# A fleet job's tree has no history: fetch the base commit.
-remote=origin; git remote get-url origin >/dev/null 2>&1 || remote=https://github.com/manaflow-ai/cmux.git
-git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth 1 "$remote" "$base"
+# Limit the fetch only in a shallow checkout. A full clone must keep its history.
+if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  remote=origin
+  git remote get-url origin >/dev/null 2>&1 || remote=https://github.com/manaflow-ai/cmux.git
+  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+    git fetch --no-recurse-submodules -q --depth 1 "$remote" "$base"
+  else
+    git fetch --no-recurse-submodules -q "$remote" "$base"
+  fi
+fi
 base="$(git rev-parse "$base^{commit}" 2>/dev/null || git rev-parse FETCH_HEAD)"
 build B
 trap restore EXIT

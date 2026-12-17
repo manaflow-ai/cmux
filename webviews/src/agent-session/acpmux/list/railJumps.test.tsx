@@ -86,6 +86,7 @@ const { turnView } = await import("../conversation/turns");
 const { bookmarksHeard, setBookmarkTransport } = await import("../threadMinimap/bookmarks");
 const { scrollRunning } = await import("../threadMinimap/scrollMotion");
 const { LANDING_OFFSET, ROW_PITCH, STEP_MS } = await import("../threadMinimap/model");
+const { THREAD_TOP } = await import("../transcript/RowFrame");
 const { TRANSCRIPT_ROW } = await import("../transcriptSelectors");
 const { promptIndexOf } = await import("../../../../test/support/promptIndex");
 const { railFrame } = await import("../../../../test/support/railFrame");
@@ -752,18 +753,18 @@ test("the first row of a far jump's window rests at the content's top, and stays
     later: promptIndexOf(chat(102, 20, now)),
     canLoadNewer: true,
   });
-  // The thread's padding (16 px) is all that lies over it: the landing's 35 px is out of reach. The view
+  // The thread's padding (THREAD_TOP) is all that lies over it: the landing's 35 px is out of reach. The view
   // rests at the loaded rows' top, under the room held for the twelve prompts before them (listOlderRoom.ts).
   const room = Number(view.scroller.querySelector<HTMLElement>(".acpmux-spacer")!.dataset.olderRoom);
   expect(room).toBeGreaterThan(0);
   expect(view.scroller.scrollTop).toBe(room);
-  expect(view.screenY("user-13")).toBe(16);
+  expect(view.screenY("user-13")).toBe(THREAD_TOP);
   release();
   await settle(8);
   await view.render({ rows: rowsOf(14, 6, now), earlier: promptIndexOf(chat(6, 0, now)) });
   await settle();
   expect(view.scroller.scrollTop).toBeGreaterThan(0);
-  expect(view.screenY("user-13")).toBe(16);
+  expect(view.screenY("user-13")).toBe(THREAD_TOP);
 });
 
 test("a pending tick (a prompt the chat's count names, with no index) lands in the commit that draws it", async () => {

@@ -38,7 +38,5 @@ export function EmptyState({
     const play = playNewChatEntrance(root.current, entranceOnMount.current);
     return () => play?.stop();
   }, []);
-  return (
-    <div ref={root} className="acpmux-empty" data-plain-new-chat="" />
-  );
+  return <div ref={root} className="acpmux-empty" data-plain-new-chat="" />;
 }
