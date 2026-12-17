@@ -22,8 +22,9 @@
 //! Each page follows the pane's own schedule (webviews hostRetry.ts): a refused or failed handshake
 //! asks again after a jittered wait starting at `RETRY_FIRST_MS` and doubling to `QUICK_RETRY_MAX_MS`
 //! for `QUICK_RETRY_WINDOW_MS`, then to 2 s; a lost connection reconnects after `lostRetryDelay`. A
-//! connect is the pane's (direct.ts `open`): `initialize`, then `_acpmux/status`, `session/list` and
-//! the chat's `_acpmux/attach` side by side. A page is usable when its attach answered with the
+//! connect is the pane's (direct.ts `open`): `initialize`, then `_acpmux/status`, the list's first
+//! page (`_acpmux/watch {limit: 200}`, sessionPages.ts `first`) and the chat's `_acpmux/attach` side
+//! by side. A page is usable when its attach answered with the
 //! chat's newest page and its model (`configOptions` category `model`): the composer's model pill
 //! has its live answer and the history is drawn.
 //!
@@ -31,11 +32,16 @@
 //! page (dials and handshakes), failures (a handshake that failed after the socket connected, a page
 //! not usable within `DEADLINE_S`), and the daemon's own ready time. `#[ignore]`: run it with
 //!
-//! `cargo test -p acpmux --release --test reconnect_bench -- --ignored --nocapture`
+//! `cargo test -p acpmux --release --features mimalloc-gnu --test reconnect_bench -- --ignored --nocapture`
+//!
+//! `mimalloc-gnu` gives a gnu build the allocator the musl packages ship (`src/main.rs`). On glibc's
+//! malloc the daemon's allocator lock dominated: restart at 60 pages was 346 ms p50 against 106 ms
+//! on mimalloc (2026-11-30). That measures the allocator, not the reconnect, so a gnu run without the
+//! feature fails, unless `ALLOCATOR=glibc` asks for that A/B on purpose.
 //!
 //! Knobs: `PAGES` (default 60), `CHATS` (default 60), `TURNS` (default 1000), `ROUNDS` (default 3),
 //! `CASES` (default `cold,restart,update`), `DEADLINE_S` (default 60), `DAEMON_LOG` (a file for the
-//! daemons' debug logs).
+//! daemons' debug logs), `ALLOCATOR=glibc` (run a gnu build on glibc's malloc anyway).
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
@@ -49,6 +55,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
     "CASES",
     "DEADLINE_S",
     "DAEMON_LOG",
+    "BENCH_DIR",
 ]);
 
 use acpmux::god_fixture;
@@ -375,6 +382,12 @@ fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Va
 #[ignore = "bench: cargo test -p acpmux --release --test reconnect_bench -- --ignored --nocapture"]
 fn chat_pages_reconnect_to_the_agent_service() {
     let _ = HERMETIC;
+    let shipped = cfg!(any(target_env = "musl", feature = "mimalloc-gnu"));
+    assert!(
+        shipped || std::env::var("ALLOCATOR").as_deref() == Ok("glibc"),
+        "this daemon runs on glibc's malloc, not the allocator the packages ship: run with \
+         `--features mimalloc-gnu`, or set ALLOCATOR=glibc for that A/B on purpose"
+    );
     let pages = env_or("PAGES", 60) as usize;
     let chats_n = env_or("CHATS", 60) as usize;
     let turns = env_or("TURNS", 1000) as usize;
@@ -383,7 +396,12 @@ fn chat_pages_reconnect_to_the_agent_service() {
     let cases = std::env::var("CASES").unwrap_or_else(|_| "cold,restart,update".into());
     let cases: Vec<&str> = cases.split(',').map(str::trim).filter(|c| !c.is_empty()).collect();
 
-    let dir = cmux_unix_socket::short_test_dir("amx-rcb");
+    // `BENCH_DIR=folder`: the scratch home there instead of /tmp (a host whose /tmp the store's
+    // ancestor check refuses, such as a user namespace where host root shows as the overflow uid).
+    let dir = match std::env::var_os("BENCH_DIR") {
+        Some(root) => tempfile::Builder::new().prefix("rcb").tempdir_in(root).unwrap(),
+        None => cmux_unix_socket::short_test_dir("amx-rcb"),
+    };
     let scratch = dir.path().to_path_buf();
     let home = scratch.join("h");
     std::fs::create_dir_all(&home).unwrap();

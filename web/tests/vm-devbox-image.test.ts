@@ -1123,8 +1123,8 @@ test "$daemon_pid" = fixture
   });
 
   test("agent config exports the platform CA to Node only when the file exists", async () => {
-    // Freestyle installs freestyle-tls.crt; an own host's cmux-vmd --edge
-    // writes cmux-vmd-edge.crt (#67740). Node trusts the first one present.
+    // Freestyle installs freestyle-tls.crt; other hosts install the second
+    // file. Node trusts the first one present.
     const caDir = "/usr/local/share/ca-certificates/";
     const freestyle = "freestyle-tls.crt";
     const ownHost = "cmux-vmd-edge.crt";
@@ -1921,7 +1921,9 @@ test "$daemon_pid" = fixture
       writeFileSync(held, '{"crossSessionInbound":"hold"}');
       const hooks = path.join(root, "hooks/settings.json");
       mkdirSync(path.dirname(hooks));
-      writeFileSync(hooks, '{"hooks":{"Stop":[]}}', { mode: 0o644 });
+      writeFileSync(hooks, '{"hooks":{"Stop":[]}}');
+      // writeFileSync's mode is masked by the runner's umask (027 on some pool runners gave 0o640): set it outright.
+      chmodSync(hooks, 0o644);
       const fresh = path.join(root, "fresh/.claude/settings.json");
       const result = await runChild("python3", ["-I", path.join(templateDir, "claude-onboarding.py"), "--settings-default", refused, held, hooks, fresh], { timeout: 10_000 });
       expect(result.status).toBe(0);

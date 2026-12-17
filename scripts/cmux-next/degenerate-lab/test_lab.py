@@ -131,6 +131,12 @@ class Jobs(unittest.TestCase):
         self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
         self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
 
+    def test_a_panic_message_outside_the_log_tail_is_kept(self):
+        """Run 47244232091: the restart gate's message (restart_ms, split) sat before 30 lines of daemon log."""
+        msg = 'Daemon restart -> chat attach exceeded 2 s: 4229 ms; split={"shutdownMs":1473}'
+        log = "\n".join(["thread 'god' panicked at tests/god_daemon.rs:1379:9:", msg] + ["daemon log"] * 60)
+        self.assertIn(msg, lab.failure_lines(101, log))
+
     def test_a_killed_compiler_names_its_signal(self):
         """Runs 46145570589, 46148652685: rustc was SIGKILLed and the job log showed only warnings."""
         died = ("  process didn't exit successfully: `/home/runner/.rustup/toolchains/x/bin/rustc --crate-name acpmux "
@@ -150,18 +156,41 @@ class Jobs(unittest.TestCase):
         # A bench that outgrows the headroom must lose the hog, not the CI runner (webview-x0.1-mem ended as
         # "the runner has received a shutdown signal", run 46338597157).
         held = lab.Load("mem", 1, 0)
-        real = lab.meminfo
+        real, real_scope = lab.meminfo, lab.hog_scope
         lab.meminfo = lambda field: (64 << 20) if field == "MemAvailable" else 0
+        lab.hog_scope = lambda: []
         try:
             held.start()
         finally:
-            lab.meminfo = real
+            lab.meminfo, lab.hog_scope = real, real_scope
         hog = held.procs[0]
         self.assertEqual(open(f"/proc/{hog.pid}/oom_score_adj").read().strip(), "1000")
         os.kill(hog.pid, signal.SIGKILL)
         hog.wait()
         held.stop()
         self.assertTrue(held.detail.get("hogOomKilled"))
+
+    def test_the_mem_hog_runs_in_its_own_scope_where_systemd_and_sudo_allow(self):
+        # Its OOM kill counts against the cgroup it sits in: in the runner's unit (OOMPolicy=stop) it stopped the
+        # runner (daemon-x1-mem, run 46536891430). Its own scope, at OOMPolicy=continue, loses only the hog.
+        scope = lab.hog_scope()
+        if scope:
+            self.assertEqual(scope[:4], ["sudo", "-n", "systemd-run", "--scope"])
+            self.assertIn("OOMPolicy=continue", scope)
+            self.assertIn(f"--uid={os.getuid()}", scope)
+            self.assertEqual(scope[-1], "--")
+            held = lab.Load("mem", 1, 0)
+            real = lab.meminfo
+            lab.meminfo = lambda field: (64 << 20) if field == "MemAvailable" else 0
+            try:
+                held.start()
+            finally:
+                lab.meminfo = real
+            self.assertTrue(held.detail["ownScope"])
+            held.stop()
+            self.assertFalse(held.detail.get("hogOomKilled"))
+        else:
+            self.assertEqual(scope, [])
 
     def test_the_cpu_load_yields_to_the_daemon(self):
         # At nice 0 the 100 workers took 11/12 of every CPU and the restart a person waits on took 6.2 s
@@ -284,17 +313,89 @@ class PrivateTmp(unittest.TestCase):
                 self.assertIn("owned by uid", lab.ancestor_refused(Path(d)) or "")
         finally:
             lab.os.getuid = real
+        real_mkdtemp = tempfile.mkdtemp
+        tried = []
+
+        def mkdtemp(*args, **kwargs):
+            tried.append(str(kwargs.get("dir")))
+            return real_mkdtemp(*args, **kwargs)
+
         with tempfile.TemporaryDirectory() as d:
             calls = []
             orig = lab.ancestor_refused
             lab.ancestor_refused = lambda p: calls.append(p) or "owned by uid 1"
+            tempfile.mkdtemp = mkdtemp
             try:
                 got = lab.private_tmp(Path(d) / "out")
             finally:
+                tempfile.mkdtemp = real_mkdtemp
                 lab.ancestor_refused = orig
-            self.assertEqual(got.parent, Path("/tmp"))
+            # /tmp first; a host whose /tmp refuses mkdir is the next test's.
+            self.assertEqual(tried[0], "/tmp")
+            if os.access("/tmp", os.W_OK | os.X_OK):
+                self.assertEqual(got.parent, Path("/tmp"))
+            else:
+                self.assertEqual(str(got.parent), tried[-1])
             self.assertEqual(got.stat().st_mode & 0o777, 0o700)
             got.rmdir()
+
+    def test_a_refused_tmp_moves_to_another_private_folder(self):
+        """Nightly-next run 48693603497 (fixtures-x0.1-idle): the runner's /tmp refused mkdir, so the
+        fallback raised PermissionError instead of finding a folder the store takes."""
+        real_mkdtemp = tempfile.mkdtemp
+        tried = []
+
+        def mkdtemp(*args, **kwargs):
+            where = kwargs.get("dir")
+            tried.append(str(where))
+            if str(where) == "/tmp":
+                raise PermissionError(13, "Permission denied", "/tmp/degenerate-lab-x")
+            return real_mkdtemp(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as d:
+            orig = lab.ancestor_refused
+            lab.ancestor_refused = lambda p: "owned by uid 1"
+            tempfile.mkdtemp = mkdtemp
+            try:
+                got = lab.private_tmp(Path(d) / "out")
+            finally:
+                tempfile.mkdtemp = real_mkdtemp
+                lab.ancestor_refused = orig
+            self.assertEqual(tried[0], "/tmp")
+            self.assertNotEqual(got.parent, Path("/tmp"))
+            self.assertTrue(got.is_dir())
+            self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(got.name.startswith("degenerate-lab-"))
+            got.rmdir()
+
+
+
+class MemHogShare(unittest.TestCase):
+    """2026-12-10: the `mem` load held 545 GB of a shared 1 TiB host. The hog presses on the job's own share only."""
+
+    def test_a_vm_job_keeps_the_whole_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(lab.own_memory_share(64 << 30, Path(tmp), cpus=8, pinned=8), 64 << 30)
+
+    def test_a_pinned_job_on_a_shared_host_takes_its_cpu_share(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(lab.own_memory_share(800 << 30, Path(tmp), cpus=128, pinned=8), 50 << 30)
+
+
+class WorkflowRust(unittest.TestCase):
+    """The webview part builds webviews, whose postinstall compiles githubRefs.wasm.ts from cmux-tui crate
+    cmux-github-refs (scripts/gen-github-refs-wasm.mjs). A runner without rustup skipped it under --best-effort
+    and the bench's vite build then failed "Could not resolve './githubRefs.wasm'" (run 48693603497, jobs
+    webview-x0.1-idle and webview-x0.1-cpu on two hosts with no rustup)."""
+
+    def test_webview_part_sets_up_rust_with_the_wasm_target(self):
+        workflow = (HERE.parents[2] / ".github" / "workflows" / "cmux-next-degenerate-lab.yml").read_text(encoding="utf-8")
+        steps = workflow.split("\n      - ")
+        rust = [s for s in steps if "uses: ./.github/actions/setup-cmux-tui-rust" in s]
+        self.assertTrue(rust, "the lab sets up the pinned Rust toolchain")
+        webview = [s for s in rust if "'webview'" in s.split("uses:", 1)[0]]
+        self.assertTrue(webview, "a Rust setup step runs for the webview part")
+        self.assertIn("wasm32-unknown-unknown", webview[0])
 
 
 if __name__ == "__main__":

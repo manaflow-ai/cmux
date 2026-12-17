@@ -1,5 +1,8 @@
 import { seedLastPicks } from "./lastPick";
+import { readStartAs, type ChatStartPick } from "./chatStartPick";
 import { seedCloudLastPick } from "./cloudLastPick";
+import { seedNewChatModes } from "./newChatMode";
+import { seedAddedRepos } from "./addedRepos";
 import type { AcpmuxSnapshot } from "./model";
 import { MAX_NEW_TAB_ENTRIES, omnibarContext, type OmnibarContext, type OmnibarRow } from "./omnibar";
 import {
@@ -82,8 +85,6 @@ export type NewTabHost = {
   /// Host-scanned project folders, listed before session-derived ones.
   projects?: string[];
   omnibar?: OmnibarContext;
-  /// Workspace tabs a split's page offers to move into its pane (cx-jfo7).
-  openTabs?: OmnibarContext["tabs"];
   /// Debug Settings `newTab.layout`: "b" one-input screen (default), "a" Terminal | Browser | Agent page, kept until B passes dogfood (Q6).
   layout: "a" | "b";
   /// Extension drawn in the slot over the composer (`tabs.newTabApp`: app id with `cmux.newtab/1`, newtab/NewTabAppSlot.tsx); unset leaves the slot out. Never replaces the page.
@@ -114,6 +115,12 @@ export type NewTabHost = {
   suggestionOrder?: SuggestionOrder;
   /// Where the new chat starts as the app knows it (AgentPaneNewTabStart); drawn on the first frame, replaced by the store's answer only if different.
   start?: NewTabStart;
+  /// The chat a split left (Cmd+D, Cmd+Shift+D; AgentPaneNewTab `startAs`, chatStartPick.ts): the page starts on its agent, model and place.
+  startAs?: ChatStartPick;
+  /// true: parked New Tab spare (`NewTabSparePool`); stays hidden until adopted.
+  parked?: boolean;
+  /// true: one-time post-onboarding inline agent setup rows below the composer.
+  postOnboardingAgents?: boolean;
 };
 
 /// A new chat's start: its folder, or none with Choose Folder… offered.
@@ -144,6 +151,10 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   seedLastPicks(object.lastPicks);
   // Cloud's bucket rides in the same blob (AgentPaneLastPicks `cloud`, cloudLastPick.ts).
   seedCloudLastPick((object.lastPicks as { cloud?: unknown } | undefined)?.cloud);
+  // The permission modes last picked for new chats ride there too (AgentPaneLastPicks `newChatModes`).
+  seedNewChatModes((object.lastPicks as { newChatModes?: unknown } | undefined)?.newChatModes);
+  // And the GitHub repositories added as projects, for the folder menu (AgentPaneLastPicks `addedRepos`).
+  seedAddedRepos((object.lastPicks as { addedRepos?: unknown } | undefined)?.addedRepos);
   // Chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
   seedWarmNewTab(object.warm);
   const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<
@@ -156,10 +167,10 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   const cwd =
     typeof object.cwd === "string" ? object.cwd : typeof handshake.cwd === "string" ? handshake.cwd : undefined;
   const omnibar = omnibarContext(object.omnibar);
-  const openTabs = Array.isArray(object.openTabs) ? omnibarContext({ tabs: object.openTabs })?.tabs : undefined;
   const template = parseNewTabTemplate(object.template);
   const order = suggestionOrder(object.suggestionOrder);
   const start = readNewTabStart(object.start);
+  const startAs = readStartAs(object.startAs);
   return {
     hotkeys,
     initialKind,
@@ -168,7 +179,6 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(typeof object.location === "string" && object.location ? { location: object.location } : {}),
     ...(typeof object.draft === "string" && object.draft.trim() ? { draft: object.draft } : {}),
     ...(omnibar ? { omnibar } : {}),
-    ...(openTabs?.length ? { openTabs } : {}),
     ...(Array.isArray(object.projects)
       ? {
           projects: object.projects
@@ -197,6 +207,9 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
     ...(object.allChats === false ? { allChats: false as const } : {}),
     ...(order ? { suggestionOrder: order } : {}),
     ...(start ? { start } : {}),
+    ...(startAs ? { startAs } : {}),
+    ...(object.parked === true ? { parked: true } : {}),
+    ...(object.postOnboardingAgents === true ? { postOnboardingAgents: true } : {}),
   };
 }
 

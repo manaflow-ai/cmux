@@ -155,7 +155,7 @@ export function ModelEndpointForm({
     savingNow.current = true;
     setSaving(true);
     setFailure(null);
-    try {
+    const execute = async () => {
       await service.addBackend({
         ...modelEndpointBackend(
           {
@@ -175,28 +175,31 @@ export function ModelEndpointForm({
       });
       await store.refreshModels();
       onDone();
-    } catch (error) {
-      const code = (error as { code?: string } | null)?.code;
-      const message = failureText(error);
-      const regionName = selectedRegion ? t(selectedRegion.label) : regionOrResource;
-      if (code === "cmux.agents.endpoint_check" && regionName && /HTTP 40[13]/.test(message)) {
-        setFailure(t("settingsWindow.models.endpoint.regionKeyRefused", regionName));
-      } else if (
-        code === "cmux.agents.invalid" ||
-        code === "cmux.protocol.invalid_params" ||
-        code === "cmux.agents.secret_inline"
-      ) {
-        setFailure(t("settingsWindow.models.endpoint.invalidConnection"));
-      } else if (code === "cmux.agents.failed" || code === "cmux.agents.not_found") {
-        setFailure(t("settingsWindow.models.endpoint.saveFailed"));
-      } else {
-        setFailure(message);
-      }
-      next.refresh();
-    } finally {
-      savingNow.current = false;
-      setSaving(false);
-    }
+    };
+    return execute()
+      .catch((error) => {
+        const code = (error as { code?: string } | null)?.code;
+        const message = failureText(error);
+        const regionName = selectedRegion ? t(selectedRegion.label) : regionOrResource;
+        if (code === "cmux.agents.endpoint_check" && regionName && /HTTP 40[13]/.test(message)) {
+          setFailure(t("settingsWindow.models.endpoint.regionKeyRefused", regionName));
+        } else if (
+          code === "cmux.agents.invalid" ||
+          code === "cmux.protocol.invalid_params" ||
+          code === "cmux.agents.secret_inline"
+        ) {
+          setFailure(t("settingsWindow.models.endpoint.invalidConnection"));
+        } else if (code === "cmux.agents.failed" || code === "cmux.agents.not_found") {
+          setFailure(t("settingsWindow.models.endpoint.saveFailed"));
+        } else {
+          setFailure(message);
+        }
+        next.refresh();
+      })
+      .finally(() => {
+        savingNow.current = false;
+        setSaving(false);
+      });
   };
 
   return (
@@ -216,6 +219,7 @@ export function ModelEndpointForm({
           <Input
             className="field"
             type="text"
+            placeholder={provider.id === "endpoint" ? "e.g. Local vLLM" : undefined}
             value={name}
             maxLength={64}
             disabled={busy}
@@ -277,7 +281,7 @@ export function ModelEndpointForm({
             aria-describedby={showUrlProblem ? urlDescription : undefined}
             className="field"
             type="url"
-            placeholder={provider.urlHint}
+            placeholder={provider.urlHint ?? (provider.id === "endpoint" ? "https://api.example.com/v1" : undefined)}
             value={base}
             spellCheck={false}
             autoComplete="off"
@@ -315,7 +319,11 @@ export function ModelEndpointForm({
               ? "settingsWindow.models.key.field"
               : "settingsPage.agents.endpoint.apiKeyOptional",
         )}
-        placeholder={original ? undefined : providerCredentials(provider).placeholder}
+        placeholder={
+          original
+            ? undefined
+            : (providerCredentials(provider).placeholder ?? (provider.id === "endpoint" ? "e.g. sk-…" : undefined))
+        }
         help={original?.signedIn && sameUrl ? t("settingsWindow.models.key.keep") : undefined}
         value={key}
         disabled={busy}
@@ -358,7 +366,9 @@ export function ModelEndpointForm({
                 className="field"
                 type="text"
                 value={manual}
-                placeholder={cloudflare ? "vendor/model" : undefined}
+                placeholder={
+                  cloudflare ? "vendor/model" : provider.id === "endpoint" ? "e.g. llama-3.3-70b" : undefined
+                }
                 disabled={busy}
                 aria-invalid={invalidModel || duplicateModel || undefined}
                 aria-describedby={invalidModel || duplicateModel ? modelDescription : undefined}

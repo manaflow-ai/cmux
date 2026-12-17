@@ -41,7 +41,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentPageStaysInWindowTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BackgroundAccessoryPolicyTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BrowserEngineStateRestoreTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClearBrowsingDataTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMoveTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdNSlowDaemonKeepsWorkspaceTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdTSpamKeepsNewTabsTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
@@ -216,7 +215,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabRapidPairTests.swift	sleep-
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperTests.swift	sleep-then-assert	debt from #32384 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/ChiefOwnerEnvironmentLazyTests.swift	sleep-then-assert	debt from #33231 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/TerminalAttachVisibilityWireTests.swift	sleep-then-assert	debt from #32518 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
-tests/test_ci_fast_checks_runner.py	assert-on-duration	debt from #33652 (landed while this step was red on the base); assert the overlap by events, not elapsed time
 tests/test_scroll_measurement_metrics.py	assert-on-duration	debt from #33471 (landed while this step was red on the base); a fixture metric, not a wall-clock bound, but the rule cannot tell
 webviews/test/inbox-sender-mark.test.tsx	sleep-then-assert	debt from #32892 (landed while this step was red on the base); await the render, not a zero-delay timer
 webviews/test/sent-video-tile.test.tsx	sleep-then-assert	debt from #32697 (landed while this step was red on the base); await the render, not a zero-delay timer
@@ -370,7 +368,6 @@ tests/test_ci_step_table.py	assert-on-duration	the bound is the behavior under t
 tests/test_generated_files_guard.py	assert-on-duration	the bound is the behavior under test: two checks with their own 1 s try and 2 s retry must share one budget, 6 s serial against a 4.5 s bound
 webviews/test/history-page-pending.test.tsx	sleep-then-assert	setTimeout(0) inside act() is one macrotask turn that lets the pushed history reply render, not a wait for time to pass
 scripts/cmux-next/tests/lib/git-fixture.sh	exit-trap-reraise-order	debt: the fixture composes its own EXIT trap with the caller's saved one; check the re-raise order against the rule
-scripts/cmux-next/tests/test_bundle_size_pr.py	git-temp-repo-maintenance	debt: a throwaway temp repo of a few commits; move it onto tests/git_fixture_env
 scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-write-without-fixture	debt: a throwaway temp repo that sets maintenance.auto and gc.auto off itself; move it onto tests/git_fixture_env
 scripts/cmux-next/tests/test_ffi_caller_ratchet.py	git-fixture-env-dropped	debt: it drops GIT_* so a hook's GIT_DIR cannot point git at the outer repo; move it onto tests/git_fixture_env
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/UpdateReadyCardLayoutTests.swift	assert-on-duration	a constant check, not a timing: the card's notesOpenDelay must stay at least 400 ms so a pass over the card opens no popup
@@ -406,3 +403,13 @@ webviews/test/feed-diff-visible-only.test.tsx	sleep-then-assert	a zero-delay mac
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/NoBounceSpringsTests.swift	assert-on-duration	a.duration is the CAKeyframeAnimation's configured length, not a measured time; nothing here reads a clock
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerSendPrepTests.swift	sleep-then-assert	debt (847a5968a00): the 400 ms wait proves a dropped render never happens (a negative check); a slow runner only lengthens the window; move to a drain signal
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchFilesHostTests.swift	sleep-then-assert	debt (03335b86d87): the 500 ms wait proves an unrelated host is never watched (a negative check); a slow runner only lengthens the window; move to a watch-tick signal
+Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStreamingPerfTests.swift	unbounded-wait-poll	index-driven token loop that ends when the tokens run out; the pause is the pacing, not a wait on a condition
+ios/CmuxiOS/Sources/CmuxiOSApp/Debug/NetLab.swift	unbounded-wait-poll	debug tool run loop ended by its own stop flag, not a test wait
+scripts/cmux-next/media/encode-clip.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/fuzz/macos-matrix/onboarding/vmeye.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/measure/composer-drop-latency.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure and a live-count drain in a measurement script, not a test wait
+scripts/measure/itp-recorder.swift	unbounded-wait-poll	recorder loop ended by a stop request, not a test wait
+scripts/measure/launch-premain.swift	unbounded-wait-poll	loop bounded by a 5000 ms clock read through now()
+scripts/measure/launch-ready.swift	unbounded-wait-poll	measurement poll of a live process, ended by the process; not a test wait
+scripts/measure/make-gif-mem-clip.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/mobile-bench/mac/mbcap.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait

@@ -115,7 +115,7 @@ driver_args=()
 driver_bins=()
 driver_pairs=()
 names=()
-[[ -n "$drivers" ]] && IFS=',' read -r -a names <<<"$drivers"
+[[ -n "$drivers" ]] && IFS=',' read -r -a names < <(printf '%s\n' "$drivers")
 for name in ${names[@]+"${names[@]}"}; do
   [[ -n "$name" ]] || continue
   dir="$work/drivers/$name"
@@ -284,7 +284,7 @@ app = os.path.join(sys.base_prefix, "Resources/Python.app/Contents/MacOS/Python"
 print(exe, *([app] if os.path.exists(app) else []))') ${driver_bins[@]+"${driver_bins[@]}"} ||
     echo "CU-DRIVER-EVAL-ERROR the grant command exited $?"
 }
-granted() { grep -q '"accessibility":true' <<<"$grants" && grep -q '"post_event":true' <<<"$grants"; }
+granted() { grep -q '"accessibility":true' < <(printf '%s\n' "$grants") && grep -q '"post_event":true' < <(printf '%s\n' "$grants"); }
 if [[ -n "${CU_DRIVER_EVAL_GRANT:-}" ]]; then
   echo "CU-DRIVER-EVAL-STAGE grant"
   grant
@@ -320,7 +320,7 @@ fi
 if [[ -n "$arena" ]]; then
   echo "CU-DRIVER-EVAL-STAGE arena"
   harness_args=()
-  IFS=',' read -r -a harnesses <<<"$harness"
+  IFS=',' read -r -a harnesses < <(printf '%s\n' "$harness")
   for h in ${harnesses[@]+"${harnesses[@]}"}; do [[ -n "$h" ]] && harness_args+=(--harness "$h"); done
   [[ ${#harness_args[@]} -gt 0 ]] || { finish "arena: no harness= given"; exit 4; }
   PATH="/opt/homebrew/bin:$PATH" python3 -I "$here/arena/arena.py" run --arms "$work/arena/arms.json" ${harness_args[@]+"${harness_args[@]}"} \
@@ -334,7 +334,7 @@ fi
 if [[ -n "$bench" ]]; then
   echo "CU-DRIVER-EVAL-STAGE bench-v2 $bench"
   waive_args=()
-  IFS=';' read -r -a waivers <<<"$waive"
+  IFS=';' read -r -a waivers < <(printf '%s\n' "$waive")
   for regex in ${waivers[@]+"${waivers[@]}"}; do [[ -n "$regex" ]] && waive_args+=(--waive "$regex"); done
   "$bench_python" -I "$here/bench_v2.py" --bench "$macos_bench" --work "$bench_dir/work" --build-dir "$bench_dir/build" \
     --out "$out/bench-v2" ${bench_args[@]+"${bench_args[@]}"} ${waive_args[@]+"${waive_args[@]}"} --mode "$bench" --condition "$condition" \

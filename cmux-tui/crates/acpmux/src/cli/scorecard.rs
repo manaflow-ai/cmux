@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(clap::Args, Debug, Clone, Default)]
@@ -158,8 +158,10 @@ fn text(args: &ScorecardArgs, a: &Value) -> String {
             for s in a["sessions"].as_array().into_iter().flatten().take(args.limit) {
                 let name = s["name"].as_str().unwrap_or("?");
                 let id = s["id"].as_str().unwrap_or("");
-                let label: String =
-                    format!("{} {}", &id[..id.len().min(8)], name).chars().take(24).collect();
+                let label: String = format!("{} {}", super::utf8_slice::short_id(id), name)
+                    .chars()
+                    .take(24)
+                    .collect();
                 out.push_str(&line(&label, s));
             }
         }

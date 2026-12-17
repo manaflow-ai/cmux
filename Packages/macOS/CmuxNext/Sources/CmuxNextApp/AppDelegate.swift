@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAgentIntegrations
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCompat
@@ -43,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Cleanup deferred until the launch settles (injected; tests pass their own).
     private let launchCleanup: LaunchCleanup
     /// The app's blocking-work lanes and the last quit's pages and composers, read on them since `main`; stage 0's window (LaunchShell), planned there.
-    private let launchReads: (work: BackgroundWork, images: AgentPaneLaunchImages, wake: AgentPaneRelaunchWake, chromium: CEFLaunchPrefetch, shell: LaunchShell)
+    private let launchReads: (work: BackgroundWork, images: AgentPaneLaunchImages, wake: AgentPaneRelaunchWake, chromium: CEFLaunchPrefetch, shell: LaunchShell, debugTunables: Task<TunableStore.LaunchRead?, Never>, sidebarSnapshot: Task<SidebarSnapshotDocument?, Never>, keptChatFaces: Task<KeptChatFaces?, Never>)
     /// Set in applicationDidFinishLaunching; nil before it (no IUO).
     private var services: AppServices?
     private let openedURLs = OpenedURLDelivery()
@@ -68,10 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ghosttyConfigLiveReload: GhosttyConfigLiveReload?
     /// The system's handler for other apps' sign-ins (`WebAuthSessionHandler`, which owns their broker).
     private var webAuthHandler: WebAuthSessionHandler?
+    private var immersiveLaunchCurtain: ImmersiveLaunchCurtain?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app")
 
     init(environment: AppEnvironment,
-         launchReads: (work: BackgroundWork, images: AgentPaneLaunchImages, wake: AgentPaneRelaunchWake, chromium: CEFLaunchPrefetch, shell: LaunchShell),
+         launchReads: (work: BackgroundWork, images: AgentPaneLaunchImages, wake: AgentPaneRelaunchWake, chromium: CEFLaunchPrefetch, shell: LaunchShell, debugTunables: Task<TunableStore.LaunchRead?, Never>, sidebarSnapshot: Task<SidebarSnapshotDocument?, Never>, keptChatFaces: Task<KeptChatFaces?, Never>),
          cloudEnvironment: Task<CloudEnvironmentBootstrap.LaunchRead, any Error>, launchSnapshot: Task<LaunchSnapshotRead, Never>, settingsRead: Task<SettingsController.LaunchRead, Never>, launchCleanup: LaunchCleanup = LaunchCleanup()) {
         self.environment = environment; self.cloudEnvironment = cloudEnvironment; self.launchSnapshot = launchSnapshot; self.settingsTask = settingsRead
         self.launchReads = launchReads; self.launchCleanup = launchCleanup; DebugTimings.markLaunch("main.delegate.fields") // after the stored properties' initial values
@@ -84,40 +86,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
-        // task-owner: cloudBootstrap; awaits stage 0's frame, then the CLI read `main` started (its cancel kills that CLI) before services, then the cache refresh after the first frame, cancelled at termination.
+    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); AgentHome.warmInBackground() // the account folders' canonical forms, read off the main thread before a pane asks (#79960)
+        if environment.immersiveOnboarding, immersiveLaunchCurtain == nil { let c = ImmersiveLaunchCurtain(); c.show(); immersiveLaunchCurtain = c }
+        launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
+        // task-owner: cloudBootstrap; awaits the CLI read `main` started (its cancel kills that CLI) and starts daemon prestart in parallel with stage 0's frame, then finishes launching and refreshes the cache after launch settles, cancelled at termination.
         cloudBootstrap = Task { [weak self, cloudEnvironment] in
-            guard let self, let settingsTask else { return }; await launchReads.shell.framed()
-            let read = await launchSnapshot?.value ?? LaunchSnapshotRead(snapshot: nil, kind: .unknown); launchSnapshot = nil; self.settingsTask = nil; DebugTimings.markLaunch("app.launch_snapshot_awaited"); if read.snapshot == nil { DebugTimings.markLaunch("launch.no_snapshot") }  // suspends for the read; the daemon's start reads no file. No snapshot: maybe the bare launch (piece 8); `read.kind` says whether it is
+            guard let self, let settingsTask else { return }; self.settingsTask = nil; var cloudRefresh: (@Sendable () async -> Void)?
             do {
                 let (selection, refresh) = try await withTaskCancellationHandler { try await cloudEnvironment.value } onCancel: { cloudEnvironment.cancel() }
                 try Task.checkCancellation(); DebugTimings.markLaunch("cloud_env.awaited"); DebugTimings.markLaunch("app.cloud_env_awaited") // app.*: the launch-tti line keeps it (KEPT_MARK_PREFIXES)
-                environment.cloudConfiguration = CloudConfiguration.from(selection: selection, isDebugBuild: ControlService.isDebugBuild)
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_RUNTIME"] = "1"
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_ENV"] = selection.name
-                environment.terminalEnvironment["CMUX_NEXT_CLOUD_BACKEND"] = selection.apiOrigin.absoluteString
-                environment.terminalEnvironment["CMUX_PLATFORM_ORIGIN"] = selection.platformOrigin.absoluteString
-                let settings = await settingsTask.value; DebugTimings.markLaunch("app.settings_awaited"); try await finishLaunching(read, settings: settings); await firstFrame.opened(); await refresh()
+                environment.cloudConfiguration = CloudConfiguration.from(selection: selection, isDebugBuild: ControlService.isDebugBuild); cloudRefresh = refresh
+                environment.terminalEnvironment["CMUX_NEXT_CLOUD_RUNTIME"] = "1"; environment.terminalEnvironment["CMUX_NEXT_CLOUD_ENV"] = selection.name
+                environment.terminalEnvironment["CMUX_NEXT_CLOUD_BACKEND"] = selection.apiOrigin.absoluteString; environment.terminalEnvironment["CMUX_PLATFORM_ORIGIN"] = selection.platformOrigin.absoluteString
             } catch {
                 guard !Task.isCancelled else { return }
                 logger.error("Cloud environment bootstrap failed: \(String(describing: error), privacy: .public)")
-                // Keep the native app and local daemon usable when client-config is
-                // unavailable. Never fall back to classic or pass a stale NEXT
-                // backend to a daemon started from this launch.
-                environment.cloudConfiguration = .unavailable
-                for key in LaunchIdentity.cloudSelectionKnobs + ["CMUX_PLATFORM_ORIGIN"] {
-                    environment.terminalEnvironment.removeValue(forKey: key)
-                }
-                DebugTimings.markLaunch("app.cloud_env_failed"); let settings = await settingsTask.value; DebugTimings.markLaunch("app.settings_awaited"); try? await finishLaunching(read, settings: settings) // only cancellation throws; Quit must not resume startup
+                environment.cloudConfiguration = .unavailable; for key in LaunchIdentity.cloudSelectionKnobs + ["CMUX_PLATFORM_ORIGIN"] { environment.terminalEnvironment.removeValue(forKey: key) }
+                DebugTimings.markLaunch("app.cloud_env_failed")
             }
+            let preparedDaemon = DaemonService.prestart(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment, terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }), resolvesShellIntegration: environment.resolvesShellIntegration, echoesPlacementShift: true)
+            await launchReads.shell.framed()
+            let read = await launchSnapshot?.value ?? LaunchSnapshotRead(snapshot: nil, kind: .unknown); launchSnapshot = nil; DebugTimings.markLaunch("app.launch_snapshot_awaited"); if read.snapshot == nil { DebugTimings.markLaunch("launch.no_snapshot") }
+            let settings = await settingsTask.value, debugTunables = await launchReads.debugTunables.value, preloadedSidebar = await launchReads.sidebarSnapshot.value, preloadedFaces = await launchReads.keptChatFaces.value; DebugTimings.markLaunch("app.settings_awaited")
+            guard !Task.isCancelled else { preparedDaemon.cancel(); Task { await preparedDaemon.value?.cancel() }; return }
+            if (try? await finishLaunching(read, settings: settings, debugTunables: debugTunables, preloadedSidebar: preloadedSidebar, preloadedFaces: preloadedFaces, preparedDaemon: preparedDaemon)) != nil, let cloudRefresh { await launchSettle.settled(within: .seconds(5)); if !Task.isCancelled { await cloudRefresh() } }
             cloudBootstrap = nil
         }
     }
 
-    private func finishLaunching(_ launch: LaunchSnapshotRead, settings: SettingsController.LaunchRead) async throws { let launchSnapshot = launch.snapshot; try await LaunchTestDelay.atLaunch { DebugTimings.markLaunch($0) } // launch-tti.sh control=MS: a known wait before any window
-        let preparedDaemon = DaemonService.prestart(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment,
-            terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
-            resolvesShellIntegration: environment.resolvesShellIntegration, echoesPlacementShift: true)
+    private func finishLaunching(_ launch: LaunchSnapshotRead, settings: SettingsController.LaunchRead, debugTunables: TunableStore.LaunchRead?, preloadedSidebar: SidebarSnapshotDocument?, preloadedFaces: KeptChatFaces?, preparedDaemon: Task<DaemonPrestart?, Never>) async throws { let launchSnapshot = launch.snapshot; do { try await LaunchTestDelay.atLaunch { DebugTimings.markLaunch($0) } } catch { preparedDaemon.cancel(); Task { await preparedDaemon.value?.cancel() }; throw error } // launch-tti.sh control=MS: a known wait before any window
         // SIGTERM, SIGINT and SIGHUP (dev tooling, `kill`, Ctrl-C) are
         // "Quit, keep sessions" with no alert.
         QuitSignal.install(quit: { [weak self] in
@@ -133,18 +130,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // No system caret bubble over cmux's own native text fields (before any field edits).
         NativeCaretAccessory.install()
         // Every window, shell or auxiliary, opens by one placement rule.
-        WindowPlacement.noActivate = environment.noActivate
-        WindowPlacement.testScreen = environment.testWindow?.screen
+        WindowPlacement.noActivate = environment.noActivate; WindowPlacement.testScreen = environment.testWindow?.screen; WindowActivation.relaunchToFront = environment.relaunchToFront && !environment.noActivate && environment.relaunchBehind == nil
         // A tagged dev build opens on the built-in display (#51115); a screenshot launch's test screen wins.
         LaunchDisplay.current = environment.testWindow == nil ? environment.launchDisplay : nil
-        // An agent launch must never come back by itself: without this, loginwindow reopens it at the
-        // next login (without the agent's environment, so it activates and takes the tag's socket).
-        if environment.noActivate { NSApp.disableRelaunchOnLogin() }
+        // An agent launch or a `cmux app try` copy must never come back by itself: without this, loginwindow
+        // reopens it at the next login (without its launcher's environment and with no owner to end it).
+        if !GuestLaunch.relaunchesAtLogin(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier) { NSApp.disableRelaunchOnLogin() }
         // Other copies of this app: a second copy opened says which kept running; a passing copy offers a move.
         appCopyGuide.start(activates: !environment.noActivate, afterFrame: firstFrame.whenOpen)
         // cmux.json's appearance goes on the Ghostty overrides before the runtime's first config
         // load, so the first frame needs no reload; appearance.fontSmoothing before any window.
         let settingsRead = SettingsController.appliedAtLaunch(settings)
+        let debugSettingsFile = DebugSettingsService.prepareLaunch(debugTunables)
         TerminalThemeSetting.prime(settingsRead.snapshot)
         // Before the import cards start (AppActions.bind): off at launch, they never scan or resume.
         BrowserImportGate.prime(settingsRead.snapshot)
@@ -159,11 +156,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PageDescriptor.registerAgentActivityRoot()
         DebugTimings.markLaunch("dfl.theme")
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
-                                   heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, work: launchReads.work, mainWork: mainWork,
-                                   launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver())
-        AppProcessRoot.shared.adopt(services)
+                                   heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork, launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver(), preloadedSidebarSnapshot: .some(preloadedSidebar), preloadedChatFaces: .some(preloadedFaces))
+        AppProcessRoot.shared.adopt(services); CmuxDialogCenter.shared.output = environment.output // the confirmations' lines go to the app's one writer for standard error
+        QuitAgents.warm(services) // the acpmux path search and signature check, off the main thread, before any header or row asks
         self.services = services; services.launchReveal.pages.bind(firstFrame) { DebugTimings.markLaunch($0) } // no page view before the first frame (startup-tti)
-        services.home.ensure.ensuresAtLaunch = true // before the restore asks: the launch waits for Home, which may start after the first frame
+        services.home.ensure.ensuresAtLaunch = true; services.windowHomes.settle.armLaunch() // before the restore asks: the launch waits for Home, which may start after the first frame (and its first dock move)
         // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there (cx-6bgzj).
         AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent(), files: services.agentPaneStateFiles)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -178,27 +175,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markReveal(services.launchReveal)
         services.launchReveal.firstFrame = firstFrame // the views' own launch work waits on it (FirstFrameHold)
         // This launch's times and stages (LaunchStages), in every build, for `cmux app launch-times` (CMUX-571): after the first frame, at Home's reveal or 10 s on (a relaunch into another workspace never shows Home).
-        let binderLaps = LaunchBinderLaps()
+        let binderLaps = LaunchBinderLaps(), firstPass = LayoutPassTimes(); LayoutPassGuard.shared.onFirstPass = firstPass.set // the first layout pass's view classes join the binders
         if let bundleID = environment.launch.bundleID, let file = LaunchTimesFile.app(bundleID: bundleID) {
-            let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: binderLaps.times) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
+            let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
         }
-        // Debug Settings overrides (DEV and NIGHTLY only) before any window lays out.
-        services.debugSettings.start()
+        // Complete the service-specific Debug Settings wiring after the service graph exists.
+        services.debugSettings.start(preparedFileURL: debugSettingsFile)
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
         DebugTimings.markLaunch("dfl.app_actions") // AppActions.bind alone; dfl.bind adds the palette, Ghostty keybinds and terminal hooks
-        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred") } // before HandlerCoverage.verify below
+        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred"); AgentPaneTailCache.shared.prewarmRecentFromDisk() } // before HandlerCoverage.verify below
         services.palette.bindRegistryActions()
         let ghosttyKeybinds = GhosttyKeybindSync(router: services.keyRouter); self.ghosttyKeybinds = ghosttyKeybinds; ghosttyKeybinds.start()
         // App-scoped Ghostty actions (quit, toggle_visibility, ...) arrive with no surface.
         TerminalHooks(services: services).install()
         DebugTimings.markLaunch("dfl.bind")
         startSettingsAndControl(services: services, launch: settingsRead)
-        services.newTabSpares.prewarm() // the first agent page loads while the windows build (cx-z9kz0)
         DebugTimings.markLaunch("dfl.settings")
         if services.crashRecovery.recovery.startsUpdaterBeforeWindows { services.updater.start() } // a restart loop: before the daemon and windows, so a build that ends before its first frame can still fetch its fix
-        WindowActivation.activateApp()
+        WindowActivation.activateApp(ignoringOtherApps: environment.relaunchToFront)
+        if environment.immersiveOnboarding {
+            let curtain = immersiveLaunchCurtain; immersiveLaunchCurtain = nil
+            await ImmersiveLaunchCurtain.handoff(curtain) { savedOptions in
+                services.onboarding.showImmersiveOnboarding(savedPresentationOptions: savedOptions)
+            }
+        }
         launchSettle.install(daemon: services.daemon); launchHold.install(settled: launchSettle.whenSettled, firstFrame: firstFrame)
         daemonPrompts = DaemonPrompts.start(services, afterFrame: firstFrame.whenOpen)
         services.healthFeeds.start() // app health: before the daemon's first ensure
@@ -211,9 +213,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The non-paint services and the binding checks run as after-open steps (below, after the menu), not inside the
         // first frame's commit turn: firstFrame.open() runs its waiters in that turn, which held `frame.loop_1` ~240 ms
         // after `first_window_flushed` (next-launch-instant, 2026-11-29).
-        LaunchTypeProbe.armChat(environment: ProcessInfo.processInfo.environment, listen: AgentPaneLaunchTimings.shared.listen) { DebugTimings.markLaunch($0) }; firstFrame.whenOpen { [weak services] in services?.startPostFrameFeeds(); LaunchTypeProbe(environment: ProcessInfo.processInfo.environment) { DebugTimings.markLaunch($0) }?.type() } // launch-ready type=1; launch_tti_check.py's chat rounds
+        LaunchTypeProbe.armChat(environment: ProcessInfo.processInfo.environment, listen: AgentPaneLaunchTimings.shared.listen) { DebugTimings.markLaunch($0) }; firstFrame.whenOpen { LaunchTypeProbe(environment: ProcessInfo.processInfo.environment) { DebugTimings.markLaunch($0) }?.type() } // launch-ready type=1; launch_tti_check.py's chat rounds
         // Before the first window opens (restoreWhenLoaded opens one at once).
         launchReads.shell.content.contentReady = services.launchReveal.whenContentReady // swap over stage 0 once regions show content
+        services.windows.willPresent = { [shell = launchReads.shell] in shell.willPresent($0) }; services.windows.stageZeroActive = { [shell = launchReads.shell] in shell.window != nil }
         services.windows.onPresent = { [weak services, shell = launchReads.shell] controller in
             services?.crashRecovery.showRestartNotice(on: controller.window); shell.presented(controller.window) // the first takes stage 0's frame, then its place
         }
@@ -235,14 +238,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugTimings.markLaunch("frame.commit_start"); CATransaction.setMainCompletion { [weak self] in
                 DebugTimings.markLaunch("first_window_frame_committed")
                 TerminalLaunchFrames.closeLaunches() // the terminals that asked by now are this frame's
-                DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done")
+                ImmersiveOnboardingController.afterSplashIntro(of: services?.onboarding.immersiveController, upTo: 1200) { [weak self] in DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done") }
             }
         }
-        // At idle after the first terminal frame: the palette panel (native), the icon catalog (off the main actor), then the hover card. The icon picker and
+        // At idle after the first terminal frame: the palette's command model, the icon catalog (off the main actor), then the hover card. The native palette panel is made on first open. The icon picker and
         // group editor (WebKit, ~60 MB of processes) wait for a menu or palette open, where every Set Icon and Rename Group is,
         // and are freed again once their idle limit passes with no open or menu (IconPickerService/GroupEditorService.idleLimit);
         // each menu or palette open makes them again or pushes that limit back.
-        launchSettle.whenSettled { [palette = services.palette, weak services] in Self.preparePalette(palette, step: 0) { services?.hoverCards.warm() }; services?.iconPicker.prepare(page: false); services?.windows.recordSaver.launchImages.windowsChanged() }
+        launchSettle.whenSettled { [palette = services.palette, weak services] in DaemonLauncher.refreshLoginEnvironment(); Self.preparePalette(palette, step: 0) { services?.hoverCards.warm() }; services?.iconPicker.prepare(page: false); services?.windows.recordSaver.launchImages.windowsChanged() }
         let warmOverlays = { @MainActor [weak services] in services?.iconPicker.prepare(); services?.groupEditor.prepare() }
         services.keyRouter.menuPickKeys.tracking.onMenus(warmOverlays)
         services.palette.onShows(warmOverlays)
@@ -280,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return pane != nil
         }
         DebugTimings.markLaunch("dfl.home_history")
-        services.windows.layoutCache = launchReads.shell.layoutCache // the last run's layout, read before stage 0's commit
+        services.windows.layoutCache = launchReads.shell.layoutCache; services.windows.plannedLaunchFrame = launchReads.shell.launchFrame // saved layout & frame before the launch window opens
         services.windows.restoreWhenLoaded(); if services.windows.controllers.first?.window?.commitFirstFrameNow(mark: { DebugTimings.markLaunch($0) }) == true { DebugTimings.markLaunch("first_window_flushed"); Task { @MainActor in DebugTimings.markLaunch("frame.main_queue_drained_to_flush") } } // CMUX-629: the frame now, not after the queued launch work. The Task mark: when the main-actor work queued before the flush (FIFO) has run // main-hop-allow: one launch mark, no work; it must ride the plain main queue (FIFO), as a scheduler class would reorder what it measures
         firstFrame.whenOpen { [weak services] in services?.windows.recordSaver.launchRecord.schedule(); services?.windows.recordSaver.layoutCache.note() }
         DebugTimings.markLaunch("dfl.windows")
@@ -302,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ownLinks.closesHandoffTab = SignInPage.startedFlow
         ownLinks.isFlowReturn = { SettingsConnections.isReturn($0) }  // Connections' return, from the tab its Connect opened
         auth.openSignInInApp = { [weak services] url in  // a flow page (cmux sign-in, Connections) in a front-window tab its return closes
-            guard let services, let window = services.windows.active else { return false }
+            guard let services, services.onboarding.immersiveController?.isPresented != true, let window = services.windows.active else { return false }
             ownLinks.noteFlowPage(url); guard services.linkOpener.openWeb(url, from: window.focusedPane, background: false) else { return false }
             services.windows.bringToFront(window); return true }
         services.windows.onContentDidAppear = { [weak services] in services?.externalOpen.flush(); services?.pageHostPool.windowDidAppear($0.window) }
@@ -319,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // SSH, server reach, the updater, ...; Labs > Live Code starts its watcher with them. Then the binding checks, after
             // AppActions.bindDeferred (a whenOpen waiter, so already run).
             "non_paint_services": { [weak services] in if let services { services.startNonPaintServices(); services.liveCode.labsSwitch(services.settings?.snapshot.liveCode == true) } },
+            "post_frame_feeds": { [weak services] in services?.startPostFrameFeeds() },
             "binding_checks": { [weak services, logger] in if let services { HandlerCoverage.verify(services.registry); services.registry.logBindingProblems()
                 logger.info("unbound catalog actions: \(services.registry.unboundActionIDs().count)") } }])
         FrontChatPaintGate.make(after: firstFrame).afterOpen(stop: stop, mark: mark, [
@@ -389,16 +393,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         settings.start(announcingDiagnostics: true, rotatingFavoriteThemes: true, untilWritable: { [daemon = services.daemon] in await daemon.untilLive() }) // fresh-install Glass, theme rotation: written once the daemon is live
-        firstFrame.whenOpen { [weak services] in
+        launchSettle.whenSettled { [weak services] in
             guard let services else { return }
             CustomizeDoctorNotice(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { [weak settings] in settings?.file.url }, untilWindow: {}, present: CustomizeDoctorNotice.toast { [weak registry] in // `customize doctor --announce` after each load; Review opens its card
                 _ = registry?.perform("openSettings", invocation: ActionInvocation(arguments: ["route": .string(CustomizeDoctorNotice.route)], origin: .user)) }).follow(settings)
         }
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
-        firstFrame.whenOpen { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra) } } // its per-workspace feed: after the first frame
-        let acpmux = QuitAgents.environment(services)
-        AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
+        // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
+        services.featureFlags.refreshInBackground()
+        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
+        // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
+        AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
+        Task { [weak services] in
+            guard let services, let acpmux = await QuitAgents.warm(services).value else { return }
+            AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
+        }
         AgentPageChats.wireSandbox(services.agentTabs, services: services)
         NewTabClosed.wire(services.agentTabs, services: services)
         // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
@@ -415,22 +425,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 settings?.managedPreferencesMayHaveChanged()
                 services?.windows.enterRestoredFullScreens()
+                services?.browserStores.pageCapture.appBecameActive() // a page's screen share waiting on the helper's grant reads it again
                 await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
-                await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
+                await services?.joinConsent.refresh(); services?.featureFlags.refreshIfStale() // consent refusal + live feature flag refresh
             }
         }
         services.configActions.start(settings: settings)
         services.projectActions.start()
         services.personInput.start(); services.cache.cef.personInput = { [ledger = services.personInput] in ledger.isPerson($0) }
         services.joinConsent.follow(settings: settings)
+        services.readGrantAsk.follow()
         if !environment.noActivate { services.signInEnroll.follow() } // an agent-launched build enrolls no machine
-        // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item.
-        if !environment.noActivate { services.globalHotKeys.start(); services.menuBarExtra.follow(settings, background: services.background) }
+        // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item; nor does a side copy add a menu bar icon (GuestLaunch).
+        if !environment.noActivate { services.globalHotKeys.start() }; if GuestLaunch.showsMenuBarExtra(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment) { services.menuBarExtra.follow(settings, background: services.background) }
         services.cache.browserTabs.preference.follow(settings)
-        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { services.cache.cef.initializeAfter(launchReads.chromium.initializeGate(firstFrame)); services.cache.cef.preload() } // map the framework now, off main, on every launch: a restored chat's page starts Chromium as the window builds, and a bare launch (piece 8) shows Home, whose Chief page is a Chromium page too (skipping the map there left Home's pane blank about 270 ms longer, mapping after the first frame: NIGHTLY 4557245517201, cef.step.start_called 4112 ms, map_done 4381 ms, first page pixels 5281 ms). CefInitialize still waits for the first frame unless the last quit left a page on screen (CMUX-571)
+        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { launchReads.chromium.preload(services.cache.cef, firstFrame: firstFrame) }
         BrowserLinkClickPreference.follow(settings, webKit: services.cache.webKit, cef: services.cache.cef)
-        firstFrame.whenOpen { [weak services] in services.map { WorkspaceAutoNameWiring(services: $0).start(settings: settings) } } // hq#1957; its per-workspace watches: after the first frame
+        launchSettle.whenSettled { [weak services] in services.map { WorkspaceAutoNameWiring(services: $0).start(settings: settings) } } // hq#1957; its per-workspace watches: after launch settles
         BrowserOmnibarPreference.follow(settings, cache: services.cache)
         services.cache.localEcho.follow { [weak settings] in settings?.snapshot.terminalPredictiveLocalEcho ?? true }
         services.notifications.follow(settings)
@@ -484,7 +495,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ])
                 #endif
                 DebugBrowserExternal.register(on: control.service?.router, services: services)
-                DebugCloudMove.register(on: control.service?.router, services: services)
                 DebugTerminalLinks.register(on: control.service?.router, services: services)
                 if let router = control.service?.router {
                     // The passkey hand-off: an agent's request waits for the person's banner click.
@@ -566,15 +576,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { if await auth.callbackFailed(url) { try? services.settingsWindow.show(section: .accounts) } }
     }
 
+    func applicationDidResignActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidResignActive() }
+    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }; func applicationDidUnhide(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidUnhide() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
+
     func applicationWillTerminate(_ notification: Notification) {
         cloudBootstrap?.cancel()
         cloudBootstrap = nil
         services?.crashRecovery.applicationWillTerminate()
-        services?.windows.recordSaver.layoutCache.flushNow() // what the quit's awaited flushes missed: one write, on this thread
+        services?.windows.recordSaver.layoutCache.writeBeforeExit() // what the quit's awaited flushes missed: one write, on this thread
         services?.crashReporting.reporter.stallSummary.close()  // the open hour's stall counts
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()
-        services?.agentTabs.pageChats.stopNotices()
         AppProcessRoot.shared.hangReports?.applicationWillTerminate()
         services?.viewers.diffPages.terminate()
         services?.viewers.markdownPages.terminate()
@@ -585,7 +598,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.vscodeServeWeb.terminateForAppExit()
         cloudContext?.cancel()
         services?.cloud.stop()
-        for session in services.map({ Array($0.machines.cloud) }) ?? [] { session.disconnect() }
         services?.ssh.stop()
         services?.serverReach.stop()
         control.stop()
@@ -613,27 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.input.endRelaunchBehind("dock click", activating: true) // in an update relaunch's startup: the user chose cmux
         // Under CMUX_NEXT_NO_ACTIVATE=1 too the user chose cmux, so its activation is not handed back (https://github.com/manaflow-ai/cmux/issues/34575).
         services?.input.noteReopenRequested()
-        services?.windows.reopenOrCreateWindow()
+        if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else { services?.windows.reopenOrCreateWindow() }
         return false
-    }
-}
-
-extension AppDelegate {
-    /// The exit's steps: `prepare` waits on no disk, so the deadline is armed at once; the state files' queued
-    /// saves are awaited beside the Home cache's write, after it (tests inject the deadline and the end).
-    static func secondSignalExit(_ services: @escaping @MainActor () -> AppServices?, armDeadline: ((Duration) -> Void)? = nil,
-                                end: (@MainActor () -> Void)? = nil) -> ForcedQuitExit {
-        ForcedQuitExit(prepare: {
-            services()?.crashRecovery.applicationWillTerminate()
-            AppProcessRoot.shared.hangReports?.applicationWillTerminate()
-            services()?.home.applicationWillTerminate()
-        }, save: {
-            guard let services = services() else { return }
-            async let files: Void = services.stateFilesDrained()
-            await services.home.flushCacheForQuit()
-            await services.windows.recordSaver.launchRecord.flush()
-            await services.windows.recordSaver.layoutCache.flush()
-            await files
-        }, armDeadline: armDeadline, deadlineEnd: services()?.quitDeadlineEnd(), end: end)
     }
 }

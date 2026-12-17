@@ -407,6 +407,8 @@ export type KeybindingsChangedEvent = { event: "keybindings-changed" } & {
 export type LayoutChangedEvent = { event: "layout-changed" } & {
   "active_pane"?: T.Id;
   "layout"?: T.Layout;
+  /** Monotonic layout revision of the screen after this layout change. */
+  "layout_revision"?: bigint;
   "screen": T.Id;
   "transaction"?: string;
   "workspace"?: T.Id;
@@ -484,6 +486,9 @@ export type ParticipantAvatarChangedEvent = { event: "participant-avatar-changed
 /** Protocol v12; emission: emitted; streams: subscribe. */
 export type PersonalChangedEvent = { event: "personal-changed" } & {
   "personal_revision": bigint;
+  "pins"?: T.JsonValue;
+  "previous_revision"?: bigint;
+  "workspaces"?: T.JsonValue;
 };
 
 /** Protocol v12; emission: emitted; streams: control. */
@@ -552,6 +557,8 @@ export type ScreenChangedEvent = { event: "screen-changed" } & {
   "entity": T.Screen;
   "index"?: (bigint) | null;
   "screen": T.Id;
+  /** The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one. */
+  "transaction"?: (string) | null;
   "workspace": T.Id;
 };
 
@@ -596,6 +603,13 @@ export type SettingsChangedEvent = { event: "settings-changed" } & {
   "keys": Array<string>;
   "origin": "user" | "cli" | "mcp" | "script" | "remote" | "app" | "file";
   "revision": bigint;
+};
+
+/** Protocol v12; emission: emitted; streams: subscribe. */
+export type SidebarDocChangedEvent = { event: "sidebar-doc-changed" } & {
+  "changes": Array<T.JsonValue>;
+  "previous_revision": string;
+  "revision": string;
 };
 
 /** Protocol v12; emission: emitted; streams: subscribe, attach-byte, attach-render. */
@@ -904,6 +918,7 @@ export type KnownCmuxEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent
@@ -994,6 +1009,7 @@ export type KnownSubscribeEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent

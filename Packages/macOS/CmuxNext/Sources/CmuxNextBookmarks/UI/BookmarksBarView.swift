@@ -188,7 +188,10 @@ public final class BookmarksBarView: NSView {
     private func popUp(_ folderMenu: BookmarkFolderMenu, below view: NSView) {
         menus = [folderMenu]
         folderMenu.menuNeedsUpdate(folderMenu.menu)
-        folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: 2), in: view)
+        // A menu is placed on its view's screen: for a view whose window is on none (not shown yet, or
+        // ordered out) AppKit throws NSInternalInconsistencyException from the placement, which ends the app.
+        guard view.window?.screen != nil else { return }
+        folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), in: view)
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }

@@ -12,7 +12,7 @@ fn ended(script: &str) -> std::process::ExitStatus {
 #[test]
 fn a_keepalive_launchd_job_exits_after_readiness_without_starting_a_successor() {
     let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
-    for domain in ["system", "gui/501"] {
+    for domain in ["system", "gui/501", "user/501"] {
         let restart = launchd_restart_plan(label, 501, 420, |job| {
             (job == format!("{domain}/{label}"))
                 .then(|| "state = running\npid = 420\nproperties = keepalive | runatload\n".into())
@@ -69,6 +69,25 @@ fn a_launchagent_with_unusable_gui_output_uses_its_stable_label() {
             "kickstart".into(),
             "-k".into(),
             format!("gui/501/{label}"),
+        ])
+    );
+}
+
+/// A Background-domain job (user/501) with no parseable pid is kickstarted there, not in gui/501, where launchd
+/// has no such service (exit 113).
+#[test]
+fn a_launchagent_in_the_background_domain_is_kickstarted_there() {
+    let label = "com.acpmux.daemon";
+    let command = launchd_restart_plan(label, 501, 420, |job| {
+        (job == format!("user/501/{label}")).then(|| "state = waiting\n".into())
+    });
+    assert_eq!(
+        command,
+        ServiceRestart::Command(vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("user/501/{label}"),
         ])
     );
 }
@@ -227,4 +246,137 @@ fn a_start_guard_counts_while_it_lives() {
     assert!(STARTS.load(std::sync::atomic::Ordering::Relaxed) >= 1);
     drop(guard);
     let _ = before;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
+    let look = Duration::from_secs(5);
+    assert!(hold_for_calm(|| false, LOAD_HOLD, look).await, "a calm host held the swap");
+
+    let mut looks = 0;
+    let began = tokio::time::Instant::now();
+    let calm = hold_for_calm(
+        || {
+            looks += 1;
+            looks < 4
+        },
+        LOAD_HOLD,
+        look,
+    )
+    .await;
+    assert!(calm, "the load fell but the hold did not end");
+    assert_eq!(began.elapsed(), look * 3);
+
+    let began = tokio::time::Instant::now();
+    assert!(
+        !hold_for_calm(|| true, LOAD_HOLD, look).await,
+        "a host that never calms held it forever"
+    );
+    assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
+}
+
+/// The owner app leaving ends the overload hold: an update quits the app before it replaces this
+/// daemon, so a swap made while it is gone cuts no pane, and one held on landed under the
+/// relaunched app's panes (Leo's NIGHTLY 2026-12-08, one drop per nightly update). Gone already at
+/// the start ends it at once; gone later ends it then; an app that stays keeps the hold's bound.
+#[tokio::test(start_paused = true)]
+async fn the_owner_app_leaving_ends_the_overload_hold() {
+    let look = Duration::from_secs(5);
+
+    let (tx, rx) = tokio::sync::watch::channel(true);
+    let began = tokio::time::Instant::now();
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::ZERO, "a gone app still held the swap");
+
+    tx.send_replace(false);
+    let rx = tx.subscribe();
+    let began = tokio::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        tx.send_replace(true);
+    });
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::from_secs(7), "the app left but the hold went on");
+
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let began = tokio::time::Instant::now();
+    assert!(!until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert!(began.elapsed() >= LOAD_HOLD, "a running app lost the overload hold");
+}
+
+/// A client's swap request (`request_swap`, the app's `_acpmux/shutdown` with `swapIfReplaced`) cuts
+/// short a hold the update watch started: on a loaded Mac after Restart to Update the watch sat in
+/// its overload hold (up to LOAD_HOLD), the app's ask went unheard, and the app waited its whole
+/// 45 s `swapWithin` with no chat able to start (2026-12-01). An ask made before the hold began
+/// counts too, and a hold that ends on its own still answers.
+#[tokio::test(start_paused = true)]
+async fn a_client_swap_request_cuts_short_the_watchs_hold() {
+    let look = Duration::from_secs(5);
+
+    let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+    let ask = asked.clone();
+    let began = tokio::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        ask.notify_one();
+    });
+    let held = unless_asked(&asked, hold_for_calm(|| true, LOAD_HOLD, look)).await;
+    assert_eq!(held, None, "the overload hold outlived the client's ask");
+    assert_eq!(began.elapsed(), Duration::from_secs(7));
+
+    let starts = std::sync::atomic::AtomicUsize::new(1);
+    asked.notify_one();
+    assert_eq!(
+        unless_asked(&asked, hold_for_starts(&starts, START_HOLD)).await,
+        None,
+        "an ask made before the hold began went unheard"
+    );
+
+    assert_eq!(unless_asked(&asked, hold_for_calm(|| false, LOAD_HOLD, look)).await, Some(true));
+    let began = tokio::time::Instant::now();
+    assert_eq!(unless_asked(&asked, hold_for_calm(|| true, LOAD_HOLD, look)).await, Some(false));
+    assert!(began.elapsed() >= LOAD_HOLD);
+}
+
+/// A host update's lease (`cli/host_lock.rs`: its process keeps a flock on `update.lease`) holds
+/// the swap; a lease nobody holds, or none at all, does not. A lane host, 2026-12-01: each
+/// self-update pass the restart window held copied the new build in and put the old one back,
+/// and the watch swapped on both.
+#[test]
+fn a_held_update_lease_holds_the_swap_and_a_free_one_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let lease = dir.path().join("update.lease");
+    assert!(!update_lease_held(&lease), "no lease file: no update");
+    let holder = std::fs::File::create(&lease).unwrap();
+    assert!(!update_lease_held(&lease), "a lease nobody holds");
+    holder.try_lock().unwrap();
+    assert!(update_lease_held(&lease), "the update's process holds it");
+    drop(holder);
+    assert!(!update_lease_held(&lease), "its process ended");
+}
+
+/// The same build put back at the installed path is no reason to swap; another build is.
+#[test]
+fn the_same_bytes_put_back_are_the_same_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b, c) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("c"));
+    let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&a, &body).unwrap();
+    std::fs::write(&b, &body).unwrap();
+    let mut other = body.clone();
+    if let Some(last) = other.last_mut() {
+        *last ^= 1;
+    }
+    std::fs::write(&c, &other).unwrap();
+    assert!(same_bytes(&a, &b));
+    assert!(!same_bytes(&a, &c), "one byte apart");
+    assert!(!same_bytes(&a, &dir.path().join("missing")));
+    #[cfg(target_os = "linux")]
+    {
+        let exe = std::env::current_exe().unwrap();
+        let copy = dir.path().join("exe-copy");
+        std::fs::copy(&exe, &copy).unwrap();
+        assert!(same_build(&copy), "a copy of this very build");
+        assert!(!same_build(&a));
+    }
 }

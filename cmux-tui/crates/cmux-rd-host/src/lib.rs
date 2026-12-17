@@ -48,6 +48,12 @@ mod bench;
 mod bench_rx;
 #[cfg(target_os = "linux")]
 mod browser;
+// `__browser-capture`: web pages' screen capture in cmux, under the Screen Sharing helper's grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub mod browser_capture;
+// Location for web pages in cmux, in the same worker, under the helper's Location Services grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+mod browser_location;
 #[cfg(target_os = "linux")]
 mod capture;
 mod capture_backend;
@@ -170,6 +176,13 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// mode to hand to the engine's macOS desktop (`src/mac/cu_host.rs`).
 #[cfg(all(target_os = "macos", feature = "computer-use"))]
 pub use mac::cu_host::computer_use_host_services;
+
+/// This Mac's windows an app pane may show, front to back, for `cmux app-pane list` (cmux-tui
+/// cli/app_pane.rs): ScreenCaptureKit's shareable windows the viewer's own picker offers.
+#[cfg(target_os = "macos")]
+pub fn app_pane_windows() -> Result<Vec<cmux_rd_proto::app_pane::OfferedWindow>, String> {
+    mac::window::app_pane_windows().map_err(|e| e.to_string())
+}
 
 /// Runs one `cmux-rd` subcommand (`args[0]`) with its options. Returns the process exit
 /// code: 0 on success, 1 when the command failed, 2 for a usage error.
@@ -315,6 +328,12 @@ pub fn run_cli(args: &[String]) -> i32 {
     // helper's Screen Recording and Accessibility grants; stdio is the app's, passed through.
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
+    }
+    // Web pages' screen capture for the cmux app that started this helper: its stdin and stdout are
+    // the app's control socket, so nothing else may print there.
+    #[cfg(all(target_os = "macos", feature = "browser-capture"))]
+    if cmd == browser_capture::MODE {
+        return browser_capture::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");

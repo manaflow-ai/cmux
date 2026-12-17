@@ -28,9 +28,10 @@ use crate::rpc::{RpcError, method};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The connection is the person, on this machine.
-fn local_person(conn: &Conn) -> bool {
-    conn.is_person() && !conn.origin.web_class()
+/// The connection is the person, on this machine or on their phone with Full access on (T45,
+/// `remote_guard/owner_phone_app.rs`).
+fn local_person(hub: &Hub, conn: &Conn) -> bool {
+    (conn.is_person() && !conn.origin.web_class()) || conn.owner_phone_as_app(hub)
 }
 
 /// `_acpmux/prompt_withdraw`, `_acpmux/agent_pair_resume`, `_acpmux/retry` or
@@ -61,7 +62,7 @@ pub(super) async fn handle(
         };
     }
     // An agent may not resume its own pair, nor take a chat over or hand it back.
-    if !local_person(conn) {
+    if !local_person(hub, conn) {
         return Err(Hub::agent_pair_resume_refused());
     }
     let s = hub.resolve(session_key(params)?)?;
@@ -125,12 +126,13 @@ async fn retry(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Value
 /// And before any person's prompt, wherever it came from (a Cloud chat's comes through a
 /// connection that is never the person key's: the app's Web or a peer daemon), the Cloud activity
 /// report learns its time (`hub/person_prompt_at.rs`, [`counts_as_person_prompt`]).
-pub(super) async fn person_prompt(
-    hub: &Arc<Hub>,
-    conn: &Conn,
-    s: &Arc<Session>,
-    agent_message: bool,
-) {
+///
+/// Never waits: the pairs' resume reads `s`'s log and every peer's from disk first
+/// (`Hub::pair_peer_logs`), which on a loaded Mac took past the prompt's answer bound and refused
+/// the person's prompt with "Not sent: agent_messages::person_prompt did not finish within 4.9s"
+/// (Leo, 2026-11-30: "and this doesnt disappear"). The resume runs on its own task instead; the
+/// prompt is admitted (queued behind whatever the resume delivers when that lands first).
+pub(super) fn person_prompt(hub: &Arc<Hub>, conn: &Conn, s: &Arc<Session>, agent_message: bool) {
     // An old acpmux CLI or a shell that declared no terminal is no person's presence either.
     let in_session = conn.agent_side();
     // A Chief's own session (its turn or compactor, `route_switch::is_chief`): the prompt is the Chief
@@ -143,10 +145,13 @@ pub(super) async fn person_prompt(
         // Only the person's own message brings a settled chat back (`hub/auto_settle.rs`).
         hub.unsettle_on_person_prompt(s);
     }
-    if !agent_message && local_person(conn) {
+    if !agent_message && local_person(hub, conn) {
         // After its log and its peers' load, which restore the pairs this resumes.
-        hub.pair_peer_logs(s).await;
-        hub.agent_pair_person_prompt(s);
+        let (owner, s) = (Arc::clone(hub), Arc::clone(s));
+        let _resume = hub.scope.spawn_until_cancelled("person-prompt-pair-resume", async move {
+            owner.pair_peer_logs(&s).await;
+            owner.agent_pair_person_prompt(&s);
+        });
     }
 }
 

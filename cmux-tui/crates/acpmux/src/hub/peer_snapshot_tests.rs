@@ -230,7 +230,7 @@ fn copies_stay_within_their_bounds_and_the_least_recently_used_goes() {
     assert_eq!((kept.len(), kept.last()), (SESSION_EVENTS, Some(&(SESSION_EVENTS as u64 + 15))));
     assert!(!store.copies[&key("m0")].head.from_start, "its first records went");
     // Older than any copy after it, whatever the clock's resolution.
-    store.copies.get_mut(&key("m0")).unwrap().used = 0;
+    store.set_copy_used(&key("m0"), 0);
     let names: Vec<String> = (1..12).map(|i| format!("m{i}")).collect();
     for m in &names {
         keep(&mut store, m, 1..=SESSION_EVENTS as u64);
@@ -271,9 +271,8 @@ fn a_full_disk_keeps_the_records_and_writes_them_once_it_can() {
     store.write_due(None, When::Pending);
     assert_eq!(store.copies[&key("m1")].failures, 1, "tried at once");
     let later = Instant::now() + RETRY_MAX;
-    let c = store.copies.get_mut(&key("m1")).unwrap();
-    c.due = Some(later);
-    let retry = c.retry;
+    let retry = store.copies[&key("m1")].retry;
+    store.set_copy_due(&key("m1"), Some(later));
     store.write_due(None, When::Pending);
     let c = &store.copies[&key("m1")];
     assert_eq!((c.due, c.retry, c.failures), (Some(later), retry, 1), "not before its retry");
@@ -346,11 +345,10 @@ fn the_disk_bound_evicts_written_copies_before_one_not_written_yet() {
         store.write_due(None, When::Last);
     }
     // Older than any copy after it ("old" older still), whatever the clock's resolution.
-    store.copies.get_mut(&key("clean")).unwrap().used = 1;
+    store.set_copy_used(&key("clean"), 1);
     // "old": the least recently used, with a write that failed and waits its retry.
     keep(&mut store, "old", 41..=41);
-    let c = store.copies.get_mut(&key("old")).unwrap();
-    (c.used, c.failures, c.due) = (0, 1, Some(Instant::now() + RETRY_MAX));
+    store.set_copy_state(&key("old"), 0, 1, Some(Instant::now() + RETRY_MAX));
     for i in 0..12 {
         keep(&mut store, &format!("n{i}"), 1..=SESSION_EVENTS as u64);
         store.write_due(None, When::Pending);
@@ -459,7 +457,7 @@ fn a_directory_that_does_not_read_or_is_a_symlink_holds_up_every_write() {
     if let Some(mut store) = held {
         assert!(store.copies[&key("m1")].due.is_some(), "not written while the disk is unknown");
         // A capture meanwhile, past its write's time, wakes the thread no earlier.
-        store.copies.get_mut(&key("m1")).unwrap().due = Some(Instant::now());
+        store.set_copy_due(&key("m1"), Some(Instant::now()));
         keep(&mut store, "m1", 3..=3);
         // Only the scan's retry wakes the thread meanwhile, at its backoff: never a spin.
         assert_eq!(store.wake, store.scan_retry.map(|(at, _)| at));
@@ -1398,7 +1396,7 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
 
     // A purge on the peer drops it, and a page of it afterwards is not kept.
     let purged = PeerNotice::SessionChanged {
-        session: json!({"sessionId": "m1"}),
+        session: json!({"sessionId": "m1"}).into(),
         kind: "purged".into(),
         seq: 5,
     };
@@ -1426,8 +1424,8 @@ fn the_hub_keeps_a_down_peers_records_and_pages_and_purges_drop_them() {
     );
     hub.peer_snapshots.flush_now();
     assert!(path("m2").exists());
-    let changed = PeerNotice::SessionChanged { session: m2(43), kind: "created".into(), seq: 6 };
-    hub.apply_peer_notice(PEER, peer.generation, changed);
+    let c = PeerNotice::SessionChanged { session: m2(43).into(), kind: "created".into(), seq: 6 };
+    hub.apply_peer_notice(PEER, peer.generation, c);
     hub.peer_snapshots.flush_now();
     assert!(!path("m2").exists());
     hub.forget_peer_cache(PEER);
@@ -2684,4 +2682,23 @@ fn a_copy_a_bound_evicts_is_not_read_ahead_again_until_kept_again() {
     assert!(!covers.evicted.contains_key("first"));
     store.forget_peer(PEER);
     assert!(store.evicted.keys().all(|k| k.0 != PEER), "a forgotten peer's evictions go");
+}
+
+/// Copies a bound takes before they are written are told once, then once a minute with their
+/// count and peers: one line per copy buried every other line of the daemon's log.
+#[test]
+fn bound_evictions_are_told_once_a_minute() {
+    let mut warns = BoundWarns::default();
+    warns.note("kept", &key("a"));
+    assert!(warns.last.is_some() && warns.held.is_empty());
+    for mux in ["b", "c", "d"] {
+        warns.note("kept", &key(mux));
+    }
+    warns.note("memory", &(String::from("other"), String::from("e")));
+    assert_eq!(warns.held.get(&("kept", PEER.to_owned())), Some(&3));
+    assert_eq!(warns.held.get(&("memory", String::from("other"))), Some(&1));
+    // A minute on, the next one is told with what was held, and the count starts again.
+    warns.last = warns.last.map(|at| at - BOUND_WARN_EVERY);
+    warns.note("kept", &key("f"));
+    assert!(warns.held.is_empty());
 }

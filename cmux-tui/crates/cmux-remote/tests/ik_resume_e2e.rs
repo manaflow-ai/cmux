@@ -213,13 +213,14 @@ async fn ik_to_the_wrong_key_fails_the_handshake() {
     let error = one_link(&impostor, handshake(&client, daemon.public_key(), 1, true))
         .await
         .expect_err("an IK link to a daemon without the pinned key was accepted");
-    assert!(
-        matches!(
-            error,
-            CryptoError::Noise(_) | CryptoError::LinkError(_) | CryptoError::UnexpectedEof
-        ),
-        "{error:?}"
-    );
+    // The daemon says why: the client pinned another key, so a redial cannot help.
+    match error {
+        CryptoError::Refused(refusal) => {
+            assert!(!refusal.retryable);
+            assert!(refusal.reason.contains("pinned a different daemon key"), "{refusal:?}");
+        }
+        error => panic!("expected the daemon's refusal, got {error:?}"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

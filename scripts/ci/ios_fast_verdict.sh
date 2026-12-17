@@ -145,7 +145,7 @@ fi
 phase "FFI ($ffi_how)" $((SECONDS - t))
 
 status=0
-# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-fast-verdict-seed.yml's warm
+# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-link-ffi-cache-seed.yml's seed's warm
 # DerivedData) holds the kit's (kit/) and the app's (app/) DerivedData; unset, both start empty under $tmp.
 dd_root="${CMUX_IOS_FAST_DD_ROOT:-}"
 if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
@@ -183,7 +183,7 @@ app_verdict() {
 
 # --- the kit: the changed targets' tests, or its test bundle built ------------------------------------------------
 kit() {
-  local t=$SECONDS status=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
+  local t=$SECONDS status=0 built=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
   udid="$(python3 -I scripts/ci/ios_sim_udid.py)" || return 1
   bundle="$tmp/ios-fast.xcresult"
   rm -rf "$bundle"
@@ -196,6 +196,7 @@ kit() {
     # build alone can pass 900 s, and a bound over build and tests killed a run that never started a test (cmux#59376,
     # run 46168068598: SWBBuildService still compiling at 900 s, "no test was in flight"). The job's ceiling bounds it.
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}" "${only[@]}") || status=1
+    (( status )) || built=1
     phase "kit build for testing ($tests)" $((SECONDS - t))
     # A bound on the test run only: a hung test (no Swift Testing time limit) used to hold the verdict to the
     # job's 40 min ceiling. The stall window below catches a hang; the total is a backstop above the longest healthy
@@ -251,7 +252,13 @@ if counts.get("Passed"):
     # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
     # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
     # so a flaky test stays visible; a second failure is the verdict.
-    mapfile -t failed_ids < "$failed_file"
+    # A read loop, not mapfile: the Macs run /bin/bash 3.2, which has no mapfile, and under set -u the array it never
+    # filled crashed the verdict after real failures ("mapfile: command not found", then "failed_ids: unbound
+    # variable", cmux#70817 run 46566464554), hiding which tests failed.
+    failed_ids=()
+    if [[ -s "$failed_file" ]]; then
+      while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && failed_ids+=("$id"); done < "$failed_file"
+    fi
     if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
       ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
       rerun_only=()
@@ -270,6 +277,16 @@ if counts.get("Passed"):
         status=0
       fi
       phase "kit rerun of the failed cases" $((SECONDS - t))
+    fi
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the plan
+    # selects them: beside the other @MainActor suites their frames measured those suites' work too (T43). The same
+    # products; none selected is a pass with one line. A built kit only: a failed build ran no test.
+    if (( built )); then
+      t=$SECONDS
+      (cd cmux-next-ios/CmuxMobileKit && python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/ios_kit_measured_alone.py" run \
+        --result "$tmp/ios-fast-measured.xcresult" --timeout 600 --summary "$summary" "${only[@]}" -- \
+        xcodebuild test-without-building "${common[@]}") || status=1
+      phase "kit tests measured alone" $((SECONDS - t))
     fi
   else
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}") || status=1

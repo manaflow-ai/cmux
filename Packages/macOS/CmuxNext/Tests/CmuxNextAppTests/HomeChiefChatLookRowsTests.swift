@@ -8,9 +8,9 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Bubble Style and Chat Colors in the Chief Settings popover's Appearance section (Leo 2026-10-20: "being
-/// able to opt into themed messages and whatnot ... it's just so awkward"): the popover's picker reads and
-/// writes `home.chiefBubbleStyle`, the setting Settings > Home > Chief Chat shows, and Chat Colors opens the panel.
+/// Bubble Style and Chat Colors for the Chief chat (Leo 2026-10-20: "being able to opt into themed messages and
+/// whatnot ... it's just so awkward"): the picker reads and writes `home.chiefBubbleStyle`, the setting Settings >
+/// Home > Chief Chat shows, and Chat Colors opens the panel. The minimal popover shows neither row.
 @MainActor @Suite(.serialized) struct HomeChiefChatLookRowsTests {
     struct Harness {
         let settings: SettingsController
@@ -49,14 +49,15 @@ import Testing
         return (view, rows)
     }
 
-    @Test func thePopoverShowsBubbleStyleAndChatColorsWithTheSettingsWords() async throws {
+    /// The minimal Chief popover takes only switch rows (`addAppearanceRow`, Lucas 2026-12-07/08, baf9f99092db and
+    /// 642d3fb20076): Bubble Style and Chat Colors stay in full Settings > Chief, so the popover shows neither, while
+    /// the picker still offers the setting's words.
+    @Test func theMinimalPopoverLeavesBubbleStyleAndChatColorsToSettings() async throws {
         let h = try await make("{}")
         let (view, rows) = popover(h.settings)
-        #expect(!view.appearanceRows.isHidden, "the Appearance section shows once it has the rows")
-        let titles = view.appearanceRows.arrangedSubviews.compactMap { row in
-            (row as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.first
-        }
-        #expect(titles.contains(SettingsSchema.descriptor(for: HomeChiefBubbleStyleSetting.configPath)?.title ?? "-"))
+        #expect(rows.style.superview == nil, "Bubble Style is not a row of the popover")
+        #expect(rows.colors.superview == nil, "Chat Colors is not a row of the popover")
+        #expect(!view.appearanceRows.arrangedSubviews.contains { $0 === rows.style || $0 === rows.colors })
         #expect(rows.style.itemTitles == ["iMessage", "Theme"])
         // Unset: iMessage, the default (no default flips here).
         #expect(rows.style.selectedItem?.representedObject as? String == "imessage")

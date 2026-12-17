@@ -13,9 +13,10 @@
 //! Now the caller waits for that turn through the same hub reads `acpmux info` and `acpmux last`
 //! take (`server/mesh_read.rs`): the far chat's `lastTurn` names the prompt id it ran
 //! (`promptId`, the delivery's own), and once it does, the reply is that turn's, read from the
-//! log by its turn id ([`super::output::turn_reply`]). The hub carries no wait (`_acpmux/wait`
-//! is not a read it takes), so the info is asked again with a backoff ([`STEPS`]) until the
-//! caller's deadline. A hub failure that passes (`retryable`, a 503) is asked again; a delivery
+//! log by its turn id ([`super::output::turn_reply`]). Between two reads of the info the far
+//! daemon holds a wait for the chat's next ready state (`server/mesh_read_wait.rs`), so the turn's
+//! end is read one hub round trip after it ends; a far build that carries no wait, or no state
+//! seq to wait past, falls back to a backoff ([`STEPS`]) until the caller's deadline. A hub failure that passes (`retryable`, a 503) is asked again; a delivery
 //! the local outbox says failed ends the wait with its error.
 
 use crate::client::Client;
@@ -70,6 +71,29 @@ pub(crate) fn ended_turn(info: &Value, prompt: &str) -> Option<(String, String)>
     Some((turn, stop))
 }
 
+/// Why the far turn that ran `prompt` failed, once its `lastTurn` says it ended `failed`: a turn
+/// refused before its agent started (`fail_unstarted_turn`: a -32000 start refusal, a sandbox
+/// that refused the folder) or one that failed while it ran. Before this, `acpmux send --wait
+/// HOST/NAME` read that end as a reply, printed nothing and exited 0; now the wait ends with the
+/// error and a non-zero exit, as a failed turn here does.
+pub(crate) fn far_turn_failure(info: &Value, prompt: &str) -> Option<String> {
+    let last = info.get("lastTurn")?;
+    if last.get("promptId").and_then(Value::as_str) != Some(prompt)
+        || last.get("status").and_then(Value::as_str) != Some("failed")
+    {
+        return None;
+    }
+    let why = ["errorText", "error"]
+        .iter()
+        .find_map(|key| last.get(key).and_then(Value::as_str).map(str::trim))
+        .filter(|why| !why.is_empty())
+        .unwrap_or("no reason was recorded");
+    Some(match last.get("code").and_then(Value::as_i64) {
+        Some(code) => format!("{why} (code {code})"),
+        None => why.to_owned(),
+    })
+}
+
 /// The local outbox's failure of the delivery, if it failed for good (`send --status`).
 pub(crate) fn delivery_failed(status: &Value) -> Option<String> {
     let failed = matches!(
@@ -98,6 +122,33 @@ pub(crate) fn step(n: usize) -> Duration {
     STEPS.get(n).or(STEPS.last()).copied().unwrap_or(Duration::from_secs(5))
 }
 
+/// The least time between two reads of the far chat's info, so a wait that answers at once (a
+/// far build that resolves it on a row it already had) never spins the reads.
+const LEAST_GAP: Duration = Duration::from_millis(250);
+
+/// The gap before the next info read: a wait for the far chat's next ready state past `seq`,
+/// held there (`server/mesh_read_wait.rs`); with no seq, or a wait that failed, `pause`.
+async fn settle(client: &Client, id: &str, seq: Option<u64>, pause: Duration) {
+    let started = tokio::time::Instant::now();
+    let waited = match seq {
+        Some(seq) => client
+            .request(
+                method::MUX_WAIT,
+                json!({
+                    "sessions": [id],
+                    "until": ["ready"],
+                    "afterSeq": {id: seq},
+                    "timeoutMs": crate::server::mesh_relay::read::hub_wait::SLICE.as_millis(),
+                }),
+            )
+            .await
+            .is_ok(),
+        None => false,
+    };
+    let floor = if waited { LEAST_GAP } else { pause };
+    tokio::time::sleep(floor.saturating_sub(started.elapsed())).await;
+}
+
 /// Waits for the far turn that runs `prompt` (delivered as `delivery`) and reads its reply.
 pub(crate) async fn wait(
     client: &Arc<Client>,
@@ -109,11 +160,13 @@ pub(crate) async fn wait(
     let delivery = result.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut not_found = 0u32;
     let mut n = 0usize;
+    // The far chat's state seq at the last info read: the next wait is for a change past it.
+    let mut seq: Option<u64> = None;
     let (turn, stop_reason) = loop {
         let pause = step(n);
         n += 1;
         before_deadline(deadline, id, async {
-            tokio::time::sleep(pause).await;
+            settle(client, id, seq.take(), pause).await;
             Ok(())
         })
         .await?;
@@ -122,8 +175,8 @@ pub(crate) async fn wait(
                 client.request(method::MUX_SEND_STATUS, json!({"deliveryId": delivery})).await
             && let Some(why) = delivery_failed(&status)
         {
-            return Err(crate::cli::errors::AppError::new(
-                crate::cli::errors::Code::Runtime,
+            return Err(crate::errors::AppError::new(
+                crate::errors::Code::Runtime,
                 "delivery_failed",
                 format!("the prompt to {id} went through the mesh hub and failed: {why}"),
             )
@@ -137,12 +190,22 @@ pub(crate) async fn wait(
         match info {
             Ok(info) => {
                 not_found = 0;
+                seq = info.get("stateSeq").and_then(Value::as_u64);
+                if let Some(why) = far_turn_failure(&info, prompt) {
+                    return Err(crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
+                        "turn_failed",
+                        format!("the turn on {id} failed: {why}"),
+                    )
+                    .with_session(id)
+                    .into());
+                }
                 if let Some(ended) = ended_turn(&info, prompt) {
                     break ended;
                 }
             }
             Err(e) => {
-                let passes = crate::cli::errors::classify(&e).retryable
+                let passes = crate::errors::classify(&e).retryable
                     || (not_found_error(&e) && {
                         not_found += 1;
                         not_found <= NOT_FOUND_PASSES
@@ -158,7 +221,7 @@ pub(crate) async fn wait(
         loop {
             match turn_reply(client, id, &turn).await {
                 Ok(reply) => return Ok(reply.unwrap_or_default()),
-                Err(e) if tries < 3 && crate::cli::errors::classify(&e).retryable => {
+                Err(e) if tries < 3 && crate::errors::classify(&e).retryable => {
                     tries += 1;
                     tokio::time::sleep(step(tries)).await;
                 }
@@ -170,6 +233,6 @@ pub(crate) async fn wait(
     Ok(CollectResult { reply, stop_reason, permissions_asked: 0, permissions_denied: 0 })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "hub_reply_tests.rs"]
 mod tests;

@@ -40,13 +40,9 @@ use cmux_json::JsonSet as _;
 /// Longest model id or effort a pick saves (the pane's own limits).
 const MAX_VALUE: usize = 256;
 
-/// The option ids that carry thinking effort (`model_options::resolve_config_id`).
-const EFFORT_IDS: [&str; 5] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"];
-
 /// Whether `id` (a harness's own option id) carries thinking effort.
 pub(super) fn is_effort_id(id: &str) -> bool {
-    EFFORT_IDS.contains(&id)
+    super::model_options::EFFORT_OPTION_IDS.contains(&id)
 }
 
 /// The effort a `session/set_config_option` sets, if it sets one: an effort
@@ -304,6 +300,19 @@ impl Hub {
         saved: &crate::config::SessionDefaults,
         model: Option<&str>,
     ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
+        let family = crate::config::derive_family(agent, profile);
+        let chosen = crate::model_settings::ChatDefaults::current(&family);
+        self.start_defaults_with_settings(agent, profile, saved, model, chosen)
+    }
+
+    pub(super) fn start_defaults_with_settings(
+        &self,
+        agent: &str,
+        profile: &HarnessProfile,
+        saved: &crate::config::SessionDefaults,
+        model: Option<&str>,
+        chosen: crate::model_settings::ChatDefaults,
+    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
         let curated = super::models_view::curated_for(&self.catalog, agent, profile);
         // The harness's own config, read (blocking file IO) only when the request and the saved
         // pick leave a value open.
@@ -339,8 +348,6 @@ impl Hub {
         // Codex: a config model the catalog does not list still runs (module docs).
         let family = crate::config::derive_family(agent, profile);
         let codex = family == "codex";
-        // The person's Settings rows for this family (module docs, 0), read at each start.
-        let chosen = crate::model_settings::ChatDefaults::current(&family);
         let own_unlisted =
             || own().model.clone().filter(|m| codex && !m.is_empty() && own_model().is_none());
         let start_model = match model {
@@ -369,21 +376,25 @@ impl Hub {
                 }),
         };
         let runs = model.or(start_model.as_ref().map(|m| m.value.as_str()));
-        // A saved effort the running model lacks (a pick made on another
-        // model) gives way to that model's own default; a model the catalog
-        // does not describe (a router's own model) takes no saved effort.
-        let described =
-            |m: &str| curated.as_ref().is_none_or(|c| c.models.iter().any(|x| x.id == m));
-        let fits =
-            |e: &String| runs.is_none_or(described) && effort_fits(curated.as_ref(), runs, e);
-        // The person's own level (Settings row, else saved pick) when the model the chat starts
-        // on is one the catalog describes and does not offer it: reported, never dropped quietly.
+        // Codex can list a new model before the curated catalog does. Use its advertised
+        // levels for that model, but keep unknown router models on their own defaults.
+        let unlisted =
+            runs.filter(|m| curated.as_ref().is_some_and(|c| !c.models.iter().any(|x| x.id == *m)));
+        let live_levels = unlisted.filter(|_| codex).and_then(|id| {
+            self.live_models_for(agent)?
+                .into_iter()
+                .find(|m| m.id == id && !m.efforts.is_empty())
+                .map(|m| m.efforts)
+        });
+        let fits = |e: &String| match &live_levels {
+            Some(levels) => levels.contains(e),
+            None => unlisted.is_none() && effort_fits(curated.as_ref(), runs, e),
+        };
         let unfit =
             chosen.effort.clone().or_else(|| saved.effort.clone()).filter(|e| usable(e)).and_then(
                 |e| {
-                    let m = runs.filter(|m| described(m))?;
-                    (!effort_fits(curated.as_ref(), Some(m), &e))
-                        .then(|| UnfitEffort { effort: e, model: m.to_owned() })
+                    let m = runs.filter(|_| unlisted.is_none() || live_levels.is_some())?;
+                    (!fits(&e)).then(|| UnfitEffort { effort: e, model: m.to_owned() })
                 },
             );
         let start_effort = chosen

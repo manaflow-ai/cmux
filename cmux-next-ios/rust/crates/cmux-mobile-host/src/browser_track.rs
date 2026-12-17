@@ -191,9 +191,9 @@ impl TrackBridge {
                 acked_frame: self.acked,
                 decode_us: 0,
                 need_recovery: need_recovery && first,
+                acked_ltr_tokens: Vec::new(),
                 arrivals: self.arrivals.drain(..take).collect(),
                 nacks: Vec::new(),
-                acked_ltr_tokens: Vec::new(),
             };
             let mut datagram = Vec::with_capacity(HEADER_LEN + 1024);
             DatagramHeader {
@@ -315,6 +315,67 @@ mod tests {
             assert!(w[1].frame > w[0].frame);
         }
         assert!(frames.len() > 300, "{}", frames.len());
+    }
+
+    /// A lane at its lowest target (a 1.5 Mbit/s link under a heavy page,
+    /// verify M3 2026-12-14: target 250 kbit/s while the Mac sent 1.2
+    /// Mbit/s): the page host's own controller must be able to follow it
+    /// down. With a higher floor of its own it keeps sending at that floor,
+    /// the path's queue never drains and the lane never leaves its floor.
+    #[test]
+    fn the_hosts_bitrate_follows_a_lane_at_its_lowest_target() {
+        let lane_floor_bps = cmux_mobile_link::media::SenderConfig::default().cc.min_bps;
+        let mut engine = MediaEngine::new(EngineConfig::page(804, 1444, 60, 1332), 0);
+        let mut bridge = TrackBridge::new();
+        let mut now = 0u64;
+        let mut request = engine.start(now);
+        let mut targets = Vec::new();
+        let mut frames = 0usize;
+        for _ in 0..2400 {
+            now += 8_333;
+            if let Some(req) = request.take() {
+                targets.push(req.target_kbps);
+                // An encoder that hits the target at 60 fps.
+                let size = (u64::from(req.target_kbps) * 1000 / 8 / 60).max(200) as usize;
+                let mut au = vec![0, 0, 0, 1, if req.force_idr { 0x65 } else { 0x41 }];
+                au.resize(size, 0x5a);
+                let out = engine
+                    .encoded(
+                        &req,
+                        Some(Encoded {
+                            access_unit: au,
+                            idr: req.force_idr,
+                            t_capture_us: now,
+                            ltr_token: None,
+                        }),
+                        now,
+                    )
+                    .unwrap();
+                for d in &out.datagrams {
+                    let (header, payload) = DatagramHeader::decode(d).unwrap();
+                    frames += bridge.on_datagram(&header, payload, d.len(), lane_floor_bps, now).len();
+                }
+                request = out.encode;
+            }
+            let feedback = bridge.feedback(false, now);
+            let mut deframer = cmux_rd_proto::StreamDeframer::default();
+            deframer.extend(&feedback);
+            while let Ok(Some((_, d))) = deframer.next_frame() {
+                let out = engine.on_datagram(&d, true, now);
+                request = request.or(out.encode);
+            }
+            let full = Rect { x: 0, y: 0, width: 804, height: 1444 };
+            request = request.or(engine.damage(0, full, now));
+            request = request.or(engine.poll(now));
+        }
+        let settled: Vec<u32> = targets[targets.len() - 60..].to_vec();
+        let mean = settled.iter().map(|&t| u64::from(t)).sum::<u64>() / settled.len() as u64;
+        let lane_kbps = lane_floor_bps / 1000;
+        assert!(
+            mean <= lane_kbps * 3 / 2,
+            "the host settled at {mean} kbit/s under a lane at {lane_kbps} kbit/s: {settled:?}"
+        );
+        assert!(frames > 300, "{frames}");
     }
 
     /// A full window holds the ack, so the host encodes no further frame

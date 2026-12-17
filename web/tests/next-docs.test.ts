@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { nextDocHref, nextDocPage, nextDocPages, nextDocPublicPath, repoSourceHref } from "../data/next-docs/pages";
 import { buildLlmsText, resolveAgentPageVariant } from "../app/lib/agent-page-paths";
 import { buildLocalGuide, buildNextDocsFullText } from "../app/lib/next-docs-text";
-import { NEXT_START_MARKDOWN_PATH, NEXT_START_MARKDOWN_URL, nextStartMarkdown } from "../data/next-docs/markdown";
+import { NEXT_START_MARKDOWN_PATH, NEXT_START_MARKDOWN_URL, nextGuideMarkdownUrl, nextStartMarkdown } from "../data/next-docs/markdown";
 import { sitemapEntries } from "../app/sitemap";
 import {
   buildCliReference,
@@ -52,6 +52,22 @@ describe("cmux-next docs", () => {
     expect(formatShortcut({ key: "1", modifiers: ["opt", "ctrl"], family: "digits" })).toBe("⌃⌥1…9");
     const palette = buildPaletteReference(surfaces).sections.flatMap((section) => section.entries);
     expect(palette.find((entry) => entry.id === "commandPalette")?.shortcut).toBe("⇧⌘P");
+  });
+
+  test("the NEXT shortcut guide shows a keybindings array with real action IDs", () => {
+    const markdown = buildLocalGuide()["keyboard-shortcuts.md"];
+    const example = markdown.match(/```json\n([\s\S]*?)\n```/)?.[1];
+    expect(example).toBeDefined();
+    const entries = JSON.parse(example!);
+    expect(Array.isArray(entries)).toBe(true);
+    expect(entries.length).toBeGreaterThan(0);
+    const actionIds = new Set<string>(surfaces.actions.map((action: { id: string }) => action.id));
+    for (const entry of entries) {
+      expect(typeof entry.key).toBe("string");
+      expect(actionIds.has(entry.command)).toBe(true);
+    }
+    expect(markdown).toContain("keybindings.json");
+    expect(markdown).toContain("cmux keybinding resolve");
   });
 
   test("every link between cmux-next pages names a real page", () => {
@@ -123,7 +139,7 @@ describe("cmux-next docs", () => {
       generated.split("\n## ").find((part) => part.startsWith(heading))?.match(/```text\n([^\n]+)\n```/)?.[1];
     const body = nextDocPage("start")!.body;
     const blocks = body.flatMap((block) => ("code" in block && block.lang === "text" ? [block.code] : []));
-    const url = `https://cmux.com${nextDocPublicPath("start")}.md`;
+    const url = NEXT_START_MARKDOWN_URL;
     expect(blocks).toHaveLength(3);
     // The pasted line names the repo copy, which serves today; the nightly docs zone is built from main and has no
     // cmux-next pages, so cmux.com/docs/nightly/next/start.md answered 404 to every agent the old line sent there.
@@ -135,6 +151,11 @@ describe("cmux-next docs", () => {
     const llms = buildLlmsText("https://cmux.com");
     expect(llms.indexOf(url)).toBeGreaterThan(-1);
     expect(llms.indexOf(url)).toBeLessThan(llms.indexOf("## What cmux is"));
+    // llms.txt sent agents to cmux.com/docs/nightly/next/start.md, which 404s (the same zone as above), until 11-30.
+    expect(llms).not.toContain("/docs/nightly/next");
+    for (const page of nextDocPages) expect(llms).toContain(`/feat-cmux-next/docs/cmux-next/guide/${page.slug}.md`);
+    // An outside agent on Linux needs no Mac and no clone.
+    expect(JSON.stringify(body)).toContain("https://cmux.com/tui/install.sh");
   });
 
   test("the Start and Cloud pages keep every onboarding level on one journey", () => {
@@ -218,14 +239,16 @@ describe("cmux-next docs", () => {
 
   // The pages were in neither the sitemap nor llms.txt, so search and answer engines
   // never found them.
-  test("the sitemap and llms.txt list every page at its nightly URL", () => {
+  test("the sitemap lists every page at its nightly URL, llms.txt at the repository copy that serves", () => {
     const urls = sitemapEntries().map((entry) => entry.url);
     const llms = buildLlmsText("https://cmux.com");
     for (const page of nextDocPages) {
       const path = nextDocPublicPath(page.slug);
       expect(urls).toContain(`https://cmux.com${path}`);
       expect(urls).not.toContain(`https://cmux.com/ja${path}`);
-      expect(llms).toContain(`https://cmux.com${path}.md`);
+      // cmux.com/docs/nightly/next/*.md answers 404 (the nightly zone is built from main); agents get the repo copy.
+      expect(llms).toContain(nextGuideMarkdownUrl(page.slug));
+      expect(llms).not.toContain(`https://cmux.com${path}.md`);
     }
     expect(nextDocPublicPath("getting-started")).toBe("/docs/nightly/next");
     expect(nextDocPublicPath("own-keys")).toBe("/docs/nightly/next/own-keys");
@@ -248,6 +271,14 @@ describe("cmux-next docs", () => {
 
   // The cmux CLI embeds docs/cmux-next/guide/pages.json (`cmux docs guide`), so agents read the
   // pages with no network. The files are generated; this fails when they are stale.
+  test("the settings guide distinguishes live values from offline schema discovery", () => {
+    const guide = buildLocalGuide()["settings.md"];
+    expect(guide).toContain("`cmux settings list` to read effective values and defaults");
+    expect(guide).toContain("`cmux settings list --keys`");
+    expect(guide).toContain("`cmux settings schema`");
+    expect(guide).not.toContain("`cmux settings get` print it");
+  });
+
   test("the local guide in docs/cmux-next/guide is fresh against the pages", () => {
     const expected = buildLocalGuide();
     const dir = join(repo, "docs/cmux-next/guide");

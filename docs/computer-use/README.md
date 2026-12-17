@@ -9,6 +9,50 @@ any more.
 
 How we measure it: [evals.md](evals.md).
 
+## Get started and check readiness
+
+In cmux NEXT, open Settings > Computer Use to check the mode and follow the
+setup guidance. On macOS, grant the permissions to the helper named in the
+setup window using System Settings. A grant for the main cmux app does not
+establish that its helper has the same grant. If setup remains stuck after
+a grant, check the helper's status before repeating the setup.
+
+From a terminal in cmux NEXT:
+
+```sh
+cmux computer-use doctor
+```
+
+The doctor is read-only and never opens a permission prompt. It checks the
+worker, permissions, mode and display availability, and prints a fix for each
+failed check. On macOS, the setup report can help distinguish an unavailable
+helper from a missing grant:
+
+```sh
+cmux setup computer-use --dry-run --json
+```
+
+Read the report's `state` and `user_action` as well as the process exit
+status. `needs_user` can exit successfully because the report was produced;
+it means setup still has a next step. The helper's `phase: ready` means it
+answered the status request, not that both grants are present. Check
+`accessibility` and `screen_recording` in the returned status. Follow the
+person-facing setup guidance, then run the doctor again.
+
+For scripts, `cmux computer-use doctor --json` returns `ok` and a
+`checks` array, with `name`, `ok`, `detail` and `fix` for each check.
+Exit 0 means every doctor check passed. This is a preflight, not a test of
+an action in a particular app or permission to use that app.
+
+A macOS grant and the separate act-as-me consent in cmux are different
+decisions. Finishing setup does not answer an act-as-me request. The person
+must make that decision themselves. Agents should report a permission or
+consent blocker to the person and stop retrying until it is resolved.
+
+When reporting a stuck setup, include the cmux build, macOS version (if
+applicable), the setup state and the failed doctor check names. Remove
+personal paths, machine names and other private details from any report.
+
 ## Pieces
 
 ```
@@ -125,18 +169,32 @@ guard; a scripting sandbox was considered and decided against.
   the step, code (`requirement_not_met`, `wait_timeout`, an error's own code,
   `stopped_by_person`, `batch_time_limit`) and reason.
 - `wait_for` waits for an element (an id, or a `target`) to appear or
-  disappear, or for its value to equal or contain a text. It reads the
+  disappear, or for its value to equal or contain a text. A menu-bar item
+  identified by its id is read again from the menu bar; a cached item missing
+  from the current observation cannot establish either presence or absence.
+  It reads the
   window again whenever the app's AXObserver watch reports a signal (after
   the burst ends), every 500 ms as a backstop (not every change sends a
   signal), or every 150 ms when the app cannot be watched, within its timeout.
-  The person's Stop ends it at its next read. Values are compared as the walk
-  reads them; a value cut short (macOS: 2000 characters) says so when the wait
-  times out.
+  The person's Stop ends it at its next read. A value cut short (macOS:
+  2000 characters plus a display ellipsis) cannot establish exact equality.
+  A substring condition may use the observed prefix, excluding the display
+  ellipsis. The current representation conservatively treats a real ellipsis
+  at that exact boundary as ambiguous, too. The timeout explains the limit.
 - `target: {role, label, text}` is resolved when its step runs, from a fresh
   read of the window (read wider when the default read is cut short). Exactly
   one match is recorded as shown and acted on through the same use-time
   fingerprint check as an id (`stale_element` when it changed in between);
   several matches are `ambiguous_element`, none `target_not_found`.
+  A `wait_for` on a target also needs a complete tree to establish a unique
+  match before continuing. If a wider read is still truncated, the wait
+  continues until its timeout or a complete observation establishes the match.
+  On a platform that exposes the app's menu bar, a target with role
+  `menu_item` searches it too. A unique command can be selected in the same
+  batch as other actions, without a separate look. If two commands share a
+  label, inspect the menu tree and use the intended item's element id.
+  Check the effect in the step result or with a subsequent `wait_for`; a
+  delivered menu press alone does not prove a document was saved.
 - The batch's own state at the end compares with the agent's last look and
   screenshot from before the batch; the steps' captures never become what the
   agent is said to have seen, and pixel coordinates in later steps still map
@@ -362,8 +420,16 @@ Grants: TCC keys a Screen Recording or Accessibility grant to the helper's bundl
 not a cdhash. replayd's screen-capture approval is keyed to the executable path. A same-team,
 same-identifier helper at the same path therefore keeps its grants, and the restarted worker
 reads them fresh. A DEV build's ad hoc helper has a cdhash requirement that no other build can
-meet, so the upgrade refuses it. Swapping the nested helper also breaks the app's outer seal,
-as `cmux app try` does.
+meet, so the upgrade refuses it.
+
+A signed app is never changed. Swapping the nested helper breaks the app's outer seal:
+`codesign --verify --deep --strict` fails with "a sealed resource is missing or invalid", every
+exec of its `bin/cmux` then waits on Gatekeeper, and GUI CI steps broke. So an app
+with a seal (`Contents/_CodeSignature/CodeResources`, every Release and NIGHTLY) is refused before
+anything is fetched, and the message names the whole-app signed updater of RFD 0224 ("One update
+system for every place cmux runs"): `cmux nightly install latest`, or Check for Updates. The hot
+swap above runs only on an unsealed app. `--undo` still puts back the helper an earlier upgrade
+replaced, which restores the original sealed bytes.
 
 ## Trust
 
@@ -466,6 +532,10 @@ Prevention, in the desktop (macOS):
     of an earlier or ended call gives nothing back.
 - Menu bar menus (`AXMenuBarItem`, menu extras) never open in the background:
   the menu bar is the frontmost app's.
+  Their accessibility items can still be listed (`get_ui_tree` with
+  `menus: true`) and selected through the normal element action path.
+  Availability and confirmation depend on the app and platform; an ambiguous
+  or refused command must leave the target unchanged.
 - The deny list holds inside menus through one rule, the same as the menu
   bar's: an item that reaches a denied or protected app (Open With, Services,
   Recent Items, or any item whose title or submenu path names such an app in
@@ -476,6 +546,9 @@ Prevention, in the desktop (macOS):
 - `launch_app` opens with `activates` and `promptsUserIfNeeded` off, and returns
   an app that already runs without an open request (a reopen event makes apps
   show and often activate a window).
+  Its input is an app id, not a document path or URL. The result may have no
+  windows while the app starts; a returned window alone is not evidence
+  that a particular document opened.
 - The approval panel and the agent cursor are non-activating panels that never
   become key.
 

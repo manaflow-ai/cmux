@@ -196,6 +196,10 @@ pub struct StartRequest {
     /// A refusal may name this host and its paths: false for a Web client, here or
     /// through a peer (`server/requests.rs`).
     pub local: bool,
+    /// Link the child into `lane_reports` so each of its finished, failed, or blocked turns
+    /// automatically reports back to its parent (waking an idle parent or steering into a running
+    /// turn without polling).
+    pub report_to_parent: bool,
 }
 
 impl StartRequest {
@@ -213,64 +217,15 @@ impl StartRequest {
     }
 }
 
-/// A sub-session's new worktree (and the folder it was made from) until its
-/// start succeeds: dropped before [`KeptWorktree::keep`] (a later refusal,
-/// failure, or the parent closing meanwhile), it is removed, off the async
-/// runtime.
-struct KeptWorktree {
-    folder: PathBuf,
-    /// `folder` as its start checked it, held open (unix): removed from that very folder.
-    held: Option<Arc<std::fs::File>>,
-    made: crate::subsession_worktree::Worktree,
-    kept: bool,
-    /// A decision trusts `folder` (a person's, an agent's own, or cmux's for a folder it made),
-    /// not an auto-trust rule alone (`ensure_folder_trusted`): the worktree is recorded as
-    /// trusted too.
-    source_decided: bool,
-}
-
-impl KeptWorktree {
-    /// The start succeeded: the worktree stays.
-    fn keep(mut self) {
-        self.kept = true;
-    }
-}
-
-impl Drop for KeptWorktree {
-    fn drop(&mut self) {
-        if !self.kept {
-            let (folder, held, made) = (self.folder.clone(), self.held.clone(), self.made.clone());
-            std::thread::spawn(move || {
-                let at = crate::subsession_worktree::Dir::held(&folder, held.as_deref());
-                crate::subsession_worktree::remove_worktree(at, &made)
-            });
-        }
-    }
-}
+#[path = "subsession_kept.rs"]
+mod kept;
+use kept::KeptWorktree;
 
 pub(super) use super::subsession_guard::refusal as refused;
 
-/// A short name from the request or the prompt: lowercase words joined by
-/// dashes, at most [`MAX_SHORT_NAME`] characters.
-fn short_name_of(requested: Option<&str>, prompt: &str) -> String {
-    let source = requested.filter(|n| !n.trim().is_empty()).unwrap_or(prompt);
-    let mut out = String::new();
-    for word in source.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
-        let word = word.to_lowercase();
-        let next = if out.is_empty() { word } else { format!("{out}-{word}") };
-        if next.chars().count() > MAX_SHORT_NAME {
-            if out.is_empty() {
-                out = next.chars().take(MAX_SHORT_NAME).collect();
-            }
-            break;
-        }
-        out = next;
-        if requested.is_none() && out.split('-').count() >= 4 {
-            break;
-        }
-    }
-    if out.is_empty() { "task".to_owned() } else { out }
-}
+#[path = "subsession_inherit.rs"]
+mod inherit;
+use inherit::short_name_of;
 
 impl Hub {
     /// The link that makes a chat the person started for `parent`'s
@@ -589,6 +544,8 @@ impl Hub {
                 // Set by the server only where the caller may force (`server/requests.rs`).
                 can_force: req.force_admit,
                 person: false,
+                // A Chief's child is no Chief session: the saturated hold applies to it.
+                chief: false,
                 who: &who,
                 local: req.local,
                 peers: req.local,
@@ -651,13 +608,16 @@ impl Hub {
                 .await?;
             return self.started_reply(parent, pm, fork, &req, &cwd, short, depth, None).await;
         }
+        let model =
+            inherit::inherited_subsession_model(pm, req.harness.as_deref(), req.model.as_deref());
+        let route = self.inherited_subsession_route(pm, &harness).await;
         let request = NewRequest {
             harness: Some(harness),
             name: Some(name),
             cwd: Some(cwd.to_path_buf()),
             checked_cwd: Some(cwd.clone()),
             policy,
-            model: req.model.clone(),
+            model,
             effort: req.effort.clone(),
             remote: pm.remote_origin,
             vm_boundary: pm.vm_boundary,
@@ -665,6 +625,7 @@ impl Hub {
             // Same family: the parent's mode, set below. Another family: the
             // person's default start mode only under a full-access parent.
             keep_harness_mode: true,
+            route,
             subsession: Some(link),
             created_by: Some(super::created_by::agent(&parent.id, pm)),
             lineage: Some(lineage),
@@ -703,6 +664,9 @@ impl Hub {
         // At its prompt's acceptance: the parent's log has `started` only for a child that runs,
         // and before that turn's `turn_ended`.
         let (hub, to, child) = (self.clone(), parent.clone(), probe.clone());
+        if req.report_to_parent {
+            self.lane_link(&parent.id, &probe.id, true);
+        }
         let (prompt, asked) = (req.prompt.clone(), (req.model.clone(), req.effort.clone()));
         let started: Box<dyn FnOnce() + Send> =
             Box::new(move || hub.subsession_started(&to, &child, &prompt, asked));
@@ -851,11 +815,10 @@ impl Hub {
             provenance.set("fromShortName", json!(link.short_name));
         }
         let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-        // An agent a remote device drove (its turn, or its last one, is a Web
-        // turn) prompts under the remote floor, and so does a prompt to a
-        // session whose last turn was one: a family prompt never runs, or
-        // lets the receiver run, below the floor (`remote_floor.rs`).
-        let web = Self::web_turn(from) || Self::web_turn(to);
+        // An agent a remote device drove (its turn, or its last one, is a Web turn) prompts under
+        // the remote floor, and so does a prompt to a session whose last turn was one: a family
+        // prompt never runs, or lets the receiver run, below the floor (`Hub::family_control`).
+        let (control, device) = self.family_control(from, to);
         // A family message waits behind a review box's review, never stops it (`inbox.rs`).
         let stop = self.interrupt_once_queued(to, interrupt && !super::inbox::review_box(to));
         let on_accepted: Option<Box<dyn FnOnce(Value) + Send>> = Some(Box::new(move |v| {
@@ -866,7 +829,8 @@ impl Hub {
             let _ = tx.send(v);
         }));
         let opts = PromptOptions {
-            control: if web { Control::Web } else { Control::Local },
+            control,
+            full_access_device: device,
             prompt_id: Some(prompt_id.unwrap_or_else(|| format!("sub-{}", uuid::Uuid::now_v7()))),
             on_accepted: match &saved {
                 Some(saved) => saved.watch(on_accepted),

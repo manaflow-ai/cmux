@@ -5,8 +5,8 @@ public import CmuxNextDesignTokens
 /// as long as its owner (window, workspace or terminal controller) keeps it.
 @MainActor
 enum ThemeScopeRegistry {
-    private static let views = NSMapTable<NSView, ThemeScope>(keyOptions: .weakMemory, valueOptions: .weakMemory)
-    private static let windows = NSMapTable<NSWindow, ThemeScope>(keyOptions: .weakMemory, valueOptions: .weakMemory)
+    private static let views = NSMapTable<NSView, ThemeScope>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory)
+    private static let windows = NSMapTable<NSWindow, ThemeScope>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory)
 
     static func scope(of view: NSView) -> ThemeScope? { views.object(forKey: view) }
     static func scope(of window: NSWindow) -> ThemeScope? { windows.object(forKey: window) }
@@ -22,15 +22,19 @@ enum ThemeScopeRegistry {
     /// Nearest scope: the view and its ancestors, then its window, then the
     /// windows that own that window (child windows, sheets), then `app`.
     static func resolve(_ view: NSView) -> ThemeScope {
-        var current: NSView? = view
-        while let candidate = current {
-            if let scope = views.object(forKey: candidate) { return scope }
-            current = candidate.superview
+        if views.count > 0 {
+            var current: NSView? = view
+            while let candidate = current {
+                if let scope = views.object(forKey: candidate) { return scope }
+                current = candidate.superview
+            }
         }
-        return view.window.map(resolve) ?? .app
+        guard windows.count > 0, let window = view.window else { return .app }
+        return resolve(window)
     }
 
     static func resolve(_ window: NSWindow) -> ThemeScope {
+        guard windows.count > 0 else { return .app }
         var current: NSWindow? = window
         while let candidate = current {
             if let scope = windows.object(forKey: candidate) { return scope }

@@ -3,7 +3,8 @@
 // at cmux#43281: "same-appearance copies can retain stale root look attributes").
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { isHostLookAttribute, layerHostTheme } from "./paint";
+import { isHostLookAttribute, layerHostTheme, smoothingRule } from "./paint";
+import { SNAPSHOT_HTML_TAG } from "./shared";
 
 function elements(standAttributes: Record<string, string>, rootAttributes: Record<string, string>) {
   const doc = new JSDOM("<!doctype html><html><body></body></html>").window.document;
@@ -71,4 +72,23 @@ test("the host's look attributes are its fixed names and every decoration slot",
   ])
     expect(isHostLookAttribute(name)).toBe(true);
   expect(isHostLookAttribute("data-composer-open")).toBe(false);
+});
+
+test("the copy's shadow tree draws text with the live page's font smoothing", () => {
+  // Leo: "WHY IS THE MANGO GUI CHAT HAVE DIFFERENT RENDERING/ALIASING". WebTheme's page rule never
+  // reached the copy's shadow tree, so the copy drew thin beside a live chat drawing subpixel.
+  const doc = new JSDOM("<!doctype html><html><body></body></html>").window.document;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  const stand = doc.createElement(SNAPSHOT_HTML_TAG);
+  stand.setAttribute("data-cmux-font-smoothing", "subpixel");
+  const row = doc.createElement("p");
+  stand.appendChild(row);
+  shadow.append(stand);
+  const rule = smoothingRule("subpixel", "subpixel-antialiased");
+  const selectors = rule.slice(0, rule.indexOf("{")).split(",");
+  expect(selectors.some((selector) => !selector.includes("::") && row.matches(selector))).toBe(true);
+  expect(rule).toContain("{-webkit-font-smoothing:subpixel-antialiased!important}");
+  expect(smoothingRule("antialiased", "antialiased")).toContain('[data-cmux-font-smoothing="antialiased"]');
 });

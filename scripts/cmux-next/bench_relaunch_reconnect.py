@@ -77,7 +77,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from datetime import datetime
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -202,6 +204,21 @@ def daemon_pids(bundle: str) -> set[int]:
             if bm.in_bundle(cmd, bundle) is not None and "/bin/acpmux daemon run" in cmd}
 
 
+def kept_daemon(mode: str, daemons: list, reapers: list) -> str | None:
+    """Why a round of `mode` would not measure what it names, else None (pure). Every mode but `cold` relaunches onto
+    the acpmux daemon the quit left running. A tagged DEV build's reaper (bm.dev_reapers) ends that daemon when the
+    app exits, so a reaper seen after the quit, or no daemon left, means the round would time a cold daemon start
+    under a warm name: the run stops and says so instead of writing that row."""
+    if mode == "cold":
+        return None
+    if reapers:
+        return (f"{mode}: the bundle's DEV reaper is running after the quit (pid {reapers[0]}); it ends the acpmux "
+                "daemon this mode relaunches onto. Launch with CMUX_DEV_KEEP_HELPERS=1")
+    if not daemons:
+        return f"{mode}: no acpmux daemon of the bundle outlived the quit, so this relaunch would start a cold one"
+    return None
+
+
 def replace_bundle(bundle: str, generation: int | None = None):
     """An update's swap, as Sparkle's installer does it (SUPlainInstaller): the new copy (an APFS
     clone) staged in a temporary folder on the bundle's volume, swapped with the installed bundle
@@ -224,34 +241,48 @@ def replace_bundle(bundle: str, generation: int | None = None):
         shutil.rmtree(staged, ignore_errors=True)
 
 
+def tag_page_file(path: Path, note: bytes) -> str:
+    """Append a version marker to the served bytes and return their updated hash."""
+    if path.suffix == ".deflate":
+        body = zlib.decompress(path.read_bytes(), -15) + note
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        path.write_bytes(packer.compress(body) + packer.flush())
+    else:
+        body = path.read_bytes() + note
+        path.write_bytes(body)
+    return hashlib.sha256(body).hexdigest()[:16]
+
+
 def new_version_bundle(bundle: str, generation: int):
     """The bundle as the next version of itself (the `new-version` mode), on the staged copy before it is
     swapped in: each script of the agent page gets new bytes (a trailing comment), pane.css new bytes and the
     new `?h=` name index.html links it by (build-agent-pane-web.sh), Info.plist a new version and commit, and
     the bundle is signed ad hoc again (its resources changed)."""
     tag = f"bench-new-version {generation}"
+    note = f"\n/* {tag} */\n".encode()
     pages = 0
     for root, _dirs, files in os.walk(os.path.join(bundle, "Contents")):
-        if not {"index.html", "pane.css", "chat-snapshot.js"} <= set(files):
+        if not {"index.html", "chat-snapshot.js"} <= set(files):
+            continue
+        page = Path(root)
+        css = page / "pane.css"
+        if not css.is_file():
+            css = page / "pane.css.deflate"
+        if not css.is_file():
             continue
         pages += 1
-        # Every script the page ships, at any depth (chunks/, locales/ and the rest), as an update replaces them all.
-        scripts = [os.path.join(where, f) for where, _sub, names in os.walk(root) for f in names if f.endswith(".js")]
-        for path in scripts + [os.path.join(root, "pane.css")]:
-            with open(path, "a") as handle:
-                handle.write(f"\n/* {tag} */\n")
-        def digest(name: str) -> str:
-            with open(os.path.join(root, name), "rb") as handle:
-                return hashlib.sha256(handle.read()).hexdigest()[:16]
-        index = os.path.join(root, "index.html")
-        with open(index) as handle:
-            text = handle.read()
+        css_hash = tag_page_file(css, note)
+        # The app prefers a loose file when both copies are present.
+        scripts = {path: path for path in page.rglob("*.js")}
+        for path in page.rglob("*.js.deflate"):
+            scripts.setdefault(path.with_suffix(""), path)
+        script_hashes = {logical: tag_page_file(stored, note) for logical, stored in scripts.items()}
+        index = page / "index.html"
         # Each name the build writes by content gets the new content's, as a real update's index.html does.
-        text = re.sub(r"pane\.css\?h=[0-9a-f]+", f"pane.css?h={digest('pane.css')}", text)
-        if os.path.isfile(os.path.join(root, "pane.js")):
-            text = re.sub(r"pane\.js\?h=[0-9a-f]+", f"pane.js?h={digest('pane.js')}", text)
-        with open(index, "w") as handle:
-            handle.write(text)
+        html = re.sub(r"pane\.css\?h=[0-9a-f]+", f"pane.css?h={css_hash}", index.read_text(encoding="utf-8"))
+        if (js_hash := script_hashes.get(page / "pane.js")) is not None:
+            html = re.sub(r"pane\.js\?h=[0-9a-f]+", f"pane.js?h={js_hash}", html)
+        index.write_text(html, encoding="utf-8")
     if not pages:
         raise RuntimeError(f"new-version: no agent page (index.html, pane.css, chat-snapshot.js) in {bundle}")
     plist = os.path.join(bundle, "Contents", "Info.plist")
@@ -459,7 +490,11 @@ def main(argv: list[str] | None = None):
     bp.wipe_state(args.app)
     root = tempfile.mkdtemp(prefix="relaunch-reconnect-")
     acpmux_home = os.path.join(root, "acpmux")
-    env = {"ACPMUX_HOME": acpmux_home}
+    # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build (the measure host's "cmux DEV split-spring") otherwise starts its
+    # reaper (DevBuildReaper.swift), which ends the acpmux daemon and its agents the moment the app's process is gone.
+    # Warm and update rounds measure a relaunch onto the daemon that stayed up, as every shipped build has it; with
+    # the reaper each round would time a cold daemon start and call it warm. kept_daemon() below is the detector.
+    env = {"ACPMUX_HOME": acpmux_home, "CMUX_DEV_KEEP_HELPERS": "1"}
     config = json.loads(args.config)
     themes = [name.strip() for name in args.retheme.split(",") if name.strip()]
     if themes and len(themes) != 2:
@@ -472,7 +507,7 @@ def main(argv: list[str] | None = None):
     try:
         pid, sock, scratch = bm.launch(args.app, config, env)
         app = bm.App(args.app, sock)
-        chats = bm.FakeChats(app, args.app, AGENT)
+        chats = bm.FakeChats(app, args.app, AGENT, home=acpmux_home)
         shown, streaming = None, None
         idle = args.shown == "idle"
         for i in range(args.chats):
@@ -508,6 +543,9 @@ def main(argv: list[str] | None = None):
                     if themes:
                         config.setdefault("appearance", {})["theme"] = themes[generation % 2]
                 running = sorted(daemon_pids(args.app))
+                problem = kept_daemon(mode, running, bm.dev_reapers(args.app))
+                if problem:
+                    raise SystemExit(f"bench-relaunch: {problem}")
                 started = time.time() * 1000
                 pid, sock, scratch = bm.launch(args.app, config, env, scratch=scratch)
                 page = waiting(sock, args.live_timeout)

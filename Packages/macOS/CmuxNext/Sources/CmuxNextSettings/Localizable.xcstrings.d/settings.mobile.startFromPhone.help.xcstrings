@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.mobile.startFromPhone.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما لا يكون cmux مفتوحًا، تظل هواتفك المقترنة ترى جهاز Mac هذا ويمكنها تشغيل cmux في الخلفية، حتى بعد إعادة التشغيل. لا يمكنها إيقاظ جهاز Mac في وضع السكون."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kada cmux nije otvoren, vaši upareni telefoni i dalje vide ovaj Mac i mogu pokrenuti cmux u pozadini, i nakon ponovnog pokretanja. Ne može probuditi Mac koji spava."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når cmux ikke er åben, kan dine parrede telefoner stadig se denne Mac og starte cmux i baggrunden, også efter en genstart. Den kan ikke vække en Mac, der sover."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ist cmux nicht geöffnet, sehen deine gekoppelten Telefone diesen Mac weiterhin und können cmux im Hintergrund starten, auch nach einem Neustart. Einen Mac im Ruhezustand kann das nicht wecken."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuando cmux no está abierto, tus teléfonos vinculados siguen viendo este Mac y pueden abrir cmux en segundo plano, incluso después de reiniciar. No puede activar un Mac en reposo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quand cmux n'est pas ouvert, vos téléphones jumelés voient toujours ce Mac et peuvent lancer cmux en arrière-plan, même après un redémarrage. Cela ne peut pas réveiller un Mac en veille."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando cmux non è aperto, i telefoni abbinati vedono comunque questo Mac e possono avviare cmux in background, anche dopo un riavvio. Non può riattivare un Mac in stop."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmuxが開いていなくても、ペアリング済みの電話からこのMacが見え、再起動後も含めてcmuxをバックグラウンドで起動できます。スリープ中のMacは起こせません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "នៅពេល cmux មិនបើក ទូរសព្ទដែលបានផ្គូផ្គងរបស់អ្នកនៅតែឃើញ Mac នេះ ហើយអាចបើក cmux នៅផ្ទៃខាងក្រោយ សូម្បីតែក្រោយពេលចាប់ផ្ដើមឡើងវិញ។ វាមិនអាចដាស់ Mac ដែលកំពុងដេកបានទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 열려 있지 않아도 페어링된 휴대폰에서 이 Mac이 보이며, 재시동 후에도 cmux를 백그라운드에서 실행할 수 있습니다. 잠자기 중인 Mac은 깨울 수 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når cmux ikke er åpen, ser de sammenkoblede telefonene dine fortsatt denne Macen og kan starte cmux i bakgrunnen, også etter en omstart. Den kan ikke vekke en Mac som sover."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gdy cmux nie jest otwarty, sparowane telefony nadal widzą tego Maca i mogą uruchomić cmux w tle, także po ponownym uruchomieniu. Nie obudzi to uśpionego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando o cmux não está aberto, seus celulares pareados ainda veem este Mac e podem abrir o cmux em segundo plano, inclusive depois de reiniciar. Não é possível despertar um Mac em repouso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Когда cmux не открыт, сопряжённые телефоны всё равно видят этот Mac и могут запустить cmux в фоне, в том числе после перезагрузки. Разбудить спящий Mac так нельзя."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เมื่อ cmux ไม่ได้เปิดอยู่ โทรศัพท์ที่จับคู่ไว้ยังคงเห็น Mac เครื่องนี้และเปิด cmux ในเบื้องหลังได้ รวมถึงหลังรีสตาร์ท แต่ปลุก Mac ที่หลับอยู่ไม่ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux açık değilken eşlenmiş telefonlarınız bu Mac'i görmeye devam eder ve yeniden başlatmadan sonra da dahil olmak üzere cmux'ı arka planda başlatabilir. Uykudaki bir Mac'i uyandıramaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коли cmux не відкрито, ваші сполучені телефони все одно бачать цей Mac і можуть запустити cmux у фоні, зокрема після перезапуску. Розбудити сплячий Mac так не можна."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi cmux không mở, điện thoại đã ghép đôi vẫn thấy máy Mac này và có thể mở cmux ở chế độ nền, kể cả sau khi khởi động lại. Không thể đánh thức máy Mac đang ngủ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 未打开时，已配对的手机仍能看到这台 Mac，并可在后台启动 cmux，重启后也可以。它无法唤醒处于睡眠状态的 Mac。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 未開啟時，已配對的手機仍能看到這台 Mac，並可在背景啟動 cmux，重新開機後也可以。它無法喚醒處於睡眠狀態的 Mac。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

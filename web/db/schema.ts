@@ -502,11 +502,11 @@ export const accountDeletionTombstones = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     analyticsDeletedAt: timestamp("analytics_deleted_at", { withTimezone: true }),
-    legacySubrouterRetiredTenantIds: jsonb("legacy_subrouter_retired_tenant_ids")
+    legacyModelPoolRetiredTenantIds: jsonb("legacy_subrouter_retired_tenant_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
-    hostedSubrouterDeletedTeamIds: jsonb("hosted_subrouter_deleted_team_ids")
+    hostedModelPoolDeletedTeamIds: jsonb("hosted_subrouter_deleted_team_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
@@ -637,6 +637,27 @@ export const cloudVmNetworks = pgTable(
     uniqueIndex("cloud_vm_networks_user_provider_unique").on(table.userId, table.provider),
     uniqueIndex("cloud_vm_networks_provider_network_id_unique")
       .on(table.provider, table.providerNetworkId),
+  ],
+);
+
+/**
+ * The collision-safe IPv4 /20 reserved for a production team network.
+ * Reservations are separate from provider networks so a failed provider
+ * create keeps the same range for the retry.
+ */
+export const cloudVmTeamNetworkCidrs = pgTable(
+  "cloud_vm_team_network_cidrs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    teamId: text("team_id").notNull(),
+    provider: vmProvider("provider").notNull(),
+    cidr: text("cidr").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("cloud_vm_team_network_cidrs_team_provider_unique").on(table.teamId, table.provider),
+    uniqueIndex("cloud_vm_team_network_cidrs_provider_cidr_unique").on(table.provider, table.cidr),
   ],
 );
 
@@ -1532,9 +1553,9 @@ export const notificationSendEvents = pgTable(
   ],
 );
 
-// Hosted Subrouter owns live tenant state. This legacy mapping remains only so
+// Hosted model pool gateway owns live tenant state. This legacy mapping remains only so
 // account deletion can purge credential-bearing rows retained for recovery.
-export const subrouterTenants = pgTable(
+export const modelPoolTenants = pgTable(
   "subrouter_tenants",
   {
     teamId: text("team_id").primaryKey(),
@@ -1754,7 +1775,7 @@ export const coderouterVaultLeases = pgTable(
  * here pins one agent session (the Codex CLI `session_id` header) to one
  * account. Placement of a new session spreads across the least-loaded usable
  * accounts under FOR UPDATE SKIP LOCKED, so concurrent session starts cannot
- * herd onto a single account (port of subrouter PR #228).
+ * herd onto a single account (port of model pool gateway PR #228).
  */
 export const coderouterSessionAccounts = pgTable(
   "coderouter_session_accounts",
@@ -3183,4 +3204,25 @@ export const hexclaveWebhookInboxState = pgTable("hexclave_webhook_inbox_state",
   reportedDeadLettered: integer("reported_dead_lettered").notNull().default(0),
 }, (table) => [
   check("hexclave_webhook_inbox_state_singleton", sql`${table.id} = 1`),
+]);
+
+/**
+ * One-time native sign-in codes (PKCE S256). Only the code's SHA-256 is
+ * stored; a row lives at most 60 seconds and is deleted by its first
+ * redemption (app/lib/native-sign-in-codes.ts).
+ */
+export const nativeSignInCodes = pgTable("native_sign_in_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  codeChallenge: text("code_challenge").notNull(),
+  scheme: text("scheme").notNull(),
+  userId: text("user_id").notNull(),
+  /** The sign-in project that issued the code (staging and production never share one). */
+  issuer: text("issuer").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("native_sign_in_codes_expiry_idx").on(table.expiresAt),
+  check("native_sign_in_codes_issuer_check", sql`char_length(${table.issuer}) between 1 and 128`),
+  check("native_sign_in_codes_hash_check", sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`),
+  check("native_sign_in_codes_challenge_check", sql`${table.codeChallenge} ~ '^[A-Za-z0-9_-]{43}$'`),
 ]);

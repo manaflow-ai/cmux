@@ -48,13 +48,14 @@ extension SessionTransferService {
     /// opened with the second child's first terminal, at the split's ratio.
     func open(_ layout: TransferLayout, items: [SessionTransferItem], in pane: CmuxNextDaemon.PaneID, workspace: String,
               connection: DaemonConnection) async throws {
+        let targetSize = services.flatMap { servicesSinglePaneTerminalSize($0) }
         switch layout {
         case .pane(let indices):
             for index in indices.dropFirst() {
-                try await connection.newTab(in: pane, options: Self.spawnOptions(items[index]))
+                try await connection.newTab(in: pane, options: Self.spawnOptions(items[index], size: targetSize))
             }
         case .split(let direction, let ratio, let first, let second):
-            let created = try await connection.split(pane, direction: direction, options: Self.spawnOptions(items[second.terminals[0]]))
+            let created = try await connection.split(pane, direction: direction, options: Self.spawnOptions(items[second.terminals[0]], size: targetSize))
             let (screen, newPane) = try await Self.screen(of: created.surface, workspace: workspace, connection: connection)
             guard let newPane else { throw Failure.unavailable }
             if let split = screen.flatMap({ Self.split(of: pane, and: newPane, in: $0) }) {
@@ -66,8 +67,8 @@ extension SessionTransferService {
         }
     }
 
-    nonisolated static func spawnOptions(_ item: SessionTransferItem) -> SpawnOptions {
-        SpawnOptions(cwd: item.cwd, command: item.command, name: item.title.isEmpty ? nil : item.title)
+    nonisolated static func spawnOptions(_ item: SessionTransferItem, size: CellSize? = nil) -> SpawnOptions {
+        SpawnOptions(cwd: item.cwd, size: size, command: item.command, name: item.title.isEmpty ? nil : item.title)
     }
 
     /// The screen of `workspace` showing `surface`, and that surface's pane.

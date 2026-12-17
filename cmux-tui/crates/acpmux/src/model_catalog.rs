@@ -53,6 +53,54 @@ pub fn variant_efforts(
         .collect()
 }
 
+/// The option ids that carry thinking effort, portable name first. Antigravity (`agy acp`)
+/// calls its option `thinking_level`.
+pub const EFFORT_OPTION_IDS: [&str; 6] =
+    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level", "thinking_level"];
+
+/// The ACP category a harness puts its thinking-effort option in, whatever its id.
+pub const THOUGHT_LEVEL_CATEGORY: &str = "thought_level";
+
+/// The id of the option that carries thinking effort in `options` (a `configOptions`
+/// list): one of [`EFFORT_OPTION_IDS`], else the first option in the `thought_level`
+/// category. Leo, 2026-11-30: "and then i cant pick any reasoning levels" (Antigravity's
+/// `thinking_level` matched neither before).
+pub fn effort_option_id(options: &[Value]) -> Option<String> {
+    let id_of = |o: &Value| o.get("id").and_then(Value::as_str).map(str::to_owned);
+    EFFORT_OPTION_IDS
+        .iter()
+        .find_map(|cand| options.iter().filter_map(id_of).find(|id| id == cand))
+        .or_else(|| {
+            options
+                .iter()
+                .find(|o| o.get("category").and_then(Value::as_str) == Some(THOUGHT_LEVEL_CATEGORY))
+                .and_then(id_of)
+        })
+}
+
+/// The reasoning levels the agent's own effort option lists for the model it runs now:
+/// `(model option value, levels)`. Antigravity offers a `thinking_level` option (category
+/// `thought_level`) for the selected family even when its variant ids carry no level suffix
+/// (`gemini-pro-agent` is 3.1 Pro on high), which [`variant_efforts`] cannot see.
+pub fn option_efforts(
+    config_options: &[Value],
+    models: Option<&Value>,
+) -> Option<(String, Vec<String>)> {
+    let model = config_options
+        .iter()
+        .find(|o| o["id"] == "model" || o["category"] == "model")
+        .and_then(|o| o["currentValue"].as_str())
+        .filter(|id| !id.is_empty())
+        .or_else(|| models?["currentModelId"].as_str().filter(|id| !id.is_empty()))?
+        .to_owned();
+    let effort_id = effort_option_id(config_options)?;
+    let option = config_options
+        .iter()
+        .find(|o| o.get("id").and_then(Value::as_str) == Some(effort_id.as_str()))?;
+    let levels: Vec<String> = choices(option).into_iter().map(|(value, _)| value).collect();
+    (!levels.is_empty()).then_some((model, levels))
+}
+
 /// Preserve exact ids. DSH also permits the friendly provider/model spelling
 /// or a bare model name, but only if that name identifies one advertised route.
 pub fn resolve(option: &Value, requested: &str) -> Result<String, String> {
@@ -464,7 +512,9 @@ pub fn model_named_in(error: &str) -> Option<String> {
 // the id is the catalog's newest model of that family, so a new Sonnet needs no code change.
 
 /// The family a sustained overload moves a chat to, by the family it runs: Opus and Fable go to
-/// Sonnet. Sonnet and Haiku are already the small ones: no move.
+/// Sonnet. Sonnet and Haiku are already the small ones: no move. Used only when the person turned
+/// switching on (`capacityFallbackAfter`) without naming their own fallback models
+/// (`capacityFallbackModels`); Codex models have no built-in fallback (Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: \"uh. should we even do that tho? it feels a bit opinionated.\").
 const CAPACITY_FALLBACK: [(&str, &str); 2] = [("opus", "sonnet"), ("fable", "sonnet")];
 
 /// The catalog id `name` is in `entry`: an id or alias as written, else the one id it folds to.
@@ -514,28 +564,11 @@ pub fn asks_for_another_model(error: &str) -> bool {
 }
 
 /// The model a chat running `running` moves to when its provider's error asks for another
-/// ([`asks_for_another_model`]): its [`capacity_fallback`] when its family has one, else the
-/// newest catalog model of the same head and family words at a lower version (`gpt-6.2-sol` ->
-/// `gpt-6.1-sol`), which the provider serves from other capacity; with `running`'s suffix. None
-/// when the catalog does not know `running` or lists no such model.
+/// ([`asks_for_another_model`]): its [`capacity_fallback`], nothing else. It used to step one
+/// version back in the same family (`gpt-6.2-sol` -> `gpt-6.1-sol`), a switch nobody asked for
+/// onto a model that was out of capacity too; Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."
 pub fn asked_fallback(entry: &crate::catalog::CatalogHarness, running: &str) -> Option<String> {
-    if let Some(to) = capacity_fallback(entry, running) {
-        return Some(to);
-    }
-    let (base, suffix) = split_suffix(running.trim());
-    let id = catalog_id(entry, base)?;
-    let parts = id_parts(split_suffix(&id).0)?;
-    let older = entry
-        .models
-        .iter()
-        .filter_map(|m| {
-            let p = id_parts(&m.id)?;
-            (p.head == parts.head && p.words == parts.words && p.version < parts.version)
-                .then_some((p.version, m.id.as_str()))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0))?
-        .1;
-    Some(format!("{older}{suffix}"))
+    capacity_fallback(entry, running)
 }
 
 /// Whether `a` and `b` name the same model in `entry` (each read as its catalog id), so a chat

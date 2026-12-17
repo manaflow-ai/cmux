@@ -36,7 +36,9 @@
 # The output matches codesign's except inside each CMS blob (the signing time,
 # time stamp and signature, which differ between any two runs), and so in the
 # hashes of signed files sealed as plain files (Contents/Resources/bin).
+# bash32-parse: skip (the rcodesign release signer, Linux (openssl where a Mac uses security); mapfile, declare -A)
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 # No trace prints a secret (an inherited SHELLOPTS can turn on allexport or xtrace).
 set +a +x
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -107,7 +109,7 @@ unset APPLE_CERTIFICATE_PASSWORD APPLE_CERTIFICATE_BASE64
 [[ "$(grep -c -- '-----BEGIN .*PRIVATE KEY-----' < "$secrets/identity.pem" || true)" == 1 ]] ||
   { echo "error: the PKCS#12 must hold exactly one private key" >&2; exit 1; }
 subject="$(openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb < "$secrets/identity.pem")"
-cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' <<<"$subject")"
+cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' < <(printf '%s\n' "$subject"))"
 identity_args=(--config-file /dev/null --pem-file "$secrets/identity.pem" --for-notarization)
 if [[ "${CMUX_TIMESTAMP:-}" == none ]]; then
   identity_args[4]=--timestamp-url; identity_args+=(none)
@@ -308,7 +310,7 @@ done
 for rel in "${!clear[@]}"; do
   info="$(run_signer "$R" print-signature-info --config-file /dev/null "$APP_PATH/$rel" 2>"$work/log")" ||
     { tail -5 "$work/log" >&2; echo "error: print-signature-info failed for $rel" >&2; exit 1; }
-  if grep -q '^ *entitlements_plist:' <<<"$info"; then
+  if grep -q '^ *entitlements_plist:' < <(printf '%s\n' "$info"); then
     echo "==> clearing inherited entitlements of $rel"
     ent["$rel"]="$empty"
   fi

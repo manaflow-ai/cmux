@@ -111,7 +111,7 @@ export function settleFoldsIn(root: Element): void {
 }
 
 /// A gap this long between painted frames means dropped frames (about three at 60 Hz).
-export const FOLD_DROP_MS = 50;
+export const FOLD_DROP_MS = 50; // motion-allow: a frame-drop threshold, not an animation's duration
 
 /// Clips `node` while pinned shut and marks it `data-fold-clip` for style rules. Reading the clip from inline style (`[style*="overflow"]` in `:has()`, bottomStack.css) made Chromium restyle the page on every inline style write: ~16 ms per rail pointer tick (test/latency/rail-sweep.ts).
 export function clipFold(node: HTMLElement, on: boolean): void {
@@ -181,8 +181,8 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     cancelRunning();
     // A box a close left pinned shut reopens at its own size.
     if (node) pin(node, undefined);
-    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for") plays no fade; the thread's slide is the motion.
-    const full = node && !node.closest("[data-bottom-fold]") && animates() ? foldMs(node) : 0;
+    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for", `data-bottom-stack-fold`: a bottom-pinned disclosure collapse) plays no fade; the thread's slide is the motion.
+    const full = node && !node.closest("[data-bottom-fold], [data-bottom-stack-fold]") && animates() ? foldMs(node) : 0;
     const shut = () => {
       if (node) pin(node, 0);
       setClosing(false);

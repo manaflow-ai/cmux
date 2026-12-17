@@ -103,6 +103,26 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-content",
+        &[
+            (
+                "Which content write a gh call is",
+                "acpmux gh-content -- pr comment 12 --body-file note.md",
+            ),
+            (
+                "Did the write gh just ran make anything",
+                "acpmux gh-content --empty-out out.json -- api graphql -f query=@m.graphql",
+            ),
+        ],
+    ),
+    (
+        "gh-merged",
+        &[(
+            "The merge line after gh merged a pull request (gh's stdout in out.txt)",
+            "acpmux gh-merged --out out.txt -- pr merge 12 --squash",
+        )],
+    ),
+    (
         "gh-read",
         &[
             (
@@ -170,6 +190,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             "Install the timer that runs care tick every five minutes",
             "acpmux care install-timer",
         )],
+    ),
+    (
+        "who",
+        &[
+            ("List the agents in this workspace", "acpmux who --workspace current"),
+            (
+                "Read a workspace roster as JSON",
+                "acpmux who --workspace cmux://workspace/ws_0123456789abcdef0123456789abcdef --json",
+            ),
+            (
+                "Find the session in a tab",
+                "acpmux who --tab cmux://tab/tab_0123456789abcdef0123456789abcdef",
+            ),
+        ],
     ),
     (
         "who-else",
@@ -332,6 +366,7 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("List this agent session's background tasks", "acpmux bg list"),
             ("Start a background test command", "acpmux bg start \"cargo test -p acpmux\""),
+            ("Stop a background task you started", "acpmux bg stop bg-0123456789ab"),
         ],
     ),
     (
@@ -339,6 +374,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[("Start a background test command", "acpmux bg start \"cargo test -p acpmux\"")],
     ),
     ("bg list", &[("List this agent session's background tasks", "acpmux bg list")]),
+    ("bg output", &[("Read a background task's output", "acpmux bg output bg-0123456789ab")]),
+    ("bg stop", &[("Stop a background task you started", "acpmux bg stop bg-0123456789ab")]),
     ("notices", &[("Read a session's inbox notices", "acpmux notices review-27310")]),
     ("open", &[("Open a session in a new cmux workspace", "acpmux open review-27310")]),
     ("open-tab", &[("Open a session as a cmux tab", "acpmux open-tab review-27310")]),

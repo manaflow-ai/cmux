@@ -7,8 +7,8 @@
 //! to merge, like the go button for that to happen". The card's own Share button sends a fifth,
 //! `{customize: "share", target}` ([`share_plan`]): the line that puts the same target on another
 //! cmux. Every field is checked against a short allowlist first, so a call cannot
-//! carry a flag or a second command. Leo, 2026-11-24: "A MOTHERFUCKING THING AT TURN END OF A WAY
-//! TO TRY ON THE CUSTOMIZATION. FUCKING BOOM. AND A WAY TO SAVE IT OR SHARE IT."
+//! carry a flag or a second command. Leo, 2026-11-24: "A thing at turn end of a way
+//! To try on the customization. Boom. And a way to save it or share it."
 
 use serde_json::{Value, json};
 use std::time::Duration;

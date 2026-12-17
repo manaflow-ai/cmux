@@ -35,6 +35,9 @@ pub(crate) struct Unbuilt {
     /// until [`ListRows::mark_top_level`] reads it, which only a `topLevelOnly` read asks for
     /// (its parent's state is a second lookup a plain list never pays).
     top_level: bool,
+    /// A census counts it (`activeOnly`): not idle or closed, or a draft, or work below. True
+    /// until [`ListRows::mark_active`] reads it, which only an `activeOnly` read asks for.
+    active: bool,
 }
 
 enum Source {
@@ -49,7 +52,13 @@ enum Source {
 impl Unbuilt {
     fn local(session: Arc<Session>) -> Self {
         let (updated_at, status) = session.read_meta(|m| (m.updated_at, m.status.as_str()));
-        Self { source: Source::Own(session), updated_at, status: Some(status), top_level: true }
+        Self {
+            source: Source::Own(session),
+            updated_at,
+            status: Some(status),
+            top_level: true,
+            active: true,
+        }
     }
 
     /// This daemon's session where the kept order placed it (`list_order.rs`), by the `updatedAt`
@@ -63,6 +72,7 @@ impl Unbuilt {
                     updated_at,
                     status: Some(status),
                     top_level: true,
+                    active: true,
                 }
             }
             super::list_order::OrderRow::Evicted(row) => Self::evicted(row),
@@ -79,12 +89,18 @@ impl Unbuilt {
 
     fn evicted(row: Arc<super::evict::Evicted>) -> Self {
         let (updated_at, status) = (row.updated_at(), row.status().as_str());
-        Self { source: Source::Evicted(row), updated_at, status: Some(status), top_level: true }
+        Self {
+            source: Source::Evicted(row),
+            updated_at,
+            status: Some(status),
+            top_level: true,
+            active: true,
+        }
     }
 
     fn mirrored(row: Arc<RemoteSession>) -> Self {
         let updated_at = row.summary.updated_ms();
-        Self { source: Source::Peer(row), updated_at, status: None, top_level: true }
+        Self { source: Source::Peer(row), updated_at, status: None, top_level: true, active: true }
     }
 }
 
@@ -121,6 +137,11 @@ impl PageRow for Unbuilt {
             Source::Peer(row) => row.summary.top_level(),
         }
     }
+
+    /// A peer's row is never marked: `activeOnly` reads this daemon's rows only (`localOnly`).
+    fn active(&self) -> bool {
+        self.active
+    }
 }
 
 /// Every row a list read may show, in list order, none built yet: what a read with no `limit` picks
@@ -156,6 +177,31 @@ impl ListRows {
                         .is_some_and(|tag| tag.expires_at.is_none_or(|expires| expires > now))
             });
             row.top_level = !own_child && hub.spawned_by_session(session).is_none();
+        }
+        Ok(())
+    }
+
+    /// Reads whether a census counts each of this daemon's rows, as its summary would say
+    /// (`session_order::active_summary`): an agent process or a turn (not idle, not closed), the
+    /// person's unsent text (`hasDraft`, [`super::views::has_draft`]) or work below it
+    /// (`workingBelow`, [`Hub::holds_work_below_read`]). Only for a read with `activeOnly`,
+    /// which reads no peer's row. An evicted chat has no work below (`evict.rs` keeps a chat
+    /// with some in memory); its draft is in its kept keys.
+    fn mark_active(&mut self, hub: &Hub, params: &Value) -> Result<(), RpcError> {
+        if !super::session_pages::bool_filter(params, "activeOnly")? {
+            return Ok(());
+        }
+        for row in &mut self.rows {
+            if !row.status.is_some_and(|status| matches!(status, "idle" | "closed")) {
+                continue;
+            }
+            row.active = match &row.source {
+                Source::Own(session) => {
+                    session.read_meta(super::views::has_draft) || hub.holds_work_below_read(session)
+                }
+                Source::Evicted(kept) => kept.keys.has_draft,
+                Source::Peer(_) => true,
+            };
         }
         Ok(())
     }
@@ -212,13 +258,8 @@ impl Hub {
         // sort alike, the one a whole list puts first stays first (a stable sort).
         let mut rows: Vec<Unbuilt> = own.into_iter().map(Unbuilt::local).collect();
         // The chats that left memory: listed from their kept rows (`evict.rs`).
-        rows.extend(
-            self.evicted
-                .rows()
-                .into_iter()
-                .filter(|row| !live_only || row.status() != SessionStatus::Closed)
-                .map(Unbuilt::evicted),
-        );
+        let evicted = if live_only { self.evicted.open_rows() } else { self.evicted.rows() };
+        rows.extend(evicted.into_iter().map(Unbuilt::evicted));
         if reach.peers {
             // The peers' rows in list order from their index (`remote_rows.rs`): a live list reads
             // no closed row.
@@ -260,6 +301,7 @@ impl Hub {
                 // pages at its first row, and they repeated it (#42131 review, F1).
                 let Window { mut list, all, past } = self.window(from, most, open_only, reach);
                 list.mark_top_level(self, params)?;
+                list.mark_active(self, params)?;
                 let named = |row: &Unbuilt| super::session_pages::names_cursor(params, row);
                 let reached = from.is_none() || past || list.rows().iter().any(named);
                 let picked = pick_page(list.rows(), params)?;
@@ -272,6 +314,7 @@ impl Hub {
         }
         let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
+        list.mark_active(self, params)?;
         let picked = pick_page(list.rows(), params)?;
         Ok((list, picked))
     }
@@ -315,12 +358,7 @@ impl Hub {
     /// (`live_session_ids`), none closed, with the chats that left memory open (`evict.rs`), as
     /// [`Self::list_rows`] lists them.
     fn own_live_from(&self, from: Option<u64>, most: usize) -> (Vec<Unbuilt>, bool) {
-        let evicted = self
-            .evicted
-            .rows()
-            .into_iter()
-            .filter(|row| row.status() != SessionStatus::Closed)
-            .map(Unbuilt::evicted);
+        let evicted = self.evicted.open_rows_from(from, most).into_iter().map(Unbuilt::evicted);
         let mut rows: Vec<Unbuilt> = self
             .live_session_handles()
             .into_iter()
@@ -457,6 +495,7 @@ impl Hub {
         }
         let mut list = self.list_rows_in(excludes_closed(params), reach);
         list.mark_top_level(self, params)?;
+        list.mark_active(self, params)?;
         let text = |row: &Unbuilt| list.text(self, row, with_tools);
         super::list_guard::bounded(list.rows(), text, params, budget)
     }
@@ -772,7 +811,9 @@ fn plain_whole(params: &Value) -> bool {
         Some(_) => super::session_pages::hash_cursor(params).is_some(),
     };
     cursor_ok
-        && ["peer", "status", "localOnly", "topLevelOnly", "excludeStatus"].into_iter().all(empty)
+        && ["peer", "status", "localOnly", "topLevelOnly", "activeOnly", "excludeStatus"]
+            .into_iter()
+            .all(empty)
 }
 
 /// `excludeStatus` holds `closed`.

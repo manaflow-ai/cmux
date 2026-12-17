@@ -27,6 +27,13 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -167,7 +174,7 @@ class KeepQueued(unittest.TestCase):
         for value, expected in ((None, "True"), ("", "True"), ("1", "True"), ("0", "False")):
             run_env = dict(env) if value is None else {**env, "CMUX_NEXT_BASE_TIER_KEEP_QUEUED": value}
             out = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "scripts" / "ci", env=run_env,
-                                 capture_output=True, text=True, check=True).stdout.strip()
+                                 capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
             self.assertEqual(out, expected, value)
 
     def test_a_run_waiting_for_a_mac_is_neither_cancelled_nor_replaced(self):
@@ -680,18 +687,18 @@ class QuotaLine(unittest.TestCase):
 
     def test_remote_tip_parses_ls_remote(self):
         import subprocess as sp
-        original = tier.subprocess.run
+        original = tier.run_bounded
         try:
-            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 0, f"{'e' * 40}\trefs/heads/feat-cmux-next\n", "")
+            tier.run_bounded = lambda *a, **k: sp.CompletedProcess(a, 0, f"{'e' * 40}\trefs/heads/feat-cmux-next\n", "")
             self.assertEqual(tier.remote_tip(REPO), "e" * 40)
-            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 128, "", "fatal")
+            tier.run_bounded = lambda *a, **k: sp.CompletedProcess(a, 128, "", "fatal")
             self.assertIsNone(tier.remote_tip(REPO))
             def slow(*a, **k):
                 raise sp.TimeoutExpired("git", 20)
-            tier.subprocess.run = slow
+            tier.run_bounded = slow
             self.assertIsNone(tier.remote_tip(REPO))
         finally:
-            tier.subprocess.run = original
+            tier.run_bounded = original
 
     def test_a_window_past_the_deadline_fails_with_one_line(self):
         code, err, _ = self.run_main(tier.PastDeadline("the window opens in 899 s but this job has 479 s left"))
@@ -1349,6 +1356,7 @@ class RouteStep(unittest.TestCase):
             shutil.copy(ROOT / "scripts/ci/cmux_next_tree_notify.py", root / "scripts/ci/")
             shutil.copy(ROOT / "scripts/ci/github_quota_client.py", root / "scripts/ci/")
             shutil.copy(ROOT / "scripts/ci/deadline_http.py", root / "scripts/ci/")
+            shutil.copy(ROOT / "scripts/ci/ci_process_tree.py", root / "scripts/ci/")
             # The step's commands, moved to scripts/ci/cmux-next-steps/ for cmux-next.yml's size budget.
             shutil.copytree(ROOT / "scripts/ci/cmux-next-steps", root / "scripts/ci/cmux-next-steps")
             (root / "scripts/ci/cmux_next_route.py").write_text(
@@ -1362,7 +1370,7 @@ class RouteStep(unittest.TestCase):
                       "TIP_DAEMON_SUITE": "false", "BASE_TIER": "false", "BASE_TIER_COALESCE": "true",
                       "DEV_LANDING_COMPILE": "", **env}
             subprocess.run(["bash", "-c", route_step()["run"]], cwd=root, env=values, check=True,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
 
     def test_a_feat_cmux_next_push_defers_the_base_tier(self):
