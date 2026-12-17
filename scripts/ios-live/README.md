@@ -14,6 +14,48 @@ scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run 
 scripts/ios-live/ios-live lease release
 ```
 
+## Pairs: a Mac and an iPhone, already paired and signed in
+
+Leo, 2026-12-01: "why dont we just have and expect an always on simulator to code up against?"; "this shouldnt be
+so cumberome". A pair is a cmux NEXT Mac app and an iPhone simulator on one fleet Mac, in one GUI user, paired to
+each other and signed in to the staging agent account. It is up before you ask. One command, no setup:
+
+```bash
+scripts/ios-live/ios-live pair                 # take a pair (yours again, else a free one) -> ios-live-pair/phone.png, mac.png
+scripts/ios-live/ios-live pair swap            # your change into the phone app, warm, still paired
+scripts/ios-live/ios-live pair up              # your change into both apps (incremental), then they pair again
+scripts/ios-live/ios-live pair tap X Y | type TEXT | tree | video [SECONDS]
+scripts/ios-live/ios-live pair list            # every pair: up, base, holder, reservation
+scripts/ios-live/ios-live pair release         # free it; it goes back to the tip on its own
+```
+
+- Leases are 15 min (`pair beat` extends). With every pair held, `pair` waits its turn (10 s retries, up to
+  `IOS_LIVE_PAIR_WAIT`, 900 s), so no agent overtakes another for long.
+- `IOS_LIVE_PAIRS` (`HOST/N,...`) lists the pairs in the order a take tries them.
+- A reserved pair (`pair reserve HOST/N NAME [IDLE_H]`) is taken only by NAME and NAME's agents (`NAME/...` owners)
+  until NAME has left it idle `IDLE_H` hours (default 4). After that it is shared, and NAME's next take wins once the
+  lease that is on it ends.
+- On the host, pair N is `~/ios-live/pairs/N`: a slot's layout plus the tagged DEBUG Mac app (`mac-dd/`, tag
+  `livepair-HOST-N`) and the same tag's phone app, so the Mac's dev auto-approve pairs the phone with no person. A
+  launchd agent (`com.cmux.ios-live.pair-N`, KeepAlive) runs `scripts/ci/cmux_next_pair_e2e.py --hold`. That
+  launches the Mac app signed in and pairs the phone. Then it writes `pair.json` and holds. When the Mac app exits,
+  the hold ends, launchd starts a new one, and the apps pair again. A crash or a reboot heals itself, and the
+  supervisor keeps the phone's app running in between. NOW pages when a pair is down for more than 5 min
+  (leo-workspace `tools/now_ios_pairs_source.py`, `machines/ios-live-pairs.json`).
+- Setting up a pair is one command from a Mac with `gh`: `ios-live pair setup HOST/N`. It signs the host in (below)
+  if it isn't yet, builds both apps at the tip and starts the agent. The first Mac build is cold, about 20 to 40 min
+  on a fleet M4 Pro.
+
+## Sign-in with no password on the host
+
+`ios-live signin HOST` gives HOST the staging agent account's session. The host makes an RSA key. Then
+`cloud-chat-proof.yml`'s `signin` job, the only place the account's password lives, signs in, makes a new session
+and seals it to that key. Only the host can open it (`~/ios-live/signin/agent.json`, 0600). From then on:
+
+- every slot's phone launches signed in, unless its `launch.env` names another stack;
+- `ios-live test pair-e2e` runs the real-link pair-e2e on your slot, signed in, with no fleet queue and no
+  `cmux-ci run --sign-in agent`.
+
 ## test: proof runs with no fleet queue
 
 `ios-live test [--ref SHA] MODE ARG...` runs `scripts/ci/cmux-next-ios-sim.sh MODE ARG...` (MODE `test`, `shots` or

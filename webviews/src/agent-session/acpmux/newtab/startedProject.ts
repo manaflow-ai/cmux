@@ -1,4 +1,5 @@
 import { seedCloudLastPick } from "../cloudLastPick";
+import { seedNewChatModes } from "../newChatMode";
 import { isTemporaryFolder } from "../sessionList";
 
 // The project of the chat the person last picked and started (Leo 2026-10-21: "we dont wanna have
@@ -149,6 +150,8 @@ export function askAppCloudPick(
     .then((reply) => {
       // Cloud's own agent pick (cloudAgentPick.ts), kept apart from This Mac's.
       seedCloudLastPick((reply as { cloudAgent?: unknown } | undefined)?.cloudAgent);
+      // The permission modes last picked for new chats (newChatMode.ts), which this page's storage lost with the launch.
+      seedNewChatModes((reply as { newChatModes?: unknown } | undefined)?.newChatModes);
       const picked = (reply as { cloudStarted?: unknown } | undefined)?.cloudStarted;
       if (typeof picked !== "string" || appCloudPick !== undefined || !isCloudPick(picked)) return;
       cloudPickChoices(picked);

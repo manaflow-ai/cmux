@@ -130,3 +130,123 @@ fn the_reply_names_the_queue_wait_and_the_mint() {
     assert!(since.queued_ms >= 30 && since.mint_ms == 0, "{since:?}");
     assert!(since.minted(std::time::Instant::now()).mint_ms < 1_000);
 }
+
+mod bind_pull {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use super::job;
+    use crate::cloud::agent_home_pull::{
+        Outcome, PREFETCH_FRESH, Pulls, Waited, answer, start_with_for_tests,
+    };
+    use crate::cloud::github_minter::Stop;
+
+    fn slow_ok(_: &super::Job) -> (Outcome, u64, String) {
+        std::thread::sleep(Duration::from_millis(300));
+        (Outcome::Exited(0), 300, String::new())
+    }
+
+    fn revoked(_: &super::Job) -> (Outcome, u64, String) {
+        (Outcome::Exited(1), 2, String::new())
+    }
+
+    fn a_job() -> super::Job {
+        job("/nonexistent/cmux".into(), Duration::from_secs(5))
+    }
+
+    fn settle(pulls: &Pulls) {
+        assert!(pulls.wait(Duration::from_secs(5)).is_some());
+    }
+
+    #[test]
+    fn a_start_during_the_bind_pull_waits_for_it_and_starts_no_second() {
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        fn counted(job: &super::Job) -> (Outcome, u64, String) {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+            slow_ok(job)
+        }
+        let pulls = Arc::new(Pulls::default());
+        assert!(start_with_for_tests(&pulls, a_job(), counted));
+        // The start's ask: one runs, so this starts nothing.
+        assert!(start_with_for_tests(&pulls, a_job(), counted));
+        let ran = pulls.wait(Duration::from_secs(5)).expect("the bind's pull ends");
+        assert_eq!(ran.outcome, Outcome::Exited(0));
+        assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_fresh_good_pull_answers_one_start_only() {
+        let pulls = Arc::new(Pulls::default());
+        start_with_for_tests(&pulls, a_job(), slow_ok);
+        settle(&pulls);
+        assert!(pulls.take_fresh(PREFETCH_FRESH).is_some());
+        assert!(pulls.take_fresh(PREFETCH_FRESH).is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_pull_that_left_revoked_files_never_answers_a_start() {
+        let pulls = Arc::new(Pulls::default());
+        start_with_for_tests(&pulls, a_job(), revoked);
+        settle(&pulls);
+        assert!(pulls.take_fresh(PREFETCH_FRESH).is_none());
+    }
+
+    #[test]
+    fn a_stale_pull_never_answers_a_start() {
+        let pulls = Arc::new(Pulls::default());
+        start_with_for_tests(&pulls, a_job(), slow_ok);
+        settle(&pulls);
+        assert!(pulls.take_fresh(Duration::ZERO).is_none());
+    }
+
+    fn ask(pulls: &Arc<Pulls>) -> (Value, Duration) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let t0 = Instant::now();
+        let write = |s: &mut UnixStream, v: &Value| {
+            use std::io::Write;
+            writeln!(s, "{v}")
+        };
+        // The pull binary is missing, so a pull this ask starts ends NotStarted at once.
+        answer(pulls, a_job(), Waited::default(), theirs, Arc::new(Stop::default()), |_| {}, write);
+        let mut line = String::new();
+        BufReader::new(ours).read_line(&mut line).unwrap();
+        (serde_json::from_str(&line).unwrap(), t0.elapsed())
+    }
+
+    #[test]
+    fn a_start_after_the_bind_pull_is_answered_at_once_and_a_new_pull_runs_behind_it() {
+        let pulls = Arc::new(Pulls::default());
+        start_with_for_tests(&pulls, a_job(), slow_ok);
+        settle(&pulls);
+        let (reply, took) = ask(&pulls);
+        assert_eq!(reply["ok"], Value::Bool(true), "{reply}");
+        assert_eq!(reply["prefetched"], Value::Bool(true), "{reply}");
+        assert!(took < Duration::from_millis(250), "{took:?}");
+        // The pull behind it ran (here: the missing binary, NotStarted).
+        let behind = pulls.wait(Duration::from_secs(5)).expect("the pull behind it ends");
+        assert_eq!(behind.outcome, Outcome::NotStarted);
+    }
+
+    #[test]
+    fn a_start_with_no_bind_pull_runs_its_own_as_before() {
+        let pulls = Arc::new(Pulls::default());
+        let (reply, _) = ask(&pulls);
+        assert_eq!(reply["code"], Value::String("agent_home.unavailable".into()), "{reply}");
+        assert!(reply.get("prefetched").is_none(), "{reply}");
+    }
+
+    #[test]
+    fn a_start_during_the_bind_pull_gets_its_answer() {
+        let pulls = Arc::new(Pulls::default());
+        start_with_for_tests(&pulls, a_job(), slow_ok);
+        let (reply, took) = ask(&pulls);
+        assert_eq!(reply["ok"], Value::Bool(true), "{reply}");
+        assert_eq!(reply["ms"], Value::from(300), "{reply}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
+    }
+}

@@ -111,20 +111,18 @@ struct ContextMenuShapeTests {
         #expect(!ids(new).contains("splitLeft") && !ids(new).contains("splitUp"))
     }
 
-    /// Save Layout as Template moves next to New Workspace from Template, so the row's More
-    /// has no one-row Group submenu.
-    @Test func theWorkspaceRowHasNoOneRowGroupSubmenu() throws {
-        let row = rows(.workspaceRow)
-        let more = try #require(submenu("More", in: row))
+    /// The row's More is one flat list (#66977): no submenu inside it, Group or any other.
+    @Test func theWorkspaceRowsMoreHasNoSubmenu() throws {
+        let more = try #require(submenu("More", in: rows(.workspaceRow)))
         #expect(submenu("Group", in: more) == nil)
-        #expect(ids(more).contains("saveLayoutTemplate"))
+        #expect(!more.contains { $0.children != nil }, "\(more.map(\.title))")
     }
 
     /// More is one submenu, not a stack of them (Leo 2026-10-20: flatten "More ›"): its short
     /// folders (New, Appearance, Copy, Tools, Close) read as its sections; only a folder longer
     /// than `inlineFolderLimit` (Options) stays a submenu in it.
     @Test func moreShowsItsShortFoldersAsSections() throws {
-        for context in [ActionMenuContext.workspaceRow, .tab, .pane] {
+        for context in [ActionMenuContext.tab, .pane] {
             let more = try #require(submenu("More", in: rows(context)), "\(context) has More")
             for folder in more where folder.id == nil && !folder.isSeparator {
                 let count = ids(folder.children ?? []).count
@@ -132,10 +130,9 @@ struct ContextMenuShapeTests {
             }
         }
         let more = try #require(submenu("More", in: rows(.workspaceRow)))
-        // Close Other Workspaces remains in More for the single-row menu; New is a submenu once
-        // its action list exceeds the inline limit. Both remain reachable without nesting More.
+        // Close Other Workspaces remains in More for the single-row menu; the New ▸ variants are in
+        // the palette (#66977, ContextMenuEssentials.workspaceMore).
         #expect(more.contains { $0.id == "palette.closeOtherWorkspaces" })
-        #expect(more.contains { $0.id == "workspace.newAbove" || $0.title == "New" })
     }
 
     /// The sidebar's Sort submenu is called Sort; a section's menu names what each Hide hides.

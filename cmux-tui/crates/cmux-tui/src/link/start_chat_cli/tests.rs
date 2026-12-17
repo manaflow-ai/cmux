@@ -15,6 +15,9 @@ use super::{
     remote_name, setup_state, too_broad, valid_environment, valid_key, valid_repo, valid_workspace,
 };
 
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
+
 const ME: &str = "user-leo";
 const TEAMMATE: &str = "user-austin";
 /// The account a send began in, as the App spells it: the user and the team.

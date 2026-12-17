@@ -13,9 +13,10 @@
 //! Now the caller waits for that turn through the same hub reads `acpmux info` and `acpmux last`
 //! take (`server/mesh_read.rs`): the far chat's `lastTurn` names the prompt id it ran
 //! (`promptId`, the delivery's own), and once it does, the reply is that turn's, read from the
-//! log by its turn id ([`super::output::turn_reply`]). The hub carries no wait (`_acpmux/wait`
-//! is not a read it takes), so the info is asked again with a backoff ([`STEPS`]) until the
-//! caller's deadline. A hub failure that passes (`retryable`, a 503) is asked again; a delivery
+//! log by its turn id ([`super::output::turn_reply`]). Between two reads of the info the far
+//! daemon holds a wait for the chat's next ready state (`server/mesh_read_wait.rs`), so the turn's
+//! end is read one hub round trip after it ends; a far build that carries no wait, or no state
+//! seq to wait past, falls back to a backoff ([`STEPS`]) until the caller's deadline. A hub failure that passes (`retryable`, a 503) is asked again; a delivery
 //! the local outbox says failed ends the wait with its error.
 
 use crate::client::Client;
@@ -98,6 +99,33 @@ pub(crate) fn step(n: usize) -> Duration {
     STEPS.get(n).or(STEPS.last()).copied().unwrap_or(Duration::from_secs(5))
 }
 
+/// The least time between two reads of the far chat's info, so a wait that answers at once (a
+/// far build that resolves it on a row it already had) never spins the reads.
+const LEAST_GAP: Duration = Duration::from_millis(250);
+
+/// The gap before the next info read: a wait for the far chat's next ready state past `seq`,
+/// held there (`server/mesh_read_wait.rs`); with no seq, or a wait that failed, `pause`.
+async fn settle(client: &Client, id: &str, seq: Option<u64>, pause: Duration) {
+    let started = tokio::time::Instant::now();
+    let waited = match seq {
+        Some(seq) => client
+            .request(
+                method::MUX_WAIT,
+                json!({
+                    "sessions": [id],
+                    "until": ["ready"],
+                    "afterSeq": {id: seq},
+                    "timeoutMs": crate::server::mesh_relay::read::hub_wait::SLICE.as_millis(),
+                }),
+            )
+            .await
+            .is_ok(),
+        None => false,
+    };
+    let floor = if waited { LEAST_GAP } else { pause };
+    tokio::time::sleep(floor.saturating_sub(started.elapsed())).await;
+}
+
 /// Waits for the far turn that runs `prompt` (delivered as `delivery`) and reads its reply.
 pub(crate) async fn wait(
     client: &Arc<Client>,
@@ -109,11 +137,13 @@ pub(crate) async fn wait(
     let delivery = result.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut not_found = 0u32;
     let mut n = 0usize;
+    // The far chat's state seq at the last info read: the next wait is for a change past it.
+    let mut seq: Option<u64> = None;
     let (turn, stop_reason) = loop {
         let pause = step(n);
         n += 1;
         before_deadline(deadline, id, async {
-            tokio::time::sleep(pause).await;
+            settle(client, id, seq.take(), pause).await;
             Ok(())
         })
         .await?;
@@ -137,6 +167,7 @@ pub(crate) async fn wait(
         match info {
             Ok(info) => {
                 not_found = 0;
+                seq = info.get("stateSeq").and_then(Value::as_u64);
                 if let Some(ended) = ended_turn(&info, prompt) {
                     break ended;
                 }

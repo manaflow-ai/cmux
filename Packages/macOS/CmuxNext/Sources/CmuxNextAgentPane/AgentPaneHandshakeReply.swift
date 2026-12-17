@@ -37,6 +37,7 @@ enum AgentPaneHandshakeReply {
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_endpoint")
             // Only a chat without a session yet starts from the seed.
             if model.sessionId == nil, let seed = await model.seed?.take() {
+                if let hold = model.seed?.firstPromptHold { model.seed?.firstPromptHold = nil; model.transport.firstPromptHold = hold }
                 handshake.cwd = seed.cwd
                 handshake.draft = seed.draft
                 handshake.prompt = seed.prompt

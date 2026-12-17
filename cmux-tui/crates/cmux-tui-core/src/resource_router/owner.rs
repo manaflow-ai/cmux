@@ -421,6 +421,7 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudMachineIo
         | ResourceOperation::CloudMachineChatAccess
         | ResourceOperation::CloudMachineShareChat
+        | ResourceOperation::CloudMachineChatSecrets
         | ResourceOperation::CloudMachineChiefStart
         | ResourceOperation::CloudMachineChiefResize
         | ResourceOperation::CloudMachineSetupDesktop

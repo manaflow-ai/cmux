@@ -17,6 +17,7 @@ import type { DiffViewerAppearance } from "../../appearance";
 
 export const MARKDOWN_CONFIG_OP = "cmux.markdown.config";
 export const MARKDOWN_SAVE_OP = "cmux.markdown.save";
+export const MARKDOWN_RENAME_OP = "cmux.markdown.rename";
 /** Page to host: `{path, text, baseHash}` after an edit (quit hook's unsaved state and draft). */
 export const MARKDOWN_EDITED_OP = "cmux.markdown.edited";
 /** Host to page: save pending edits now, answer `{dirty}` (before tab close or quit). */
@@ -93,6 +94,10 @@ export interface MarkdownLook {
 
 export interface MarkdownSaveResult {
   hash: string;
+}
+
+export interface MarkdownRenameResult {
+  path: string;
 }
 
 /** A change of the file on disk: new `text`, or `deleted`. `unavailable` (hash null) reports the file's machine (#25581, Cloud workspace): reason while it can't answer, null once it can; file unchanged. */

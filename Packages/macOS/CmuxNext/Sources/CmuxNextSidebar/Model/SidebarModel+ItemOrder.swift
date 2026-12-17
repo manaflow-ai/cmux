@@ -77,7 +77,7 @@ extension SidebarModel {
         // Every project is a stop, past the first five too: the order ignores the projects list's Show more.
         options.openShowMore.insert(.projects)
         // The session tree moves a started workspace under its parent: the numbers follow the drawn order.
-        options.sessionTree = SidebarSessionTree.shared.drawn(keeping: selection)?.shape
+        options.sessionTree = SidebarSessionTree.shared.drawn(keeping: keptStartedRows)?.shape
         // The sidebar document draws its sections in the list: a block's items are stops where the block draws.
         let listed = Set(sections.compactMap { section -> String? in if case let .custom(custom) = section.kind { custom.id } else { nil } })
         // A client item belongs to the section it is placed in (a remote chat under Home), not to no section:
@@ -140,6 +140,6 @@ nonisolated struct SidebarItemOrderInputs: Equatable, Sendable {
         rowLimit = SidebarTunables.rowLimit
         settlesFinished = model.settlesFinished
         (openDoneFolds, openShowMore) = (model.openDoneFolds, model.openShowMore)
-        treeShape = SidebarSessionTree.shared.drawn(keeping: model.selection)?.shape
+        treeShape = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.shape
     }
 }

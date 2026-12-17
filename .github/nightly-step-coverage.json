@@ -534,6 +534,7 @@
         "Select Xcode": {"plumbing": true},
         "Select the SDK of the selected Xcode": {"plumbing": true},
         "Install create-dmg": {"plumbing": true},
+        "Download the live code overlay (parallel ranges)": {"nightly_only": "reads the overlay artifact ZIP over parallel range requests, pinned to the build job's artifact id and digest; any miss leaves actions/download-artifact to run (tests/test_ci_parallel_artifact_transport.py)"},
         "Graft the overlay into the published nightly's app": {"nightly_only": "copies the published nightly app and places the live code overlay in it, no bundle code (scripts/ci/nightly-steps/live-code-variant.sh)"},
         "Import the Developer ID certificate": {"nightly_only": "imports the nightly's Developer ID identity into a temporary keychain"},
         "Sign the variant as the nightly is signed": {"nightly_only": "re-seals the variant with the nightly's identity, hardened runtime and entitlements, continue-on-error"},

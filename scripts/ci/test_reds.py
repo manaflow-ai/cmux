@@ -19,7 +19,7 @@ red was other tests. A job-level comparison hid a real crash. So:
    or a summary counts fewer tests than ran) is the head's own red: an unreadable red fails closed.
 4. No base log, or one that names no failing test while the head's does, excuses nothing.
 
-It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest and `bun test` output (a bun
+It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest, `go test` and `bun test` output (a bun
 failure is `FILE > TEST`; a bun run that printed no closing ` N pass` / ` N fail` counts after its last result was cut
 short). It reads only what the steps printed, never the runner's echo of a step's script (echoed).
 
@@ -88,7 +88,17 @@ FAILED = (
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
+    # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
+    # Unread, a Go job named no test and the excuse compared its last words (`FAIL`), the same on every red Go run, so
+    # a head that failed a test the base passed was excused as the base's red (cmuxterm-hq#45339 at e85830ae: 'go vet
+    # + go test' failed TestAnAskPRsLookLeadsTheUnmergedLooksWithABoundedHeadStart, main failed five others).
+    re.compile(r"^\s*--- FAIL: (\S+) \("),
 )
+GO_FAILED = FAILED[-1]
+# go test's per-package verdict, `FAIL\tPKG\tN.NNNs` or `FAIL\tPKG [build failed]` (or `[setup failed]`): a package
+# that failed with no `--- FAIL:` line since the previous one (a compile error, a panic outside a test, a timeout's
+# panic) names no test, so it is unnamed (runner_unnamed) and never excused.
+GO_PACKAGE_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[(?:build|setup) failed\])\s*$")
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -721,6 +731,13 @@ def runner_unnamed(lines: list[str]) -> list[str]:
         for runner, n in (("cargo", 2), ("unittest", 3), ("pytest", 4)):
             if FAILED[n].search(text):
                 since[runner] += 1
+        if GO_FAILED.search(text):
+            since["go"] += 1
+        elif GO_PACKAGE_FAILED.match(text):
+            # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
+            if not since["go"]:
+                found.append(text)
+            since["go"] = 0
         if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
             xc_family += 1
         reported, runner = None, ""

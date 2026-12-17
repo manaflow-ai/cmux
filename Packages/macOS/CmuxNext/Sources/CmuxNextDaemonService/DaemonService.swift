@@ -71,10 +71,7 @@ public final class DaemonService {
     /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
-    /// The current (or last) daemon's identity. The store owns it and
-    /// replaces it on every handshake, so capabilities follow a daemon that
-    /// restarted or was handed off to a newer build after the first connect.
-    public var identity: DaemonIdentity? { store.identity }
+    @ObservationIgnored var compatibilityMemo = DaemonCompatibilityMemo() // `compatibility(notNeeded:)`
     /// The generation of the local daemon the launch check is replacing with the bundled build (an
     /// older build's, after an update): the app attaches to it while the bundled build premigrates,
     /// then hands it off. Its server-update toast is not shown, since the app restarts it already.
@@ -402,7 +399,7 @@ public final class DaemonService {
         guard runTask == nil, !policyBlock.isBlocked else { return }
         if let handshake { startupDeadline = max(startupDeadline, handshake) }
         let streamEndpoint = stream ?? endpoint
-        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint()) }
+        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint(), isRemote: true) }
         let store = store
         if let onEnd { store.onDisconnected = onEnd }
         let machineID = machineID
@@ -442,7 +439,7 @@ public final class DaemonService {
                     DaemonConnection(configuration: configuration) {
                         // Each attempt, first or reconnect, consumes the explicit reconnects made before it.
                         requests.consume()
-                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge)
+                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge, isRemote: true)
                     }
                 } onFailure: { error in
                     logger.error("\(machineID, privacy: .public): daemon unavailable: \(error.description, privacy: .public)")

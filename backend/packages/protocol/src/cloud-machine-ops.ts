@@ -373,6 +373,29 @@ export const CloudMachineCreate = cloudMutation(
   "cloud machine create",
   true
 )
+/**
+ * cloud.machine.place: server-owned placement for a Cloud chat, Move to Cloud or session start (cmux-platform
+ * ChatPlacement.ts). The client says what it wants (create's params, plus why and the folder); the server decides
+ * whether to claim a warm spare, create a fresh machine or reuse one, so placement policy changes need only a deploy.
+ * The answer has create's shape. An older server answers it as unknown: the client then asks cloud.machine.create.
+ */
+export const CloudMachinePlace = cloudMutation(
+  "cloud.machine.place",
+  "money",
+  Schema.Struct({
+    ...CloudMachineCreate.params.fields,
+    provider: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
+    /** Why the client asks: a new chat, a Move to Cloud, or a session start. */
+    purpose: Schema.optionalKey(Schema.Literals(["chat", "move", "session"])),
+    /** The folder the chat opens, for placement that keeps a folder's machine. */
+    folder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096)))
+  }),
+  MachineResult,
+  ["cloud.machine.not_found", "cloud.no_snapshot_configured", "cloud.plan.required", "cloud.quota.exceeded", "cloud.size.locked", "cloud.snapshot.not_found", "cloud.environment.not_found", ...SPEND_CAP, ...VM_LIMIT, ...PROVIDER, ...LIMITED, ...APPROVAL],
+  "Place a Cloud machine for a chat, a move or a session: the server decides (today: a fresh machine on the current image, from a warm spare when one is ready). Takes cloud.machine.create's params plus purpose (chat|move|session) and folder, and answers as create does." + KEY + APPROVAL_DOC,
+  "cloud machine place",
+  true
+)
 export const CloudMachineRename = cloudMutation("cloud.machine.rename", "mutate-shared", Schema.Struct({ machine: MachineId, name: MachineName }), MachineResult, ["cloud.machine.not_found"], "Rename a machine.", "cloud machine rename")
 export const CloudMachineStart = cloudMutation("cloud.machine.start", "mutate-shared", MachineParams, MachineResult, ["cloud.machine.not_found", "cloud.machine.not_paused", "cloud.machine.not_bound", "cloud.quota.exceeded", "cloud.plan.required", ...SPEND_CAP, ...VM_LIMIT, ...LIMITED, ...PROVIDER], "Start (resume) a paused machine (a machine that never bound answers cloud.machine.not_bound: delete it): answers status starting; cloud.machine.upsert brings running (or paused again with the error after a final provider failure). It takes an active slot (cloud.quota.exceeded {limit, used, resource, plan}); cloud.machine.not_paused {machine, state} for any other status. A money op: a signed-in person only; limited per team." + KEY, "cloud machine start", true)
 export const CloudMachinePause = cloudMutation("cloud.machine.pause", "mutate-shared", MachineParams, MachineResult, ["cloud.machine.not_found", "cloud.machine.not_running", ...LIMITED, ...PROVIDER], "Pause a running machine (memory kept): answers status pausing; cloud.machine.upsert brings paused (or running again with the error). The active slot is freed when it lands; cloud.machine.not_running {machine, state} for any other status. A money op: a signed-in person only; limited per team." + KEY, "cloud machine pause", true)
@@ -764,6 +787,34 @@ export const CloudMigrationStart = cloudMutation(
 )
 
 /**
+ * The team board in one read (cmux-platform src/server/machines/Board.ts). A cloud:CloudDO op only so that the
+ * forwarder (platform-forward.ts) and the app host's relay (`cloud.*`) send it to the platform, which answers it from
+ * the team's machine records, never from CloudDO. `machines`, `usage` and `audit` are the platform's REST answers
+ * GET /v1/machines, /v1/machines/usage and /v1/machines/audit (TeamMachine[], MachineUsage, MachineAuditRow[];
+ * cmux-tui/crates/cmux-cloud-client/openapi.json), untouched.
+ */
+export const BoardMember = Schema.Struct({
+  user: UserId,
+  /** The member's display name in the team directory. */
+  name: Schema.optionalKey(Schema.String)
+}).annotate({ identifier: "BoardMember" })
+
+export const CloudMachineBoard = cloudRead(
+  "cloud.machine.board",
+  Schema.Struct({}),
+  Schema.Struct({
+    machines: Schema.Array(Schema.Unknown),
+    usage: Schema.Unknown,
+    audit: Schema.Array(Schema.Unknown),
+    members: Schema.NullOr(Schema.Array(BoardMember)),
+    self: UserId
+  }),
+  [],
+  "The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role.",
+  "cloud machine board"
+)
+
+/**
  * Cloud surge (cmux-platform RFD 0025, src/server/cloud/Surge.ts): a bounded, expiring burst of team
  * machines through the team's Cloud provider. Platform-only: cmux-api's forwarder sends these ops to
  * cmux-platform because they are in this catalog (platform-forward.ts). Same shapes as cmux-platform
@@ -823,8 +874,10 @@ export const CloudSurgeCreate = {
 
 export const cloudMachineOps = [
   CloudMachineList,
+  CloudMachineBoard,
   CloudMachineGet,
   CloudMachineCreate,
+  CloudMachinePlace,
   CloudMachineRename,
   CloudMachineStart,
   CloudMachinePause,

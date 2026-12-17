@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use super::bulk::tests::bulk_options;
 use super::errno::ENOSPC;
 use super::*;
 use crate::lower::ExtendError;
@@ -1726,11 +1727,6 @@ fn warm_with_the_mac_away_stops_at_the_first_absence_and_pins_nothing() {
     assert_eq!(report.first_error, Some(FetchError::Away.errno()));
     assert_eq!(report.failed, 1);
     assert!(overlay.pins().is_empty());
-}
-
-/// Bulk options for a test: no pause, and the disk budget whatever the temp disk has free.
-fn bulk_options(inflight: usize) -> bulk::BulkOptions {
-    bulk::BulkOptions { pause: Duration::ZERO, inflight, disk_reserve: 0, ..Default::default() }
 }
 
 #[test]

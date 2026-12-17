@@ -12,9 +12,7 @@ extension WindowController {
         let view = CloudProgressHost(source: creation, actions: .progress(
             retry: { [weak session] in session?.attach(origin: .user) }, dismiss: { [weak self] in self?.state.workspaceID = nil }))
         creation.progressHost = view
-        root.show(view)
-        window?.makeFirstResponder(view) // Return and keys reach the page (Resume, Retry), as for a new workspace
-        themeScope.show(nil)
+        if let id = state.workspaceID { view.progressThemeScope.setParent(themeScope); services.themes.setTheme(of: view.progressThemeScope, to: services.themes.workspaceTheme(id)); view.progressThemeScope.pinBackdrop(services.themes.workspaceBackgroundPin(id)); view.progressThemeScope.pinBackdropTint(services.themes.workspaceOpacity(id)); root.show(view); window?.makeFirstResponder(view); themeScope.show(view.progressThemeScope, animated: true) } else { root.show(view); window?.makeFirstResponder(view); themeScope.show(nil) }
         root.titlebar.title = session.machine.title
         session.attach(origin: .user)
         if services.windows.awaitingContent.removeValue(forKey: state.id) != nil { services.windows.present(self) } // off screen until now

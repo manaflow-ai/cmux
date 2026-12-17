@@ -42,7 +42,7 @@ moves.
 | Idle pause (margin) | The Cloud pauses a machine with no open session and no recent input or agent action. A chat mid-turn counts as activity, so a running turn is never paused. A hybrid start whose chat stayed here pauses its unused machine (`Effect::PauseMachine`). | `cmux-tui/crates/acpmux/src/daemon/cloud_activity.rs`, `cmux-cloud-start-core/src/hybrid.rs` | None. |
 | Opting out of pausing | `cmux machine keep-warm --hours N` (at most 24 h), or the agent's `machine_keep_warm` tool. `--persistent` machines never idle-pause. | `cmux-tui/crates/acpmux/src/acpmux_mcp_keep_warm.rs`, `cmux-tui/crates/cmux-action-catalog/src/catalog/cloud.rs` | None. |
 | Manual pause and resume | `cloudPauseMachine`, and resume on open. Opening a terminal or workspace on a paused machine resumes it first. | `cmux-action-catalog/src/catalog/cloud.rs` | None. |
-| Placement cost | One cost for every placer, in dollars and seconds, across Mac, GCP, Freestyle and laptop. | `cmux-tui/crates/cmux-place-cost` | None. |
+| Placement cost | Each host's cost on `acpmux machine pick`'s rows, from the `cmux-place-cost` program when installed. | `cmux-tui/crates/acpmux/src/placement_cost.rs` | None. |
 
 ## Sharing (Google Docs-like)
 

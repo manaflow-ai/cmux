@@ -131,9 +131,12 @@ export const CELLS: Cell[] = [
   {
     id: "claude-memory-codeword",
     agent: "claude",
-    signIn: "the machine's own (team gateway): the codeword comes only from the carried CLAUDE.md",
-    proof: "live",
-    args: ["--agent", "claude", "--start-via", "app", "--cmux", "$CMUX_BIN", "--memory-codeword"],
+    // On the model stub (#70171 took the matrix's real logins away): its codeword turn answers from the request's own
+    // instructions, so only a CLAUDE.md that reached the agent can name the codeword. Run 46505215251 failed asking a
+    // real model with "No cmux inference gateway is online for this team".
+    signIn: "a made-up login copied as the app copies it, the model stub: the codeword comes only from the carried CLAUDE.md",
+    proof: "stubbed",
+    args: ["--agent", "claude", "--model", "stub", "--start-via", "app", "--cmux", "$CMUX_BIN", "--memory-codeword"],
     needs: { env: "CMUX_BIN", why: "a cmux CLI for the push and the carrier dial the app's start goes over" },
     must: [PUSH_STEP, REPLY_STEP],
   },

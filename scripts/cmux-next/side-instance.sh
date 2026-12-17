@@ -46,11 +46,19 @@
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
 #                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
-#                                   CMUX_BUNDLE_ID, with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
+#                                   CMUX_BUNDLE_ID and CMUX_TAG (its build key, so the CLI derives the copy's
+#                                   ~/.acpmux/builds home), with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
 #                                   before driving the copy's `cmux`, from bash or a Python child
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh agents-ready NAME [--timeout S]
+#                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
+#                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
+#                                   daemon the CLI itself dials answers (`acp daemon status`). Waits up to S seconds
+#                                   (default 120) for a just-launched copy's daemon. Exit 1: the copy's app or its
+#                                   acpmux failed (the product's); exit 2: the app's acpmux answers but the CLI dials
+#                                   another daemon (the caller's environment); each names the failed check
 #   side-instance.sh path NAME      the copy's .app
 #   side-instance.sh socket NAME    the copy's control socket (CMUX_NEXT_SOCKET_PATH in its LSEnvironment), for
 #                                   `cmux --app-socket` and hot-verify.py: NAME/control.sock, or
@@ -153,6 +161,10 @@ cli_env() {
   printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
   [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
   [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
+  # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
+  local tag
+  tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
   return 0
 }
 # True when the recorded pid is still that copy's process.
@@ -708,6 +720,57 @@ PY
     copy="$(app_of)"
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  agents-ready)
+    timeout=120
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --timeout) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--timeout needs seconds"; timeout="$2"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    copy="$(app_of)"
+    cli="$copy/Contents/Resources/bin/cmux"
+    [[ -x "$cli" ]] || die "$name: no bundled CLI at $cli"
+    exports="$("$0" cli-env "$name")" || exit 1
+    eval "$exports"
+    deadline=$(( SECONDS + timeout ))
+    why="" code=1
+    while :; do
+      # app + models: the app names its acpmux and that daemon answers. The other checks (relay, terminal)
+      # are not this question.
+      health="$("$cli" app health --json 2>&1)" || true
+      why="$(printf '%s' "$health" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    body = json.loads(text)
+except ValueError:
+    print("app health: " + (text.strip()[-300:] or "no answer")); sys.exit()
+for key in ("result", "data"):
+    if isinstance(body, dict) and "checks" not in body and isinstance(body.get(key), dict):
+        body = body[key]
+checks = {c.get("name"): c for c in (body.get("checks") or []) if isinstance(c, dict)} if isinstance(body, dict) else {}
+bad = []
+for n in ("app", "models"):
+    c = checks.get(n)
+    if c is None:
+        bad.append(n + ": not reported")
+    elif not c.get("ok"):
+        bad.append("{}: {} {}".format(n, c.get("reason"), str(c.get("detail") or "")[:200]).strip())
+print("; ".join(bad))
+')"
+      code=1
+      if [[ -z "$why" ]]; then
+        code=2
+        status="$("$cli" acp --json daemon status 2>&1)" && { echo "$name: agents ready (the app's acpmux lists models; the CLI's daemon answers)"; exit 0; }
+        why="acp daemon status (the daemon this CLI dials): $(printf %s "$status" | tail -c 300)"
+      fi
+      (( SECONDS < deadline )) || break
+      /bin/sleep 3
+    done
+    echo "side-instance: $name: agents not ready after ${timeout} s: $why (CMUX_SOCKET_PATH=$CMUX_SOCKET_PATH CMUX_BUNDLE_ID=$CMUX_BUNDLE_ID; side-instance.sh logs $name names its logs)" >&2
+    exit "$code"
     ;;
   socket)
     app_of >/dev/null

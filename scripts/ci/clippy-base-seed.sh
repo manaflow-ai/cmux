@@ -134,7 +134,10 @@ restore() {
   sweep_stale_overlays "$beside"
   overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
   stamp="$overlay.stamp"
-  trap 'rm -rf -- "$overlay" "$stamp" "$stamp.list"' EXIT
+  # The EXIT trap also fires after restore has returned, when its locals are gone: under set -u it printed
+  # "overlay: unbound variable" at the end of every restore (fast-gates compile job 142484468710, 2026-12-01).
+  # It reads the names with a default and is cleared once the overlay is removed below.
+  trap '[[ -z "${overlay:-}" ]] || rm -rf -- "$overlay" "$overlay.stamp" "$overlay.stamp.list"' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
     || echo "clippy base seed: dependency entry not restored"
@@ -149,6 +152,7 @@ restore() {
     echo "clippy base seed: delta not applied"
   fi
   rm -rf -- "$overlay" "$stamp" "$stamp.list"
+  trap - EXIT TERM INT HUP
   # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
   # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
   # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.

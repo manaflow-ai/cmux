@@ -206,9 +206,6 @@
      videos (chips.css .cv-media), as Claude's composer thumbnails (gallery agent-pane.media-radius
      compares 12, 8, and the sent 12 / reply 8 they were). */
   --cv-media-radius: 8px;
-  /* A capsule's corner, half of any height it has: the fork switcher's arrows and count
-     (.cv-user__versions). */
-  --cv-capsule-radius: 999px;
   --cv-disclosure-gap: var(--ds-space-1, 4px);
   /* A transcript row's disclosure chevron, ChatGPT's "Worked for 11s ⌄" (Leo, 2026-11-03: "this how
      chatgpt does their chevrons"): its glyph box, and the gap from the last visible word to its ink.
@@ -1202,8 +1199,7 @@ img.cv-user__image {
    turn footer's do, so its actions are never pointer only. */
 .acpmux-user:focus-visible .cv-user__actions,
 .cv-user__actions:focus-within,
-.cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]),
-.cv-user__actions--versions {
+.cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
 }
 /* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
@@ -1330,142 +1326,6 @@ img.cv-user__image {
 }
 .cv-user__read.is-unread {
   opacity: 0.5;
-}
-/* < n/m > between a prompt's versions (cx-ncc.61), before Copy and Edit, as Claude's: its arrows
-   are the row's other buttons (a 16 glyph in the row's square), packed as they are, no gap of its own. */
-.cv-user__versions {
-  display: inline-flex;
-  align-items: center;
-}
-.cv-user__version-count {
-  min-width: 28px;
-  font-size: var(--text-caption);
-  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
-  text-align: center;
-  color: var(--cv-text-muted);
-  letter-spacing: var(--text-caption--letter-spacing);
-}
-/* The switcher's two slots (VersionSwitcher.tsx): the footer's is shown, the head's is not, unless the
-   page asks for another look (`data-fork-switcher-look`, the gallery's variants; Leo, 2026-11-21).
-   Shipped (B, the capsule): the footer's arrows and count in a quiet capsule with the count in full ink,
-   so three small glyphs read as one control. It is the footer's own 24 high, 8 wider than the bare
-   arrows, so nothing moves when a prompt gains a version. */
-.cv-user__versions[data-version-slot="head"] {
-  display: none;
-}
-.cv-user__versions[data-version-slot="footer"] {
-  margin-inline-end: var(--grid-base);
-  padding-inline: var(--grid-half-step);
-  border-radius: var(--cv-capsule-radius);
-  background: var(--ds-surface-inset);
-}
-.cv-user__versions .cv-user__version-count {
-  min-width: 32px;
-  color: var(--cv-text);
-}
-/* A, the bare arrows (before): no capsule, the count muted. */
-:root[data-fork-switcher-look="plain"] .cv-user__versions[data-version-slot="footer"] {
-  margin-inline-end: 0;
-  padding-inline: 0;
-  background: none;
-}
-:root[data-fork-switcher-look="plain"] .cv-user__versions .cv-user__version-count {
-  min-width: 28px;
-  color: var(--cv-text-muted);
-}
-/* E, the outlined capsule: a hairline instead of a fill. */
-:root[data-fork-switcher-look="outline"] .cv-user__versions[data-version-slot="footer"] {
-  background: none;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cv-text) 16%, transparent);
-}
-/* F, the roomy capsule: a wider count and the arrows apart, the biggest target. */
-:root[data-fork-switcher-look="roomy"] .cv-user__versions[data-version-slot="footer"] {
-  padding-inline: var(--grid-base);
-}
-:root[data-fork-switcher-look="roomy"] .cv-user__versions .cv-user__version-count {
-  min-width: 44px;
-}
-/* C and D, the head: over the bubble's right edge, shown with the prompt and not only under it (22 more
-   height on the prompt: the footer's row is left as it is). C is the bare arrows; D the capsule. */
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="footer"],
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="footer"] {
-  display: none;
-}
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="head"],
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
-  display: inline-flex;
-  margin-bottom: var(--grid-half-step);
-}
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="head"] {
-  padding-inline: 0;
-  background: none;
-}
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="head"] .cv-user__version-count {
-  min-width: 28px;
-  color: var(--cv-text-muted);
-}
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
-  padding-inline: var(--grid-half-step);
-  border-radius: var(--cv-capsule-radius);
-  background: var(--ds-surface-inset);
-}
-/* The switcher's two slots (VersionSwitcher.tsx): the footer's is shown, the head's is not, unless the
-   page asks for another look (`data-fork-switcher-look`, the gallery's A/B variants; Leo, 2026-11-21). */
-.cv-user__versions[data-version-slot="head"] {
-  display: none;
-}
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="footer"],
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="footer"] {
-  display: none;
-}
-/* B, the pill: the footer's slot in a quiet capsule, so it reads as one control and not three glyphs. */
-:root[data-fork-switcher-look="pill"] .cv-user__versions[data-version-slot="footer"] {
-  margin-inline-end: var(--grid-base);
-  padding-inline: var(--grid-half-step);
-  border-radius: var(--cv-capsule-radius);
-  background: var(--ds-surface-inset);
-}
-:root[data-fork-switcher-look="pill"] .cv-user__versions .cv-user__version-count {
-  min-width: 32px;
-  color: var(--cv-text);
-}
-/* E, the outlined capsule: a hairline instead of a fill, the count in full ink at the body's caption size. */
-:root[data-fork-switcher-look="outline"] .cv-user__versions[data-version-slot="footer"] {
-  margin-inline-end: var(--grid-base);
-  padding-inline: var(--grid-half-step);
-  border-radius: var(--cv-capsule-radius);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cv-text) 16%, transparent);
-}
-:root[data-fork-switcher-look="outline"] .cv-user__versions .cv-user__version-count {
-  min-width: 32px;
-  color: var(--cv-text);
-}
-/* F, the roomy capsule: B with a wider count ("2 of 3" spaced as a fraction) and the arrows apart, a
-   bigger target for the click that matters most in the row. */
-:root[data-fork-switcher-look="roomy"] .cv-user__versions[data-version-slot="footer"] {
-  margin-inline-end: var(--grid-base);
-  padding-inline: var(--grid-base);
-  border-radius: var(--cv-capsule-radius);
-  background: var(--ds-surface-inset);
-}
-:root[data-fork-switcher-look="roomy"] .cv-user__versions .cv-user__version-count {
-  min-width: 44px;
-  color: var(--cv-text);
-}
-/* C and D, the head: over the bubble's right edge, where the prompt it belongs to starts, shown with
-   the bubble and not only under it. C is the plain arrows; D the same in the pill. */
-:root[data-fork-switcher-look="head"] .cv-user__versions[data-version-slot="head"],
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
-  display: inline-flex;
-  margin-bottom: var(--grid-half-step);
-}
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions[data-version-slot="head"] {
-  padding-inline: var(--grid-half-step);
-  border-radius: var(--cv-capsule-radius);
-  background: var(--ds-surface-inset);
-}
-:root[data-fork-switcher-look="head-pill"] .cv-user__versions .cv-user__version-count {
-  color: var(--cv-text);
 }
 /* The prompt open for editing: the bubble's place and shape, its text editable, Cancel and Send under it.
    The bubble's glass (UserBubble.tsx PromptEditor adds .ui-glass; the glass rules above), its 12
@@ -2623,6 +2483,11 @@ pre.cv-math-source {
 }
 .acpmux-transcript-loading {
   inset-block: 0;
+}
+/* A short cut chat waiting for the fill read that says whether it rests at the top or foot
+   (transcript/openHold.ts): placed and measured out of sight, over inline settle/fade opacity. */
+.acpmux-scroll[data-open-hold] {
+  opacity: 0 !important;
 }
 .acpmux-older-loading {
   height: 32px;
@@ -9792,7 +9657,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
    specificity. */
 :root[data-transcript-timestamps="always"]
   .cv-user:not(:hover, :focus-within, [data-popup-within])
-  .cv-user__actions:not(.cv-user__actions--versions)
+  .cv-user__actions
   .cv-message-footer-row,
 :root[data-transcript-timestamps="always"]
   .acpmux-assistant:not(:hover, :focus-visible, [data-popup-within])
@@ -9803,7 +9668,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 @container style(--cv-footer-at-rest: 1) {
   :root[data-transcript-timestamps="always"]
     .cv-user:not(:hover, :focus-within)
-    .cv-user__actions:not(.cv-user__actions--versions)
+    .cv-user__actions
     .cv-message-footer-row
     > :not(.cv-user__time) {
     opacity: 0;

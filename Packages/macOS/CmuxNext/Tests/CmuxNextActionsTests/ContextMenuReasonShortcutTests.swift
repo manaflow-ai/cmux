@@ -62,4 +62,27 @@ struct ContextMenuReasonShortcutTests {
         #expect(item.toolTip == "signs in first")
         #expect(item.keyEquivalent.isEmpty)
     }
+
+    /// Bulk workspace close/archive rows stay disabled when they have nothing to act on, without
+    /// adding an extra subtitle descriptor under each row (#66977).
+    @Test func disabledWorkspaceBulkRowsOmitExtraDescriptors() throws {
+        let registry = ActionRegistry.standard()
+        let target = ActionTargetRef(kind: .workspace, id: "ws")
+        let ids: [ActionID] = [
+            "palette.closeOtherWorkspaces",
+            "palette.closeWorkspacesBelow",
+            "workspace.archiveOtherWorkspaces",
+        ]
+        for id in ids {
+            registry.bind(id, invoke: { _ in })
+            ActionTargetReasons.set(id, in: registry) { _ in "There are no workspaces." }
+        }
+        let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
+        for id in ids {
+            let row = try #require(rows(menu).first { $0.identifier?.rawValue == "cmux.action.\(id.rawValue)" })
+            if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
+            #expect(row.toolTip == nil)
+            #expect(!ActionTargetReasons.canPerform(id, invocation: ActionInvocation(target: target), in: registry))
+        }
+    }
 }

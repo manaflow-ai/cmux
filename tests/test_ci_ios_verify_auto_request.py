@@ -298,6 +298,21 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         self.assertEqual(reran, ["46298000001"])
         self.assertIn("reran 1 red verify run(s)", summary)
 
+    def test_a_verify_red_minutes_ago_waits_out_its_backoff(self):
+        # Run 46587900962 (#71160, 12-01 06:06-06:18Z): catch-up reran each controller-probe red within a minute,
+        # all three attempts fell inside one 12 min controller outage, and the run stayed red on feat-cmux-next.
+        now = int(time.time())
+        recent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 120))
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 1500))
+        vruns = [(46587900962, "cmux ios verify #71160 at 449ba1c9", "failure", 2)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{recent}"])
+        self.assertEqual((proc.returncode, reran), (0, []), proc.stdout + proc.stderr)
+        self.assertIn("waits", summary)
+        # Attempt 2 waits 20 min: 25 min after it ended, it is rerun.
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[f"142441886575\t{old}"])
+        self.assertEqual((proc.returncode, reran), (0, ["46587900962"]), proc.stdout + proc.stderr)
+        self.assertIn("reran 1 red verify run(s)", summary)
+
     def test_an_unreadable_jobs_list_skips_the_run_instead_of_failing_the_step(self):
         # Run 46298059257 (job 141456450312, 11-29 18:56Z): a failed jobs read ended the step with exit 1 and no
         # output under `bash -e` with pipefail, and the base went red.

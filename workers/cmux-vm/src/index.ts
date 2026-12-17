@@ -3,6 +3,7 @@
  * Redacted immediately; they are never logged or returned.
  */
 import { Effect, Layer, Redacted } from "effect";
+import { setCloudCreatorRule } from "./domain/principal.ts";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
@@ -63,6 +64,8 @@ export interface Env {
   readonly PAUSED_REPLICAS: DurableObjectNamespace<PausedReplicaObject>;
   /** local, preview, staging or production; anything else counts as production. */
   readonly ENVIRONMENT?: string;
+  /** "off" restores the team-wide rule for Cloud machines (domain/principal.ts reachesCloudResource); unset keeps the creator rule. */
+  readonly CMUX_VM_CLOUD_CREATOR_RULE?: string;
   /** Production tenants (Stack team ids) treated as dev/test: comma or space separated. */
   readonly DEV_TEST_TENANT_IDS?: string;
   /** The manaflow-team flag (cx-b4h.16): Stack team ids entitled without billing; comma or space separated. */
@@ -97,6 +100,12 @@ export interface Env {
   readonly CMUX_VM_TEAM_KEYS?: string;
   /** Provider creates in flight per environment; the rest queue (src/limits/create-admission.ts). Default 3 (measured); "none" turns the queue off. */
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
+  /** "adaptive": the create limit is learned between PROVIDER_CREATE_FLOOR and PROVIDER_CREATE_CEILING, starting at PROVIDER_CREATE_CONCURRENCY (limits/create-admission.ts AdaptiveSettings). Unset or "fixed": the fixed cap. */
+  readonly PROVIDER_CREATE_ADMISSION?: string;
+  /** Adaptive only: the limit's floor (default 3), its ceiling (default 24) and how many creates past their soft deadline stop counting (default twice the ceiling). */
+  readonly PROVIDER_CREATE_FLOOR?: string;
+  readonly PROVIDER_CREATE_CEILING?: string;
+  readonly PROVIDER_CREATE_SLOW_LANE?: string;
   /** Slots for a person's start beside the create slots (limits/create-admission.ts startSlots); unset or 0 is off. */
   readonly PROVIDER_START_SLOTS?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
@@ -116,6 +125,7 @@ export interface Env {
 }
 
 const liveServices = (env: Env) => {
+  setCloudCreatorRule(env.CMUX_VM_CLOUD_CREATOR_RULE !== "off");
   const sql = withDbFault(
     hyperdriveSqlLayer(env.HYPERDRIVE.connectionString),
     parseDbFault(env.CMUX_VM_DB_FAULT, parseEnvironment(env.ENVIRONMENT)),
@@ -163,9 +173,12 @@ const liveServices = (env: Env) => {
   );
 };
 
+const createAdmissionSettingsOf = (env: Env) =>
+  parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS, env.PROVIDER_CREATE_ADMISSION, env.PROVIDER_CREATE_FLOOR, env.PROVIDER_CREATE_CEILING, env.PROVIDER_CREATE_SLOW_LANE);
+
 /** The environment's one provider create queue (limits/create-admission.ts), unless PROVIDER_CREATE_CONCURRENCY is "none". */
 const createAdmissionOf = (env: Env) => {
-  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS);
+  const settings = createAdmissionSettingsOf(env);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
@@ -379,7 +392,7 @@ const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
   const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
   return handleCreateQueueRead(request, {
     serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
-    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS),
+    settings: createAdmissionSettingsOf(env),
     read: () => queue().readCreateQueue(),
     addresses: () => queue().addressCensus(),
     now: () => Date.now(),
