@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
 import CmuxNextSidebar
@@ -67,6 +68,7 @@ extension AppOnboardingServices {
             return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals, confirmation: confirmation, progress: progress)
         }
         owner.classicMigrationRun = run
+        defer { ImportSuggestionsCenter.shared.scan() } // what classic has left to bring: Home's Classic row and the card follow it
         return try await run.value
     }
 
@@ -89,16 +91,16 @@ extension AppOnboardingServices {
         let client = try classicImportClient()
         let probe = try await client.probe(mode)
         let firstContact = mode == .automatic && probe.ledger == "none"
-        let inPlace = mode == .automatic && probe.inPlace // classic updated in place: no question, no baseline (`plan::decision_for`)
+        let inPlace = mode == .automatic && probe.inPlace // classic updated in place: no question (`plan::decision_for`)
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
-        if firstContact, firstWorkspace == nil, !inPlace { // beside an existing NEXT tree, record only the save's identity
+        if firstContact, firstWorkspace == nil, !probe.available {
+            // Beside an existing NEXT workspace tree with nothing of classic's to bring, record only the save's identity.
+            // A save that is there is asked about like on an empty tree (cmux-window-rules `classic_probe`): a baseline
+            // reads it `unchanged` on every later launch, so an upgrade whose tree held one workspace of its own (a New
+            // Tab page, an agent chat) never offered classic's workspaces again, and only one toast said so.
             try await client.record(.baseline, observed: probe.observed)
             outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "in_use_before")
-            if probe.available {
-                outcome.notice = ClassicImportStrings.inUseBefore
-                owner.classicImportNotice = outcome.notice
-            }
             return outcome
         }
         // A manual import may discover an old tagged palette domain whose name cannot be
