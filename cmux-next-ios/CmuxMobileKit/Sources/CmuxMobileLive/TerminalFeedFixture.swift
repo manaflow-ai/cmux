@@ -45,7 +45,7 @@ public final class TerminalFeedFixture {
                 ("sending", { $0.pending = FeedStore.sendingAllow }),
                 ("allowed", { $0.resolution = "Allowed once"; $0.isRead = true }),
                 ("denied", { $0.resolution = "Denied" }),
-                ("refused", { $0.error = String(localized: "The terminal isn't showing this approval anymore. Nothing was typed.") }),
+                ("refused", { $0.error = String(localized: "mobile.live.approval.gone", defaultValue: "The terminal isn't showing this approval anymore. Nothing was typed.", bundle: .module) }),
                 ("elsewhere", { $0.resolution = "Answered in the terminal" }),
             ]
             for (index, (name, change)) in states.enumerated() {

@@ -58,10 +58,7 @@ public struct LinkPairing: Sendable {
     }
 
     /// What the phone says when a paired Mac's identity changed.
-    public static let identityChanged = String(localized: """
-        This Mac's identity changed, so this \(CmuxMobileDevice.name) won't connect: it may not be your Mac. \
-        If you reinstalled cmux or replaced the Mac, remove it in Settings → Devices, then let it add itself again.
-        """)
+    public static let identityChanged = String(localized: "mobile.live.pairing.identityChanged", defaultValue: "This Mac's identity changed, so this \(CmuxMobileDevice.name) won't connect: it may not be your Mac. If you reinstalled cmux or replaced the Mac, remove it in Settings → Devices, then let it add itself again.", bundle: .module)
 
     /// Where pairing with the linked Mac stands.
     public enum State: Equatable, Sendable {

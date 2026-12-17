@@ -12,14 +12,14 @@ extension LiveCoordinator {
 
     /// One `folders` op on `macID`, its frame decoded as `T`.
     func folders<T: Decodable & Sendable>(_ args: [String: String], on macID: String, as: T.Type) async throws -> T {
-        let name = store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "your Mac")
+        let name = store.teams.lazy.flatMap(\.macs).first { $0.id == macID }?.name ?? String(localized: "mobile.live.yourMac", defaultValue: "your Mac", bundle: .module)
         guard !stopped, canLink(macID: macID) else {
-            throw MacFolderError(code: "offline", message: String(localized: "Connect to \(name) to see its folders."))
+            throw MacFolderError(code: "offline", message: String(localized: "mobile.live.folders.connectFirst", defaultValue: "Connect to \(name) to see its folders.", bundle: .module))
         }
         touch(macID)
         guard await waitUntil(within: .seconds(20), { [weak self] in self?.sessions[macID]?.servedLink != nil }),
               let session = sessions[macID], !stopped else {
-            throw MacFolderError(code: "offline", message: String(localized: "Can't connect to \(name). Make sure it's awake and cmux is open."))
+            throw MacFolderError(code: "offline", message: String(localized: "mobile.live.folders.cantConnect", defaultValue: "Can't connect to \(name). Make sure it's awake and cmux is open.", bundle: .module))
         }
         let link = try await pairedLink(session)
         let channel = try await link.openChannel(service: "folders", args: args)
@@ -34,7 +34,7 @@ extension LiveCoordinator {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            throw MacFolderError(code: "protocol", message: String(localized: "Couldn't read the folders \(name) sent."))
+            throw MacFolderError(code: "protocol", message: String(localized: "mobile.live.folders.unreadable", defaultValue: "Couldn't read the folders \(name) sent.", bundle: .module))
         }
     }
 
@@ -46,7 +46,7 @@ extension LiveCoordinator {
                 while let chunk = try await channel.receive() {
                     bytes.append(chunk)
                     guard bytes.count <= 8 << 20 else {
-                        throw MacFolderError(code: "too_large", message: String(localized: "This folder is too large to list."))
+                        throw MacFolderError(code: "too_large", message: String(localized: "mobile.live.folders.tooLarge", defaultValue: "This folder is too large to list.", bundle: .module))
                     }
                 }
                 if let closed = channel.closedBy, closed.code != "eof" {
@@ -57,7 +57,7 @@ extension LiveCoordinator {
             group.addTask {
                 try await Task.sleep(for: folderDeadline)
                 await channel.close(code: "timeout", reason: "folders timed out")
-                throw MacFolderError(code: "timeout", message: String(localized: "Can't reach \(macName) right now. Make sure it's awake and cmux is open."))
+                throw MacFolderError(code: "timeout", message: String(localized: "mobile.live.folders.unreachable", defaultValue: "Can't reach \(macName) right now. Make sure it's awake and cmux is open.", bundle: .module))
             }
             defer { group.cancelAll() }
             return try await group.next() ?? Data()
@@ -91,7 +91,7 @@ extension MultiMacWorkspaceBackend: MacFolderBackend {
     }
 
     private func requireCoordinator() throws -> LiveCoordinator {
-        guard let coordinator else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to a Mac.")) }
+        guard let coordinator else { throw MacFolderError(code: "offline", message: String(localized: "mobile.live.folders.noMac", defaultValue: "Not connected to a Mac.", bundle: .module)) }
         return coordinator
     }
 }

@@ -60,7 +60,7 @@ public struct TerminalApproval: Hashable, Sendable {
 
     /// The card's words above its command: what the agent wants to do.
     var markdown: String {
-        var head = "**\(String(localized: "Wants to use")) \(tool)**"
+        var head = "**\(String(localized: "mobile.live.approval.wantsToUse", defaultValue: "Wants to use \(tool)", bundle: .module))**"
         if command == nil, let target { head += ": `\(target.replacingOccurrences(of: "`", with: "'"))`" }
         guard let description else { return head }
         return head + "\n\n" + description

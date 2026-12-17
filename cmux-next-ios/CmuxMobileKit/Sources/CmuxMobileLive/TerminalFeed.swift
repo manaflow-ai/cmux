@@ -901,22 +901,22 @@ extension TerminalFeed {
             ledger = try WorkspaceSync.check(try await request("list-notifications", ["limit": Self.limit], connection))
         } catch {
             log.error("terminal approval \(item.id, privacy: .public): ledger read failed; nothing typed")
-            throw QuestionRefused(message: String(localized: "Couldn't check the approval on the Mac. Nothing was typed."))
+            throw QuestionRefused(message: String(localized: "mobile.live.approval.cantCheck", defaultValue: "Couldn't check the approval on the Mac. Nothing was typed.", bundle: .module))
         }
         let rows = ((ledger["data"] as? [String: Any])?["notifications"] as? [[String: Any]]) ?? []
         guard let entry = rows.lazy.compactMap(Entry.init(json:)).first(where: { Self.itemID(macID: macID, entry: $0.id) == item.id }),
               let approval = entry.approval, let surface = entry.surface, permission.id == entry.id,
               approval.request(ledgerID: entry.id, surface: surface).toolCall.rawInput == permission.toolCall.rawInput else {
-            throw QuestionRefused(message: String(localized: "The agent isn't waiting on this anymore. Nothing was typed."))
+            throw QuestionRefused(message: String(localized: "mobile.live.approval.notWaiting", defaultValue: "The agent isn't waiting on this anymore. Nothing was typed.", bundle: .module))
         }
         let reply = try WorkspaceSync.check(try await request("read-screen", ["surface": surface], connection))
         let screen = (reply["data"] as? [String: Any])?["text"] as? String ?? ""
         guard TerminalApprovalKeys.screenShows(screen, approval: approval) else {
             log.info("terminal approval \(item.id, privacy: .public): the terminal no longer shows it; nothing typed")
-            throw QuestionRefused(message: String(localized: "The terminal isn't showing this approval anymore. Nothing was typed."))
+            throw QuestionRefused(message: String(localized: "mobile.live.approval.gone", defaultValue: "The terminal isn't showing this approval anymore. Nothing was typed.", bundle: .module))
         }
         guard TerminalApprovalKeys.screenOffers(screen, option: option) else {
-            throw QuestionRefused(message: String(localized: "The terminal doesn't offer that answer for this approval. Nothing was typed."))
+            throw QuestionRefused(message: String(localized: "mobile.live.approval.answerNotOffered", defaultValue: "The terminal doesn't offer that answer for this approval. Nothing was typed.", bundle: .module))
         }
         for key in TerminalApprovalKeys.keys(option) { try await type(surface, key, connection) }
     }
@@ -936,7 +936,7 @@ extension TerminalFeed {
         let screen = (reply["data"] as? [String: Any])?["text"] as? String ?? ""
         guard TerminalQuestionKeys.screenShows(screen, question: question, answer: answer) else {
             log.info("terminal question \(item.id, privacy: .public): the terminal no longer shows it; nothing typed")
-            throw QuestionRefused(message: String(localized: "The terminal isn't showing this question anymore. Nothing was typed."))
+            throw QuestionRefused(message: String(localized: "mobile.live.question.gone", defaultValue: "The terminal isn't showing this question anymore. Nothing was typed.", bundle: .module))
         }
         for (index, key) in keys.enumerated() {
             if index > 0 { try await clock.sleep(for: keyPause) }

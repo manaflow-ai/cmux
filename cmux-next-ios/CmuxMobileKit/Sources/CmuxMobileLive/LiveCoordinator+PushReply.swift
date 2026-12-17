@@ -88,7 +88,7 @@ extension LiveCoordinator {
             throw PushReplyFailure(reason: .unreachable)
         } catch {
             if (error as? AcpmuxConnection.RPCError)?.message.hasPrefix("no pending permission") == true {
-                throw PushReplyFailure(reason: .refused(String(localized: "This was already answered.")))
+                throw PushReplyFailure(reason: .refused(String(localized: "mobile.live.reply.alreadyAnswered", defaultValue: "This was already answered.", bundle: .module)))
             }
             throw PushReplyFailure(reason: .refused(AcpmuxSessionSource.message(error)))
         }
@@ -206,11 +206,11 @@ extension LiveCoordinator {
                 approval = Self.pushJSON(payload.meta(signature: try sign(payload.message)))
             } catch {
                 throw PushReplyFailure(reason: .refused((error as? PhoneKeys.Failure)?.message
-                    ?? UserFacingError.message(error, fallback: "This reply couldn't be signed. Open the chat to answer.")))
+                    ?? UserFacingError.message(error, fallback: String(localized: "mobile.live.reply.unsigned", defaultValue: "This reply couldn't be signed. Open the chat to answer.", bundle: .module))))
             }
         }
         guard let lifetime = Self.mailboxLifetime(reply, now: now) else {
-            throw PushReplyFailure(reason: .refused(String(localized: "This reply is too old to send. Open the chat to answer again.")))
+            throw PushReplyFailure(reason: .refused(String(localized: "mobile.live.reply.tooOld", defaultValue: "This reply is too old to send. Open the chat to answer again.", bundle: .module)))
         }
         let sealed: String
         do {
@@ -219,7 +219,7 @@ extension LiveCoordinator {
                                            lifetime: lifetime)
             sealed = try mailbox.sealed(signature: try pairing.keys.signIdentity(mailbox.signedMessage), boxKey: boxKey)
         } catch MailboxReply.Failure.tooLong {
-            throw PushReplyFailure(reason: .refused(String(localized: "That reply is too long to send without the link.")))
+            throw PushReplyFailure(reason: .refused(String(localized: "mobile.live.reply.tooLongWithoutLink", defaultValue: "That reply is too long to send without the link.", bundle: .module)))
         } catch {
             throw PushReplyFailure(reason: .unreachable)
         }

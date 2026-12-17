@@ -47,26 +47,26 @@ public struct TerminalQuestionKeys: Sendable {
     public static func keys(_ question: AgentQuestion, _ answer: AgentQuestionAnswer) throws -> [Data] {
         switch question.source.harness {
         case .claude: return try claude(question, answer)
-        default: throw Refusal(message: String(localized: "Answer this one in the terminal."))
+        default: throw Refusal(message: String(localized: "mobile.live.reply.answerThisInTerminal", defaultValue: "Answer this one in the terminal.", bundle: .module))
         }
     }
 
     static func claude(_ question: AgentQuestion, _ answer: AgentQuestionAnswer) throws -> [Data] {
         guard question.items.allSatisfy({ $0.options.count < 9 }) else {
-            throw Refusal(message: String(localized: "Answer this one in the terminal."))
+            throw Refusal(message: String(localized: "mobile.live.reply.answerThisInTerminal", defaultValue: "Answer this one in the terminal.", bundle: .module))
         }
         var steps: [String] = []
         for item in question.items {
             let selection = answer.selections[item.id] ?? .init()
             let numbers = selection.optionIDs.compactMap { id in item.options.firstIndex { $0.id == id }.map { $0 + 1 } }
             guard numbers.count == selection.optionIDs.count else {
-                throw Refusal(message: String(localized: "That choice is no longer offered."))
+                throw Refusal(message: String(localized: "mobile.live.reply.choiceGone", defaultValue: "That choice is no longer offered.", bundle: .module))
             }
             let other = try selection.other.map(Self.typed)
-            if other != nil && !item.allowsOther { throw Refusal(message: String(localized: "That choice is no longer offered.")) }
+            if other != nil && !item.allowsOther { throw Refusal(message: String(localized: "mobile.live.reply.choiceGone", defaultValue: "That choice is no longer offered.", bundle: .module)) }
             let otherRow = item.options.count + 1
             if item.multiSelect {
-                guard !numbers.isEmpty || other != nil else { throw Refusal(message: String(localized: "Answer every question first.")) }
+                guard !numbers.isEmpty || other != nil else { throw Refusal(message: String(localized: "mobile.live.reply.answerAll", defaultValue: "Answer every question first.", bundle: .module)) }
                 steps += numbers.sorted().map(String.init)
                 if let other {
                     steps.append(String(otherRow))
@@ -81,7 +81,7 @@ public struct TerminalQuestionKeys: Sendable {
                 switch (numbers.first, other) {
                 case (let number?, nil) where numbers.count == 1: steps.append(String(number))
                 case (nil, let other?): steps += [String(otherRow), other, "\r"]
-                default: throw Refusal(message: String(localized: "Answer every question first."))
+                default: throw Refusal(message: String(localized: "mobile.live.reply.answerAll", defaultValue: "Answer every question first.", bundle: .module))
                 }
             }
         }
@@ -97,7 +97,7 @@ public struct TerminalQuestionKeys: Sendable {
     static func typed(_ text: String) throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-            throw Refusal(message: String(localized: "That answer can't be typed into the terminal."))
+            throw Refusal(message: String(localized: "mobile.live.question.cantType", defaultValue: "That answer can't be typed into the terminal.", bundle: .module))
         }
         return trimmed
     }

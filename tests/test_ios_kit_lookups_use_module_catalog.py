@@ -126,7 +126,6 @@ def findings(sources: Path) -> list[str]:
 # "Deny" too, read English on a German phone). These modules had lookups before the rule; the count only falls.
 # Give the module a `Resources/Localizable.xcstrings`, `resources: [.process("Resources")]` and `bundle: .module`.
 UNCATALOGED_LOOKUPS = {
-    "CmuxMobileLive": 80,
     "CmuxMobileMarkdown": 1,
     "CmuxMobileRealtime": 8,
     "CmuxMobileScreenSharing": 19,
