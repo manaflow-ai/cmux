@@ -495,7 +495,9 @@ import Testing
     }
 }
 
-private enum ReplayWaitError: Error { case timedOut, streamEnded }
+/// Which wait ended and where: a test with several waits (`coarseEventBurstsCoalesceWithoutStarvingAgentUpdates`
+/// has four) names the one that hung, so the next failure says which (`replayValue`'s `line`).
+private enum ReplayWaitError: Error { case timedOut(line: UInt), streamEnded(line: UInt) }
 
 /// How long a replay wait may take before it counts as a hang (`replayValue`).
 private let replayHangGuard: Duration = .seconds(30)
@@ -508,26 +510,28 @@ private let replayHangGuard: Duration = .seconds(30)
 /// was awake (``AwakeDeadline``): a 30 to 50 s stall of the whole process does
 /// not spend it.
 private func replayTree(_ updates: AsyncStream<DaemonTree>,
+                        line: UInt = #line,
                         matching predicate: @escaping @Sendable (DaemonTree) -> Bool) async throws -> DaemonTree {
-    try await replayValue(updates, matching: predicate)
+    try await replayValue(updates, line: line, matching: predicate)
 }
 
 func replayValue<Value: Sendable>(_ updates: AsyncStream<Value>,
+                                         line: UInt = #line,
                                          matching predicate: @escaping @Sendable (Value) -> Bool) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask {
             for await tree in updates where predicate(tree) { return tree }
-            throw ReplayWaitError.streamEnded
+            throw ReplayWaitError.streamEnded(line: line)
         }
         group.addTask {
             var deadline = AwakeDeadline(replayHangGuard)
             while deadline.hasTimeLeft() {
                 try await Task.sleep(for: .milliseconds(100)) // test: the hang guard's tick; the guard counts only awake time
             }
-            throw ReplayWaitError.timedOut
+            throw ReplayWaitError.timedOut(line: line)
         }
         defer { group.cancelAll() }
-        guard let tree = try await group.next() else { throw ReplayWaitError.streamEnded }
+        guard let tree = try await group.next() else { throw ReplayWaitError.streamEnded(line: line) }
         return tree
     }
 }
