@@ -264,54 +264,66 @@ await requireBrowserLane("agent-pane-family-pick-keeps-composer.test.ts", async 
     page.evaluate((selector) => {
       const field = document.querySelector(selector) as HTMLElement | HTMLTextAreaElement | null;
       if (!field) return null;
-      return "value" in field ? field.value : (field.textContent ?? "");
+      if ("value" in field) return field.value;
+      // Only what the person typed: the editor also draws its placeholder as a node of its own.
+      const copy = field.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".acpmux-md-placeholder").forEach((node) => node.remove());
+      return copy.textContent ?? "";
     }, selector);
 
   const FAMILY_PICKS = ["GPT-6", "Opus 5.5", "GPT-6 mini", "Sonnet 5.5", "GPT-6"];
 
   test("the New Tab page and its words stay through picks between model families", async () => {
     calls.length = 0;
+    chats.clear();
     const context = await browser!.newContext({ viewport: { width: 1000, height: 760 } });
-    const page = await context.newPage();
-    await installPaintedFrames(page);
-    await page.goto(url("newtab"));
-    await page.locator(NEW_TAB_FIELD).waitFor();
-    await page.waitForFunction((selector) => !!document.querySelector(selector)?.textContent, CHIP);
-    expect(await settledChip(page)).toBe("Opus 5.5");
-    await page.locator(NEW_TAB_FIELD).click();
-    await page.keyboard.type("Add retry to the uploader");
-    await watchField(page, NEW_TAB_FIELD);
-    for (const name of FAMILY_PICKS) {
-      await pickModel(page, name);
-      expect(await settledChip(page)).toBe(name);
-      expect(await fieldLost(page)).toEqual([]);
-      expect(await fieldText(page, NEW_TAB_FIELD)).toBe("Add retry to the uploader");
+    try {
+      const page = await context.newPage();
+      await installPaintedFrames(page);
+      await page.goto(url("newtab"));
+      await page.locator(NEW_TAB_FIELD).waitFor();
+      await page.waitForFunction((selector) => !!document.querySelector(selector)?.textContent, CHIP);
+      expect(await settledChip(page)).toBe("Opus 5.5");
+      await page.locator(NEW_TAB_FIELD).click();
+      await page.keyboard.type("Add retry to the uploader");
+      await watchField(page, NEW_TAB_FIELD);
+      for (const name of FAMILY_PICKS) {
+        await pickModel(page, name);
+        expect(await settledChip(page)).toBe(name);
+        expect(await fieldLost(page)).toEqual([]);
+        expect(await fieldText(page, NEW_TAB_FIELD)).toBe("Add retry to the uploader");
+      }
+    } finally {
+      await context.close();
     }
-    await context.close();
   });
 
   test("a chat's composer and its draft stay through picks between model families", async () => {
     calls.length = 0;
+    chats.clear();
     const context = await browser!.newContext({ viewport: { width: 1000, height: 760 } });
-    const page = await context.newPage();
-    await installPaintedFrames(page);
-    await page.goto(url("newtab"));
-    await page.locator(NEW_TAB_FIELD).waitFor();
-    await page.waitForFunction((selector) => !!document.querySelector(selector)?.textContent, CHIP);
-    expect(await settledChip(page)).toBe("Opus 5.5");
-    await page.locator(NEW_TAB_FIELD).click();
-    await page.keyboard.type("Add retry to the uploader");
-    await page.keyboard.press("Enter");
-    await page.getByText("Retry added.").waitFor();
-    await page.locator(COMPOSER_FIELD).first().click();
-    await page.keyboard.type("And log each retry");
-    await watchField(page, COMPOSER_FIELD);
-    for (const name of FAMILY_PICKS) {
-      await pickModel(page, name);
-      expect(await settledChip(page)).toBe(name);
-      expect(await fieldLost(page)).toEqual([]);
-      expect(await fieldText(page, COMPOSER_FIELD)).toBe("And log each retry");
+    try {
+      const page = await context.newPage();
+      await installPaintedFrames(page);
+      await page.goto(url("newtab"));
+      await page.locator(NEW_TAB_FIELD).waitFor();
+      await page.waitForFunction((selector) => !!document.querySelector(selector)?.textContent, CHIP);
+      expect(await settledChip(page)).toBe("Opus 5.5");
+      await page.locator(NEW_TAB_FIELD).click();
+      await page.keyboard.type("Add retry to the uploader");
+      await page.keyboard.press("Enter");
+      await page.getByText("Retry added.").waitFor();
+      await page.locator(COMPOSER_FIELD).first().click();
+      await page.keyboard.type("And log each retry");
+      await watchField(page, COMPOSER_FIELD);
+      for (const name of FAMILY_PICKS) {
+        await pickModel(page, name);
+        expect(await settledChip(page)).toBe(name);
+        expect(await fieldLost(page)).toEqual([]);
+        expect(await fieldText(page, COMPOSER_FIELD)).toBe("And log each retry");
+      }
+    } finally {
+      await context.close();
     }
-    await context.close();
   });
 });
