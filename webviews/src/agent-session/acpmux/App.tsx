@@ -335,7 +335,6 @@ import { transcriptBackground, type TranscriptBackground } from "./summary/sessi
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
-import { HybridChip } from "./hybrid/HybridMounts";
 import { useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
 import {
   type BackgroundCommand,
@@ -12280,7 +12279,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return (
       <>
         <PlaceChip session={placeSession} say={notices.transient} claims={claims} />
-        <HybridChip session={placeSession} say={notices.transient} claims={claims} />
         <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
       </>
     );
