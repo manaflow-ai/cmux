@@ -111,7 +111,7 @@ export function offersTour({
   );
 }
 
-const DISMISSED_KEY = "cmux.acpmux.repoTour.dismissed.v1";
+const DISMISSED_KEY = "cmux.acpmux.repoTour.dismissed.v2";
 const DISMISSED_MAX = 200;
 
 function storage(): Storage | undefined {
