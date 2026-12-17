@@ -103,6 +103,8 @@ const http: Http = async (method, url, body, headers = {}, timeoutMs = 60_000) =
     return { status: res.status, body: { raw: text.slice(0, 200) } }
   }
 }
+/** Thrown inside `until` to end the wait now: the awaited state can no longer come. */
+class Stop extends Error {}
 const until = async <T>(what: string, budgetMs: number, everyMs: number, fn: () => Promise<T | null>): Promise<T> => {
   const t0 = Date.now()
   let last = ""
@@ -111,6 +113,7 @@ const until = async <T>(what: string, budgetMs: number, everyMs: number, fn: () 
       const v = await fn()
       if (v !== null) return v
     } catch (e) {
+      if (e instanceof Stop) throw new Error(`${what}: ${e.message}`)
       last = message(e)
     }
     if (Date.now() - t0 > budgetMs) throw new Error(`${what}: not within ${Math.round(budgetMs / 1000)} s${last ? ` (last: ${last})` : ""}`)
@@ -328,7 +331,6 @@ const run = (cfg: Config, state: State, save: () => void) => {
   const planDir = join(cfg.out, "user")
   const ledger = join(planDir, "ledger.jsonl")
   const before = new Map<string, BillingSnapshot>()
-  let migrated = false
 
   const steps = async () => {
     const tokenSkip = cfg.internalToken ? null : "no INTERNAL_TOKEN for the platform in this environment; the copy runs only where the staging secret is"
@@ -433,7 +435,7 @@ const run = (cfg: Config, state: State, save: () => void) => {
       return state.accounts.map((a) => `${a.role}: classic ${before.get(a.id)!.classic}, NEXT payment method ${before.get(a.id)!.next_payment_method}`).join("; ")
     })
 
-    migrated = await check("migrate", "Migrate: the machine is copied to NEXT, runs there, and holds the same file; a second apply sends nothing", async () => {
+    await check("migrate", "Migrate: the machine is copied to NEXT, runs there, and holds the same file; a second apply sends nothing", async () => {
       const a = account("comp")
       state.proof.ledgers.push(ledger)
       save()
@@ -444,7 +446,15 @@ const run = (cfg: Config, state: State, save: () => void) => {
       const machine = rows[0]?.overall === "done" ? rows[0].machine : undefined
       if (!machine) throw new Error(`ledger shows ${rows[0]?.overall}`)
       const team = plan!.subject.next_team_id
+      const statusOf = async () => {
+        const list = await nextRead(a, "cloud.machine.list")
+        const m = ((list?.machines ?? []) as { id?: string; status?: string; error?: { code?: string } | null }[]).find((x) => x.id === machine)
+        return m ? { status: String(m.status), code: m.error?.code ?? null } : null
+      }
       await until("the NEXT machine answers with the marker", 8 * 60_000, 10_000, async () => {
+        // A failed machine never answers: say why at once and do not wait out the budget.
+        const st = await statusOf()
+        if (st?.status === "failed") throw new Stop(`the NEXT copy ${machine} is failed (${st.code ?? "no code"}): it was made from the classic disk but did not start`)
         const r = await http("POST", `${cfg.nextApi}/v1/cloud/machines/${encodeURIComponent(machine)}/exec`, { command: `cat ${MARKER}`, timeoutMs: 30_000 }, { authorization: `Bearer ${await nextToken(a)}`, "x-cmux-team": team }, 90_000)
         const out = String((r.body?.value ?? r.body)?.stdout ?? "").trim()
         if (r.status < 200 || r.status >= 300 || out !== vm().nonce) throw new Error(`exec HTTP ${r.status}`)
@@ -465,13 +475,13 @@ const run = (cfg: Config, state: State, save: () => void) => {
         out.push(`${a.role} same`)
       }
       return out.join("; ")
-    }, migrated ? null : "the migration did not run, so there is no after-state to compare")
+    }, existsSync(ledger) ? null : "the migration did not run, so there is no after-state to compare")
     await check("classic.untouched", "Classic still has the machine, running, with its file (a copy, never a move)", async () => {
       await classicReadsMarker()
       const g = await http("GET", `${cfg.classic}/api/vm/${encodeURIComponent(vm().id)}`, undefined, await classicVmHeaders())
       if (g.status !== 200 || g.body?.status !== "running") throw new Error(`classic machine status ${short(g.body?.status)}`)
       return "classic machine running and reads its marker"
-    }, migrated ? null : "the migration did not run")
+    }, existsSync(ledger) ? null : "the migration did not run")
 
     await check("new_user.signup", "A new account made after the migration signs in to both classic and NEXT", async () => {
       // Made through the sign-in service's server API, as the other accounts: the public sign-up form sends a
@@ -508,7 +518,7 @@ const run = (cfg: Config, state: State, save: () => void) => {
       if (second.sent !== 0) throw new Error(`second rollback sent ${second.sent}`)
       await classicReadsMarker()
       return "rolled back; verify finds no copy; second rollback sent 0; classic machine still reads its marker"
-    }, migrated ? null : "the migration did not run")
+    }, existsSync(ledger) ? null : "the migration did not run")
   }
 
   const teardown = async () => {
