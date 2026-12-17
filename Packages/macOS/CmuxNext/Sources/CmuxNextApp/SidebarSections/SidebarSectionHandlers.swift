@@ -76,10 +76,10 @@ enum SidebarSectionHandlers {
         // Show Chief, Hide Chief and the Chief row's Remove from Sidebar share one truth: the layout holds the Chief item.
         let home = SidebarLayoutDocument.homeRef, chiefShown = { layout.document.firstItem(with: home) != nil }
         bind("sidebar.home.add", undoable: true, unavailable: { chiefShown() ? SidebarSectionStrings.homeAlreadyShown : nil }) { _, doc in SidebarLayoutPlanner.add(home, in: doc) }
-        ActionTargetVisibility.hide("sidebar.home.add", in: registry) { _ in chiefShown() } // the empty space offers Show Chief only while it is hidden (Leo 2026-12-10)
         bind("sidebar.home.remove", undoable: true, unavailable: { chiefShown() ? nil : SidebarSectionStrings.homeNotShown }) { _, doc in
             SidebarLayoutPlanner.remove(home, in: doc)
         }
+        ActionTargetVisibility.showOne("sidebar.home.remove", else: "sidebar.home.add", in: registry) { _ in chiefShown() }
         bind("sidebar.item.add", undoable: true) { invocation, doc in
             guard let name = invocation["item"]?.stringValue?.trimmingCharacters(in: .whitespaces) else {
                 throw ActionFailure(message: SidebarSectionStrings.noSuchItem)

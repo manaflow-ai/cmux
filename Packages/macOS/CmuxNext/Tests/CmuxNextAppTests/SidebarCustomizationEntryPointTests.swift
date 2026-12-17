@@ -3,21 +3,42 @@ import AppKit
 import CmuxNextActions
 import CmuxNextSettings
 import CmuxNextSettingsWindow
+@testable import CmuxNextSidebar
 import Testing
 
 @MainActor
 struct SidebarCustomizationEntryPointTests {
-    @Test func backgroundMenuAndActionOpenTheSameSidebarPage() throws {
+    @Test func sidebarMenuShowsOneChiefActionBeforeRestore() {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        let chief = LayoutItem(id: LayoutItemID("itm_home"), ref: SidebarLayoutDocument.homeRef)
+        for shown in [true, false, true] {
+            let top = LayoutSection(id: LayoutSectionID("sec_top"), region: .top, items: shown ? [chief] : [])
+            services.sidebarLayout.docLayout = SidebarLayoutDocument(sections: [top])
+            let menu = services.registry.makeContextMenu(for: .sidebarBackground, customize: false)
+            let rows = menu.items.map { item -> String in
+                if item.isSeparatorItem { return ContextMenuLayout.separator }
+                return ActionRegistry.menuRun(of: item)?.id.rawValue ?? item.identifier?.rawValue ?? item.title
+            }
+            #expect(rows == [ContextMenuLayout.folderKey(.group), ContextMenuLayout.folderKey(.sort),
+                             ContextMenuLayout.separator, shown ? "sidebar.home.remove" : "sidebar.home.add",
+                             ContextMenuLayout.separator, "workspace.restoreArchived"])
+            let chiefTitle = shown ? "Remove Chief from Sidebar" : "Add Chief to Sidebar"
+            #expect(menu.items.dropFirst(3).first?.title == chiefTitle)
+            #expect(menu.items.last?.title == "Restore Archived Workspaces")
+        }
+    }
+
+    @Test func backgroundOmitsEditingButThePaletteStillOpensSidebarSettings() throws {
         let registry = ActionRegistry.standard()
         var opens: [(String, Bool)] = []
         SettingsCustomizationActions().bind(into: registry, effect: { opens.append(($0, $1)); return .done },
                                             refuse: { Issue.record("unexpected refusal: \($0)") })
         let menu = registry.makeContextMenu(for: .sidebarBackground)
-        // Customize Sidebar… sits in the background menu's Options submenu.
-        let found = try #require(ActionRegistry.locate("sidebar.customize", in: menu))
-        let item = try #require(found.menu.item(at: found.index))
-        #expect(item.isEnabled)
-        _ = (item.target as? NSObject)?.perform(item.action, with: item)
+        #expect(ActionRegistry.locate("sidebar.customize", in: menu) == nil)
+        #expect(ActionRegistry.locate("sidebar.edit", in: menu) == nil)
+        #expect(registry.perform("sidebar.customize", invocation: ActionInvocation(origin: .user)))
         #expect(opens.count == 1)
         #expect(registry.perform("sidebar.customize", invocation: ActionInvocation(origin: .user)))
         #expect(opens.count == 2)

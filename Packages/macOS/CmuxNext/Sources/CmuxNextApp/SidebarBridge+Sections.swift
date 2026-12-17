@@ -153,8 +153,13 @@ extension SidebarBridge {
     func layoutItemMenu(_ id: LayoutItemID) -> NSMenu? {
         let tile = model.layout.item(id), item = tile ?? model.listedItem(id), target = ActionTargetRef(kind: .sidebarItem, id: id.rawValue)
         let pinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true
-        let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true, isTile: tile != nil)
-            .union(Self.pendingEdits(id, document: services.sidebarDoc.store)).union(pinned || services.sidebarLayout.document.isTopRow(id) ? ["sidebar.item.remove"] : []))
+        let isChief = item.map { SidebarTransientItem.chiefAnchors.contains($0.ref) } == true
+        var removed = ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: isChief, isTile: tile != nil)
+        removed.formUnion(Self.pendingEdits(id, document: services.sidebarDoc.store))
+        // Keep Show Label available to restore a Chief hidden in an older layout.
+        if isChief, item?.showsLabel == true { removed.insert("sidebar.item.toggleLabel") }
+        if pinned || services.sidebarLayout.document.isTopRow(id) { removed.insert("sidebar.item.remove") }
+        let entries = services.registry.contextMenuEntries(for: .sidebarItem, removing: removed)
         let menu = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: entries, customize: true)
         guard pinned else { return menu }
         let unpin = services.registry.makeContextMenu(for: .sidebarItem, target: target, entries: [.action("sidebar.item.remove")]).items.filter { !$0.isSeparatorItem }
