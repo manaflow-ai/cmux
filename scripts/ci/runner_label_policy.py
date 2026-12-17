@@ -311,7 +311,9 @@ def nightly_slot_reason(label: str) -> str | None:
 NIGHTLY_RUNNER_VARIABLE = "CI_NIGHTLY_TRUSTED_RUNNER"
 # glaeda-cmux-runner's runner_label(): the static label only the runner
 # registered under that name carries (lowercase, [a-z0-9._-]).
-RUNNER_NAME_LABEL = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9._-]*")
+# cmux-runner-<name> is its plain twin (glaeda_fleet_labels.unified_label, cmux#85861), which every such
+# runner carries too; check_repo_variables.py refuses glaeda-* in a variable (cmux#86026), so both forms pass.
+RUNNER_NAME_LABEL = re.compile(r"(?:cmux|glaeda)-runner-[a-z0-9][a-z0-9._-]*")
 
 
 def nightly_runner_reason(label: str) -> str | None:
@@ -327,7 +329,7 @@ def nightly_runner_reason(label: str) -> str | None:
     """
     if not label or RUNNER_NAME_LABEL.fullmatch(label):
         return None
-    return f"`{label}` is not a runner name label (glaeda-runner-<runner name>, lowercase)"
+    return f"`{label}` is not a runner name label (cmux-runner-<runner name>, lowercase)"
 
 
 # A GitHub-hosted macOS image (macos-15, macos-latest, macos-15-intel, ...). No
