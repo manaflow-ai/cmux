@@ -64,8 +64,6 @@ final class HomeService {
     @ObservationIgnored unowned let services: AppServices
     @ObservationIgnored private var availability: Task<Void, Never>?
     @ObservationIgnored private var listing: Task<Void, Never>?
-    /// The latest read of the Chiefs' faces (`refreshChiefAvatars`): a newer one cancels it, so an older answer never lands last.
-    @ObservationIgnored var chiefAvatarRead: Task<Void, Never>?
     /// Home opened in a window this launch; the host starts once the Chief
     /// owner is connected, even when Home opened first.
     @ObservationIgnored private var homeWasOpened = false
@@ -285,8 +283,7 @@ final class HomeService {
                 homeSource.connectionChanged(connection, chiefHome: chief.home)
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
-                reloadList(connection)
-                refreshChiefAvatars()  // read with no owner at launch, the Chiefs' faces were profile.json's or none
+                reloadList(connection); refreshChiefAvatars()  // read with no owner at launch, the faces were profile.json's
                 // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
                 // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
                 if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
@@ -382,8 +379,7 @@ final class HomeService {
         case .cloudConversations(let event):
             handleCloud(event)
         case .unknown(name: "chief-changed", let payload):
-            // Any change (a picture set in Settings > Chief, a tool or the CLI) reads the Chiefs' faces again.
-            refreshChiefAvatars()
+            refreshChiefAvatars()  // any change: a picture set in Settings > Chief, a tool or the CLI
             // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
             // the list read again opens its direct message (openChiefDirectMessages).
             if payload["change"]?.stringValue == "created", let connection { reloadList(connection) }

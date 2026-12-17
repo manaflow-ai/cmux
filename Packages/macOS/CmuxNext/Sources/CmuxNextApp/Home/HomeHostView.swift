@@ -184,20 +184,17 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 }
             }
         }
-        // task-owner: lives as long as this view; event-driven (Observation): each Chief of this conversation
-        // wears its Home row's avatar beside a group's bubbles, and the header reads its Chief's again when
-        // that face changes (a picture set anywhere) or the owner connects (read before, at launch, it had none).
+        // task-owner: lives as long as this view; event-driven (Observation): each Chief here wears its row's avatar beside
+        // a group's bubbles; the header reads its Chief's again when that face changes or the owner connects (cf. a launch).
         avatarsWatch = Task { [weak self, weak service] in
             var face: (HomeChiefAvatar?, Bool)?
             for await (avatars, own, connected) in ObservationStream({ [weak self] () -> ([String: HomeChiefAvatar], HomeChiefAvatar?, Bool) in
                 guard let service, let control = self?.control else { return ([:], nil, false) }
                 let participants = store.rows.first { $0.summary.id == id }?.summary.participants ?? []
-                return (HomeChiefAvatar.bubbleAvatars(for: participants, own: service.chiefFaces, fallback: .chiefDefault),  // own picks: chiefFaces
-                        service.chiefFace(of: HomeChiefAvatars.chiefID(named: control.named)), control.connection != nil)
+                return (HomeChiefAvatar.bubbleAvatars(for: participants, own: service.chiefFaces, fallback: .chiefDefault), service.chiefFace(of: HomeChiefAvatars.chiefID(named: control.named)), control.connection != nil)
             }) {
                 self?.transcript.setChiefBubbleAvatars(avatars)
-                if let face, face != (own, connected) { self?.loadAvatar() }
-                face = (own, connected)
+                if let face, face != (own, connected) { self?.loadAvatar() }; face = (own, connected)
             }
         }
         // Settings > Home: whether attached photos and videos keep their location.

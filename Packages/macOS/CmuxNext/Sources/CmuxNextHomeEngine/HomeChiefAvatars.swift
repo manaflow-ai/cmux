@@ -90,7 +90,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
                 // The registry's picture wins; one profile.json still names is out of date (a picture set
                 // in Settings > Chief, a tool or the CLI writes the registry alone). Retired here, it can
                 // no longer come back as the Chief's face while the daemon is unreachable (a launch).
-                await Task.detached { Self.retire(files) }.value
+                await Task.detached(priority: .utility) { Self.retire(files) }.value
                 if let cached = await cached(sha) { return cached }
                 if let picture = try? await registry.picture(of: chief) { return await show(picture) }
             } else if let moved = await move(files, chief: chief, to: registry) {
@@ -134,7 +134,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
             return ChiefAvatarPicture(mediaType: type, data: data)
         }.value
         guard let found, (try? await registry.setPicture(found, of: chief)) != nil else { return nil }
-        await Task.detached { Self.retire(files) }.value
+        await Task.detached(priority: .utility) { Self.retire(files) }.value
         return found
     }
 
