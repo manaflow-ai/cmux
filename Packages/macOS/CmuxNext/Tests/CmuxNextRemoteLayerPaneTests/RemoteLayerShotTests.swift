@@ -25,10 +25,32 @@ struct RemoteLayerShotTests {
         return router
     }
 
-    private static func code(_ panes: RemoteLayerPanes, caller: ControlCallerProcess?, connection: ControlConnectionID) async -> String? {
-        let request = ControlRequest(id: "1", method: "remoteLayer.shot", params: ["tab": "no-such-tab"])
+    private static func code(_ panes: RemoteLayerPanes, caller: ControlCallerProcess?, connection: ControlConnectionID,
+                             method: String = "remoteLayer.shot") async -> String? {
+        let request = ControlRequest(id: "1", method: method, params: ["tab": "no-such-tab"])
         guard case .failure(let error) = await router(panes, caller: caller).handle(request, connection: connection) else { return nil }
         return error.code
+    }
+
+    /// A pane's accessibility tree carries each node's value, which for a text field is what the person typed. Any
+    /// program of the person's outside cmux could read it while the picture was withheld. It is read by whom the
+    /// picture is: a program outside cmux (or one cmux cannot see) is refused before any tab is read, and an agent at a
+    /// cmux terminal and cmux's own code reach the tabs (here: no such tab, the reply's own refusal).
+    @Test func onlyCallersInsideCmuxGetAPanesTree() async {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let socket = ControlConnectionID(rawValue: 7)
+        let outside = ControlCallerProcess(pid: 9, insideCmux: false, name: "node")
+        let inside = ControlCallerProcess(pid: 9, insideCmux: true, name: "claude")
+        let tree = "remoteLayer.tree"
+        #expect(await Self.code(panes, caller: outside, connection: socket, method: tree) == "outside_cmux")
+        #expect(await Self.code(panes, caller: nil, connection: socket, method: tree) == "outside_cmux")
+        let reached = await Self.code(panes, caller: inside, connection: socket, method: tree)
+        #expect(reached != nil && reached != "outside_cmux", "an agent inside cmux reaches the tabs: \(reached ?? "no refusal")")
+        let own = await Self.code(panes, caller: nil, connection: .inProcess, method: tree)
+        #expect(own != nil && own != "outside_cmux", "cmux's own code reaches the tabs: \(own ?? "no refusal")")
+        let message = RemoteLayerControlMethods.treeOutsideCmux["error"] as? String
+        #expect(message?.contains("cmux helper tree") == true && message?.contains("from a cmux terminal") == true)
+        #expect(RemoteLayerControlMethods.treeOutsideCmux["code"] as? String == RemoteLayerControlMethods.outsideCmux["code"] as? String)
     }
 
     /// A program outside cmux (or one cmux cannot see) is refused before any tab is read, with a message that says where

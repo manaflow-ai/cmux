@@ -9,8 +9,9 @@ public import Foundation
 /// SECURITY: no method adds a helper or trusts a build. `remoteLayer.open` and `remoteLayer.helpers.add` ask the person
 /// on cmux's approval card and wait for their click; the card names the program that asked, from the kernel's peer
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
-/// input reaches, until they click Use This Build on it. `remoteLayer.shot` gives a pane's picture, another app's
-/// content, only to cmux's own code and programs started inside cmux (``readsPictures(_:_:)``).
+/// input reaches, until they click Use This Build on it. `remoteLayer.shot` and `remoteLayer.tree` give a pane's
+/// picture and its accessibility tree, another app's content and what the person typed into it, only to cmux's own
+/// code and programs started inside cmux (``readsPictures(_:_:)``).
 public struct RemoteLayerControlMethods {
     public init() {}
     /// How long `remoteLayer.open` and `remoteLayer.helpers.add` may wait for the person's answer on the card, as an
@@ -69,7 +70,12 @@ public struct RemoteLayerControlMethods {
                 return try answer(["error": "pass path or socket", "code": "invalid_params"])
             },
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
-            .mainActor("remoteLayer.tree") { call in .value(try answer(tab(call, panes.tree(tab:)))) },
+            // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
+            // read by whom the picture is, no one else.
+            .async("remoteLayer.tree") { call in
+                guard readsPictures(call.connection, await caller(call)) else { return try answer(treeOutsideCmux) }
+                return try await tree(panes, call)
+            },
             // A pane's picture is another app's content: only cmux's own code and programs inside cmux get it.
             .async("remoteLayer.shot") { call in
                 guard readsPictures(call.connection, await caller(call)) else { return try answer(outsideCmux) }
@@ -100,6 +106,18 @@ public struct RemoteLayerControlMethods {
     nonisolated static var outsideCmux: [String: Any] {
         ["error": "cmux shows a pane's picture only to programs started inside cmux: run `cmux helper shot` from a cmux terminal",
          "code": "outside_cmux"]
+    }
+
+    /// The refusal a caller outside cmux gets from `remoteLayer.tree`.
+    nonisolated static var treeOutsideCmux: [String: Any] {
+        ["error": "cmux shows a pane's accessibility tree, which holds what is typed in the pane, only to programs started inside "
+            + "cmux: run `cmux helper tree` from a cmux terminal",
+         "code": "outside_cmux"]
+    }
+
+    /// `remoteLayer.tree`'s reply, made on the main actor, where the panes are.
+    @MainActor static func tree(_ panes: RemoteLayerPanes, _ call: ControlCall) throws -> JSONValue {
+        try answer(tab(call, panes.tree(tab:)))
     }
 
     /// `remoteLayer.shot`'s reply, made on the main actor, where the panes are.
