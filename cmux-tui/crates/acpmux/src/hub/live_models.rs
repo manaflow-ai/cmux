@@ -102,9 +102,9 @@ impl Hub {
             && (asked
                 || self
                     .probe_only
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_ref()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
                     .is_none_or(|names| names.contains(name)))
     }
 

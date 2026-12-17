@@ -472,24 +472,33 @@ fn a_plan_too_large_without_scrollback_is_refused() {
     assert!(error.to_string().contains("too large to import"), "{error}");
 }
 
-/// An earlier launch's Skip no longer holds a launch back: classic's save
-/// merges, even an unchanged one, while a run cut off midway still resumes.
+/// The launch no longer asks: a No an earlier build recorded merges the save
+/// it was given on and any later one (unless classic still runs); a run cut
+/// off midway still resumes.
 #[test]
-fn an_earlier_skip_no_longer_holds_the_launch_back() {
+fn a_recorded_no_does_not_hold_the_save_back() {
     let mut ledger = Ledger::new(State::Completed);
+    ledger.source = Some(source(1.0));
     ledger.declined_at = Some(10.0);
     let nightly = Source { bundle_id: "com.cmuxterm.app.nightly".into(), ..source(2.0) };
-    for later in [source(2.0), nightly] {
+    for later in [source(1.0), source(2.0), nightly] {
         assert_eq!(
             plan::decision(&Load::Ledger(ledger.clone()), Some(&later), false),
             Decision::Merge
         );
     }
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), true),
+        Decision::Skip(SkipReason::ClassicRunning)
+    );
     ledger.state = State::InProgress;
     assert_eq!(
         plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), false),
         Decision::Resume
     );
+    ledger.state = State::Completed;
+    ledger.declined_at = None;
+    assert_eq!(plan::decision(&Load::Ledger(ledger), Some(&source(2.0)), false), Decision::Merge);
     assert_eq!(
         serde_json::to_value(Decision::Skip(SkipReason::Declined)).unwrap(),
         serde_json::json!({"decision": "skip", "reason": "declined"})

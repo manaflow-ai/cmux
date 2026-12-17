@@ -16,8 +16,8 @@ import Foundation
 /// their groups, colors and pins. A ledger in cmux-next's own folder records
 /// each workspace before, while and after it is made, so a run cut off midway
 /// resumes without duplicates and a later launch makes nothing again. After a
-/// downgrade to classic and a new upgrade, only workspaces classic made in
-/// between come over. Classic's files are read and backed up, never changed.
+/// downgrade, only workspaces classic made since come over. The launch never
+/// asks: classic's save comes over by itself. Classic's files are read and backed up, never changed.
 extension AppOnboardingServices {
     /// This app's bundle id: the daemon keeps the ledger under
     /// `Application Support/cmux-next/<bundle id>/classic-migration`.

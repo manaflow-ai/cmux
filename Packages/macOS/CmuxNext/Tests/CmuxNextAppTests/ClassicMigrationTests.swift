@@ -169,9 +169,9 @@ struct ClassicMigrationTests {
 
     private static let classicNames = ["split api", "pinned one", "second window"]
 
-    /// A Skip an earlier build recorded at launch makes nothing then, but no longer holds later launches back:
-    /// the next launch brings everything over without asking (Aziz, 2026-12-17), and clears the No.
-    @Test func anEarlierBuildsSkipNoLongerHoldsTheNextLaunchBack() async throws {
+    /// A No an earlier build kept from the launch's preview does not hold classic's save back: the launch
+    /// imports without asking, so the next automatic run brings every workspace and clears the No.
+    @Test func aRecordedNoDoesNotHoldTheLaunchsImportBack() async throws {
         let mac = try Mac()
         let tree = try await launch(mac, answer: .declined) { services in
             #expect(Self.read(services).names.allSatisfy { !Self.classicNames.contains($0) })
@@ -181,11 +181,12 @@ struct ClassicMigrationTests {
             // Declining records no session metadata derived from its contents.
             #expect(declined.source == nil && declined.workspaces.isEmpty, "\(declined.workspaces)")
             #expect(!FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
-            #expect(services.onboarding.classicImportNotice == ClassicImportPreviewStrings.notImported)
-            let again = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in .accepted }
-            #expect(again.decision?.skips == false, "\(again)")
+            let again = try await Self.relaunch(services)
+            #expect(again.decision == .merge && again.opened.count >= Self.classicNames.count, "\(again)")
             #expect(mac.settingsImportCalls == 1)
-            #expect(again.opened.count >= Self.classicNames.count, "\(again)")
+            // A launch after that makes nothing again.
+            let after = try await Self.relaunch(services)
+            #expect(after.decision == .skip("unchanged") && after.opened.isEmpty, "\(after)")
         }
         for name in Self.classicNames { #expect(tree.names.contains(name), "\(tree.names)") }
         let imported = try mac.readLedger()
