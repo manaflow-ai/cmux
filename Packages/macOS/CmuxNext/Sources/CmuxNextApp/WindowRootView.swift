@@ -291,8 +291,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let outgoing = paintHold.kept ?? previous
         // Sized where it will stay before anything lays it out: a frame at the full width with a Dock open draws its
         // panes, terminals and pages there for a frame, then shifts them aside when the arrangement runs.
-        let arranged = arrangedFrame?(view)
-        let frame = arranged ?? contentHost.bounds
+        let arranged = arrangedFrame?(view), frame = arranged ?? contentHost.bounds
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         let workspaceView = view as? WorkspaceContentView
         workspaceView?.pendingRevealTarget = (size: frame.size, scale: targetScale)

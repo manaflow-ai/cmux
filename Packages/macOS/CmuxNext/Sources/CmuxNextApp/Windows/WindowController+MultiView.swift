@@ -34,7 +34,7 @@ extension WindowController {
         guard multi || docking || panel != nil else { dockState.lastArrangedShownID = nil; return leaveMultiView() }
         let shown = content?.workspace.id
         let members = services.windows.registry.members(of: state.id)
-        let listed = Set(members)
+        let listed = Set(members), home = frameHome
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
         let creatingRight = dockState.pending.first { $0.value.edge == .right && $0.value.isSidebarPanel }?.key
@@ -52,7 +52,9 @@ extension WindowController {
             return setOnScreen([])
         }
         dockState.revealIfSelectionChanged(shown, in: &docks)
-        let (stage, set) = stageAndSet(shown: shown, docks: docks, members: members, multi: multi, alive: alive)
+        let arrangement = WindowFrameArrangement(shown: shown, docks: docks, previous: state.stageWorkspaceID, recency: state.workspaceRecency,
+                                                 listed: members, viewSet: state.viewSet, multi: multi, alive: alive)
+        let (stage, set) = (arrangement.stage, arrangement.set)
         if docking, state.docks != docks || state.stageWorkspaceID != (docks.isEmpty ? nil : stage) {
             state.docks = docks
             state.stageWorkspaceID = docks.isEmpty ? nil : stage
@@ -113,43 +115,18 @@ extension WindowController {
         setOnScreen(Set(views.keys))
     }
 
-    /// The stage's workspace and the `sidebar.multiView` set sharing the stage, for `shown` focused among `docks`
-    /// (W5): `arrangeOnScreen` and `arrangedFrame(of:)` read the same answer.
-    private func stageAndSet(shown: String, docks: WindowDocks, members: [String], multi: Bool,
-                             alive: (String) -> Bool) -> (stage: String?, set: WorkspaceViewSet?) {
-        let stage = docks.isEmpty ? shown : docks.stage(focused: shown, previous: state.stageWorkspaceID,
-                                                         recency: state.workspaceRecency, listed: members)
-        let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
-            .pruned { $0 == stage || alive($0) }
-            .flatMap { $0.ids.count > 1 ? $0 : nil } : nil
-        return (stage, set)
-    }
-
-    /// The frame (content host coordinates) the arrangement gives the shown workspace's `view` once it shows: its
-    /// dock's, its share of the stage, or the stage beside the docks and the Chief panel; nil when it fills the host.
-    /// The root sizes the incoming workspace with it before its reveal (`WindowRootView.show`), so a switch with a
-    /// Dock open never lays the workspace out, nor draws a frame of it, at the full width first (`arrangeOnScreen`
-    /// runs after the root's swap). Reads the state the arrangement reads and changes none of it.
+    /// Where the arrangement puts the shown workspace's `view` (`WindowFrameArrangement`), read before the root's
+    /// swap (`WindowRootView.show`) so a switch with a Dock open never draws it full width first; changes no state.
     func arrangedFrame(of view: NSView) -> CGRect? {
         guard let content, view === content.contentView else { return nil }
-        let shown = content.workspace.id
-        let multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
-        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil
-        guard multi || docking || panel != nil else { return nil }
-        let members = services.windows.registry.members(of: state.id)
-        let listed = Set(members)
+        let shown = content.workspace.id, multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
+        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil, members = services.windows.registry.members(of: state.id), listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
-        let home = frameHome
         docks.prune { alive($0) && $0 != home }
         if shown != dockState.lastArrangedShownID { _ = docks.reveal(shown) } // `revealIfSelectionChanged`, unrecorded
-        let (stage, set) = stageAndSet(shown: shown, docks: docks, members: members, multi: multi, alive: alive)
-        guard set != nil || !docks.visible.isEmpty || panel != nil else { return nil }
-        let bounds = root.contentHost.bounds, gap = Self.multiViewGap
-        let area = panel.map { ChiefPanelView.stageArea(beside: $0, in: bounds.size, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
-        let placement = root.rightDockMotion.placement(docks, geometry: WindowFrameGeometry(gap: gap), in: area)
-        return placement.viewFrames(stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), hostHeight: bounds.height)
-            .first { $0.id == shown }?.frame
+        return WindowFrameArrangement(shown: shown, docks: docks, previous: state.stageWorkspaceID, recency: state.workspaceRecency, listed: members, viewSet: state.viewSet, multi: multi, alive: alive)
+            .frame(of: shown, docks: docks, panel: panel, in: root.contentHost.bounds, gap: Self.multiViewGap, motion: root.rightDockMotion)
     }
 
     /// A sidebar workspace dropped on `edge` of a pane of a shown workspace (`WorkspaceDropTarget.beside`), the one
@@ -174,24 +151,15 @@ extension WindowController {
     }
 
     /// The edge of the workspace on screen under `screenPoint` (screen coordinates) that one sidebar workspace dragged
-    /// there goes beside: the nearest edge, when the point is within `besideEdgeBand` of the content from it. The drag
+    /// there goes beside: the nearest edge, when the point is within `WorkspaceViewSet.besideEdgeBand` of the content from it. The drag
     /// takes it where the layout has no split edge (`WorkspaceDragResolver.outcome`): Home's pinned dock takes no drop,
     /// and a screen edge dock band would merge the workspace into a new dock of the shown one.
     func besideEdge(at screenPoint: CGPoint, dragging ids: [String], group: String?) -> TabDropEdge? {
         guard SidebarTunables.multiViewOn, group == nil, ids.count == 1, let target = content(atScreen: screenPoint),
               ids.first != target.workspace.id, let window = target.contentView.window else { return nil }
         let view = target.contentView
-        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-        guard rect.width > 0, rect.height > 0, rect.contains(screenPoint) else { return nil }
-        // Screen y runs up.
-        let x = (screenPoint.x - rect.minX) / rect.width, y = (screenPoint.y - rect.minY) / rect.height
-        let distances: [(edge: TabDropEdge, distance: CGFloat)] = [(.left, x), (.right, 1 - x), (.bottom, y), (.top, 1 - y)]
-        guard let nearest = distances.min(by: { $0.distance < $1.distance }), nearest.distance <= Self.besideEdgeBand else { return nil }
-        return nearest.edge
+        return WorkspaceViewSet.besideEdge(at: screenPoint, in: window.convertToScreen(view.convert(view.bounds, to: nil)))
     }
-
-    /// How far in from an edge of the shown workspace (a fraction of its size) a drop still goes beside it there.
-    static var besideEdgeBand: CGFloat { 0.25 }
 
     /// A press in a workspace shown beside the focused one focuses it first, so the press lands in focused content.
     /// The view the press hits decides, so a sheet, popover or floating pane over it keeps the press.
@@ -218,12 +186,7 @@ extension WindowController {
     /// The workspaces that may be on screen beside the shown one: Floating docks first (they are on top), then the
     /// `sidebar.multiView` set, the other docks and the stage's workspace while a dock has the focus.
     private var besideIDs: [String] {
-        let visible = LayoutTunables.dockedWorkspaces.value ? state.docks.visible : []
-        var ids = visible.filter { $0.mode == .overlay }.map(\.workspace) + (state.viewSet?.ids ?? [])
-        ids += visible.filter { $0.mode != .overlay }.map(\.workspace)
-        if LayoutTunables.dockedWorkspaces.value, let stage = state.stageWorkspaceID { ids.append(stage) }
-        var seen = Set<String>()
-        return ids.filter { seen.insert($0).inserted }
+        WindowFrameArrangement.besideIDs(docks: LayoutTunables.dockedWorkspaces.value ? state.docks : nil, stage: state.stageWorkspaceID, viewSet: state.viewSet)
     }
 
     /// The workspace on screen whose layout has screen `screenID` (a drop's column or dock anchor).
