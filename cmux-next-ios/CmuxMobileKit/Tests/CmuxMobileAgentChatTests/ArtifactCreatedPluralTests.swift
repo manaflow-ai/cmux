@@ -5,7 +5,7 @@ import Testing
 
 /// A file an agent created with one line read "Created · 1 lines": the label was a format String, so every
 /// count took the English plural, and Arabic read "سطر" for every count. It is a plural catalog entry now.
-@Suite struct ArtifactCreatedPluralTests {
+@MainActor @Suite struct ArtifactCreatedPluralTests {
     @Test func englishSaysOneLineInTheSingular() {
         #expect(SessionArtifacts.createdLabel(lines: 1) == "Created · 1 line")
         #expect(SessionArtifacts.createdLabel(lines: 12) == "Created · 12 lines")

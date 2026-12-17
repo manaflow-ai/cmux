@@ -7,7 +7,7 @@ import Testing
 /// `String(localized:)` but had no catalog, so the lookup fell through to the app's bundle, which has none
 /// either. A German phone showed "Claude has a question", "Allow once" and "Deny". The words come from the
 /// module's own catalog now; English is unchanged.
-@Suite struct PushTextLocalizedTests {
+@MainActor @Suite struct PushTextLocalizedTests {
     static let keys = [
         "yourMac", "yourAgent", "newNotificationFrom", "hiddenPreviewsBody",
         "title.hasQuestion", "title.needsPermission", "title.finished", "title.stoppedWithError", "title.asks",
