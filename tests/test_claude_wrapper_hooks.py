@@ -2311,6 +2311,35 @@ def test_live_socket_attaches_cmux_cua_when_available(failures: list[str]) -> No
     )
 
 
+def test_live_socket_puts_cmux_cua_mcp_config_first(failures: list[str]) -> None:
+    # Claude Code 2.1.347 refuses to start when --mcp-config follows other
+    # flags ("Not starting: a file name may have added --mcp-config. ... If you
+    # meant it, type it first."). The injected flag must therefore lead the
+    # argv, ahead of the --session-id and --settings the wrapper adds itself.
+    # https://github.com/manaflow-ai/cmux/issues/84641
+    cases = [
+        # Fresh launch: the wrapper adds --session-id and --settings.
+        (["hello"], ["--session-id", "--settings"]),
+        # Caller-owned session id: the wrapper adds only --settings.
+        (["--session-id", "00000000-0000-4000-8000-000000000000", "hello"], ["--settings"]),
+    ]
+    for argv, wrapper_flags in cases:
+        context = f"computer use first {argv}"
+        code, real_argv, _, stderr, *_ = run_wrapper(
+            socket_state="live",
+            argv=argv,
+            setup_sandbox=computer_use_sandbox(),
+        )
+        expect(code == 0, f"{context}: wrapper exited {code}: {stderr}", failures)
+        for flag in wrapper_flags:
+            expect(flag in real_argv, f"{context}: expected wrapper-added {flag}, got {real_argv}", failures)
+        expect(
+            injected_mcp_config_index(real_argv) == 0,
+            f"{context}: expected --mcp-config=<json> as the first argument, got {real_argv}",
+            failures,
+        )
+
+
 def test_computer_use_wrapper_is_a_pure_proxy(failures: list[str]) -> None:
     source = SOURCE_WRAPPER.read_text(encoding="utf-8")
     expect(
@@ -3962,6 +3991,7 @@ def main() -> int:
     test_subcommand_help_cancellation_cleans_up_children(failures)
     test_passthrough_flags_bypass_hook_injection(failures)
     test_live_socket_attaches_cmux_cua_when_available(failures)
+    test_live_socket_puts_cmux_cua_mcp_config_first(failures)
     test_computer_use_wrapper_is_a_pure_proxy(failures)
     test_computer_use_skips_without_daemon_credential(failures)
     test_computer_use_reads_private_daemon_credential_file(failures)
