@@ -20,12 +20,15 @@ import Testing
 /// - (b) a close that resizes no pane (a column of a strip whose other columns keep their widths) shows in its own
 ///   turn: every pane is where it stays, and the closed pane's host is hidden;
 /// - (c) one frame tick shows the new layout, whole: every pane and surface is where it stays, the closed pane's host is
-///   hidden, and the tick asks for no other frame;
+///   hidden, and the tick asks for no other frame. That tick is the first one, or one tick later when a resized
+///   terminal's frame at its new size is not drawn yet (at most ``SplitMotionTargetTests/waitBound`` ticks, each showing
+///   the old layout whole: every pane and surface where it showed before the close, the closed pane's host in its
+///   place); never a mix;
 /// - (d) nothing moves after that tick: not at the next tick, not when the closed pane's host is torn down after the
 ///   commit, and not at the daemon's echoes.
-/// A close waits longer than one tick only for a `PaneCommitSurface` in a pane it resizes
-/// (`ScreenContentView.commitBound`); no content of this matrix is one. Chromium pages are not in this matrix: no app
-/// test can run one.
+/// A close waits past its first tick only for a `PaneCommitSurface` in a pane it resizes
+/// (`ScreenContentView.commitBound`). A terminal is one (`TerminalHostView.commitReportTicks`), and every pane of this
+/// matrix holds a terminal. Chromium pages are not in this matrix: no app test can run one.
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct PaneCloseShapeMatrixTests {
@@ -145,8 +148,21 @@ struct PaneCloseShapeMatrixTests {
         let showsInTurn = !closing.isHidden && closing.superview != nil
         let placeInTurn = closing.frame
 
-        // One frame tick.
-        let tickAsksForMore = rig.frame()
+        // The frame ticks at which a close that resizes a pane waits for a terminal's frame of its new size, at most
+        // `SplitMotionTargetTests.waitBound`. A waiting tick asks for the next frame and shows the old layout whole:
+        // every pane and surface that stays where it showed before the close, the closed pane's host in its place. A
+        // tick that asks for more frames and shows anything else, or that comes after the bound, is no waiting tick: it
+        // is read as the tick that shows the close and judged by (c).
+        var waitingTicks = 0
+        var tickAsksForMore = rig.frame()
+        while tickAsksForMore, waitingTicks < SplitMotionTargetTests.waitBound {
+            let shown = try sample(survivors, rig)
+            guard differences(shown, from: start).isEmpty, !closing.isHidden, closing.superview != nil, same(closing.frame, place) else { break }
+            waitingTicks += 1
+            tickAsksForMore = rig.frame()
+        }
+
+        // The frame tick that shows the close.
         let tick = try sample(survivors, rig)
         let showsAfterTick = !closing.isHidden && closing.superview != nil
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 import { modelCatalogState, receiveModelCatalog, resetModelCatalogForTests } from "./modelCatalogHost";
 
 // A relaunched chat draws its model chip from the host's last catalog, not the bundled one, so the

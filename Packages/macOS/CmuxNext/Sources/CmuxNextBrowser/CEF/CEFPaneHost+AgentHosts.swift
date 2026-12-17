@@ -48,8 +48,9 @@ extension CEFPaneHost {
     func returnHome(_ tab: CEFTab) {
         guard let home = tab.homeHost else { return }
         if !tab.awaitsWindowMove, let browser = tab.browserID {
-            guard home.isLive, let anchor = home.anchorBrowser, let shim = runtime.shim,
-                  shim.tabMoveToWindow(browser, anchor, -1) == 1 else { return }
+            guard home.isLive, let anchor = home.anchorBrowser, let shim = runtime.shim else { return }
+            tab.applyPageBackground(to: browser)
+            guard shim.tabMoveToWindow(browser, anchor, -1) == 1 else { return }
         }
         lifecycleTrace.record(tab.id, "agent-host return")
         if hostView.superview === tab.container { hostView.removeFromSuperview() }
@@ -75,7 +76,7 @@ extension CEFPaneHost {
     /// window that had them: Chromium makes a new browser window, or one a tab moved into, key, and an agent's
     /// call never moves the person's focus.
     func keepingKey<T>(_ body: () -> T) -> T {
-        guard isAgentHost else { return body() }
+        guard isAgentHost || visibleTab == nil else { return body() }
         let key = NSApp.keyWindow
         let result = body()
         if let key, NSApp.keyWindow !== key, key.isVisible { key.makeKey() }

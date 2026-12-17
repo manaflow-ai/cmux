@@ -8,6 +8,12 @@ import CmuxNextCompat
 /// (reset); ``cancel()`` drops it. The clock is injected so tests do not
 /// wait. Each fire records one wakeup in the ledger under `owner`.
 ///
+/// A deadline that fired is no longer pending: the fire is claimed on the
+/// timer's queue, then its action waits for its actor. A reset or cancel in
+/// that gap does not stop the action, so an owner whose action must not run
+/// after a reset checks its own generation in the action, on its actor
+/// (`AgentPaneSpareRefiller`, `AgentPaneSpareWarm`).
+///
 /// A timer made with an `early` window may run up to that much before its
 /// deadline on a wake that already happened (``WakeCoalescer``): the ledger
 /// then records it as `coalesced`, not as a wakeup of its own. Each deadline
@@ -99,8 +105,11 @@ public final class DemandTimer: Sendable {
                 source.resume()
                 state.source = source
             } else {
+                // The deadline is read off the clock now, at the schedule, not when the task first runs: a
+                // test clock that moves before the task starts must still fire it (ClaimDuringReconnectTests).
+                let sleep = Self.sleep(on: clock, for: delay)
                 state.task = Task { [weak self] in
-                    do { try await clock.sleep(for: delay) } catch { return }
+                    do { try await sleep() } catch { return }
                     guard let self, self.take(generation) else { return }
                     self.recordFire(reason: reason)
                     await action()
@@ -133,6 +142,12 @@ public final class DemandTimer: Sendable {
         recordFire(reason: reason)
         // task-owner: the action of a deadline that fired; ends when the action returns.
         Task(operation: action)
+    }
+
+    /// A sleep until `delay` after the clock's present instant, read at this call.
+    private static func sleep<C: Clock<Duration>>(on clock: C, for delay: Duration) -> @Sendable () async throws -> Void {
+        let deadline = clock.now.advanced(by: delay)
+        return { try await clock.sleep(until: deadline, tolerance: nil) }
     }
 
     /// A tenth of the delay, at most 100 ms, at least 1 ms: the kernel may join nearby deadlines into one wake.

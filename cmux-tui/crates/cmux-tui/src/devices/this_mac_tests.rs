@@ -88,7 +88,15 @@ fn a_mac_already_on_the_mesh_is_left_running() {
 /// A join that is not this person's, or not this hub's, is never replaced: said, with a next step.
 #[test]
 fn a_mac_joined_some_other_way_is_left_alone_and_said_so() {
-    for outcome in ["otherUser", "otherHub", "ownRelay", "revoked", "ownerUnknown", "unavailable"] {
+    for outcome in [
+        "otherUser",
+        "otherHub",
+        "ownRelay",
+        "teamPinned",
+        "revoked",
+        "ownerUnknown",
+        "unavailable",
+    ] {
         let mut fake = Fake { calls: Vec::new() };
         let done = ensure(HUB, &token(), &mut fake.run(enroll_answer(outcome)));
         let ThisMac::Blocked { message, next } = done else { panic!("{outcome}: {done:?}") };

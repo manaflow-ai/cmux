@@ -175,7 +175,15 @@ else
   locales_outside=0
   CEF_LOCALE_ALLOWLIST="$(cef_locale_allowlist)"
 fi
+# sign-cef.sh's own hash is in the key, so a change to its signing rules (the
+# plain helper's allow-jit, say) re-signs a warm build and busts the ad-hoc
+# embedded framework cache.
+sign_rules="$(shasum -a 256 "$SCRIPT_DIR/sign-cef.sh" | cut -c1-16)"
+chromium_version="$(/usr/bin/python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["chromium"])' "$SCRIPT_DIR/cef-manifest.json")"
 source_value="$cef_dir $LAYOUT locales-outside-$locales_outside"
+if [[ "$identity" == "-" && "${CMUX_CEF_EMBED_CACHE:-1}" != "0" ]]; then
+  source_value="$source_value adhoc-cache-$sign_rules"
+fi
 keep_cef_locale() {
   case $'\n'"$CEF_LOCALE_ALLOWLIST"$'\n' in
     *$'\n'"$1"$'\n'*) return 0 ;;
@@ -192,9 +200,28 @@ prune_cef_locales() {
     fi
   done
 }
-
-if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$(cat "$source_stamp")" != "$source_value" ]]; then
-  fw="$frameworks/$FW_NAME"
+clone_tree_fast() {
+  local src="$1" dst="$2"
+  rm -rf "$dst"
+  mkdir -p "$(dirname "$dst")"
+  if [[ "$(uname)" == Darwin && -f "$SCRIPT_DIR/../ci/apfs_clone.py" ]] &&
+    /usr/bin/python3 -I "$SCRIPT_DIR/../ci/apfs_clone.py" "$src" "$dst" 2>/dev/null; then
+    return 0
+  fi
+  rm -rf "$dst"
+  if [[ "$(uname)" == Darwin ]] && /bin/cp -cR "$src" "$dst" 2>/dev/null; then
+    return 0
+  fi
+  rm -rf "$dst"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto "$src" "$dst"
+  else
+    cp -R "$src" "$dst"
+  fi
+}
+prepare_cef_framework() {
+  local fw="$1" locales_dest="$2"
+  local item pak lib
   rm -rf "$fw"
   mkdir -p "$fw/Versions/A"
   for item in "$FW_BINARY" Libraries Resources; do
@@ -211,7 +238,7 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
     /usr/bin/python3 -I "$SCRIPT_DIR/cef-pak-drop.py" "$fw/Versions/A/Resources/resources.pak" \
       "$cef_dir/include/cef_pack_resources.h" --webui "$fw/Versions/A/$FW_BINARY"
   fi
-  locale_paks=()
+  local locale_paks=()
   for pak in "$fw/Versions/A/Resources"/*.lproj/locale.pak; do
     if [[ -f "$pak" ]]; then locale_paks+=("$pak"); fi
   done
@@ -222,6 +249,12 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
   # first use. It is architecture- and driver-specific, so shipping it costs
   # 0.9 MiB without removing any runtime capability.
   rm -f "$fw/Versions/A/Resources/gpu_shader_cache.bin"
+  # The V8 code cache of Chromium's own chrome:// WebUI pages (webui_code_cache.<arch>.pak,
+  # 3.7 MB since CEF 159). Only renderers read it, through AddOptionalDataPackFromPath
+  # (chrome/app/chrome_main_delegate.cc), and only for chrome:// WebUI scripts, which
+  # cmux never shows (cef-pak-drop.py above drops most of their pages). Without it such a
+  # script compiles on first use, as it did before CEF 159; cmux's own pages never used it.
+  rm -f "$fw/Versions/A/Resources"/webui_code_cache.*.pak
   # SwiftShader, Chromium's CPU Vulkan driver (libvk_swiftshader.dylib, its ICD
   # manifest and the Vulkan loader libvulkan.dylib: 16.0 MB). Chromium 157 on
   # macOS loads it only when a switch asks for it (--enable-unsafe-swiftshader,
@@ -234,12 +267,13 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
   # Locale paks that download on first use leave the framework before it is
   # signed (its seal covers Resources); the app's own seal covers them until
   # language-packs.py moves them into their packs at signing.
-  rm -rf "$chromium_locales_dir"
+  rm -rf "$locales_dest"
   if (( locales_outside )); then
-    mkdir -p "$chromium_locales_dir"
+    mkdir -p "$locales_dest"
+    local locale_dir
     for locale_dir in "$fw/Versions/A/Resources"/*.lproj; do
       [[ -d "$locale_dir" && "$(basename "$locale_dir")" != en.lproj ]] || continue
-      mv "$locale_dir" "$chromium_locales_dir/"
+      mv "$locale_dir" "$locales_dest/"
     done
   fi
   # CEF's dylibs ship with local symbols and debug stabs. Drop them before
@@ -252,7 +286,6 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
   # from resources.pak): the artifact's own file, else the INTERIM stock credits
   # for the pinned Chromium (chromium-credits/README.md). Release gate:
   # check-cef-credits.sh.
-  chromium_version="$(/usr/bin/python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["chromium"])' "$SCRIPT_DIR/cef-manifest.json")"
   if ! "$SCRIPT_DIR/install-cef-credits.sh" "$cef_dir" "$fw/Versions/A/Resources" "$chromium_version"; then
     if [[ "${CMUX_NEXT_REQUIRE_CEF:-0}" == "1" ]]; then
       echo "error: no Chromium CREDITS.html for this CEF; a release must ship it" >&2
@@ -267,6 +300,58 @@ if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$
   for item in "$FW_BINARY" Libraries Resources; do
     ln -s "Versions/Current/$item" "$fw/$item"
   done
+}
+
+framework_cloned_signed=0
+if [[ ! -f "$source_stamp" || ! -L "$frameworks/$FW_NAME/Versions/Current" || "$(cat "$source_stamp")" != "$source_value" ]]; then
+  if [[ "$identity" == "-" && "${CMUX_CEF_EMBED_CACHE:-1}" != "0" ]]; then
+    # Dev (ad-hoc) builds across all tags/worktrees share one content-addressed,
+    # already-prepared and ad-hoc-signed framework in $cache_root/embedded/.
+    # Each dev build APFS-clones it (clonefile(2), ~10 ms, 0 extra physical
+    # blocks) instead of copying, pak-trimming, stripping and signing 290 MiB
+    # again. Release/team-signed builds (identity != "-") skip this cache so
+    # timestamps and CMUX_CEF_REUSE_FRAMEWORK behave identically.
+    input_sig="$(/usr/bin/python3 -c '
+import os, sys
+parts = []
+for p in sys.argv[1:]:
+    try:
+        st = os.stat(p)
+        parts.append(f"{p}:{st.st_size}:{st.st_mtime_ns}")
+    except OSError:
+        parts.append(f"{p}:missing")
+print("|".join(parts))
+' "$cef_dir/$FW_NAME/$FW_BINARY" "$cef_dir/$FW_NAME/Resources/resources.pak" "$cef_dir/$FW_NAME/Libraries/libcef_sandbox.dylib")"
+    embed_key="$(printf '%s\n%s\n%s\n%s\n%s' \
+      "$source_value" "$chromium_version" "$input_sig" \
+      "$(shasum -a 256 "$SCRIPT_DIR/embed-cef.sh" "$SCRIPT_DIR/cef-pak-drop.py" "$SCRIPT_DIR/cef-locale-allowlist.sh" | awk '{print $1}' | tr '\n' ' ')" \
+      "${CMUX_STRIP_TOOL:-strip}" | shasum -a 256 | cut -c1-16)"
+    embed_cache_dir="$cache_root/embedded"
+    embed_cache_entry="$embed_cache_dir/$(basename "$cef_dir")-${embed_key}"
+    if [[ ! -f "$embed_cache_entry/.ready" ]]; then
+      mkdir -p "$embed_cache_dir"
+      cache_stage="$(mktemp -d "$embed_cache_dir/.stage.XXXXXX")"
+      stage_app="$cache_stage/App.app"
+      mkdir -p "$stage_app/Contents/Frameworks"
+      if prepare_cef_framework "$stage_app/Contents/Frameworks/$FW_NAME" "$stage_app/Contents/Resources/ChromiumLocales" &&
+        "$SCRIPT_DIR/sign-cef.sh" "$stage_app" "-" --framework-only; then
+        printf '%s\n' "$source_value" > "$cache_stage/.ready"
+        /usr/bin/python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$cache_stage" "$embed_cache_entry" 2>/dev/null || rm -rf "$cache_stage"
+      else
+        rm -rf "$cache_stage"
+        exit 1
+      fi
+    fi
+    touch -c "$embed_cache_entry" 2>/dev/null || true
+    clone_tree_fast "$embed_cache_entry/App.app/Contents/Frameworks/$FW_NAME" "$frameworks/$FW_NAME"
+    rm -rf "$chromium_locales_dir"
+    if (( locales_outside )) && [[ -d "$embed_cache_entry/App.app/Contents/Resources/ChromiumLocales" ]]; then
+      clone_tree_fast "$embed_cache_entry/App.app/Contents/Resources/ChromiumLocales" "$chromium_locales_dir"
+    fi
+    framework_cloned_signed=1
+  else
+    prepare_cef_framework "$frameworks/$FW_NAME" "$chromium_locales_dir"
+  fi
   printf '%s' "$source_value" > "$source_stamp"
 fi
 # Signing also rewrites the shim and helper binaries, so compare against the
@@ -319,7 +404,9 @@ for i in "${!kinds[@]}"; do
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$plist"; then mv "$tmp_plist" "$plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$plist"
 done
 # Helpers left over from another product name (a renamed tag).
 for existing in "$frameworks"/*" Helper"*.app; do
@@ -362,7 +449,9 @@ if [[ "${CONFIGURATION:-}" == "Debug" ]]; then
 </dict>
 </plist>
 PLIST
+  chmod 0644 "$tmp_plist"
   if ! cmp -s "$tmp_plist" "$host_app/Contents/Info.plist"; then mv "$tmp_plist" "$host_app/Contents/Info.plist"; else rm -f "$tmp_plist"; fi
+  chmod 0644 "$host_app/Contents/Info.plist"
 else
   rm -rf "$host_app"
 fi
@@ -371,9 +460,6 @@ printf '%s' "$shim_key $product" > "$binary_stamp"
 
 # 4. Sign inside out, unless nothing changed since the last signature.
 stamp="$stamp_dir/signed"
-# sign-cef.sh's own hash is in the key, so a change to its signing rules (the
-# plain helper's allow-jit, say) re-signs a warm build.
-sign_rules="$(shasum -a 256 "$SCRIPT_DIR/sign-cef.sh" | cut -c1-16)"
 stamp_value="$(basename "$cef_dir") $LAYOUT $shim_key $product $identity $sign_rules"
 if [[ -f "$stamp" && "$(cat "$stamp")" == "$stamp_value" ]] &&
   codesign --verify "$frameworks/$FW_NAME" >/dev/null 2>&1 &&
@@ -381,6 +467,10 @@ if [[ -f "$stamp" && "$(cat "$stamp")" == "$stamp_value" ]] &&
   exit 0
 fi
 
-"$SCRIPT_DIR/sign-cef.sh" "$app" "$identity"
+if (( framework_cloned_signed )); then
+  CMUX_CEF_SKIP_FRAMEWORK_SIGN=1 "$SCRIPT_DIR/sign-cef.sh" "$app" "$identity"
+else
+  "$SCRIPT_DIR/sign-cef.sh" "$app" "$identity"
+fi
 printf '%s' "$stamp_value" > "$stamp"
 echo "==> embedded CEF $(basename "$cef_dir") into $app"

@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a sideways swipe on the page moves to the tab beside it: from an agent chat to a terminal and a web page, and back.",
+  "launch_args": ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "swipe-between-tabs"],
+  "env": {"CMUX_MOBILE_MOCK_AUTH": "1"},
+  "steps": [
+    {"title": "The cmux workspace opens on its agent chat", "wait": 4},
+    {"title": "Swipes to the terminal and the web page, a short swipe springs back, then back to the chat", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.7]
+}

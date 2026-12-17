@@ -17,32 +17,31 @@ import Testing
     static func le64(_ v: UInt64) -> [UInt8] { withUnsafeBytes(of: v.littleEndian, Array.init) }
     static func name(_ s: String) -> [UInt8] { Array(s.utf8) + Array(repeating: 0, count: 16 - s.utf8.count) }
 
+    /// Joins byte runs one at a time. A long `+` chain of these arrays is one expression the Linux 6.2
+    /// type checker gave up on ("unable to type-check this expression in reasonable time").
+    static func bytes(_ parts: [UInt8]...) -> [UInt8] { parts.flatMap { $0 } }
+
     static func header(commands: UInt32, size: UInt32) -> [UInt8] {
-        le32(0xfeed_facf) + le32(0x0100_000c) + le32(0) + le32(2) + le32(commands) + le32(size) + le32(0) + le32(0)
+        bytes(le32(0xfeed_facf), le32(0x0100_000c), le32(0), le32(2), le32(commands), le32(size), le32(0), le32(0))
     }
 
     /// A device build: the entitlements blob of the code signature.
     static func signed(_ xml: Data) -> Data {
-        let blob = be32(0xfade_7171) + be32(UInt32(8 + xml.count)) + Array(xml)
-        let superBlob = be32(0xfade_0cc0) + be32(UInt32(20 + blob.count)) + be32(1) + be32(5) + be32(20) + blob
-        let command = le32(0x1d) + le32(16) + le32(48) + le32(UInt32(superBlob.count))
-        return Data(header(commands: 1, size: 16) + command + superBlob)
+        let blob = bytes(be32(0xfade_7171), be32(UInt32(8 + xml.count)), Array(xml))
+        let superBlob = bytes(be32(0xfade_0cc0), be32(UInt32(20 + blob.count)), be32(1), be32(5), be32(20), blob)
+        let command = bytes(le32(0x1d), le32(16), le32(48), le32(UInt32(superBlob.count)))
+        return Data(bytes(header(commands: 1, size: 16), command, superBlob))
     }
 
     /// A simulator build: the `__TEXT,__entitlements` section.
     static func simulator(_ xml: Data) -> Data {
         let offset = 32 + 152
-        // Built in steps: one long `+` chain is too slow for the type checker on some toolchains.
-        var section: [UInt8] = name("__entitlements") + name("__TEXT")
-        section += le64(0) + le64(UInt64(xml.count))
-        section += le32(UInt32(offset))
-        section += [UInt8](repeating: 0, count: 80 - 52)
-        var segment: [UInt8] = le32(0x19) + le32(152)
-        segment += name("__TEXT")
-        segment += [UInt8](repeating: 0, count: 64 - 24)
-        segment += le32(1) + le32(0)
-        segment += section
-        return Data(header(commands: 1, size: 152) + segment + Array(xml))
+        let zeros: (Int) -> [UInt8] = { [UInt8](repeating: 0, count: $0) }
+        let section = bytes(
+            name("__entitlements"), name("__TEXT"), le64(0), le64(UInt64(xml.count)), le32(UInt32(offset)), zeros(80 - 52)
+        )
+        let segment = bytes(le32(0x19), le32(152), name("__TEXT"), zeros(64 - 24), le32(1), le32(0), section)
+        return Data(bytes(header(commands: 1, size: 152), segment, Array(xml)))
     }
 
     static func file(_ data: Data) throws -> URL {

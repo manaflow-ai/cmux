@@ -29,11 +29,10 @@ public nonisolated enum MotionTunables {
         // numbers that follow were measured then). 0.28 ended visibly at 287 ms (half its travel at
         // 73 ms); 0.23 ended at 235 ms (Leo 2026-10-20). 0.11 ended at 113 ms, 8% of its travel in the
         // first 120 Hz frame and 80% at 50 ms (Leo 2026-11-08: "our animations should be so fast";
-        // the instant-splits target is a transition done in 120 ms). 0.11 still moved a pixel at 141 ms
-        // on a 696 pt split (its last half point; split-scale bench 133-146 ms from the key), so 0.085:
-        // last pixel by about 100 ms at 1x and 108 ms at 2x on 1000 pt, 14% in the first frame, 90% at 50 ms.
-        // At damping 1 it ends visibly (within 0.5%) at 101 ms.
-        .split: (SpringParameters(response: 0.085, dampingFraction: 1), "Cmd-D and Cmd-Shift-D: the new pane growing in while its whole chain makes room, on one spring."),
+        // the instant-splits target is a transition done in 120 ms). The current geometry-rest contract still
+        // measured the last edge at 141 ms on a 696 pt split with 0.085, so 0.065 brings a 1000 pt split to
+        // its 13th 120 Hz frame (108 ms) under D.
+        .split: (SpringParameters(response: 0.065, dampingFraction: 1), "Cmd-D and Cmd-Shift-D: the new pane growing in while its whole chain makes room, on one spring."),
         .appear: (SpringParameters(response: 0.135, dampingFraction: 1), "Palette scale-in, tab grow-in, group expand, row insert, sidebar show."),
         .disappear: (SpringParameters(response: 0.11, dampingFraction: 1), "Tab close, group collapse, row removal, sidebar hide."),
         // It carries the pointer's release velocity, as far as the velocity cannot take the item past
@@ -63,10 +62,10 @@ public nonisolated enum MotionTunables {
         .pinDrag: (SpringParameters(response: 0.215, dampingFraction: 1),
                    "Home list pin drag: tiles making room, rows below the grid, a dropped tile landing."),
         // An exit ends sooner than its enter (`MotionPair`, MotionCapTests): each of these two takes
-        // 75% of the time of the motion that it undoes. 0.064 ends visibly at 75 ms (`split`, 0.085:
-        // 100 ms) and 0.15 at 177 ms (`zoom`, 0.2: 235 ms). Until 2026-11-16 a close ran on `split`
-        // and an unzoom on `zoom`.
-        .paneClose: (SpringParameters(response: 0.064, dampingFraction: 1), "A pane closing: its neighbours growing into its space, sooner than a split."),
+        // 75% of the time of the motion that it undoes. 0.049 ends visibly at 58 ms (`split`, 0.065:
+        // 77 ms; it was 0.064 against a 0.085 split until the split went to 0.065 on 2026-12-12) and
+        // 0.15 at 177 ms (`zoom`, 0.2: 235 ms). Until 2026-11-16 a close ran on `split` and an unzoom on `zoom`.
+        .paneClose: (SpringParameters(response: 0.049, dampingFraction: 1), "A pane closing: its neighbours growing into its space, sooner than a split."),
         .unzoom: (SpringParameters(response: 0.15, dampingFraction: 1), "A zoomed pane going back to its place, sooner than the zoom."),
     ]
 
@@ -186,14 +185,15 @@ public nonisolated enum MotionTunables {
     // MARK: Agent cursor
 
     /// User, 2026-10-20: the agent cursor's motion is "quick: short, snappy".
-    /// A glide keeps the cmux-cua path (speed envelope, then the spring
-    /// settle) and plays it in this share of its time, never longer than
-    /// ``agentCursorGlideMax``, the motion scale's ceiling (Leo 2026-10-20;
-    /// it was 0.28 s).
+    /// A browser-use glide plays Computer Use's own glide (straight and
+    /// critically damped, about 0.15 s for a short hop and 0.3 s for a long
+    /// one) in this share of its time, never longer than
+    /// ``agentCursorGlideMax``, the motion scale's ceiling (Leo 2026-10-20).
+    /// 1 since Lawrence, 2026-12-01: browser use moves as Computer Use does.
     public static let agentCursorGlideScale = Tunable<Double>.number(
         "motion.agentCursor.glideScale", .fades, "Agent cursor glide time",
-        help: "Share of the cmux-cua glide time an agent cursor glide plays in.",
-        default: 0.5, range: 0.1...1, step: 0.05, unit: .multiplier, code: "MotionTunables.agentCursorGlideScale")
+        help: "Share of the Computer Use glide time a browser-use cursor glide plays in.",
+        default: 1, range: 0.1...1, step: 0.05, unit: .multiplier, code: "MotionTunables.agentCursorGlideScale")
     public static let agentCursorGlideMax = Tunable<Double>.number(
         "motion.agentCursor.glideMax", .fades, "Agent cursor glide limit",
         help: "The longest an agent cursor glide plays, however far it goes.",

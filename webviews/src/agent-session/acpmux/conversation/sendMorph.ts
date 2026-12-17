@@ -133,7 +133,7 @@ function shownBlocks(source: Element, top: number, bottom: number): [number, num
 /// are copied, below a spacer that keeps them where they were drawn: the rest is clipped away anyway,
 /// and copying a draft of thousands of lines (a clone and a style read per element) held the send's
 /// task, and so the composer's collapse, for hundreds of ms (Leo, 2026-11-22: "THE FUCSKING
-/// COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG").
+/// collapsing of the composer / it takes too long").
 export function copyText(source: Element, width: number, shown?: { top: number; bottom: number }): HTMLElement {
   const box = source.ownerDocument.createElement("div");
   const look = getComputedStyle(source);
@@ -180,6 +180,24 @@ function keepLook(source: Element, copy: Element): void {
 /// Records what the composer draws of the prompt it sends, before it lets it go: its card (`box`, or
 /// the card around it), its words and the chips of `attachments`. O(sent attachments + the typed nodes
 /// the field shows): a long draft's lines scrolled out of the field are not copied.
+/// Typed words in `editor`, excluding inline attachment chip labels so attachment-only drafts
+/// never produce a spurious text ghost over the emptied composer box.
+function editorTypedText(editor: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      if (node.textContent) parts.push(node.textContent);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    if (el.classList?.contains("acpmux-md-inline-chip")) return;
+    for (const child of el.childNodes) walk(child);
+  };
+  walk(editor);
+  return parts.join("").trim();
+}
+
 export function noteSendOrigins(
   attachments: readonly { id: string; path?: string }[],
   box?: Element | null,
@@ -192,7 +210,7 @@ export function noteSendOrigins(
   if (card?.isConnected) {
     origin.card = { rect: rectOf(card), radius: radiusOf(card) };
     const editor = card.querySelector<HTMLElement>(".acpmux-composer-prompt [contenteditable]");
-    const text = editor?.textContent?.trim() ?? "";
+    const text = editor ? editorTypedText(editor) : "";
     if (editor && text) {
       const rect = rectOf(editor);
       const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 20;

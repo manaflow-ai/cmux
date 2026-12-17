@@ -97,7 +97,7 @@ fn client() -> Option<Arc<Client>> {
     // closure the HttpHub's QuietClient pool maker
     static HELD: Mutex<Option<(MeshRelayConfig, Arc<Client>)>> = Mutex::new(None);
     let text = std::fs::read_to_string(crate::config::Config::path()).unwrap_or_default();
-    let (_, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);
+    let (_, relay) = crate::config::artifacts_settings_from(&text);
     let relay = relay.filter(|r| r.credential.as_deref() != Some("join"))?;
     relay.origin().ok()?;
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

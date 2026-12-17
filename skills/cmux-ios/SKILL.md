@@ -12,28 +12,30 @@ iOS is Aziz's area (`azooz2003-bit`).
 
 ## See your change first
 
-Pick the fastest route that covers your change. The table and its numbers are in
-[cmux-next-ios/CLAUDE.md](../../cmux-next-ios/CLAUDE.md), "See your change".
+Start on an always-on pair: a cmux NEXT Mac app and an iPhone simulator, already paired and signed in to the staging
+agent account. `scripts/ios-live/ios-live pair` takes one and writes both screenshots to `./ios-live-pair/`. There is
+no setup, sign-in or queue (Leo, 2026-12-01: "why dont we just have and expect an always on simulator to code up
+against?"). A queued fleet simulator is the fallback, for when every pair and slot is busy or the evidence has to
+come from a fresh simulator.
 
-| Change | Route | Edit to visible |
-|---|---|---|
-| Any change, sent from your checkout to the always-on simulator | `scripts/ios-live/ios-live swap` (on `feat-cmux-next` since [#45435](https://github.com/manaflow-ai/cmux/pull/45435)) | about 16 s |
-| Swift values, strings, colors or logic in a running DEBUG app | `ios-live swift`, Swift live code ([#45397](https://github.com/manaflow-ai/cmux/pull/45397), `scripts/live-code/ios-sim.sh` not on the branch yet) | about 2 s once it lands |
-| PR evidence: tests, UI tests, benches, video | the fleet simulator step below | about 15 min |
+Use [the iOS iteration guide](../../docs/ios-iterate.md#the-loop) for the commands and timings. On a running DEBUG
+slot, use `scripts/ios-live/ios-live swift` for supported edits to existing Swift bodies. Use `ios-live swap` for
+structural changes or if the patch is refused. For changes that need both devices, use `ios-live pair`, then
+`pair swap` (phone) or `pair up` (both).
 
-`ios-live swap` is on `feat-cmux-next`: use it for every edit and keep the fleet step for the evidence a PR
-cites. `ios-live swift` needs `scripts/live-code/ios-sim.sh` (#45397, still open); until it lands `swift`
-refuses and `swap` is the live route.
+For PR proof, use `cmux ios verify`. It tries a warm slot first for eligible tests and falls back to the fleet
+when no slot can return a result. See [proof for a PR](../../docs/ios-iterate.md#proof-for-a-pr).
 
 ## Build and test on the fleet
 
 - Nothing builds or boots a simulator on the person's Mac. The fleet's `cmux-ci build ios` builds the classic app, not this one.
+- Real-link pair-e2e with no queue and no `--sign-in agent`: `scripts/ios-live/ios-live test pair-e2e` on a slot (the host holds the agent session, `ios-live signin HOST`).
 - Simulator run: `scripts/ci/ios-sim-run --ref SHA --arg MODE --artifact artifacts/ios-sim/evidence.zip`. It runs `test`, `shots` and `build` on a warm ios-live slot (no fleet queue) and sends anything else, or a run with no free slot, to `cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh` with the same flags (`--via fleet` forces the fleet). Modes: `release-build` (compile only), `build` (install, launch, screenshot), `test`, `bench`, `all`, and `pair-e2e`, `shots`, `clips`, `listperf`, `energy`, `chief-live-perf`, `chief-live-perf-baseline`, `handoff` (sent as `shots handoff=TAG`); the script's header describes each. After any mode that boots a simulator, `--arg device=iPhone,16e` (commas for spaces; an unknown type exits 3 with the runtime's iPhone types) picks the iPhone type, and `--arg reducemotion=1` turns Reduce Motion on; SUMMARY.md names the device and the read-back, and a reducemotion=1 run whose app does not report `isReduceMotionEnabled=true` exits 3. Through the fleet controller these pass only after `shots` with a real scene (`--arg shots --arg device=iPhone,16e --arg settings=-cmux-mobile-tab,settings`) until the HQ controller change for them lands; its argument pattern has no spaces or parentheses, so a name with parentheses uses its identifier form (`device=iPhone-SE-3rd-generation`).
 - `test` takes more `--arg`s, comma-separated without spaces: `only=TARGET/SUITE`, `ui=SUITE`, `video` (before/after video, with a small copy for PR media), `profile` (Time Profiler, needs `ui=`). The script's header is the reference.
 - Swift Testing suites: `scripts/ci/run-swift-testing-suites.sh <package>` with `--env CMUX_SWIFT_TEST_SUITES=Suite[,Suite]` ([example](../cmux-testing/references/local-vs-ci-validation.md)).
 - Name only real suites of that package. `scripts/ci/swift_suite_names_precheck.py <package> <name>...` refuses a name its tests never mention, before a build that takes 11 to 58 minutes.
 - A run that executed zero tests proves nothing; report how many ran.
-- CmuxMobileKit's tests run in `.github/workflows/cmux-next-ios-kit.yml`. They run with no label on a PR into `feat-cmux-next` that touches the kit or a package it links, and skip a tree that already passed. The Mac-to-iPhone gate is `.github/workflows/ios-e2e.yml`: its tailnet jobs skip on PRs while the repo variable `IOS_E2E_PR_TAILNET` isn't `true`, and a dispatch runs them.
+- A pull request runs no CmuxMobileKit tests ([#72470](https://github.com/manaflow-ai/cmux/pull/72470), 2026-12-02: `pr-pipeline.yml`'s `ios` job skips on `pull_request`). They run after the merge, in the post-merge batch (suite `pr-pipeline-ios`, `cmux-next-pr-pipeline-ios-batch.yml`), whose judge bisects a red to its commit; `cmux-next-ios-kit.yml` keeps only main's nightly dispatch. So before you merge a kit change, run the suites it touches yourself: `test only=TARGET/SUITE` on a fleet simulator (below), and say in the PR how many ran. The Mac-to-iPhone gate is `.github/workflows/ios-e2e.yml`: its tailnet jobs skip on PRs while the repo variable `IOS_E2E_PR_TAILNET` isn't `true`, and a dispatch runs them.
 - A Mac build proves neither an iOS compile nor an install. Report Mac, simulator and iPhone results separately.
 
 ## Prove a fix: FlowSuite
@@ -73,7 +75,8 @@ refuses and `swap` is the live route.
 - A PR into `feat-cmux-next` skips the gate unless it is labeled `full-ci`; the push after the merge runs it. A push or a `full-ci` PR fails only on a blocker that isn't in `known-blockers.json`. A fix removes its entry, and a PR that adds an entry is itself a blocker.
 - Every past rejection keeps a detector in `rejection-history.json`. When Apple rejects a build, add the rejection with the check that catches it.
 - `.github/workflows/ios-screenshots.yml` shoots the classic `ios/` app's listing, not the cmux-next app's.
-- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, cmux Dev, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). Send Leo or Aziz a PR preview with `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
+- An iPhone dev build to hand over is always the tagged hand-off, `cmux-next-ios/scripts/review.sh --tag <task-slug>` from the task's worktree ([hand-off](../../cmux-next-ios/CLAUDE.md#hand-off-command)); never a shared untagged app.
+- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, a task's dev build, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). Send Leo or Aziz a PR preview with `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
 - TestFlight (`cmux INTERNAL`, `dev.cmux.app.internal`) builds come from `ios-internal-nightly.yml`. `cmux-next-ios/scripts/testflight-build.sh` uploads nothing without `--upload`.
 - A marketing version must be at least every version already uploaded: TestFlight orders by marketing version first, so a lower build processes but is never offered as an update.
 - Submit for App Review only when a person asks. Releasing an approved build live is a separate ask.
@@ -92,7 +95,7 @@ refuses and `swap` is the live route.
 
 Lawrence's phone recording (blank terminal tabs, a linked Mac reading offline, a stale "cmux not answering") traced back to these patterns. Each one is a rule now:
 
-- **A default flip ships behind a flag and is tried on a real phone first.** #57025 flipped TUI scrolling for every phone and #60338 had to revert it. Land the new behavior default-off (like #61836's `CMUX_MOBILE_VIEWPORT_DATAGRAM_START`), then flip it in its own PR with `iPhone-tested:` evidence.
+- **A default flip ships behind a flag and is tried on a real phone first.** This is for changing an existing default; a new feature Leo asked for ships on (see the cmux-customization skill). #57025 flipped TUI scrolling for every phone and #60338 had to revert it. Land the new behavior default-off (like #61836's `CMUX_MOBILE_VIEWPORT_DATAGRAM_START`), then flip it in its own PR with `iPhone-tested:` evidence.
 - **Connection, transport and presence changes carry a recorded network run.** A PR that touches `CmuxMobileTransport`, `cmux-mobile-link*`, `cmux-mobile-host`, or the presence and failure logic in `LiveCoordinator`/`AppStore` links a simulator run under network conditions (the `ios-network-conditions` profiles) that covers the path it changes: Wi-Fi with a secondary cellular route (the case #61665 changed), plus one relay-only run. The simulator has the network conditions this needs; unit tests alone don't count. A real iPhone isn't required.
 - **Search open PRs before you start a lane.** `gh pr list --state open --search '<area words>'` first. #62641, #62666 and #62797 all fixed "linked Mac reads offline". When one already exists, add to it or close yours.
 - **A real failure found in a PR stops the merge or gets an issue.** If a PR's own text says a red test "looks like a real regression" (#61760 on the composer typing cap), file it and link it before merging. Don't just list it under "left as is".

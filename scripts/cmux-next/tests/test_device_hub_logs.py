@@ -56,6 +56,28 @@ class DeviceHubLogs(unittest.TestCase):
         self.assertIn("| UserDo | GET | /v1/devices/:id/mac-screen | 200 | ok | 1 |", body)
         self.assertNotIn(dev, body)
 
+    def test_socket_open_lines_are_timed(self):
+        ev = lambda m: {"timestamp": 1, "$metadata": {"type": "cf-worker", "message": m}, "$workers": {"eventType": "fetch"}}
+        head, body = self.run_on([ev("device-hub: socket open 101 in 40 ms"), ev("device-hub: socket open 101 in 14900 ms"),
+                                  ev("device-hub: socket open failed in 15001 ms"), ev("device-hub: socket accepted in 3 ms (31 sockets)"),
+                                  ev("device-hub: socket open 101 in 9 ms for someone@example.com")])
+        self.assertIn("| socket open (Worker) | 101 | 2 | ", body)
+        self.assertIn("/ 14900 | - |", body)
+        self.assertIn("| socket open (Worker) | failed | 1 | ", body)
+        self.assertIn("| socket accepted (User DO) | 101 | 1 | 3 / 3 / 3 | 31 / 31 |", body)
+        self.assertNotIn("example.com", body)
+
+    def test_event_shapes_name_fields_never_values(self):
+        dev = "6f1c2a9e-4b7d-4e0a-9c3f-1a2b3c4d5e6f"
+        head, body = self.run_on([{"timestamp": 1, "$metadata": {"type": "cf-worker", "message": "secret text"},
+                                   "$workers": {"eventType": "fetch", "wallTimeMs": 7, dev: {"x": 1},
+                                                "event": {"request": {"url": f"https://hub.example/v1/devices/{dev}"}}}}])
+        self.assertIn("| cf-worker | fetch | 1 |", body)
+        self.assertIn("$workers.wallTimeMs (1)", body)
+        self.assertIn("$workers.event.request.url (1)", body)
+        self.assertNotIn(dev, body)
+        self.assertNotIn("secret text", body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,13 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
     let peer = hub.peer_by_name("m0").unwrap();
     assert!(peer.idle_parked());
     assert!(target(&hub, method::SESSION_PROMPT, id).is_none());
-    for m in [method::SESSION_PROMPT, method::MUX_ATTACH] {
+    for m in [
+        method::SESSION_PROMPT,
+        method::MUX_ATTACH,
+        method::MUX_PERMISSION_GROUPS,
+        method::MUX_PERMISSION_GROUP_RESPOND,
+        method::MUX_PERMISSION_CHAT_REVOKE,
+    ] {
         let (route, to, _, moved) = demand_target(&hub, m, &params).unwrap();
         assert!(moved && Arc::ptr_eq(&peer, &route));
         assert_eq!(to, "m0-chat");
@@ -45,6 +51,44 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
     assert_eq!(to, "m0-chat");
     hub.begin_shutdown();
     crate::peer::test_dial::clear();
+}
+
+#[test]
+fn a_permission_group_read_uses_the_bounded_peer_read_wait() {
+    // Reopening a remote chat must not leave this panel on the generic ten-minute peer deadline
+    // when the peer restarted while the read was in flight.
+    assert!(peer_read_method(method::MUX_PERMISSION_GROUPS));
+    assert!(!peer_read_method(method::MUX_PERMISSION_GROUP_RESPOND));
+    assert!(!peer_read_method(method::MUX_PERMISSION_CHAT_REVOKE));
+}
+
+#[tokio::test]
+async fn moved_folder_trust_reads_follow_the_chat_and_writes_require_the_selected_owner() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-moved-trust");
+    let hub = Hub::started_lazily_for_test(dir.path(), 2).await;
+    let id = "moved-chat";
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": "moved", "harness": "fake",
+        "cwd": "/work", "status": "closed", "createdAt": 1, "updatedAt": 1,
+        "movedTo": {"host": "m0", "sessionId": id}
+    });
+    hub.insert_test_session(serde_json::from_value(meta).unwrap());
+
+    let params = json!({"sessionId": id});
+    let (peer, owner_id, _, moved) = demand_target(&hub, method::ACP_TRUST_GET, &params).unwrap();
+    assert!(moved);
+    assert_eq!(owner_id, id);
+    assert!(moved_trust_session(&hub, &params));
+    assert!(demand_target(&hub, method::ACP_TRUST_SET, &params).is_none());
+    assert!(Arc::ptr_eq(&peer, &explicit_trust_target(&hub, "m0", &params).unwrap()));
+    let stale = explicit_trust_target(&hub, "m1", &params).err().unwrap();
+    assert_eq!(stale.data.unwrap()["reason"], "trust.route_changed");
+
+    let at_limit = json!({
+        "sessionId": id, "_meta": {"acpmux": {"movedHops": crate::hub::MAX_MOVES_FOLLOWED}}
+    });
+    assert!(demand_target(&hub, method::ACP_TRUST_GET, &at_limit).is_none());
+    hub.begin_shutdown();
 }
 
 /// A saved prompt's `name` is never a session's: no peer gets the library's requests.

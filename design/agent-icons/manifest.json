@@ -355,6 +355,90 @@
       }
     },
     {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "owner": "Google",
+      "kind": "mark",
+      "color": {
+        "tone": "#3186FF",
+        "overlays": [
+          {
+            "x1": 24,
+            "y1": 42,
+            "x2": 52,
+            "y2": 66,
+            "stops": [
+              [
+                0,
+                "#08B962",
+                1
+              ],
+              [
+                0.72,
+                "#08B962",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 82,
+            "y1": 32,
+            "x2": 56,
+            "y2": 64,
+            "stops": [
+              [
+                0,
+                "#F94543",
+                1
+              ],
+              [
+                0.85,
+                "#F94543",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 50,
+            "y1": 16,
+            "x2": 56,
+            "y2": 48,
+            "stops": [
+              [
+                0,
+                "#FABC12",
+                1
+              ],
+              [
+                0.75,
+                "#FABC12",
+                0
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://antigravity.google/favicon.svg",
+        "file": "antigravity.google favicon.svg, the mark's outline path with Google brand gradient overlays following the official Antigravity mark.",
+        "license": "Trademark of Google; site artwork."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://antigravity.google/favicon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "13.9 15.1 83.6 83.6",
+        "precision": 2
+      }
+    },
+    {
       "id": "cursor",
       "name": "Cursor",
       "owner": "Anysphere",
@@ -623,6 +707,146 @@
           "npm": "simple-icons@16.34.0",
           "member": "package/icons/kimi.svg"
         },
+        "precision": 2
+      }
+    },
+    {
+      "id": "particle",
+      "name": "Particle",
+      "owner": "Particle AI",
+      "kind": "mark",
+      "color": {
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
+      },
+      "source": {
+        "url": "https://particle.ai/",
+        "file": "particle.ai home page, the inline wordmark SVG in the header (view box 0 0 174 35): the hatched disc left of the word, its 43 paths only (the eight letter paths are dropped); view box cropped to the disc",
+        "license": "Particle AI site artwork; trademark of Particle AI. The site publishes the disc in one ink, so it is drawn black or white."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://particle.ai/"
+        },
+        "paths": [
+          {
+            "from": [
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50
+            ]
+          }
+        ],
+        "viewBox": "0 0 34.75 34.75",
+        "precision": 2
+      }
+    },
+    {
+      "id": "cmux",
+      "name": "cmux",
+      "owner": "Manaflow",
+      "kind": "mark",
+      "color": {
+        "tone": "#2D8CFF",
+        "overlays": [
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0,
+                "#12C7F5",
+                1
+              ],
+              [
+                0.52,
+                "#12C7F5",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0.52,
+                "#6C5CFF",
+                0
+              ],
+              [
+                1,
+                "#6C5CFF",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://github.com/manaflow-ai/cmux/blob/main/web/public/cmux-icon.svg",
+        "file": "cmux web/public/cmux-icon.svg: the chevron path only (the white tile and its shadow are dropped); view box cropped to a square around the chevron. Its blue-to-violet gradient is the icon's own.",
+        "license": "cmux's own artwork (this repository); trademark of Manaflow."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/public/cmux-icon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "0 0 126 126",
+        "transform": "translate(-72 -65)",
         "precision": 2
       }
     },
@@ -1421,7 +1645,7 @@
     {
       "id": "antigravity",
       "name": "Antigravity",
-      "brand": "gemini",
+      "brand": "antigravity",
       "aliases": [
         "agy"
       ]
@@ -1646,7 +1870,7 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "gemini"], ["agy", "gemini"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["agy", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
       "prime-agent",
       "prime"
     ], ["vercel-ai-gateway", "vercel"],

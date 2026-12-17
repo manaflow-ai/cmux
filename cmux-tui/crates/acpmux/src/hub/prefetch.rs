@@ -12,12 +12,16 @@
 //! prompt and 49% when a first prompt says "read"/"see"/"look at"/"follow" before the path
 //! (`/home/cmux/harness-magic/tools/prefetch_hist.py` over 118 Claude transcripts, 517 named
 //! files). A later prompt therefore fetches only a cued path or a `path:line`; the first fetches
-//! every named file, cued ones first, within the budget.
+//! named files within the budget, cued ones first. An executable used only to start an inline
+//! command with arguments is skipped.
 //!
 //! Skipped: binaries, files over [`MAX_READ_BYTES`], a whole file over the per-file budget (a
-//! `path:line` still gets its window), secret-looking files (`.env*`, credentials, keys) and key
-//! folders (`.ssh`, `.aws`, ...), and anything outside the session's folder, its git root and
-//! the home folder.
+//! `path:line` still gets its window), secret-looking files (`.env*`, credentials, keys,
+//! keychains, `~/.codex/auth*`) and key folders (`~/.secrets`, `.ssh`, `.aws`, ...) by the named
+//! path and the resolved one, files only their owner may read (mode `0600` and the like), files
+//! whose text holds something shaped like a secret ([`secret_spans`]), and anything outside the
+//! session's folder, its git root and the home folder. The finished block is also run through
+//! [`redact`], so a secret that slips past every rule above still never leaves the machine.
 //!
 //! Measured per turn on `turn_result` as `harnessMagic.prefetch.*`: `files`, `tokens`,
 //! `rereadAnyway` (read calls of a prefetched file in that turn), `neverRead`, `hits` (attached
@@ -85,6 +89,8 @@ pub struct Ref {
     pub lines: Option<(usize, usize)>,
     /// A read verb comes right before it ("read X", "see X").
     pub cued: bool,
+    /// Every occurrence is the first word of an inline command without a read cue.
+    command_only: bool,
 }
 
 fn is_separator(c: char) -> bool {
@@ -178,6 +184,17 @@ fn cued_before(text: &str, at: usize) -> bool {
         || before.contains("look at")
 }
 
+/// The end of a single-backtick span on this line, given its opening backtick.
+fn inline_code_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at.wrapping_sub(1)) == Some(&b'`') {
+        return None;
+    }
+    let end = at + 1 + text.get(at + 1..)?.find(['`', '\n'])?;
+    (end > at + 1 && bytes.get(end) == Some(&b'`') && bytes.get(end + 1) != Some(&b'`'))
+        .then_some(end)
+}
+
 /// The file references in `text`, in order of appearance, one per distinct path and lines.
 pub fn extract(text: &str) -> Vec<Ref> {
     let text = if text.len() > MAX_PROMPT_BYTES {
@@ -191,19 +208,27 @@ pub fn extract(text: &str) -> Vec<Ref> {
     };
     let mut out: Vec<Ref> = Vec::new();
     let mut start = None;
-    let push = |s: usize, e: usize, out: &mut Vec<Ref>| {
-        let raw = text
-            .get(s..e)
-            .unwrap_or_default()
-            .trim_start_matches('@')
-            .trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    let mut inline_code = None;
+    let push = |s: usize, e: usize, inline_code: Option<(usize, usize)>, out: &mut Vec<Ref>| {
+        let token = text.get(s..e).unwrap_or_default();
+        let raw = token.trim_start_matches('@').trim_end_matches(['.', ',', ':', ';', '!', '?']);
         let (path, lines) = split_lines(raw);
         if !looks_like_path(path) {
             return;
         }
-        let r = Ref { path: path.to_owned(), lines, cued: cued_before(text, s) };
+        let cued = cued_before(text, s);
+        let command_only = !cued
+            && token == path
+            && inline_code.is_some_and(|(from, to)| {
+                from == s
+                    && text.get(e..to).is_some_and(|tail| {
+                        tail.starts_with(char::is_whitespace) && !tail.trim().is_empty()
+                    })
+            });
+        let r = Ref { path: path.to_owned(), lines, cued, command_only };
         if let Some(seen) = out.iter_mut().find(|o| o.path == r.path && o.lines == r.lines) {
             seen.cued |= r.cued;
+            seen.command_only &= r.command_only;
         } else {
             out.push(r);
         }
@@ -211,14 +236,21 @@ pub fn extract(text: &str) -> Vec<Ref> {
     for (i, c) in text.char_indices() {
         if is_separator(c) {
             if let Some(s) = start.take() {
-                push(s, i, &mut out);
+                push(s, i, inline_code, &mut out);
+            }
+            if c == '`' {
+                inline_code = if inline_code.is_some() {
+                    None
+                } else {
+                    inline_code_end(text, i).map(|end| (i + 1, end))
+                };
             }
         } else if start.is_none() {
             start = Some(i);
         }
     }
     if let Some(s) = start {
-        push(s, text.len(), &mut out);
+        push(s, text.len(), inline_code, &mut out);
     }
     out
 }
@@ -228,8 +260,22 @@ pub fn git_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
 }
 
-const KEY_DIRS: &[&str] =
-    &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".git", ".acpmux"];
+const KEY_DIRS: &[&str] = &[
+    ".secrets",
+    "secrets",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".git",
+    ".acpmux",
+    "Keychains",
+    ".1password",
+    ".vault",
+];
 
 /// Whether `path` looks like it holds a secret, by its name or a folder it is in.
 pub fn secret_looking(path: &Path) -> bool {
@@ -244,7 +290,19 @@ pub fn secret_looking(path: &Path) -> bool {
         return true;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // `~/.codex/auth.json` and its siblings, `~/.claude/.credentials.json`.
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if matches!(parent.as_str(), ".codex" | ".claude") && name.contains("auth") {
+        return true;
+    }
     name.starts_with(".env")
+        || name.ends_with(".keychain")
+        || name.ends_with(".keychain-db")
+        || name == ".vault-token"
         || name.ends_with(".env")
         || ["credential", "secret", "password", "passwd", "token", "apikey", "api_key", "private"]
             .iter()
@@ -266,14 +324,14 @@ pub fn secret_looking(path: &Path) -> bool {
         )
 }
 
-/// `raw` resolved to an existing regular file under one of `roots`.
+/// `raw` resolved to an existing regular file under one of `roots`, with its metadata.
 fn resolve(
     raw: &str,
     cwd: &Path,
     git: Option<&Path>,
     home: Option<&Path>,
     roots: &[PathBuf],
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, std::fs::Metadata)> {
     let candidates: Vec<PathBuf> = if let Some(rest) = raw.strip_prefix("~/") {
         vec![home?.join(rest)]
     } else if raw.starts_with('/') {
@@ -282,20 +340,90 @@ fn resolve(
         [Some(cwd), git].into_iter().flatten().map(|b| b.join(raw)).collect()
     };
     candidates.into_iter().find_map(|c| {
+        // The path as named counts as much as the file it leads to: a link in the project to
+        // `~/.secrets/x` is still a secret.
+        if secret_looking(&c) {
+            return None;
+        }
         let canon = std::fs::canonicalize(&c).ok()?;
         let meta = std::fs::metadata(&canon).ok()?;
-        (meta.is_file() && roots.iter().any(|r| canon.starts_with(r))).then_some(canon)
+        (meta.is_file() && roots.iter().any(|r| canon.starts_with(r))).then_some((canon, meta))
     })
 }
 
-/// Git's blob id of `bytes` (SHA-1 of `blob <len>\0<bytes>`), as `git hash-object` gives it.
-pub fn blob_hash(bytes: &[u8]) -> String {
-    use sha1::{Digest, Sha1};
-    let mut h = Sha1::new();
-    h.update(format!("blob {}\0", bytes.len()).as_bytes());
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+/// Whether only its owner, this user, may read the file (`0600`, `0400`, ...): how credential
+/// files are kept whatever their name.
+#[cfg(unix)]
+pub fn owner_only(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    meta.uid() == me && meta.permissions().mode() & 0o077 == 0
 }
+
+#[cfg(not(unix))]
+pub fn owner_only(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Shapes of a secret in text: well-known token formats, private key blocks, and a quoted value
+/// given to a key-like name (`"application_secret": "..."`, `api_key = '...'`) or an env-style
+/// `TOKEN=...` line.
+static SECRET_PATTERNS: std::sync::LazyLock<Vec<regex::Regex>> = std::sync::LazyLock::new(|| {
+    [
+        r"-----BEGIN[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----",
+        r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+        r"\bglpat-[A-Za-z0-9_\-]{20,}",
+        r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_\-]{20,}",
+        r"\bAIza[0-9A-Za-z_\-]{35}",
+        r"\b[rs]k_live_[0-9A-Za-z]{16,}",
+        r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",
+        r#"(?i)[a-z0-9_.\-]*(?:secret|passw(?:or)?d|token|api[_\-]?key|access[_\-]?key|private[_\-]?key|consumer[_\-]?key|application[_\-]?key|app[_\-]?key|auth[_\-]?key|credential)[a-z0-9_.\-]*["']?\s*[:=]\s*["']([A-Za-z0-9_\-+/=.~]{12,})["']"#,
+        r#"(?m)^\s*(?:[0-9]+\t)?(?:export\s+)?[A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CONSUMER_KEY|APP_KEY|AUTH_KEY)[A-Z0-9_]*\s*=\s*([^\s"'#$]{12,})"#,
+    ]
+    .iter()
+    .filter_map(|p| regex::Regex::new(p).ok()) // every one compiles: prefetch_tests every_secret_pattern_compiles
+    .collect()
+});
+
+/// The byte ranges of `text` that hold a secret's value (the whole match for a token format,
+/// the value for a `name = value` one).
+pub fn secret_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for re in SECRET_PATTERNS.iter() {
+        for c in re.captures_iter(text) {
+            let Some(m) = c.get(1).or_else(|| c.get(0)) else { continue };
+            out.push(m.range());
+        }
+    }
+    out.sort_by_key(|r| (r.start, r.end));
+    out
+}
+
+/// `text` with every [`secret_spans`] value replaced by `[redacted]`, and how many were.
+pub fn redact(text: &str) -> (String, usize) {
+    let spans = secret_spans(text);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    let mut n = 0usize;
+    for r in spans {
+        if r.start < at {
+            at = at.max(r.end);
+            continue;
+        }
+        // Regex match ranges sit on char boundaries, so `get` always finds the text between them.
+        out.push_str(text.get(at..r.start).unwrap_or_default());
+        out.push_str("[redacted]");
+        at = r.end;
+        n += 1;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    (out, n)
+}
+
+pub use crate::hub_parts::blob_hash;
 
 /// One attached file (or windows of it).
 #[derive(Debug, Clone, PartialEq)]
@@ -356,6 +484,10 @@ fn fetch_one(path: &Path, refs: &[&Ref], cap: usize) -> Option<(String, Fetched)
         return None;
     }
     let text = std::str::from_utf8(&bytes).ok()?;
+    // A file holding a secret anywhere is left out whole, not shown around it.
+    if !secret_spans(text).is_empty() {
+        return None;
+    }
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
     if total == 0 {
@@ -413,7 +545,7 @@ numbered as a Read shows them, each with its git blob id. Use them instead of re
 read one again only to see lines not shown here or after it changes.\n";
 
 /// The prefetch for `text`, a session in `cwd`: None when nothing is worth attaching.
-/// `first`: the session's first prompt, which fetches every named file, not only cued ones.
+/// `first`: the session's first prompt, which also considers uncued file references.
 pub fn plan(text: &str, cwd: &Path, home: Option<&Path>, first: bool) -> Option<Plan> {
     plan_within(
         text,
@@ -451,10 +583,19 @@ pub fn plan_within(
         {
             continue;
         }
-        let Some(path) = resolve(&r.path, &cwd, git.as_deref(), home.as_deref(), &roots) else {
+        let Some((path, metadata)) =
+            resolve(&r.path, &cwd, git.as_deref(), home.as_deref(), &roots)
+        else {
             continue;
         };
-        if secret_looking(&path) {
+        #[cfg(unix)]
+        if r.command_only {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 != 0 {
+                continue;
+            }
+        }
+        if secret_looking(&path) || owner_only(&metadata) {
             continue;
         }
         let rank = if r.cued {
@@ -491,6 +632,8 @@ pub fn plan_within(
     if files.is_empty() {
         return None;
     }
+    // Every file with a secret was left out above; this catches what the rules still miss.
+    let (body, _) = redact(&body);
     let text = format!("<cmux-prefetch-context>\n{body}</cmux-prefetch-context>");
     let tokens = text.len().div_ceil(CHARS_PER_TOKEN);
     let block = json!({"type": "text", "text": text, "_meta": {"acpmux": {"context": true, "prefetch": true}}});

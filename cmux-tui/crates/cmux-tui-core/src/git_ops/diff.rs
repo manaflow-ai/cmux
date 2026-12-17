@@ -565,9 +565,9 @@ fn attach_patches(
         }
         let arguments = diff_args(comparison, &["--patch", "--full-index", &unified], batch);
         let output = git(repository, operation, &arguments, MAX_PATCH_OUTPUT_BYTES)?;
-        let sections = parse::patches(&output.stdout);
-        let fingerprints =
-            parse::blob_fingerprints(&output.stdout).into_iter().collect::<HashMap<_, _>>();
+        let parsed = parse::patches_and_fingerprints(&output.stdout);
+        let sections = parsed.patches;
+        let fingerprints = parsed.fingerprints.into_iter().collect::<HashMap<_, _>>();
         for file in files.iter_mut().filter(|file| file.status != "untracked") {
             if let Some(fingerprint) = fingerprints.get(&file.path) {
                 file.blob_fingerprint = Some(fingerprint.clone());

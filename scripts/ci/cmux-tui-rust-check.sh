@@ -207,7 +207,7 @@ if [[ -n "$crate_scope" ]]; then
     fi
   elif [[ "$crate_scope" =~ ^$scope_name(,$scope_name){0,7}$ ]]; then
     test_scope=()
-    IFS=, read -r -a scope_crates <<<"$crate_scope"
+    IFS=, read -r -a scope_crates < <(printf '%s\n' "$crate_scope")
     for crate in "${scope_crates[@]}"; do test_scope+=(-p "$crate"); done
   else
     echo "error: the crate scope must be crate names (letters, digits, - _) with commas, at most 8, or one CRATE:TARGET" >&2
@@ -276,7 +276,7 @@ rustup component list --installed
 # (optchat-chief, screen) runs under it through RUSTUP_TOOLCHAIN
 # (use_pinned_toolchain). Without it the cargo-clippy and cargo-fmt proxies there
 # fell back to the step RUSTUP_HOME's default, which differs by host
-# (2026-10-29, step 7a7dfb66 on aws-m4pro-3: a minimal `stable` with no
+# (2026-10-29, step 7a7dfb66 on a cloud Mac: a minimal `stable` with no
 # clippy or rustfmt; clippy and fmt failed in 0 s).
 pinned_toolchain="${active_toolchain%% *}"
 use_pinned_toolchain() { export RUSTUP_TOOLCHAIN="$pinned_toolchain"; }
@@ -286,6 +286,14 @@ use_pinned_toolchain() { export RUSTUP_TOOLCHAIN="$pinned_toolchain"; }
 # on cmux7 had rustfmt installed and still failed with "no such command").
 toolchain_cargo="$(rustup which cargo)" || { echo "error: rustup which cargo failed" >&2; exit 3; }
 export PATH="$(dirname "$toolchain_cargo"):$PATH"
+# Cargo's job count from the slot's memory and the giant rustc one at a time (scripts/ci/cargo-mem-env.sh; a caller's
+# CARGO_BUILD_JOBS wins; nothing changes where every core fits). A Linux-routed step can land in an 8-CPU container
+# slot under a 24 GiB memory cap, where one job per CPU had the kernel SIGKILL clippy-driver on `acpmux (lib test)`
+# (feat-parity-check.sh clippy-changed, cmux#74280, 2026-12-04).
+if [[ -f "$root/scripts/ci/cargo-mem-env.sh" ]]; then
+  # shellcheck source=scripts/ci/cargo-mem-env.sh
+  source "$root/scripts/ci/cargo-mem-env.sh"
+fi
 if [[ -n "$affected_base" ]]; then
   # The step's checkout may hold only HEAD's history: fetch BASE when it is missing. With no
   # BASE to diff against, the scope stays the whole workspace (it never skips a test).
@@ -296,7 +304,7 @@ if [[ -n "$affected_base" ]]; then
     || echo "affected: cannot fetch $affected_base"
   if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
       && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
-    read -r -a test_scope <<<"$affected_args"
+    read -r -a test_scope < <(printf '%s\n' "$affected_args")
     if [[ "${#test_scope[@]}" -eq 0 ]]; then
       echo "gate-notice: affected: no cmux-tui crate is affected since ${affected_base:0:12}; no test to run"
       exit 0
@@ -375,7 +383,7 @@ go_caches
 ensure_go() {
   export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
   go_caches
-  local version platform sum dir tmp have
+  local version platform sum dir tmp
   version="$(tr -d '[:space:]' <"$root/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   dir="$root/.build/go-$version"
   if ! command -v go >/dev/null 2>&1; then
@@ -390,14 +398,9 @@ ensure_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 300 \
-        --output "$tmp/go.tgz" "https://go.dev/dl/go$version.$platform.tar.gz" || return 3
-      if command -v sha256sum >/dev/null; then have="$(sha256sum "$tmp/go.tgz")"; else have="$(shasum -a 256 "$tmp/go.tgz")"; fi
-      if [[ "${have%% *}" != "$sum" ]]; then
-        rm -rf "$tmp"
-        echo "error: go$version.$platform.tar.gz sha256 ${have%% *} is not the pinned $sum" >&2
-        return 3
-      fi
+      # shellcheck source=scripts/ci/tailnet-go.sh
+      source "$root/scripts/ci/tailnet-go.sh"
+      tailnet_go_fetch "https://go.dev/dl/go$version.$platform.tar.gz" "$sum" "$tmp/go.tgz" || { rm -rf "$tmp"; return 3; }
       tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
     fi
     export PATH="$dir/go/bin:$PATH"
@@ -464,7 +467,7 @@ load_base_red() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
     filter="" bead="" expires="" entry_os="" reason=""
-    IFS=$'\t' read -r filter bead expires entry_os reason <<<"$line"
+    IFS=$'\t' read -r filter bead expires entry_os reason < <(printf '%s\n' "$line")
     # --skip matches a substring in every test binary: a short filter hides too much.
     if [[ ! "$filter" =~ ^[A-Za-z0-9_:.-]{20,200}$ ]]; then
       echo "gate-notice: base-red ERROR: bad filter (20-200 of letters, digits, _ : . -; use the full test path): $line"; bad=1; continue
@@ -620,7 +623,7 @@ pty_watch_stop() { # START
   echo "$pty_note"
 }
 # Leaked processes (cx-leo45). Fixtures leave daemons that call setsid, so they
-# leave every process group; on aws-m4pro-7 (job abdb2569, 2026-10-15) about
+# leave every process group; on a cloud Mac (job abdb2569, 2026-10-15) about
 # 238 PTYs were still held by daemons of earlier tests when the run reached
 # open_file_limit, which then failed alone at terminal 273 ("PTY capacity
 # exhausted"). The fixtures must end their own daemons; until they do, the step
@@ -786,7 +789,7 @@ PY
   while IFS= read -r line; do
     echo "$line"
     [[ "$line" != "gate-notice: "* ]] || leak_notes+=("$line")
-  done <<<"$out"
+  done < <(printf '%s\n' "$out")
   return 0
 }
 workspace_tests() {
@@ -841,7 +844,7 @@ workspace_tests() {
     [[ -n "$line" ]] || continue
     echo "$line"
     rerun_notes+=("$line")
-  done <<<"$verdict"
+  done < <(printf '%s\n' "$verdict")
   [[ "$vrc" -eq 0 && "$rrc" -eq 0 ]] && return 0
   return "$rc"
 }
@@ -854,7 +857,7 @@ doc_tests() {
   env "$run_marker" cargo "${args[@]}"
 }
 # A warm target (a fleet warm slot, an rbx lane's /w/target) keeps every
-# artifact of every commit it built: cargo never deletes one. On aws-m4pro-9
+# artifact of every commit it built: cargo never deletes one. On one cloud Mac
 # (2026-10-17) debug/deps held 491,261 files (a fresh build: about 26,800), and
 # every test process spent about 14 s in SecCodeCopySelf (cmux_link's
 # own-code check), which scans the executable's folder: tests of 0.2 s took
@@ -923,7 +926,7 @@ finish() {
   printf '%-28s %-22s %s\n' step result seconds
   local row
   for row in "${step_rows[@]}"; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-28s %-22s %s\n' "$a" "$b" "$c"
   done
   if [[ "$mode" == test || "$mode" == all || "$mode" == terminal ]] && [[ -f "$test_log" ]]; then
@@ -966,9 +969,12 @@ if [[ "$mode" == rd-host ]]; then
   # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
   # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
   # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use -- -D warnings
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
   step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use ${filter:+"$filter"}
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {
@@ -995,9 +1001,17 @@ channel_triple=x86_64-unknown-linux-musl
 channel_out="$root/.build/artifacts/channel"
 channel_daemon_tests() {
   local members status=0
-  read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+  read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
-  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
+  # acpmux refuses a state directory with an ancestor owned by another user (config.rs
+  # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
+  # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
+  # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
+  # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
+  local tests_tmp
+  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
+  TMPDIR="$tests_tmp" cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
+  rm -rf "$tests_tmp"
   return "$status"
 }
 channel_build_acpmux() {
@@ -1176,7 +1190,7 @@ fi
 # directory (cmux-tui): production targets only, every workspace crate against its baseline.
 panic_ratchet() {
   local flags rc=0 json="$root/.build/artifacts/panic-clippy.jsonl"
-  read -r -a flags <<<"$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)"
+  read -r -a flags < <(printf '%s\n' "$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)")
   ((${#flags[@]})) || { echo "error: rust_panic_ratchet.py --flags printed no flags" >&2; return 3; }
   mkdir -p "$root/.build/artifacts"
   cargo clippy --workspace --lib --bins --locked --message-format=json -- "${flags[@]}" >"$json" || rc=$?

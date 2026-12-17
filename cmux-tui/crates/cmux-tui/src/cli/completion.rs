@@ -10,7 +10,9 @@
 //! `Commands:` list), the rest from the options `cmux SCOPE VERB --help` shows. A help is read by
 //! running this binary, so nothing is listed twice; a help that fails or is slow completes nothing.
 
-use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use cmux_process::{Command, Stdio};
 
 use super::OutputMode;
 
@@ -59,8 +61,15 @@ const GLOBAL_VALUED: &[&str] =
 /// Words the root help names outside its scope rows.
 const EXTRA_SCOPES: &[&str] = &["attach", "completion", "help", "logout", "whoami"];
 
+/// Offline help topics that are not command scopes (see the root help footer).
+const HELP_TOPICS: &[&str] = &["start", "shorthands", "keys"];
+
 /// Set on the process that reads a help for a Tab: it prints a help or exits.
 const HELP_READER_ENV: &str = "CMUX_COMPLETE_HELP";
+
+/// A cold or overloaded help process gets a second to answer. The shared
+/// process runner owns termination, reaping and bounded output drain.
+const HELP_READ_LIMIT: Duration = Duration::from_secs(1);
 
 /// In a help reader, `Some(2)` for anything but a help: a launcher (which runs a checkout's
 /// script before it reads `--help`) or words that do not end in `--help` never run.
@@ -157,16 +166,27 @@ pub(super) fn candidates(
     let words = joined.as_slice();
     let Some((partial, before)) = words.split_last() else { return Vec::new() };
     // Global options before the scope, and their values, are not command words.
+    // The resource grammar also accepts output switches between scope and verb.
+    // Do not consume a command-specific value or inspect forwarded argv after --.
     let mut command: Vec<&str> = Vec::new();
     let mut value_next = false;
     for word in before {
         if value_next {
             value_next = false;
+        } else if word == "--" {
+            return Vec::new();
         } else if command.is_empty() && word.starts_with('-') {
             value_next = GLOBAL_VALUED.contains(&word.as_str()) && !word.contains('=');
+        } else if matches!(command.as_slice(), [scope] if super::is_public_scope(scope))
+            && matches!(word.as_str(), "--json" | "--jsonl" | "--quiet")
+        {
+            continue;
         } else {
             command.push(word);
         }
+    }
+    if value_next {
+        return Vec::new();
     }
     let mut found: Vec<String> = match command.as_slice() {
         [] if partial.starts_with('-') => help(&[]).map(|text| options(&text)).unwrap_or_default(),
@@ -176,6 +196,11 @@ pub(super) fn candidates(
             scopes
         }
         ["completion"] => ["zsh", "bash", "fish"].map(str::to_owned).to_vec(),
+        ["help"] => {
+            let mut topics = help(&[]).map(|text| rows(&text)).unwrap_or_default();
+            topics.extend(HELP_TOPICS.iter().map(|word| (*word).to_owned()));
+            topics
+        }
         // Only a help the root help lists is read, and only a verb that help lists: a Tab
         // never runs words it has not seen in a help.
         [scope, ..]
@@ -213,17 +238,20 @@ pub(super) fn read_help(args: &[&str]) -> Option<String> {
     let mut command = Command::new(exe);
     #[cfg(unix)]
     if let Some(name) = std::env::args_os().next() {
-        std::os::unix::process::CommandExt::arg0(&mut command, name);
+        command.arg0(name);
     }
-    let out = command
+    command
         .args(args)
         .arg("--help")
         .env("CMUX_CLI_STEP", "1")
         .env(HELP_READER_ENV, "1")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    read_help_output(&mut command, HELP_READ_LIMIT)
+}
+
+fn read_help_output(command: &mut Command, limit: Duration) -> Option<String> {
+    let out = command.output_within(limit).ok()?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     (out.status.success() && !text.trim().is_empty()).then_some(text)
 }
@@ -293,3 +321,7 @@ pub(super) fn options(help: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "completion_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "completion_probe_tests.rs"]
+mod probe_tests;

@@ -73,6 +73,12 @@ public struct CloudMachineIO: Sendable {
         return try await Self.run(binary, arguments: ["cloud", "api"], stdin: input, timeout: timeout, work: work)
     }
 
+    /// `cmux cloud web-session` (cmux-tui `cli/cloud_web_session.rs`): a page of the sign-in web origin opened signed in.
+    /// `input` is its request JSON (the tokens go on stdin, never in argv); its answer line back.
+    public func webSession(_ input: Data) async throws -> Data {
+        try await Self.run(binary, arguments: ["cloud", "web-session"], stdin: input, timeout: .seconds(15), work: work)
+    }
+
     /// Runs the child with `stdin` written through a pipe after launch (a file write's request is
     /// larger than a pipe buffer) and its stdout read from a pipe while it writes (``PipeOutput``; no temp file, so
     /// no new path per call for fseventsd to record). Past `timeout` the child is killed and this throws
@@ -236,6 +242,36 @@ extension CloudDaemon {
         try await machine("exec", id, ["command": command, "timeout_ms": timeoutMs], timeout: .milliseconds(timeoutMs) + .seconds(5))
     }
 
+    /// ``exec``, asked again while the machine is still coming up: the route waits for a starting machine within the
+    /// exec's own time (cmux-platform#2326), and a boot slower than that answers `vm_not_running` (or `vm_busy` during a
+    /// snapshot or resize). Rust decides each try and the bound (cmux-cloud-machine `github_setup::retry_after_ms`, op
+    /// `cloud_model_github_setup_retry`); any other refusal is thrown as it came. These refusals come before the command
+    /// runs, so each try runs it once. Set Up GitHub during boot (Leo, 2026-12-01: "expect that new VMs on creation
+    /// already have that sort of thing there").
+    public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
+        struct Ask: Encodable { var code: String, attempt: Int, elapsedMs: Int }
+        struct Wait: Decodable { var retryAfterMs: Int? }
+        let clock = ContinuousClock(), began = clock.now
+        var backoff = Backoff(initial: .seconds(2), maximum: .seconds(8), jitter: 0.1)
+        for attempt in 1..<Self.comingUpTries {
+            do {
+                return try await exec(id, command: command, timeoutMs: timeoutMs)
+            } catch let refusal as CloudAPIError {
+                let spent = began.duration(to: clock.now).components
+                let elapsedMs = Int(spent.seconds) * 1_000 + Int(spent.attoseconds / 1_000_000_000_000_000)
+                guard case .http(_, let code?, _, _, _) = refusal,
+                      CloudMachineRules().call("cloud_model_github_setup_retry", Ask(code: code, attempt: attempt, elapsedMs: elapsedMs),
+                                               as: Wait.self)?.retryAfterMs != nil else { throw refusal }
+                // concurrency-allow: an async Backoff wait suspends this task; it never blocks the main thread
+                try await backoff.wait(owner: "cloud exec while the machine comes up")
+            }
+        }
+        return try await exec(id, command: command, timeoutMs: timeoutMs)
+    }
+
+    /// The most tries ``execWhileComingUp(_:command:timeoutMs:)`` makes; Rust's time bound ends it first.
+    static let comingUpTries = 32
+
     /// Starts the desktop closure on an existing running Cloud machine: the daemon's
     /// `machine.setup_desktop` (cmux-platform's `POST /v1/cloud/machines/{id}/desktop`). The platform route
     /// performs the root-owned capability repair; the app never asks the guest shell to invent it.
@@ -290,27 +326,14 @@ extension CloudDaemon {
         return try CloudMachineRules().answer(body, as: CloudSCPEndpoint.self, context: "\(machinePath)/\(id)/ssh-endpoint")
     }
 
-    /// The team's Cloud network: the daemon's `vm.networks` (cmux-platform's `GET /v1/host/network/target`)
-    /// on a Worker machines daemon, sent as this Mac's install (`installToken`, auth `worker`; the route
-    /// refuses a Stack session), never classic Cloud. A team has one network, named by its team id (what
-    /// tunnel attach takes), with its provider mesh as `meshId`; a team with no mesh yet (404) has none.
-    public func listNetworks() async throws -> [CloudNetwork] {
-        guard !sendsStackSession, let installToken else { throw CloudAPIError.transport("the Cloud network list is a cmux API Worker route") }
-        var install = self
-        install.tokens = { (try await installToken(), "") }
-        let body = try await install.daemon("vm.networks", [:], timeout: .seconds(50), auth: "worker")
-        do {
-            return try JSONDecoder().decode([CloudNetwork].self, from: body)
-        } catch {
-            throw CloudAPIError.decoding("cloud.vm.networks: \(error)")
-        }
-    }
-
     /// Machine, file, SCP and preview calls are cmux-platform's: the sign-in daemon refuses them with a
     /// 501 before any call, never a wait on a route NEXT does not serve.
     func requireWorker(code: String = "machine.unsupported") throws {
         guard !sendsStackSession else { throw CloudAPIError.http(status: 501, code: code, message: nil) }
     }
+
+    /// The `timedOut` path of a machine operation whose bound ran out: the machine never answered (still starting, or stuck).
+    public static let machineNotAnswering = "cloud.machine.io.no_answer"
 
     /// An answer whose body is not read.
     struct Ignored: Decodable {}
@@ -335,7 +358,8 @@ extension CloudDaemon {
             // The child's own HTTP deadlines end first; this one only bounds a child that hangs.
             body = try await daemon("machine.io", args, timeout: timeout + .seconds(30))
         } catch CloudAPIError.timedOut("cloud.machine.io") {
-            throw CloudAPIError.transport("cmux did not answer; the \(op) may have run")
+            // The machine, not the network: Leo's NIGHTLY 2026-12-01 read "Check your network" on a machine stuck starting.
+            throw CloudAPIError.timedOut(Self.machineNotAnswering)
         }
         if T.self == Ignored.self, let ignored = Ignored() as? T { return ignored }
         return try CloudMachineRules().answer(body, as: T.self, context: "\(machinePath)/\(id)/\(op == "exec" ? "exec" : "fs/\(op)")")

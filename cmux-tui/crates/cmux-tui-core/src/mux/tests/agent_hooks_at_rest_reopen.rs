@@ -38,8 +38,7 @@ fn agents_at_rest_after_a_reopen_the_first_report_is_a_row_and_the_next_are_not(
     }
     let roster_before = settled(&mux).agent_roster.lock().unwrap().roster.entries.clone();
     assert_eq!(roster_before.len(), terminals.len());
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux(session, &root);
     reopened.stop_journal_maintenance();
@@ -78,7 +77,6 @@ fn agents_at_rest_after_a_reopen_the_first_report_is_a_row_and_the_next_are_not(
     }
     let roster_end = settled(&reopened).agent_roster.lock().unwrap().roster.entries.clone();
     assert_eq!(roster_end, roster_before, "the reports at rest left the roster as it was");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }

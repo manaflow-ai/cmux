@@ -1,0 +1,3 @@
+# tip compile: the whole workspace's acpmux lib test compile was SIGKILLed on the overflow switch's small label, so the
+# switch takes only the size-matched label (vars.CI_OVERFLOW_LINUX_L), never the bare vars.CI_OVERFLOW_LINUX tail (cmux#75608).
+1

@@ -93,7 +93,66 @@ pub(super) fn mint_terminal_renderer_by_terminal(
     renderer_grant::mint_by_terminal(mux, client, terminal, ttl_ms)
 }
 
-pub(super) fn resolve_terminal(mux: &Arc<Mux>, terminal_id: String) -> anyhow::Result<Value> {
+/// The host id of the terminal a `close-terminal` names: its `terminal_id`, or the terminal
+/// that `tab` shows now (`terminal-by-tab-v1`).
+pub(super) fn terminal_named(
+    mux: &Arc<Mux>,
+    terminal_id: Option<String>,
+    tab: Option<String>,
+) -> anyhow::Result<String> {
+    match (terminal_id, tab) {
+        (Some(terminal_id), None) => Ok(terminal_id),
+        (None, Some(tab)) => {
+            let placed =
+                mux.terminal_of_tab(&tab).ok_or_else(|| anyhow::anyhow!("terminal_not_found"))?;
+            let resolution = mux
+                .resolve_terminal(&placed.terminal)?
+                .ok_or_else(|| anyhow::anyhow!("terminal_not_found"))?;
+            Ok(resolution.terminal.terminal_id)
+        }
+        _ => anyhow::bail!("bad request: exactly one of terminal_id or tab"),
+    }
+}
+
+/// `resolve-terminal {tab}` (`terminal-by-tab-v1`): the record of the terminal the tab shows,
+/// with the tab's own slot as `surface` whatever the terminal does (an attach there starts a
+/// parked shell) and every tab showing that terminal as `tabs`.
+/// `terminal_not_found` for an unknown tab or one that shows no terminal; `terminal_not_started`
+/// for a terminal tab whose shell never started, which has no record to give yet.
+fn resolve_terminal_of_tab(mux: &Arc<Mux>, tab: &str) -> anyhow::Result<Value> {
+    let Some(placed) = mux.terminal_of_tab(tab) else {
+        anyhow::bail!("terminal_not_found");
+    };
+    let Some(resolution) = mux.resolve_terminal(&placed.terminal)? else {
+        anyhow::bail!("terminal_not_started");
+    };
+    let (registry_id, generation) = mux.registry_identity();
+    Ok(json!({
+        "surface": placed.surface,
+        "tabs": placed.tabs,
+        "terminal_resource_id": placed.terminal,
+        "terminal_id": resolution.terminal.terminal_id,
+        "terminal_incarnation": resolution.terminal.incarnation,
+        "workspace_key": resolution.terminal.workspace_key,
+        "lifecycle": resolution.terminal.lifecycle,
+        "launch_spec": resolution.terminal.launch_spec,
+        "exit": resolution.terminal.exit,
+        "terminal_revision": resolution.terminal_revision,
+        "registry_id": registry_id,
+        "generation": generation,
+    }))
+}
+
+pub(super) fn resolve_terminal(
+    mux: &Arc<Mux>,
+    terminal_id: Option<String>,
+    tab: Option<String>,
+) -> anyhow::Result<Value> {
+    let terminal_id = match (terminal_id, tab) {
+        (Some(terminal_id), None) => terminal_id,
+        (None, Some(tab)) => return resolve_terminal_of_tab(mux, &tab),
+        _ => anyhow::bail!("bad request: exactly one of terminal_id or tab"),
+    };
     let Some(resolution) = mux.resolve_terminal(&terminal_id)? else {
         anyhow::bail!("terminal_not_found");
     };
@@ -237,6 +296,16 @@ pub(super) fn terminal_resume_command(
         Some(command) => mux.set_terminal_resume_command(&terminal_id, command.as_deref())?,
     };
     Ok(json!({ "terminal_id": terminal_id, "command": command }))
+}
+
+/// `program-resume-records`: the OSC 7577 records of one terminal or all.
+pub(super) fn program_resume_records(
+    mux: &Arc<Mux>,
+    terminal_id: Option<String>,
+) -> anyhow::Result<Value> {
+    let records = mux.program_resume_records(terminal_id.as_deref())?;
+    let records: Vec<Value> = records.iter().map(|record| record.to_json()).collect();
+    Ok(json!({ "records": records }))
 }
 
 pub(super) fn set_terminal_keep(
@@ -657,6 +726,10 @@ fn ensure_workspace(
 #[cfg(test)]
 #[path = "create_terminal_workspace_tests.rs"]
 mod create_terminal_workspace_tests;
+
+#[cfg(test)]
+#[path = "terminal_by_tab_tests.rs"]
+mod terminal_by_tab_tests;
 
 impl Command {
     /// The commands whose reply names one terminal or view by `surface` and

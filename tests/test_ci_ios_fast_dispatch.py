@@ -91,7 +91,7 @@ class ResolveTest(unittest.TestCase):
     def test_missing_inputs_fail_without_a_call(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ("REPO", "PR", "SHA", "GH_TOKEN", "GITHUB_OUTPUT")}
         out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/ios_fast_dispatch.py"), "resolve"],
-                             env=env, capture_output=True, text=True)
+                             env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1)
         self.assertIn("::error", out.stdout)
 
@@ -219,7 +219,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("scripts/ci/ios_fast_dispatch.py resolve", step["run"])
         for path in self.jobs["resolve"]["steps"][0]["with"]["sparse-checkout"].split():
             with self.subTest(path=path):
-                self.assertTrue((ROOT / path).is_file())
+                # A listed directory is a local action the job runs (`.github/actions/ci-infra-lay`, RFD 0284): it
+                # must hold its action.yml. Every other entry is a file the resolver reads.
+                entry = ROOT / path
+                self.assertTrue((entry / "action.yml").is_file() if entry.is_dir() else entry.is_file(), path)
 
 
 if __name__ == "__main__":

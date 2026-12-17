@@ -474,3 +474,16 @@ fn archived_chats_leave_the_default_list_and_are_counted() {
     let all = render(&rows, Some(&[]), View { all: true, wide: false }, false, NOW);
     assert!(all.lines().any(|l| l.starts_with("shelved")), "{all}");
 }
+
+/// Leo: "chiefs need to be aliased/aliasable and messageable and visible to all other agent
+/// sessions". A session that names its answering session (`session.reply_to`, `reply_to.rs`) shows
+/// it beside its own name, so a reader of `ls` sees who answers for a short-lived turn session.
+#[test]
+fn a_session_that_names_its_answerer_shows_it() {
+    let tagged =
+        with(lane("optchat-6b68ac4a-1128"), json!({"tags": {"session.reply_to": "chief"}}));
+    let line = compact(&[tagged]).lines().nth(1).unwrap().to_owned();
+    assert!(line.starts_with("optchat-6b68ac4a-1128 → chief "), "{line}");
+    let plain = compact(&[lane("optchat-6b68ac4a-1128")]).lines().nth(1).unwrap().to_owned();
+    assert!(!plain.contains('→'), "{plain}");
+}
