@@ -176,12 +176,12 @@
         "key": "settings.group.agentCollate",
         "text": "Shared Agent Work"
       },
-      "note": "Settings > General > Shared Agent Work (RFD collate-agent-intents; Leo, 2026-11-30: \"cmux needs to improve and collate these too. if it's an agent app, it should be able to make agents' intents more efficient\"). On by default; read by acpmux's collate shims on every call (cmux-tui/crates/acpmux/src/collate.rs).",
+      "note": "Settings > General > Shared Agent Work (RFD collate-agent-intents; Leo, 2026-11-30: \"cmux needs to improve and collate these too. if it's an agent app, it should be able to make agents' intents more efficient\"). Off by default; read by acpmux's collate shims on every call (cmux-tui/crates/acpmux/src/collate.rs).",
       "rows": [
         {
           "key": "agents.collate.enabled",
           "name": "collateEnabled",
-          "note": "On by default: sessions acpmux starts get its collate shims first on PATH: one git fetch or ls-remote runs for every session asking the same, and whole-tree searches and history scans take turns. acpmux collate stats --by-session and acpmux info show what each session ran and was saved. ACPMUX_COLLATE=0|1 overrides it.",
+          "note": "On: sessions acpmux starts get its collate shims first on PATH: one git fetch or ls-remote runs for every session asking the same, and whole-tree searches and history scans take turns. acpmux collate stats --by-session and acpmux info show what each session ran and was saved. Off by default; ACPMUX_COLLATE=0|1 overrides it.",
           "title": {
             "key": "settings.agents.collate.enabled",
             "text": "Share Agents' Repeated Work"
@@ -191,7 +191,7 @@
             "text": "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "collate",
             "fetch",

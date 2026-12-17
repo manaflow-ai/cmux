@@ -19,24 +19,31 @@ fn git_repo() -> tempfile::TempDir {
 }
 
 #[test]
-fn the_switch_beats_the_setting_and_defaults_on() {
+fn the_switch_beats_the_setting_and_defaults_off() {
     let on = json!({"agents": {"collate": {"enabled": true}}});
     let off = json!({"agents": {"collate": {"enabled": false}}});
     assert!(enabled_with(Some(&on), None));
     assert!(!enabled_with(Some(&off), None));
     assert!(!enabled_with(Some(&on), Some("0")));
     assert!(enabled_with(None, Some("1")));
-    assert!(enabled_with(None, None), "on by default");
+    assert!(!enabled_with(None, None), "off by default");
 }
 
 #[test]
 fn a_fetch_is_keyed_by_its_repository_and_words_not_its_noise() {
     let repo = git_repo();
     let a = classify("git", &words("fetch -q origin main"), repo.path(), "git");
-    let b = classify("git", &words("fetch origin main --progress"), repo.path(), "git");
+    let b = classify(
+        "git",
+        &words("fetch origin main --progress"),
+        repo.path(),
+        "git",
+    );
     let c = classify("git", &words("fetch origin other"), repo.path(), "git");
     let (
-        Intent::Fetch { key: ka, common, .. },
+        Intent::Fetch {
+            key: ka, common, ..
+        },
         Intent::Fetch { key: kb, .. },
         Intent::Fetch { key: kc, .. },
     ) = (a, b, c)
@@ -61,7 +68,17 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
                 .success()
         )
     };
-    run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+    run(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    ]);
     let wt = repo.path().join("wt");
     run(&["worktree", "add", "-q", wt.to_str().unwrap()]);
     let key = |w: &str, at: &std::path::Path| match classify("git", &words(w), at, "git") {
@@ -71,7 +88,10 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
     let (main, _) = key("fetch origin main", repo.path());
     let (other, git_dir) = key("fetch origin main", &wt);
     assert_eq!(main, other, "a named refspec: one repository, one key");
-    assert!(git_dir.to_string_lossy().contains("worktrees"), "own FETCH_HEAD: {git_dir:?}");
+    assert!(
+        git_dir.to_string_lossy().contains("worktrees"),
+        "own FETCH_HEAD: {git_dir:?}"
+    );
     // With no refspec, a fetch's FETCH_HEAD merge marks follow the branch's upstream: branches
     // with none (an agent's own branch) share it, ...
     let (plain_main, _) = key("fetch origin", repo.path());
@@ -81,8 +101,15 @@ fn a_worktree_shares_its_main_checkouts_fetches() {
     run(&["config", "branch.wt.remote", "origin"]);
     run(&["config", "branch.wt.merge", "refs/heads/feature"]);
     let (tracking, _) = key("fetch origin", &wt);
-    assert_ne!(plain_main, tracking, "another upstream: its own FETCH_HEAD marks");
-    assert_eq!(tracking, key("fetch -q origin", &wt).0, "but shared on that upstream");
+    assert_ne!(
+        plain_main, tracking,
+        "another upstream: its own FETCH_HEAD marks"
+    );
+    assert_eq!(
+        tracking,
+        key("fetch -q origin", &wt).0,
+        "but shared on that upstream"
+    );
 }
 
 /// Ten agents' worktrees of one clone, each on its own branch tracking `origin/main` (what
@@ -117,7 +144,10 @@ fn ten_worktrees_on_their_own_branches_fetching_one_remote_within_50_ms_make_one
     let counter = r.join("count-upload-pack");
     std::fs::write(
         &counter,
-        format!("#!/bin/sh\necho x >> '{}'\nexec git-upload-pack \"$@\"\n", reads.display()),
+        format!(
+            "#!/bin/sh\necho x >> '{}'\nexec git-upload-pack \"$@\"\n",
+            reads.display()
+        ),
     )
     .unwrap();
     #[cfg(unix)]
@@ -125,27 +155,57 @@ fn ten_worktrees_on_their_own_branches_fetching_one_remote_within_50_ms_make_one
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&counter, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    git(&clone, &["config", "remote.origin.uploadpack", counter.to_str().unwrap()]);
+    git(
+        &clone,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            counter.to_str().unwrap(),
+        ],
+    );
     let wts: Vec<PathBuf> = (0..10)
         .map(|a| {
             let wt = r.join(format!("wt{a}"));
             let b = format!("agent{a}");
-            git(&clone, &["worktree", "add", "-q", "-b", &b, wt.to_str().unwrap(), "origin/main"]);
+            git(
+                &clone,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    &b,
+                    wt.to_str().unwrap(),
+                    "origin/main",
+                ],
+            );
             wt
         })
         .collect();
     // The remote moves, so the fetch has something to bring.
     git(&seed, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    git(&seed, &["push", "-q", r.join("remote.git").to_str().unwrap(), "main"]);
+    git(
+        &seed,
+        &["push", "-q", r.join("remote.git").to_str().unwrap(), "main"],
+    );
     let intents: Vec<(PathBuf, PathBuf, PathBuf, String)> = wts
         .iter()
-        .map(|wt| match classify("git", &words("fetch -q origin"), wt, "git") {
-            Intent::Fetch { common, git_dir, key } => (wt.clone(), common, git_dir, key),
-            other => panic!("{other:?}"),
-        })
+        .map(
+            |wt| match classify("git", &words("fetch -q origin"), wt, "git") {
+                Intent::Fetch {
+                    common,
+                    git_dir,
+                    key,
+                } => (wt.clone(), common, git_dir, key),
+                other => panic!("{other:?}"),
+            },
+        )
         .collect();
     for (wt, _, _, key) in &intents {
-        assert_eq!(key, &intents[0].3, "{wt:?}: one upstream, one key, whatever the branch");
+        assert_eq!(
+            key, &intents[0].3,
+            "{wt:?}: one upstream, one key, whatever the branch"
+        );
     }
     let state = r.join("state");
     std::fs::create_dir(&state).unwrap();
@@ -168,16 +228,25 @@ fn ten_worktrees_on_their_own_branches_fetching_one_remote_within_50_ms_make_one
                     &git_dir,
                     &key,
                 );
-                (code, std::fs::read_to_string(git_dir.join("FETCH_HEAD")).unwrap_or_default())
+                (
+                    code,
+                    std::fs::read_to_string(git_dir.join("FETCH_HEAD")).unwrap_or_default(),
+                )
             })
         })
         .collect();
     for h in handles {
         let (code, head) = h.join().unwrap();
         assert_eq!(code, 0);
-        assert!(head.contains("branch 'main'"), "its own FETCH_HEAD: {head:?}");
+        assert!(
+            head.contains("branch 'main'"),
+            "its own FETCH_HEAD: {head:?}"
+        );
     }
-    let n = std::fs::read_to_string(&reads).unwrap_or_default().lines().count();
+    let n = std::fs::read_to_string(&reads)
+        .unwrap_or_default()
+        .lines()
+        .count();
     assert_eq!(n, 1, "ten fetches of one remote, one read");
 }
 
@@ -226,10 +295,20 @@ fn a_fetch_that_changes_the_clone_or_reads_stdin_runs_as_asked() {
         "fetch --unshallow",
         "fetch --refetch origin",
     ] {
-        assert_eq!(classify("git", &words(w), repo.path(), "git"), Intent::Pass, "{w}");
+        assert_eq!(
+            classify("git", &words(w), repo.path(), "git"),
+            Intent::Pass,
+            "{w}"
+        );
     }
-    assert_eq!(classify("git", &words("status"), repo.path(), "git"), Intent::Pass);
-    assert_eq!(classify("git", &words("--bogus fetch"), repo.path(), "git"), Intent::Pass);
+    assert_eq!(
+        classify("git", &words("status"), repo.path(), "git"),
+        Intent::Pass
+    );
+    assert_eq!(
+        classify("git", &words("--bogus fetch"), repo.path(), "git"),
+        Intent::Pass
+    );
 }
 
 #[test]
@@ -286,24 +365,47 @@ fn a_history_key_changes_when_a_ref_tip_moves() {
         );
     };
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
-    let first = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+    let first = match classify(
+        "git",
+        &words("log --all --oneline -- src.rs"),
+        repo.path(),
+        "git",
+    ) {
         Intent::HistoryScan { key, .. } => key,
         other => panic!("{other:?}"),
     };
     git(&["commit", "-q", "--allow-empty", "-m", "two"]);
-    let second = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git")
-    {
+    let second = match classify(
+        "git",
+        &words("log --all --oneline -- src.rs"),
+        repo.path(),
+        "git",
+    ) {
         Intent::HistoryScan { key, .. } => key,
         other => panic!("{other:?}"),
     };
-    assert_ne!(first, second, "a moved ref must invalidate the history answer");
+    assert_ne!(
+        first, second,
+        "a moved ref must invalidate the history answer"
+    );
     git(&["config", "log.date", "relative"]);
-    let third = match classify("git", &words("log --all --oneline -- src.rs"), repo.path(), "git") {
+    let third = match classify(
+        "git",
+        &words("log --all --oneline -- src.rs"),
+        repo.path(),
+        "git",
+    ) {
         Intent::HistoryScan { key, .. } => key,
         other => panic!("{other:?}"),
     };
-    assert_ne!(second, third, "a changed Git config must invalidate the history answer");
-    assert_eq!(classify("git", &words("log --reflog"), repo.path(), "git"), Intent::Pass);
+    assert_ne!(
+        second, third,
+        "a changed Git config must invalidate the history answer"
+    );
+    assert_eq!(
+        classify("git", &words("log --reflog"), repo.path(), "git"),
+        Intent::Pass
+    );
 }
 
 #[test]
@@ -312,11 +414,22 @@ fn a_search_of_a_checkouts_top_is_a_scan_and_of_a_folder_in_it_is_not() {
     std::fs::create_dir(repo.path().join("src")).unwrap();
     let top = repo.path();
     // No path: the tree, unless stdin is a pipe or file (it is under the test runner).
-    assert_eq!(search_walks_tree("rg", &words("needle"), top), !stdin_is_data());
+    assert_eq!(
+        search_walks_tree("rg", &words("needle"), top),
+        !stdin_is_data()
+    );
     assert!(search_walks_tree("rg", &words("needle ."), top));
-    assert!(search_walks_tree("rg", &words("-n needle --max-depth 9 ."), top));
+    assert!(search_walks_tree(
+        "rg",
+        &words("-n needle --max-depth 9 ."),
+        top
+    ));
     assert!(!search_walks_tree("rg", &words("needle src"), top));
-    assert!(!search_walks_tree("rg", &words("needle --max-depth 2"), top));
+    assert!(!search_walks_tree(
+        "rg",
+        &words("needle --max-depth 2"),
+        top
+    ));
     assert!(!search_walks_tree("rg", &words("-e needle src"), top));
     assert!(search_walks_tree("rg", &words("--files ."), top));
     // ugrep reads only the files it names unless it recurses.
@@ -331,7 +444,10 @@ fn find_from_a_checkouts_top_is_a_scan_unless_shallow() {
     std::fs::create_dir(repo.path().join("src")).unwrap();
     let top = repo.path();
     assert!(find_walks_tree(&words(". -name x"), top));
-    assert!(find_walks_tree(&words("-name x"), top), "find reads no stdin");
+    assert!(
+        find_walks_tree(&words("-name x"), top),
+        "find reads no stdin"
+    );
     assert!(!find_walks_tree(&words(". -maxdepth 2 -name x"), top));
     assert!(!find_walks_tree(&words("src -name x"), top));
 }
@@ -353,8 +469,14 @@ fn a_kept_result_answers_only_its_key_and_when_fresh() {
     assert!(!reusable(&kept, "k", 1_500, 40_000, 30_000), "stale");
     assert!(!reusable(&kept, "other", 900, 2_100, 30_000));
     let failed = Kept { exit: 1, ..kept };
-    assert!(reusable(&failed, "k", 900, 2_100, 30_000), "a failure seen after the ask is shared");
-    assert!(!reusable(&failed, "k", 1_500, 2_500, 30_000), "an older failure is not");
+    assert!(
+        reusable(&failed, "k", 900, 2_100, 30_000),
+        "a failure seen after the ask is shared"
+    );
+    assert!(
+        !reusable(&failed, "k", 1_500, 2_500, 30_000),
+        "an older failure is not"
+    );
 }
 
 #[test]
@@ -410,7 +532,16 @@ fn a_ttl_of_zero_shares_only_a_run_in_flight() {
         (0, Vec::new(), Vec::new())
     };
     for _ in 0..3 {
-        single_read(d, "fetch", &d.join("l"), &d.join("k"), "key", 0, &run, &|| None);
+        single_read(
+            d,
+            "fetch",
+            &d.join("l"),
+            &d.join("k"),
+            "key",
+            0,
+            &run,
+            &|| None,
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(runs.load(Ordering::SeqCst), 3);
@@ -451,7 +582,10 @@ fn the_git_shim_starts_acpmux_only_for_its_subcommands() {
     let run = |args: &[&str], env: &[(&str, &str)]| {
         let out = std::process::Command::new(shims.join("git"))
             .args(args)
-            .env("PATH", format!("{}:{}:/usr/bin:/bin", shims.display(), bin_dir.display()))
+            .env(
+                "PATH",
+                format!("{}:{}:/usr/bin:/bin", shims.display(), bin_dir.display()),
+            )
             .env_remove(DONE_ENV)
             .env_remove(KILL_ENV)
             .envs(env.iter().copied())
@@ -468,14 +602,26 @@ fn the_git_shim_starts_acpmux_only_for_its_subcommands() {
         run(&["-C", "x", "ls-remote"], &[]),
         "acpmux run-vm --shim collate-git -- -C x ls-remote\n"
     );
-    assert_eq!(run(&["fetch", "origin"], &[(KILL_ENV, "0")]), "git fetch origin\n");
-    assert_eq!(run(&["fetch", "origin"], &[(DONE_ENV, "1")]), "git fetch origin\n");
+    assert_eq!(
+        run(&["fetch", "origin"], &[(KILL_ENV, "0")]),
+        "git fetch origin\n"
+    );
+    assert_eq!(
+        run(&["fetch", "origin"], &[(DONE_ENV, "1")]),
+        "git fetch origin\n"
+    );
 }
 
 #[test]
 fn every_shimmed_git_word_is_one_classify_reads() {
     for w in GIT_WORDS {
-        assert!(matches!(*w, "fetch" | "ls-remote" | "log" | "rev-list" | "whatchanged"), "{w}");
+        assert!(
+            matches!(
+                *w,
+                "fetch" | "ls-remote" | "log" | "rev-list" | "whatchanged"
+            ),
+            "{w}"
+        );
     }
 }
 
@@ -492,19 +638,36 @@ fn each_session_sees_what_it_ran_and_what_another_saved_it() {
     let all = stats_by_session(&rows, 10, None);
     let a = &all["a"];
     assert_eq!(
-        (a["requested"].as_u64(), a["executed"].as_u64(), a["saved"].as_u64()),
+        (
+            a["requested"].as_u64(),
+            a["executed"].as_u64(),
+            a["saved"].as_u64()
+        ),
         (Some(1), Some(1), Some(0))
     );
-    assert_eq!((a["runMs"].as_u64(), a["cpuMs"].as_u64()), (Some(900), Some(40)));
+    assert_eq!(
+        (a["runMs"].as_u64(), a["cpuMs"].as_u64()),
+        (Some(900), Some(40))
+    );
     let b = &all["b"];
     assert_eq!(
-        (b["requested"].as_u64(), b["executed"].as_u64(), b["saved"].as_u64()),
+        (
+            b["requested"].as_u64(),
+            b["executed"].as_u64(),
+            b["saved"].as_u64()
+        ),
         (Some(3), Some(1), Some(2))
     );
-    assert_eq!((b["shared"].as_u64(), b["cached"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(
+        (b["shared"].as_u64(), b["cached"].as_u64()),
+        (Some(1), Some(1))
+    );
     assert_eq!(b["waitMs"].as_u64(), Some(1181));
     // A saved call's run cost is the other session's, not this one's.
-    assert_eq!((b["runMs"].as_u64(), b["cpuMs"].as_u64()), (Some(2000), Some(1500)));
+    assert_eq!(
+        (b["runMs"].as_u64(), b["cpuMs"].as_u64()),
+        (Some(2000), Some(1500))
+    );
     assert_eq!(b["byKind"]["fetch"].as_u64(), Some(1));
     assert_eq!(b["byKind"]["scan"].as_u64(), Some(1));
     // A call from no acpmux session is counted under "-".
@@ -519,7 +682,10 @@ fn the_ledger_reads_one_sessions_rows_from_both_files() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("ledger.1.jsonl"),
-        format!("{}\n", json!({"kind": "fetch", "outcome": "ran", "session": "s-1", "atMs": 1})),
+        format!(
+            "{}\n",
+            json!({"kind": "fetch", "outcome": "ran", "session": "s-1", "atMs": 1})
+        ),
     )
     .unwrap();
     std::fs::write(
@@ -552,7 +718,10 @@ fn scan_caps_take_the_switch_then_the_setting_then_the_default() {
 
 #[test]
 fn a_run_records_its_cpu_when_known() {
-    assert_eq!(with_cpu(json!({"k": 1}), Some(7))["cpuMs"].as_u64(), Some(7));
+    assert_eq!(
+        with_cpu(json!({"k": 1}), Some(7))["cpuMs"].as_u64(),
+        Some(7)
+    );
     assert!(with_cpu(json!({"k": 1}), None).get("cpuMs").is_none());
     #[cfg(unix)]
     {

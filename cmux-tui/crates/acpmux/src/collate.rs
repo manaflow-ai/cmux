@@ -59,7 +59,7 @@
 //! session's own as `collate` while the feature is on. [`SETTING_SCAN_SLOTS`] and
 //! [`SETTING_SCAN_CPU`] cap the scan budget from Settings; the environment variables beat them.
 //!
-//! On by default; `agents.collate.enabled` can turn it off. [`KILL_ENV`] `0` turns it off and `1`
+//! Off by default; `agents.collate.enabled` turns it on. [`KILL_ENV`] `0` turns it off and `1`
 //! on, over the setting, also for shims already on a running session's `PATH`. Fails open: any
 //! error of its own runs the command as asked.
 
@@ -83,7 +83,7 @@ pub const SUBCOMMAND: &str = "collate";
 /// A shim runs `acpmux run-vm --shim collate-PROGRAM -- ARGS`: the exec router's shim entry, which
 /// hands a program with this prefix to [`shim_main`].
 pub const SHIM_PREFIX: &str = "collate-";
-/// The setting that keeps it on (on unless explicitly `false`).
+/// The setting that turns it on (off unless explicitly `true`).
 pub const SETTING_ENABLED: &str = "agents.collate.enabled";
 /// The switch, over the setting: `0` (or `false`, `off`, `no`) off, `1` (or `true`, `on`, `yes`) on.
 pub const KILL_ENV: &str = "ACPMUX_COLLATE";
@@ -142,7 +142,7 @@ pub(crate) fn enabled_with(doc: Option<&Value>, env: Option<&str>) -> bool {
     }
     doc.and_then(|d| crate::user_settings::value(d, SETTING_ENABLED))
         .and_then(|v| v.as_bool())
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 /// Whether the feature is on now.
@@ -297,9 +297,13 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
         return pass(&real_s, args, &path_env);
     }
     match intent {
-        Intent::Fetch { common, git_dir, key } => {
-            fetch(&dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key)
-        }
+        Intent::Fetch {
+            common,
+            git_dir,
+            key,
+        } => fetch(
+            &dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key,
+        ),
         Intent::LsRemote { key } => ls_remote(&dir, &real_s, args, &cwd, &path_env, &key),
         Intent::HistoryScan { common, key } => {
             history(&dir, &real_s, args, &cwd, &path_env, &common, &key)
@@ -336,8 +340,12 @@ pub fn cli_main(words: &[String]) -> anyhow::Result<()> {
     match words.first().map(String::as_str) {
         Some("stats") | None => {
             let json_out = words.iter().any(|w| w == "--json");
-            let value_of =
-                |flag: &str| words.iter().position(|w| w == flag).and_then(|i| words.get(i + 1));
+            let value_of = |flag: &str| {
+                words
+                    .iter()
+                    .position(|w| w == flag)
+                    .and_then(|i| words.get(i + 1))
+            };
             let since = value_of("--since-s").and_then(|v| v.parse().ok());
             let session = value_of("--session").map(String::as_str);
             if session.is_some() || words.iter().any(|w| w == "--by-session") {
@@ -405,7 +413,11 @@ fn pass(program: &str, args: &[String], path_env: &str) -> i32 {
     }
     #[cfg(not(unix))]
     {
-        match cmux_process::Command::new(program).args(args).env("PATH", path_env).status() {
+        match cmux_process::Command::new(program)
+            .args(args)
+            .env("PATH", path_env)
+            .status()
+        {
             Ok(s) => s.code().unwrap_or(1),
             Err(_) => 127,
         }
