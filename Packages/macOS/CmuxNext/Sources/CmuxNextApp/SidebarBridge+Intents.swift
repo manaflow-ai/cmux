@@ -32,9 +32,7 @@ extension SidebarBridge {
             if !moved { resync() }
             return
         }
-        // A group made empty that the person names stays (classic's New Empty Workspace Group), on either store.
-        if case let .renameGroup(group, name) = intent, !name.trimmingCharacters(in: .whitespaces).isEmpty { groupEditor.explicit.remove(.init(rawValue: SidebarDocStore.personalGroupID(item: group.rawValue))) }
-        if services.sidebarDoc.handle(intent, bridge: self) { return }
+        groupFlow.keepIfNamed(intent); if services.sidebarDoc.handle(intent, bridge: self) { return } // before either store
         // A section's collapse is window view state (sidebar snapshot), never a daemon command.
         if case .toggleCollapse(.section) = intent {
             model.apply(intent)

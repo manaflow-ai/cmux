@@ -74,12 +74,13 @@ struct SidebarGroupFlow {
         if bridge.container.editingGroup != id { editorEnded(pending) }
     }
 
-    /// A group's name editor closed: a group made empty goes if it still is.
+    /// A group's name editor closed: a group made empty goes if it still is. One the person named stays (`keepIfNamed`).
     func editorEnded(_ group: WorkspaceGroupID) {
         guard editor.explicit.remove(group) != nil else { return }
         let bridge = bridge
         bridge.life.deleteIfEmpty(group, failed: bridge.saveFailed(.ungroup(CmuxNextSidebar.GroupID(group.rawValue))))
     }
+    func keepIfNamed(_ intent: SidebarIntent) { if case let .renameGroup(g, name) = intent, !name.trimmingCharacters(in: .whitespaces).isEmpty { editor.explicit.remove(.init(rawValue: SidebarDocStore.personalGroupID(item: g.rawValue))) } }
 
     // MARK: Organization intents that end groups
 

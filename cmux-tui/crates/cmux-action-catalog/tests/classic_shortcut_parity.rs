@@ -45,7 +45,9 @@ fn default_keys(id: &str) -> Vec<Stroke> {
     let action = cmux_action_catalog::find(id).unwrap_or_else(|| panic!("{id} is not an action"));
     let mut keys: Vec<Stroke> = action.default_shortcut.iter().map(of).collect();
     // A binding's keys are a sequence; a one-key binding is the key itself.
-    keys.extend(action.default_aliases().into_iter().filter(|b| b.keys.len() == 1).map(|b| of(&b.keys[0])));
+    keys.extend(
+        action.default_aliases().into_iter().filter(|b| b.keys.len() == 1).map(|b| of(&b.keys[0])),
+    );
     keys
 }
 
@@ -97,13 +99,41 @@ const KEPT: &[(&str, &str, &str)] = &[
 
 /// Classic keys NEXT gives another action on purpose: classic action, its key, and why.
 const MOVED: &[(&str, &str, &str)] = &[
-    ("newSurface", "cmd+t", "Cmd-T opens the New Tab page (newTab.default); New Terminal Tab is Ctrl-`"),
-    ("newCloudWorkspace", "cmd+y", "Cmd-Y is the browser's History; New Cloud Workspace is Shift-Cmd-Y"),
-    ("newCloudMachine", "shift+cmd+y", "Shift-Cmd-Y went to New Cloud Workspace, the one people make"),
-    ("newLocalWorkspace", "ctrl+opt+cmd+n", "Ctrl-Opt-Cmd-N makes a space (space.new); Cmd-N is the local workspace"),
-    ("focusHistoryBack", "cmd+[", "Cmd-[ and Cmd-] are Back/Forward and tab cycling; history is Opt-Cmd-, and Opt-Cmd-."),
-    ("focusHistoryForward", "cmd+]", "Cmd-[ and Cmd-] are Back/Forward and tab cycling; history is Opt-Cmd-, and Opt-Cmd-."),
-    ("splitBrowserRight", "opt+cmd+d", "macOS takes Opt-Cmd-D (show or hide the Dock); NEXT uses Opt-Cmd-X"),
+    (
+        "newSurface",
+        "cmd+t",
+        "Cmd-T opens the New Tab page (newTab.default); New Terminal Tab is Ctrl-`",
+    ),
+    (
+        "newCloudWorkspace",
+        "cmd+y",
+        "Cmd-Y is the browser's History; New Cloud Workspace is Shift-Cmd-Y",
+    ),
+    (
+        "newCloudMachine",
+        "shift+cmd+y",
+        "Shift-Cmd-Y went to New Cloud Workspace, the one people make",
+    ),
+    (
+        "newLocalWorkspace",
+        "ctrl+opt+cmd+n",
+        "Ctrl-Opt-Cmd-N makes a space (space.new); Cmd-N is the local workspace",
+    ),
+    (
+        "focusHistoryBack",
+        "cmd+[",
+        "Cmd-[ and Cmd-] are Back/Forward and tab cycling; history is Opt-Cmd-, and Opt-Cmd-.",
+    ),
+    (
+        "focusHistoryForward",
+        "cmd+]",
+        "Cmd-[ and Cmd-] are Back/Forward and tab cycling; history is Opt-Cmd-, and Opt-Cmd-.",
+    ),
+    (
+        "splitBrowserRight",
+        "opt+cmd+d",
+        "macOS takes Opt-Cmd-D (show or hide the Dock); NEXT uses Opt-Cmd-X",
+    ),
     ("splitBrowserDown", "shift+opt+cmd+d", "next to Opt-Cmd-D's move; NEXT uses Shift-Opt-Cmd-X"),
     ("showWindowHints", "cmd+j", "Cmd-J leads NEXT's two-key chords"),
     ("switchRightSidebarToFiles", "ctrl+1", "Ctrl-1 to Ctrl-9 select a tab by number in NEXT"),
@@ -117,7 +147,10 @@ fn classic_default_keys_for_windows_workspaces_groups_tabs_and_splits_are_kept()
     let mut drifted = Vec::new();
     for &(classic, key, id) in KEPT {
         if !default_keys(id).contains(&parse(key)) {
-            drifted.push(format!("{classic} ({key}) is not a default key of {id}: {:?}", default_keys(id)));
+            drifted.push(format!(
+                "{classic} ({key}) is not a default key of {id}: {:?}",
+                default_keys(id)
+            ));
         }
     }
     assert!(
