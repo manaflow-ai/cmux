@@ -1977,6 +1977,13 @@ public final class AgentChatStore {
         return turns[..<edge]
     }
 
+    /// The chat's newest turns, held in memory below the reader's window while newer turns are on disk
+    /// (what `collapseToNewest` makes the list); empty when the window reaches them.
+    public var newestTurns: ArraySlice<AgentTurn> {
+        guard let edge = newerEdge else { return [] }
+        return turns[edge...]
+    }
+
     /// Moves the turns more than `keeping` below `reader` (the last turn the reader sees) to
     /// disk, short of the newest ones. Scrolling down brings them back (`loadNewer`).
     @discardableResult

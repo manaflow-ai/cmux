@@ -185,6 +185,13 @@ public final class ImportSuggestionsCenter {
         "terminal.iterm2": "com.googlecode.iterm2", "terminal.ghostty": "com.mitchellh.ghostty", "cmux.classic": "com.cmuxterm.app",
     ]
 
+    /// Classic cmux left workspaces that are not here yet and its card is not dismissed: Home's first-run panel
+    /// offers Import Workspaces from Classic cmux while this holds (an upgrade never shows an empty list without it).
+    public var offersClassicWorkspaces: Bool {
+        list().cards.contains { $0.id == "cmux.classic" && !$0.dismissed }
+            && findings.contains { $0.id == "cmux.classic" && $0.count != 0 }
+    }
+
     /// The cards Settings › Import lists now; empty while the cards are off.
     public func list() -> ImportCardList {
         guard isEnabled else { return .empty }

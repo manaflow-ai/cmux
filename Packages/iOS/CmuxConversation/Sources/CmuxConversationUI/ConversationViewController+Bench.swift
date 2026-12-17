@@ -198,6 +198,21 @@ extension ConversationViewController {
     /// Whether the store's window holds the newest message.
     public var benchIsAtNewest: Bool { store.isAtNewest }
 
+    /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`, which asks
+    /// the delegate and starts the scroll to the top), so a bench can tap faster than XCUITest, which waits for the app
+    /// to go idle before each tap (about 0.4 s apart). Whether UIKit started a scroll.
+    @discardableResult
+    public func benchStatusBarTap() -> Bool {
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        if collectionView.responds(to: selector), let method = class_getInstanceMethod(UIScrollView.self, selector) {
+            typealias Tap = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            return unsafeBitCast(method_getImplementation(method), to: Tap.self)(collectionView, selector, true)
+        }
+        guard collectionView.scrollsToTop, scrollViewShouldScrollToTop(collectionView) else { return false }
+        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: true)
+        return true
+    }
+
     /// Scrolls by `screens` viewports (negative: toward older messages), as a scripted reader:
     /// the bottom pin follows where the scroll ends, as it does after a finger's.
     public func benchScroll(byScreens screens: CGFloat, animated: Bool) {

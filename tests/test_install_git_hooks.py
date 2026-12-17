@@ -2280,7 +2280,7 @@ mkdir -p node_modules/.bin
         rule.write_text("RULE = 'from the working tree'\n")
         return old, new
 
-    # 2026-11-10: about nine agents' pre-push hooks ran at once on one Mac (load average 300-770); every gate ran
+    # 2026-11-10: about nine agents' pre-push hooks ran at once on one Mac (CPU saturated); every gate ran
     # past its limit and no push finished. The hook now takes a turn: CMUX_PREPUSH_SLOTS at once on the Mac.
     def queued_hooks(self, count, **settings):
         """Run COUNT installed pre-push hooks at once, each with a web lint that takes 0.5 s and writes when it
@@ -2421,7 +2421,7 @@ mkdir -p node_modules/.bin
         head = self.commit_all("a commit to push")
 
         def push():  # the same refs each time, to the canonical remote, so the refresh runs
-            pushed = self.push_hook(hook, head, url=self.CANONICAL, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+            pushed = self.push_hook(hook, head, url=self.CANONICAL, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
             self.assertEqual(pushed.returncode, 0, pushed.stderr)
             return pushed.stderr
 
@@ -2461,7 +2461,7 @@ mkdir -p node_modules/.bin
         # clone-local extra (it runs between the two) stands in for it here, with the link left as it was: each call
         # logs itself, and the first call after the test arms it rewrites the gate.
         hook, log, head = self.stub_checks()
-        settings = dict(CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        settings = dict(CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         gate, armed = hook.parent / "cmux_next_prepush_gate.py", self.root / "armed"
         calls, extra = self.root / "extra-calls", self.root / "rewrite-the-gate"
         extra.write_text(f"#!/bin/sh\necho call >> {shlex.quote(str(calls))}\n"
@@ -2501,20 +2501,20 @@ mkdir -p node_modules/.bin
 
     def test_a_loaded_host_leaves_the_ci_layers_to_ci_and_its_pass_answers_only_a_loaded_run(self):
         hook, log, head = self.stub_checks()
-        loaded = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000")
+        loaded = self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100")
         self.assertEqual(loaded.returncode, 0, loaded.stderr)
         gate_runs = [line for line in self.runs(log) if line.startswith("cmux_next_prepush_gate.py")]
         self.assertEqual(len(gate_runs), 1)
         self.assertIn("--defer-ci-layers", gate_runs[0])
-        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000").returncode, 0)
+        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100").returncode, 0)
         self.assertEqual(len(self.runs(log)), 2, "a loaded retry of a loaded pass ran the checks again")
-        idle = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        idle = self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         self.assertEqual(idle.returncode, 0, idle.stderr)
         gate_runs = [line for line in self.runs(log) if line.startswith("cmux_next_prepush_gate.py")]
         self.assertEqual(len(gate_runs), 2, "an idle run must run the layers the loaded pass left to CI")
         self.assertNotIn("--defer-ci-layers", gate_runs[1])
         # The idle run's full pass answers a loaded run too.
-        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000").returncode, 0)
+        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100").returncode, 0)
         self.assertEqual(len(self.runs(log)), 4)
 
     def test_pre_push_refreshes_a_stale_checks_copy_from_the_fetched_feat_cmux_next(self):

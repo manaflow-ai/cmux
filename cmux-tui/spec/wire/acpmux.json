@@ -307,6 +307,7 @@
     "method:_acpmux/register",
     "method:_acpmux/registry",
     "method:_acpmux/reload_config",
+    "method:_acpmux/remote.circuit",
     "method:_acpmux/report",
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",

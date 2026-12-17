@@ -148,12 +148,6 @@ enum OnboardingHandlers {
 enum ClassicImportStrings {
     /// The classic app that saves under `bundle` (a classic bundle id), as its Dock names it.
     static func appName(_ bundle: String) -> String { ClassicImportPreviewStrings.appName(bundle) }
-    /// The first launch's toast when cmux-next already had workspaces, so classic's were only recorded.
-    static var inUseBefore: String {
-        String(localized: "classicImport.toast.inUseBefore",
-               defaultValue: "Classic cmux workspaces weren’t imported because this app already had its own. Import them any time from Settings › Import.",
-               bundle: .module.inAppLanguage)
-    }
     /// The first launch's toast when the classic app named `app` is open, so nothing came over.
     static func classicOpen(_ app: String) -> String {
         let format = String(localized: "classicImport.toast.classicOpen",
