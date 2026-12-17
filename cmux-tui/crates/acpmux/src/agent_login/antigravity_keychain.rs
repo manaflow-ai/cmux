@@ -113,8 +113,35 @@ fn antigravity_private_keychain_only_login_and_disconnect() {
         );
         assert!(super::signed_in_at(super::Agent::Antigravity, path));
     }
+    // google_account::signed_in, harness_health::agent_files::auth and auth_fingerprint must
+    // also recognize the private keychain-only login without touching the person's own keychain.
+    let mut scoped_env = std::collections::BTreeMap::new();
+    scoped_env.insert("HOME".into(), person.display().to_string());
+    scoped_env.insert("GEMINI_HOME".into(), store.display().to_string());
+    let cli = super::Cli { env: scoped_env.clone(), ..super::Cli::default() };
+    assert!(super::google_account::signed_in(&cli, super::Agent::Antigravity, &store));
+    assert_eq!(
+        crate::harness_health::agent_files::file_auth("antigravity", "agy", &scoped_env)
+            .map(|(a, _)| a),
+        Some(crate::harness_health::Auth::SignedIn)
+    );
+    let fp_store = crate::harness_health::agent_files::auth_fingerprint("antigravity", &scoped_env);
+    let mut other_env = scoped_env.clone();
+    other_env.insert("GEMINI_HOME".into(), other.display().to_string());
+    let fp_other = crate::harness_health::agent_files::auth_fingerprint("antigravity", &other_env);
+    assert_ne!(
+        fp_store, fp_other,
+        "two keychain-only accounts must have distinct auth fingerprints"
+    );
+
     super::antigravity::sign_out_in(&super::Cli::default(), Some(&store)).unwrap();
     assert!(!super::signed_in_at(super::Agent::Antigravity, &store));
+    assert!(!super::google_account::signed_in(&cli, super::Agent::Antigravity, &store));
+    assert_ne!(
+        crate::harness_health::agent_files::file_auth("antigravity", "agy", &scoped_env)
+            .map(|(a, _)| a),
+        Some(crate::harness_health::Auth::SignedIn)
+    );
     assert!(present(&other));
     assert!(!present(&person.join(".gemini")));
 }

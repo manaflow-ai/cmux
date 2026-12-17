@@ -19,6 +19,19 @@ import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { boundFamilyRoutes } from "./signIn";
 import type { HarnessChoice } from "./modelPickerModel";
 import {
+  addAccountEntry,
+  canAddAnotherAccount,
+  isEmailLike,
+  removeAccountEntry,
+  resolveBuiltinAccountDisplay,
+  resolveRouteAccountDisplay,
+  signOutAccountEntry,
+  switchActiveAccount,
+  type MultiAccountStoreState,
+  type PickerAccountEntry,
+} from "./modelPickerAccountsState";
+import { mergePickerAccounts } from "./chatAccounts";
+import {
   classifyPickerUnavailable,
   hasSignedInEvidence,
   isAlternateLaunchTab,
@@ -808,6 +821,228 @@ describe("model picker signup / connect millisecond regression matrix", () => {
     } finally {
       resetHarnessSetupForTests();
     }
+  });
+});
+
+describe("Model Picker multi-account & crossed-streams matrix", () => {
+  const PROVIDERS = [
+    { id: "antigravity", family: "antigravity", supportsAddAccount: true },
+    { id: "claude", family: "claude", supportsAddAccount: true },
+    { id: "codex", family: "codex", supportsAddAccount: true },
+    { id: "gemini", family: "gemini", supportsAddAccount: false },
+    { id: "cursor", family: "cursor", supportsAddAccount: false },
+    { id: "opencode", family: "opencode", supportsAddAccount: false },
+    { id: "copilot", family: "copilot", supportsAddAccount: false },
+    { id: "github-copilot", family: "github-copilot", supportsAddAccount: false },
+    { id: "openrouter", family: "openrouter", supportsAddAccount: false },
+  ] as const;
+
+  const ACCOUNT_COUNTS = [0, 1, 2, 3, 4] as const;
+  const CONDITION_MODES = ["healthy", "expired", "offline"] as const;
+
+  function makeState(
+    provider: (typeof PROVIDERS)[number],
+    count: number,
+    mode: (typeof CONDITION_MODES)[number],
+  ): MultiAccountStoreState {
+    const accounts: PickerAccountEntry[] = Array.from({ length: count }, (_, idx) => ({
+      id: idx === 0 ? `${provider.id}-login` : `${provider.id}-${idx + 1}`,
+      provider: provider.id,
+      email: `acct${idx + 1}@${provider.id}.example.com`,
+      kind: idx === 0 ? "builtin" : "direct-subscription",
+      signedIn: true,
+      expired: mode === "expired" && idx === 0,
+      offline: mode === "offline" && idx === 0,
+    }));
+    return {
+      provider: provider.id,
+      accounts,
+      activeId: accounts[0]?.id,
+      supportsAddAccount: provider.supportsAddAccount,
+    };
+  }
+
+  test("covers every provider x account count x condition x lifecycle operation without clobbering or crossing streams", () => {
+    let cases = 0;
+
+    for (const provider of PROVIDERS) {
+      for (const count of ACCOUNT_COUNTS) {
+        for (const mode of CONDITION_MODES) {
+          const initial = makeState(provider, count, mode);
+
+          // 1. Add-account CTA visibility matches provider support across every count (0..4)
+          expect(canAddAnotherAccount(initial)).toBe(provider.supportsAddAccount);
+          cases++;
+
+          // 2. Adding a distinct account never clobbers prior accounts
+          const addedEntry: PickerAccountEntry = {
+            id: `${provider.id}-added`,
+            provider: provider.id,
+            email: `fresh-${count}@${provider.id}.example.com`,
+            kind: "direct-subscription",
+            signedIn: true,
+          };
+          const afterAdd = addAccountEntry(initial, addedEntry);
+          if (provider.supportsAddAccount) {
+            expect(afterAdd.added).toBe(true);
+            expect(afterAdd.state.accounts).toHaveLength(count + 1);
+            for (const prev of initial.accounts) {
+              expect(afterAdd.state.accounts.find((a) => a.id === prev.id)?.email).toBe(prev.email);
+            }
+          } else {
+            expect(afterAdd.added).toBe(false);
+            expect(afterAdd.reason).toBe("unsupported");
+            expect(afterAdd.state.accounts).toHaveLength(count);
+          }
+          cases++;
+
+          // 3. Duplicate email (case-insensitive) is rejected without mutating existing rows
+          if (provider.supportsAddAccount && afterAdd.state.accounts.length > 0) {
+            const first = afterAdd.state.accounts[0]!;
+            const dup = addAccountEntry(afterAdd.state, {
+              ...addedEntry,
+              id: `${provider.id}-dup`,
+              email: first.email!.toUpperCase(),
+            });
+            expect(dup.added).toBe(false);
+            expect(dup.reason).toBe("duplicate_email");
+            expect(dup.state.accounts).toHaveLength(afterAdd.state.accounts.length);
+          }
+          cases++;
+
+          // 4. Switching active account preserves every account's own identity & credentials
+          for (const target of afterAdd.state.accounts) {
+            const switched = switchActiveAccount(afterAdd.state, target.id);
+            expect(switched.activeId).toBe(target.id);
+            expect(switched.accounts.map((a) => a.email)).toEqual(afterAdd.state.accounts.map((a) => a.email));
+            cases++;
+          }
+
+          // 5. Removing non-active account keeps active account intact
+          if (afterAdd.state.accounts.length >= 2) {
+            const nonActive = afterAdd.state.accounts.find((a) => a.id !== afterAdd.state.activeId)!;
+            const removed = removeAccountEntry(afterAdd.state, nonActive.id);
+            expect(removed.activeId).toBe(afterAdd.state.activeId);
+            expect(removed.accounts.some((a) => a.id === nonActive.id)).toBe(false);
+            cases++;
+          }
+
+          // 6. Removing active account falls back cleanly to a remaining signed-in account (or undefined)
+          if (afterAdd.state.activeId) {
+            const removedActive = removeAccountEntry(afterAdd.state, afterAdd.state.activeId);
+            expect(removedActive.accounts).toHaveLength(afterAdd.state.accounts.length - 1);
+            if (removedActive.accounts.length > 0) {
+              expect(removedActive.accounts.some((a) => a.id === removedActive.activeId)).toBe(true);
+            } else {
+              expect(removedActive.activeId).toBeUndefined();
+            }
+            cases++;
+          }
+
+          // 7. Signing out an account clears only that account's signedIn state
+          if (afterAdd.state.accounts.length > 0) {
+            const target = afterAdd.state.accounts[0]!;
+            const signedOut = signOutAccountEntry(afterAdd.state, target.id);
+            expect(signedOut.accounts.find((a) => a.id === target.id)?.signedIn).toBe(false);
+            for (const other of afterAdd.state.accounts.slice(1)) {
+              expect(signedOut.accounts.find((a) => a.id === other.id)?.signedIn).toBe(true);
+            }
+            cases++;
+          }
+
+          // 8. Picker account grouping keeps distinct emails as distinct rows (zero silent merge)
+          if (count >= 1) {
+            const builtinEmail = initial.accounts[0]!.email!;
+            const routeAccounts = initial.accounts.slice(1).map((a) => ({
+              id: a.id,
+              name: `${provider.id} ${a.id}`,
+              kind: "direct-subscription",
+              email: a.email,
+            }));
+            const groups = mergePickerAccounts({
+              list: {
+                family: provider.family,
+                active: routeAccounts[0]?.id,
+                scope: "chat",
+                accounts: routeAccounts,
+                builtins: { [provider.family]: { signedIn: true, email: builtinEmail } },
+              },
+              scope: provider.family,
+              accountEmails: {},
+              builtinEmail,
+              builtinSignedIn: true,
+              includeBuiltin: true,
+            });
+            expect(groups).toHaveLength(count);
+            const emails = groups.map((g) => g.email?.toLowerCase());
+            expect(new Set(emails).size).toBe(count);
+            cases++;
+          }
+        }
+      }
+    }
+
+    // 9. Exhaustive crossed-streams display invariant matrix (never two distinct emails in one row)
+    const EMAILS = [undefined, "alpha@example.com", "beta@example.com", "ALPHA@example.com"] as const;
+    const SIGN_INS = [
+      undefined,
+      "alpha@example.com",
+      "beta@example.com",
+      "gamma@example.com (Google account)",
+      "Pro plan",
+    ] as const;
+    const CUSTOM_LABELS = [undefined, "Personal", "Work", "beta@example.com", "alpha@example.com"] as const;
+    const KINDS = [undefined, "API key", "Setup token"] as const;
+
+    for (const email of EMAILS) {
+      for (const signIn of SIGN_INS) {
+        for (const customLabel of CUSTOM_LABELS) {
+          const builtin = resolveBuiltinAccountDisplay({
+            customLabel,
+            email,
+            signIn,
+            fallbackName: "CLI login",
+          });
+          // Never render two different emails as title + subtitle in one row
+          if (isEmailLike(builtin.name) && builtin.detail) {
+            expect(isEmailLike(builtin.detail)).toBe(false);
+            expect(builtin.detail.toLowerCase()).not.toContain("@");
+          }
+          // Never repeat the exact same identity in title & subtitle
+          if (builtin.detail) {
+            expect(builtin.name.trim().toLowerCase()).not.toBe(builtin.detail.trim().toLowerCase());
+          }
+          // Non-email nickname keeps live email as subtitle
+          if (customLabel === "Personal" && email) {
+            expect(builtin.name).toBe("Personal");
+            expect(builtin.detail).toBe(email);
+          }
+          cases++;
+        }
+      }
+    }
+
+    for (const email of EMAILS) {
+      for (const customLabel of CUSTOM_LABELS) {
+        for (const kindLabel of KINDS) {
+          const route = resolveRouteAccountDisplay({
+            defaultLabel: email ?? "Antigravity 2",
+            customLabel,
+            email,
+            kindLabel,
+          });
+          if (isEmailLike(route.name) && route.detail) {
+            expect(isEmailLike(route.detail)).toBe(false);
+          }
+          if (route.detail) {
+            expect(route.name.trim().toLowerCase()).not.toBe(route.detail.trim().toLowerCase());
+          }
+          cases++;
+        }
+      }
+    }
+
+    expect(cases).toBeGreaterThanOrEqual(1000);
   });
 });
 
