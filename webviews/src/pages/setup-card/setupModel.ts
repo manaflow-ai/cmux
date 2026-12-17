@@ -28,7 +28,8 @@ export interface SetupState {
    * 1970); `running`: that app is still open, so this is its autosave; `resumes`: importing reconnects saved
    * SSH hosts or resumes saved agent chats. */
   classic: {
-    workspaces: number;
+    /** Null: cmux has not read classic's files yet (the launch asks consent first), so the row asks that consent. */
+    workspaces: number | null;
     app: string;
     savedAt: number;
     running?: boolean;
@@ -123,18 +124,22 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
               ? t("home.setup.classic.failed")
               : answered === "declined"
                 ? t("home.setup.classic.declined")
-                : running
-                  ? format("home.setup.classic.open", app, saved)
-                  : format(
-                      "home.setup.classic.detail",
-                      intl.NumberFormat(strings.language).format(workspaces),
-                      app,
-                      saved,
-                    ),
+                : workspaces === null
+                  ? t("home.setup.classic.consent")
+                  : running
+                    ? format("home.setup.classic.open", app, saved)
+                    : format(
+                        "home.setup.classic.detail",
+                        intl.NumberFormat(strings.language).format(workspaces),
+                        app,
+                        saved,
+                      ),
       // Skip is a No the migration keeps (later launches don't ask; Settings › Import still brings them), so
       // the row says what Import also does before the person presses it, as the classic import dialog did.
       ...(answered === undefined && {
-        ...(resumes && { note: t("home.setup.classic.resumes") }),
+        ...(workspaces === null
+          ? { note: t("home.setup.classic.consentEffects") }
+          : resumes && { note: t("home.setup.classic.resumes") }),
         action: { label: t("home.setup.import"), run: { kind: "importClassic" } as const },
         secondary: { label: t("home.setup.skip"), run: { kind: "declineClassic" } as const },
       }),
