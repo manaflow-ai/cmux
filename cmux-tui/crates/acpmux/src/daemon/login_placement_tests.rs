@@ -13,6 +13,34 @@ fn an_ssh_started_daemon_goes_to_the_gui_session_only_when_there_is_one() {
 }
 
 #[test]
+fn a_daemon_whose_home_is_gone_removes_only_its_own_placed_job() {
+    let own = job_label(std::path::Path::new("/Users/me/.acpmux/sr2-certify.x"));
+    assert_eq!(job_to_remove_after_home_lost(Some(&own), true), Some(own.as_str()));
+    assert_eq!(job_to_remove_after_home_lost(Some(&own), false), None);
+    assert_eq!(job_to_remove_after_home_lost(Some("com.cmuxterm.acpmux"), true), None);
+    assert_eq!(job_to_remove_after_home_lost(Some("com.apple.Terminal"), true), None);
+    assert_eq!(job_to_remove_after_home_lost(None, true), None);
+}
+
+#[test]
+fn an_ended_job_whose_home_is_gone_is_stale_and_one_with_a_home_is_not() {
+    let print = |state: &str| {
+        format!(
+            "gui/501/com.cmux.acpmux.daemon.28d7f4ad376a03ea = {{\n\tpath = /tmp/tmpx/.acpmux/daemon-login-session.plist\n\tstate = {state}\n}}"
+        )
+    };
+    let gone = |_: &Path| false;
+    let there = |_: &Path| true;
+    assert_eq!(
+        stale_job_home(&print("not running"), gone),
+        Some(std::path::PathBuf::from("/tmp/tmpx/.acpmux"))
+    );
+    assert_eq!(stale_job_home(&print("not running"), there), None);
+    assert_eq!(stale_job_home(&print("running"), gone), None);
+    assert_eq!(stale_job_home("state = not running\n", gone), None);
+}
+
+#[test]
 fn a_session_that_cannot_be_read_counts_as_outside_the_login_session() {
     assert_eq!(placement(None, true, true, false), Placement::LoginJob);
     assert_eq!(placement(None, true, false, false), Placement::NoGuiLogin);

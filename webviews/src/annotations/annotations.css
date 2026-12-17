@@ -25,7 +25,7 @@
   --cv-annotation-editor-radius: 22px;
   --cv-annotation-field-inset: 10px;
   color: var(--agent-text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif;
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif);
 }
 
 :root {
@@ -173,11 +173,16 @@
   overflow: hidden;
   gap: 0;
   padding: 0;
-  border-radius: var(--cv-annotation-editor-radius);
+  /* The composer's shape (Leo, 2026-12-13: "the text box theme needs to be the same as the composer's text
+     box theme"): the pill or square message box (chatLayout.css names this editor), else the 22 px pill,
+     the Codex look's composer corner at Default density. */
+  border-radius: var(--acpmux-composer-radius, var(--cv-annotation-editor-radius));
   transform-origin: 0 0;
   transition: height var(--cmux-motion-micro) var(--cv-annotation-ease);
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
-  --cv-annotation-font-size: var(--text-body);
+  /* The composer field's type (acpmux/styles.css .acpmux-composer-field); the 24 px line box stays, as
+     the editor's height counts lines of it (AnnotationOverlay.tsx EDITOR_LINE). */
+  --cv-annotation-font-size: var(--text-content, var(--text-body));
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
 }
 /* Its material: the composer's, fed in theme/annotationEditor.css. */
@@ -247,6 +252,7 @@
   overflow: hidden;
   background: transparent;
   color: var(--agent-text);
+  caret-color: var(--cmux-caret, var(--agent-text));
   font: inherit;
   font-size: var(--cv-annotation-font-size);
   line-height: var(--cv-annotation-line);

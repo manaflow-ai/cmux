@@ -1,0 +1,90 @@
+# Self-check of the screenshot gate (.github/actions/shotdiff, cmux-tui/crates/cmux-shotdiff)
+# on real Chrome renders, the gallery visual_baseline.py seeded regression check, and release
+# crate tests. Migrated off feat-cmux-next pull_request triggers in .github/workflows/shotdiff.yml
+# so landing gates and base Linux runs execute it through the step table.
+[step.shotdiff]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "shotdiff self-check, visual baseline check, and crate tests"
+about = "release cmux-shotdiff batch checks against Chrome fixtures, seeded visual_baseline.py regression test, and cargo test -p cmux-shotdiff"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/shotdiff.toml",
+  "cmux-tui/crates/cmux-shotdiff/**",
+  ".github/actions/shotdiff/**",
+  "scripts/ci/visual_baseline.py",
+  "scripts/ci/gallery_select.py",
+  "scripts/ci/cargo-mem-env.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+fixtures="$root/cmux-tui/crates/cmux-shotdiff/tests/fixtures/chrome"
+work="$(mktemp -d)"
+trap "rm -rf \"$work\"" EXIT
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never
+
+(cd "$root/cmux-tui" && timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff)
+target_dir="${CARGO_TARGET_DIR:-$root/cmux-tui/target}"
+shotdiff="$target_dir/release/cmux-shotdiff"
+test -x "$shotdiff"
+
+timeout 600 "$shotdiff" batch   --store "$fixtures/store"   --heads "$fixtures/same"   --out "$work/shotdiff-same"   --title "shotdiff self-check: same renders"
+
+changed_rc=0
+timeout 600 "$shotdiff" batch   --store "$fixtures/store"   --heads "$fixtures/changed"   --out "$work/shotdiff-changed"   --title "shotdiff self-check: changed renders" || changed_rc=$?
+if [ "$changed_rc" -eq 0 ]; then
+  echo "::error::changed renders unexpectedly passed"
+  exit 1
+fi
+
+python3 - "$work/shotdiff-changed/report.json" << "PYCHECK"
+import json, sys
+doc = json.loads(open(sys.argv[1], encoding="utf-8").read())
+got = {e["name"]: e["status"] for e in doc["entries"]}
+want = {"web/clock": "pass", "web/settings": "fail", "web/settings-swiftshader": "fail"}
+assert got == want, f"changed renders: got {got}, want {want}"
+PYCHECK
+ls "$work/shotdiff-changed/diff/web/settings.png" "$work/shotdiff-changed/diff/web/settings-swiftshader.png"
+
+review="$work/seeded-review.json"
+python3 - "$review" << "PYREV"
+import json, sys
+doc = {
+    "head_sha": "seeded",
+    "images": [
+        {"state": "web.settings/default", "theme": "Dark", "status": "changed",
+          "base_image": "same/web/settings.png", "head_image": "changed/web/settings.png",
+          "selected_by": {"why": "host-stylesheet", "file": "desktop.css", "distance": 1}},
+        {"state": "web.clock/default", "theme": "Dark", "status": "changed",
+          "base_image": "same/web/clock.png", "head_image": "changed/web/clock.png",
+          "selected_by": {"why": "own", "file": "clock.tsx", "distance": 0}},
+    ],
+}
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(doc))
+PYREV
+
+python3 "$root/scripts/ci/visual_baseline.py" measure   --review "$review" --root "$fixtures" --shotdiff "$shotdiff" --out "$work/seeded-metrics.json"
+
+PR_BODY="" python3 "$root/scripts/ci/visual_baseline.py" judge   --review "$review" --metrics "$work/seeded-metrics.json" --head-sha seeded --out "$work/seeded-verdict.json"
+python3 - "$work/seeded-verdict.json" << "PYJ1"
+import json, sys
+doc = json.loads(open(sys.argv[1], encoding="utf-8").read())
+got = [doc["state"], [f["state"] for f in doc["failing"]]]
+assert got == ["failure", ["web.settings/default"]], f"seeded regression: got {got}"
+PYJ1
+
+PR_BODY="Visual-change: web.settings/default: the button moved on purpose" python3 "$root/scripts/ci/visual_baseline.py" judge   --review "$review" --metrics "$work/seeded-metrics.json" --head-sha seeded --out "$work/seeded-verdict.json"
+python3 - "$work/seeded-verdict.json" << "PYJ2"
+import json, sys
+doc = json.loads(open(sys.argv[1], encoding="utf-8").read())
+assert doc["state"] == "success", f"explained regression: got {doc}"
+PYJ2
+
+(cd "$root/cmux-tui" && timeout 900 cargo test --locked --release -p cmux-shotdiff)
+'''

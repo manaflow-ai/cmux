@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-hedge",
+  "step": "Restore the published web bundles from files.cmux.com (cmux-next)",
+  "plumbing": true,
+  "note": "Restores the SHA-256-verified published web bundles from Cloudflare R2 (files.cmux.com) when ci-cache-next misses"
+}

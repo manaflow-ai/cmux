@@ -1671,6 +1671,12 @@ export function ModelPicker(given: ModelPickerProps) {
       const startEffort = cloudServed
         ? undefined
         : catalog.find((candidate) => candidate.id === entry.id)?.start?.effort;
+      // No model yet while its check is pending or never answered (an answer of no model reads the same).
+      const awaitsModels =
+        (status === "checking" || (status === undefined && !cloudServed && !ownModelless && !launchSuffix(entry.id))) &&
+        !shown.length &&
+        !more.length;
+      const offersRefresh = !signInAction && (status === "unavailable" || awaitsModels) && !!catalogRefresh;
       const loginCommand =
         !cloudServed && !missing && !entry.accountName
           ? (entry.login ?? terminalLoginFor([], catalog, entry.acpmuxHarness ?? entry.id))
@@ -1689,14 +1695,18 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
-        ...(!signInAction &&
-        (status === "unavailable" || (status === "checking" && !shown.length && !more.length)) &&
-        catalogRefresh
+        // Refresh models also follows a check that answered with no model at all: Antigravity's
+        // `agy` answers an empty list while its keychain read waits on macOS (2026-12-16: the tab
+        // read "No models yet" with nothing to press), and a new check lists them.
+        ...(offersRefresh
           ? {
               logIn: refreshCatalog,
               logInLabel: t(refreshStatus === "fetching" ? "picker.catalogRefreshing" : "picker.refreshCatalog"),
               // Refresh shows its result in this tab: the menu stays open (it closed on every press).
               logInKeepsOpen: true as const,
+              // Its tab shown runs that check at once, as a person's ask (no background queue slot;
+              // Antigravity's waited 7 min there, 2026-12-16). Never a Cloud harness or launch setup.
+              ...(awaitsModels && !cloudServed && !launchSuffix(entry.id) ? { checksOnShow: true as const } : {}),
             }
           : {}),
         ...(missing ? { notInstalled: true } : {}),
@@ -2271,8 +2281,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const chipFace = (
     <>
       {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
-          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
-          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          the harness that runs the chat when another brand makes the model (OpenCode, Grok on Opus),
+          else the model's provider — including pure per-model icons under Antigravity (chipFace.ts `modelFace`). The chip's right-click hides it
           (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span

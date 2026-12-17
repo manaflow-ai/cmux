@@ -62,10 +62,11 @@ import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
-import { keptPrefix } from "./conversation/prefixFlatMap";
+import { keptPrefix, keptSuffix } from "./conversation/prefixFlatMap";
 import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
 import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
+import { callPreviewLines } from "./conversation/callPreviewLines";
 import type { WatchedAsk } from "./needsYou/model";
 import type { PermissionDecision } from "./permissions/record";
 import type { HandoffClientState } from "./handoff/client";
@@ -1585,8 +1586,9 @@ export type AcpmuxSnapshot = {
   /** First request past its progress threshold while the socket stayed open. */
   daemonWaitingSince?: number;
   /// Origin acpmux names in `initialize` (`_meta.acpmux.origin`): `remote` gets Web rules (no
-  /// Codex/opencode, remoteEditing.ts); `unknown` is an older acpmux. Unset in fixtures.
-  origin?: "local" | "remote" | "peer" | "unknown";
+  /// Codex/opencode, remoteEditing.ts). `pending` awaits initialize. `unknown` is a reply without a usable origin.
+  /// Unset in fixtures.
+  origin?: "local" | "remote" | "peer" | "pending" | "unknown";
   /// Connection takes the folder trust answer despite being `remote`: the app's wire to another
   /// machine lists `acp.trust.set` (cx-1bhjj); acpmux never does, so remote browsers can't answer.
   answersTrust?: boolean;
@@ -2327,11 +2329,8 @@ const SHELL_LINE = 18;
 /// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
 /// Verbose run of them (each drawn open) was estimated a few hundred px short.
 function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
-  const text = tool.diffs?.length
-    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
-    : (tool.output ?? "");
-  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
-  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  const lines = callPreviewLines(tool, lineOpen(sessionId, callDisclosureKey(tool.id), false, true), PREVIEW_LINES);
+  if (!lines) return 0;
   return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
 }
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
@@ -4392,6 +4391,7 @@ type LayoutTailMeta = {
 /// Turns incremental tail-delta setup (`drawn`, `prevDrawn`, `previousContent`, `beforeContent`,
 /// and `footerAfter`) from repeated backward scans over hidden/zero-height runs into O(1) lookups.
 const layoutTailMeta = new WeakMap<ConversationLayout, LayoutTailMeta>();
+const layoutOpenRevs = new WeakMap<ConversationLayout, number>();
 
 /** DOM-free row geometry; only visible rows paint React elements. */
 export function layoutConversation(
@@ -4596,7 +4596,124 @@ export function layoutConversation(
   let carryBefore = beforeContent;
   let carriedRows = 0;
   let afterCarried = false;
+  // Older-page prepend suffix reuse: when `start === 0` (`keptPrefix === 0`), `keeps` holds (same
+  // width, scale, gapScale), no live resize/rough pass is active, and `keptSuffix` reports a
+  // retained tail of `previous.rows` with unchanged disclosure revision, we only lay out the
+  // prepended prefix plus the 2-content-row join seam, then bulk-copy the retained suffix arrays
+  // and shift their `tops` by a constant delta (O(prepended) instead of O(N_total)).
+  let suffixDelta = 0;
+  let suffixJoinMin = -1;
+  let suffixContentSeen = 0;
+  let suffixDrawnSeen = 0;
+  let prevCarryAt: Float64Array | undefined;
+  if (
+    keeps &&
+    start === 0 &&
+    !resizing &&
+    !near &&
+    roughAbove === undefined &&
+    previous!.layout.marks !== undefined &&
+    previous!.layout.gaps !== undefined &&
+    !previous!.layout.rough &&
+    !previous!.layout.remembered
+  ) {
+    const suffixLen = keptSuffix(previous!.rows, rows);
+    const delta = rows.length - previous!.rows.length;
+    if (suffixLen > 4 && delta > 0) {
+      const prevOpenRev = layoutOpenRevs.get(previous!.layout);
+      if (prevOpenRev === disclosureRevision()) {
+        suffixDelta = delta;
+        suffixJoinMin = rows.length - suffixLen;
+        if (carried && carry?.layout === previous!.layout && carry.rows === previous!.rows) {
+          prevCarryAt = carried.slice(0, previous!.rows.length);
+        }
+      }
+    }
+  }
   for (let index = start; index < rows.length; index += 1) {
+    if (
+      suffixJoinMin >= 0 &&
+      index >= suffixJoinMin &&
+      suffixContentSeen >= 2 &&
+      suffixDrawnSeen >= 1 &&
+      !afterCarried
+    ) {
+      const prevIndex = index - suffixDelta;
+      const prevLay = previous!.layout;
+      const prevMarks = prevLay.marks!;
+      const prevGaps = prevLay.gaps!;
+      const prevHeights = prevLay.heights;
+      const prevTops = prevLay.tops;
+      const prevContentIdx = previousContent - suffixDelta;
+      const prevBeforeIdx = beforeContent >= 0 ? beforeContent - suffixDelta : -1;
+      if (
+        prevContentIdx >= 0 &&
+        rows[previousContent] === previous!.rows[prevContentIdx] &&
+        marks[previousContent] === prevMarks[prevContentIdx] &&
+        (beforeContent < 0 ||
+          (prevBeforeIdx >= 0 &&
+            rows[beforeContent] === previous!.rows[prevBeforeIdx] &&
+            marks[beforeContent] === prevMarks[prevBeforeIdx]))
+      ) {
+        let seamMatches = true;
+        let prevHasFooter = false;
+        for (let k = prevContentIdx + 1; k < prevIndex; k += 1) {
+          if (prevHeights[k]! > 0) {
+            seamMatches = false;
+            break;
+          }
+          if (prevMarks[k] === MARK_FOOTER) prevHasFooter = true;
+        }
+        if (seamMatches && prevHasFooter === hasFooterAfter) {
+          const prevCount = previous!.rows.length;
+          heights.set(prevHeights.subarray(prevIndex, prevCount), index);
+          gaps.set(prevGaps.subarray(prevIndex, prevCount), index);
+          marks.set(prevMarks.subarray(prevIndex, prevCount), index);
+          if (carried) {
+            if (prevCarryAt) carried.set(prevCarryAt.subarray(prevIndex, prevCount), index);
+            else carried.fill(0, index, rows.length);
+          }
+          const topShift = top - (prevTops[prevIndex]! - prevGaps[prevIndex]!);
+          for (let j = index; j < rows.length; j += 1) {
+            tops[j] = prevTops[j - suffixDelta]! + topShift;
+          }
+          top = prevLay.totalHeight + topShift;
+          carriedRows += rows.length - index;
+          if (validPrevMeta) {
+            if (validPrevMeta.lastContentIndex >= prevIndex) {
+              previousContent = validPrevMeta.lastContentIndex + suffixDelta;
+              beforeContent =
+                validPrevMeta.beforeLastContentIndex >= 0 ? validPrevMeta.beforeLastContentIndex + suffixDelta : -1;
+              hasFooterAfter = validPrevMeta.hasFooterAfter;
+            }
+            if (validPrevMeta.drawnTracked && validPrevMeta.lastDrawnIndex >= prevIndex) {
+              lastDrawnIndex = validPrevMeta.lastDrawnIndex + suffixDelta;
+              prevDrawnOfLastIndex =
+                validPrevMeta.prevDrawnOfLastIndex >= 0 ? validPrevMeta.prevDrawnOfLastIndex + suffixDelta : -1;
+            } else {
+              drawnTracked = false;
+            }
+          } else {
+            let pc = rows.length - 1;
+            let hf = false;
+            while (pc >= index && heights[pc] === 0) {
+              if (marks[pc] === MARK_FOOTER) hf = true;
+              pc -= 1;
+            }
+            if (pc >= index) {
+              previousContent = pc;
+              hasFooterAfter = hf;
+              let bc = pc - 1;
+              while (bc >= 0 && heights[bc] === 0) bc -= 1;
+              beforeContent = bc;
+            }
+            drawnTracked = false;
+          }
+          messages.adoptShifted(previous!.layout, suffixDelta, rows.length);
+          break;
+        }
+      }
+    }
     const row = rows[index]!;
     if (
       carryFrom !== undefined &&
@@ -4651,6 +4768,7 @@ export function layoutConversation(
       prevDrawn = row;
       prevDrawnOfLastIndex = lastDrawnIndex;
       lastDrawnIndex = index;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixDrawnSeen += 1;
     }
     const edge = rowEdge(row, rows[nextDrawn], prev);
     const kept = known?.get(row);
@@ -4747,6 +4865,7 @@ export function layoutConversation(
       beforeContent = previousContent;
       previousContent = index;
       hasFooterAfter = false;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixContentSeen += 1;
     } else if (marks[index] === MARK_FOOTER) {
       hasFooterAfter = true;
     }
@@ -4769,6 +4888,7 @@ export function layoutConversation(
     ...(remembered ? { remembered: true as const } : {}),
     ...(rough ? { rough: true as const } : {}),
   };
+  layoutOpenRevs.set(layout, disclosureRevision());
   layoutTailMeta.set(layout, {
     rowCount: rows.length,
     lastDrawnIndex,

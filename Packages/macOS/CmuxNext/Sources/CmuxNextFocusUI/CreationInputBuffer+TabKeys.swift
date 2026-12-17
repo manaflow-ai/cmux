@@ -7,8 +7,10 @@ extension CreationInputBuffer {
         case makes, closes
 
         /// The actions that make one tab in the focused pane and show it: the New Tab key in each place, New Terminal
-        /// Tab, New Browser Tab.
-        private static let makers: Set<ActionID> = ["newTab.default", "newTab.afterCurrent", "newTab.atStart", "newTab.atEnd", "newTab.toRight", "newSurface", "openBrowser"]
+        /// Tab, New Browser Tab, New Tab Page (Ctrl-` with the Terminals work style).
+        private static let makers: Set<ActionID> = [
+            "newTab.default", "newTab.afterCurrent", "newTab.atStart", "newTab.atEnd", "newTab.toRight", "newSurface", "openBrowser", "newTab.page",
+        ]
 
         /// What `action` (the action of a key's binding; nil: no binding) does to the tabs; nil: neither.
         public init?(action: ActionID?) {

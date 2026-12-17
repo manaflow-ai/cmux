@@ -83,8 +83,10 @@ impl Hub {
         let upstreams = if crate::agent_tools::left_out(meta.remote_origin, env, &profile.argv) {
             "[]".into()
         } else {
+            let family = crate::agent_tools::harness_family(&meta, Some(&profile));
             let config = crate::agent_tools::current()
                 .scoped(env)
+                .for_family(family.as_deref())
                 .without_off(env)
                 .for_session(&run.owner_session_id)
                 .folded()
