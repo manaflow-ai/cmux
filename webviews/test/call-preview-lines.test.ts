@@ -41,7 +41,12 @@ test("the estimate matches the original combined text across piece boundaries", 
     { output: "\n".repeat(20) + "a" },
     { output: "ignored", diffs: [{ oldText: " ", newText: "\n" }] },
     { output: "ignored", diffs: [{ oldText: "\n".repeat(20) }, { newText: "x" }] },
-    { diffs: [{ oldText: "a", newText: "b\n" }, { oldText: "c", newText: "" }] },
+    {
+      diffs: [
+        { oldText: "a", newText: "b\n" },
+        { oldText: "c", newText: "" },
+      ],
+    },
     { diffs: [{ oldText: "a", newText: "\n" }, { oldText: "\n" }, {}] },
     { diffs: [{ oldText: "\uFEFF\u2028", newText: "\t\r\n" }] },
     { diffs: [{ oldText: "😀", newText: "\r\n" }, { newText: "a\u2029" }] },
