@@ -7088,7 +7088,7 @@ jobs:
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
-  # Why: jobs/shadow-release-publisher.md (live feed switch, RFD 0217 part 6)
+  # Why: live-feed switch
   shadow-release-publisher:
     needs: [decide, nightly-next-one, publish-nightly]
     if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true')
@@ -7123,7 +7123,7 @@ jobs:
           SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
-          PUBLISH_LIVE_FEED: "true"
+          PUBLISH_LIVE_FEED: true
         run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: jobs/signer-shadow-compare.md
