@@ -14,9 +14,8 @@ nothing again. If you go back to classic and then update again, only the
 workspaces classic made in between come over, into the same groups. Classic's
 files are only read; a copy of what was read is kept in
 `~/Library/Application Support/cmux-next/<bundle id>/classic-migration/backups/`.
-Set `CMUX_NEXT_CLASSIC_MIGRATION=0` to turn it off. When cmux-next was already
-in use before this build, the first launch only records classic's workspaces
-and opens none.
+It never asks first, and a Skip pressed on an earlier version does not hold it
+back. Set `CMUX_NEXT_CLASSIC_MIGRATION=0` to turn it off.
 
 To bring workspaces over by hand, run **Import Workspaces from Classic cmux**
 in cmux-next's command palette, or `cmux workspace import-classic`. It opens
