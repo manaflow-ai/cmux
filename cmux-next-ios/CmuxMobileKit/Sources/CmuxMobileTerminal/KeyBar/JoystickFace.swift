@@ -74,6 +74,7 @@ struct JoystickFace: View {
         let ticks = 12
         let reach = [0.0, 0.99, 0.66, 0.33][min(pose.gear, 3)]
         return ZStack {
+            // visible-only: 12 fixed tick marks on a 28 pt dial, not a list.
             ForEach(0..<ticks, id: \.self) { index in
                 let angle = Double(index) / Double(ticks) * 2 * .pi
                 let cardinal = index % 3 == 0
@@ -99,6 +100,7 @@ struct JoystickFace: View {
     private var knurlFace: some View {
         let ridges = 24
         return ZStack {
+            // visible-only: 24 fixed ridges on a 28 pt ring, not a list.
             ForEach(0..<ridges, id: \.self) { index in
                 let angle = Double(index) / Double(ridges) * 2 * .pi
                 let lit = JoystickLook.emphasis(angle: angle, direction: pose.heading)
