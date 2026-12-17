@@ -254,9 +254,32 @@ public struct ConnectMacSteps: View {
 
     private var signInText: Text {
         if let email, !email.isEmpty {
-            return Text("Sign in to cmux on your Mac as \(Text(email).fontWeight(.semibold)).")
+            return Text("Sign in to cmux on your Mac as \(Self.address(email).fontWeight(.semibold)).")
         }
         return Text("Sign in to cmux on your Mac with this account.")
+    }
+
+    /// An account address as the person must type it on their Mac. The sentence around it is in the
+    /// phone's language, and German hyphenation split "manaflow.dev" into "manaf-low.dev", a hyphen
+    /// the address does not have (a typesetting language on the inner Text does not stop it). A word
+    /// joiner between two letters leaves the hyphenator no point to break at; a long address still
+    /// wraps after its own "@", "." or "-".
+    static func address(_ email: String) -> Text {
+        Text(verbatim: unhyphenated(email))
+    }
+
+    static func unhyphenated(_ address: String) -> String {
+        let breaks: Set<Character> = ["@", ".", "-"]
+        var out = ""
+        var previous: Character?
+        for character in address {
+            if let previous, !breaks.contains(previous), !breaks.contains(character) {
+                out.append("\u{2060}")
+            }
+            out.append(character)
+            previous = character
+        }
+        return out
     }
 
     private func step(_ number: Int, _ text: Text) -> some View {
