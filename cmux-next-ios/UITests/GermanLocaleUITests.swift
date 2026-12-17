@@ -48,6 +48,24 @@ final class GermanLocaleUITests: XCTestCase {
         XCTAssertTrue(terminal.label.hasPrefix("Neuer Terminal-Arbeitsbereich"), "New Terminal Workspace in German: \(terminal.label)")
     }
 
+    /// A workspace row's long-press menu: every title was a literal handed to UIKit's menu, so a German
+    /// phone read "Rename", "Close Workspace", "Appearance", "Options" (2026-12-16).
+    @MainActor
+    func testWorkspaceRowMenuIsGerman() {
+        let app = launch(tab: "workspaces")
+        let row = app.buttons["workspace.row.ws-cmux"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
+        row.press(forDuration: 1.0)
+        let rename = app.buttons["Umbenennen"]
+        let renameShown = rename.waitForExistence(timeout: 5)
+        attach(app, "de-6-workspace-row-menu")
+        XCTAssertTrue(renameShown, "Rename in German\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Arbeitsbereich schließen"].exists, "Close Workspace in German\n\(app.debugDescription)")
+        for english in ["Rename", "Close Workspace", "Appearance", "Options", "Move", "Copy", "New"] {
+            XCTAssertFalse(app.buttons[english].exists, "no English \(english) in the menu")
+        }
+    }
+
     @MainActor
     func testTeamsDrawerReadsMacsInGerman() {
         let app = launch(tab: "workspaces")
