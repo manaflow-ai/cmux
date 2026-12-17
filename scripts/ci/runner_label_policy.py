@@ -220,7 +220,9 @@ def nightly_next_build_reason(label: str) -> str | None:
     glaeda#1684): one runner per owned mini whose hook admits only nightly jobs.
     Anything else is held to the workflow policy. Empty is fine (off).
     """
-    if label in {"mac-nightly", "mac-nightly-xl", "mac-nightly-light", "mac-dev", "mac-dev-xl", "mac-std", "mac-light"}:
+    if label in {"mac-nightly", "mac-nightly-only", "mac-nightly-only-builder",
+                 "mac-nightly-only-xl-builder", "mac-nightly-xl", "mac-nightly-light",
+                 "mac-dev", "mac-dev-xl", "mac-std", "mac-light"}:
         return None
     for prefix in (SIDE_LANE_PREFIX, "glaeda-dev-", "glaeda-nightly-"):
         if label.startswith(prefix) and _owned_pattern().fullmatch("glaeda-" + label[len(prefix):]):
@@ -520,6 +522,9 @@ def drifted_runner_variables(
     drifted = []
     for name, value in variables.items():
         if not isinstance(value, str):
+            continue
+        if name in {"CI_SEED_KEEP_LOCAL_RUNNERS", "RUNNER_ADMISSION_CONTROLLER"}:
+            # These are structured configuration values, not runs-on labels.
             continue
         if name == "RUNNER_POOLS":
             reason = runner_pools_reason(value)

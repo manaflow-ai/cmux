@@ -629,7 +629,8 @@ class CanonicalCleanLabelsAccepted(unittest.TestCase):
         )
         for label in ("mac-std", "mac-light", "cmux-mac"):
             self.assertIsNone(side_lane_reason(label), label)
-        for label in ("mac-nightly", "mac-nightly-xl", "mac-dev", "mac-std", "mac-light"):
+        for label in ("mac-nightly", "mac-nightly-only", "mac-nightly-only-builder",
+                      "mac-nightly-only-xl-builder", "mac-nightly-xl", "mac-dev", "mac-std", "mac-light"):
             self.assertIsNone(nightly_next_build_reason(label), label)
         for label in ("mac-fast", "mac-fast-light", "mac-fast-xl"):
             self.assertIsNone(fast_lane_reason(label), label)
@@ -647,6 +648,15 @@ class CanonicalCleanLabelsAccepted(unittest.TestCase):
                 "CI_NIGHTLY_TRUSTED_RUNNER": "cmux-runner-host72-trusted-main",
                 "CI_SEED_TRUSTED_POOL": "mac-trusted-std",
                 "CI_SIDE_LANE_RUNNER": "mac-std",
+            }),
+            [],
+        )
+
+    def test_structured_runner_configuration_is_not_checked_as_a_label(self):
+        self.assertEqual(
+            drifted_runner_variables({
+                "CI_SEED_KEEP_LOCAL_RUNNERS": "mini-a mini-b",
+                "RUNNER_ADMISSION_CONTROLLER": "https://controller.example.invalid",
             }),
             [],
         )
