@@ -273,8 +273,10 @@ Your work style: what Cmd-T and Cmd-N open. The first run asks it, and Settings 
 }
 ```
 
-- `minimal` (the default): GUI. Cmd-T opens the New Tab page: the composer, with its folder and machine, and nothing else. Cmd-N opens a new workspace on that page.
-- `terminal`: Terminals. Cmd-T opens a terminal, not the New Tab page, and Cmd-N opens a new workspace with a terminal. The page, opened another way, draws `minimal`.
+- `minimal` (the default): GUI. Cmd-T opens the New Tab page: the composer, with its folder and machine, and nothing else. Cmd-N opens a new workspace on that page. Ctrl-` opens a terminal (New Terminal Tab).
+- `terminal`: Terminals. Cmd-T opens a terminal, not the New Tab page, and Cmd-N opens a new workspace with a terminal. Ctrl-` opens the New Tab page (New Tab Page), which draws `minimal`.
+
+Ctrl-` always opens the kind the work style does not. A key you set yourself for New Terminal Tab or New Tab Page (`shortcuts` in cmux.json, or Settings > Keyboard Shortcuts) wins over this.
 
 GUI in Settings clears the key. The first run calls the two Agents First and Terminal First. On the command line: `cmux settings set tabs.newTabTemplate terminal`.
 
