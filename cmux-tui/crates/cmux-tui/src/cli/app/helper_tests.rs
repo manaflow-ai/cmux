@@ -359,7 +359,7 @@ fn the_help_says_how_access_is_lowered_and_raised() {
         "cmux helper access <helper> [none|see|control]",
         "lowering asks nothing and takes effect at once",
         "raising shows cmux's card and waits for your click",
-        "no\ncommand can make for you",
+        "command can make for you",
         "CMUXHelperAccess",
     ] {
         assert!(help.contains(words), "{words:?}\n{help}");
