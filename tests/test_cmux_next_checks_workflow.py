@@ -2534,7 +2534,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         # run must not stand for one on the same key that would have run them.
         steps = self.steps("release-compile")
         cef = steps[index_of(steps, lambda s: s.get("id") == "cef")]
-        self.assertIn("startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-')", cef["if"])
+        self.assertIn("(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac'))", cef["if"])
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]

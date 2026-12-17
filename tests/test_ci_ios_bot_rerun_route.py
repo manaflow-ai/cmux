@@ -47,6 +47,20 @@ def route(expression: str, attempt: int, actor: str, **extra: str) -> object:
 
 
 class IOSBotRerunRoute(unittest.TestCase):
+    def test_runner_label_filters_keep_canonical_mac_pool_labels(self):
+        legacy_filter = re.compile(
+            r"(?:startsWith\([^\n)]*,\s*['\"]glaeda-['\"]\)|(?:==|!=)\s*glaeda-\*)"
+        )
+        failures = []
+        for root in (ROOT / ".github/workflows", ROOT / "scripts"):
+            for path in sorted(root.rglob("*")):
+                if path.suffix not in {".sh", ".yml", ".yaml"}:
+                    continue
+                for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if legacy_filter.search(line) and "mac-" not in line and "cmux-mac" not in line:
+                        failures.append(f"{path.relative_to(ROOT)}:{line_number}: {line.strip()}")
+        self.assertEqual(failures, [], "runner-label filters must accept canonical mac-* labels:\n" + "\n".join(failures))
+
     def test_next_lane_accepts_canonical_owned_pool_labels(self):
         script = next(step["run"] for step in jobs()["runner"]["steps"] if step.get("id") == "pool")
         self.assertRegex(script, r"(?m)^\s+glaeda-\*\|mac-\*\|cmux-mac\*\)$")
