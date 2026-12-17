@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50025034830",
+  "recorded_at": "2026-12-17T10:06:43Z",
+  "reason": "cmux-tui 3c66a1d79565 changes the image's cmux-tui (pinned c5a2c484acf7)",
+  "dry_run": false,
+  "cmux_tui": "3c66a1d79565dcb32ac50cdf1a0af0104331a3e7",
+  "fixes": [
+    {
+      "sha": "3f9f263f091b55045ecb9a4731b16a7f69cd0ba0",
+      "mergedAt": "2026-12-17T09:28:57Z",
+      "subject": "acpmux: a peer going offline tells each watcher once per episode, not once per watch per flap (#86154)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T10:06:43Z",
+    "snapshot_id": "sh-49c5640467c547efa8e72b9daee2809e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50025034830): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7716d42bc282a8e279c4c1ae3728b6e648ffe6b4",
+    "image": "cloud-native-auto-3c66a1d7-50025034830-1",
+    "revision": "ci-50025034830-1",
+    "at": "2026-12-17T10:06:43Z"
+  },
+  "rolled_back": false
+}
