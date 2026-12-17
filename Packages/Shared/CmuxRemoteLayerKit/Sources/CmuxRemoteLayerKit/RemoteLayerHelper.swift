@@ -55,6 +55,8 @@ public final class RemoteLayerHelper {
     /// A pane connected (true) or closed (false).
     public var onConnection: ((Bool) -> Void)?
     public private(set) var theme: Theme?
+    /// cmux itself, for a helper the person gave access: its control methods, command line and events (``RemoteLayerCmux``).
+    public let cmux = RemoteLayerCmux()
 
     private let window: RemoteLayerWindow
     /// The window's content: the canvas, whose top left is the pane's. The pane's size is the stage's, at the canvas's
@@ -238,6 +240,7 @@ public final class RemoteLayerHelper {
 
     private func disconnected() {
         channel = nil
+        cmux.disconnected()
         fenceInbox = nil
         pendingGeometry = nil
         motion = RemoteLayerMotionBurst()
@@ -317,6 +320,7 @@ public final class RemoteLayerHelper {
             window.hostActive = hello.active
             window.hostFocused = hello.focused
             canvasPlaced = hello.canvas == true
+            cmux.apply(hello.cmux)
             canvasFit = nil
             apply(hello.geometry, live: false)
             input.hover.refreshTrackingAreas(all: true)
@@ -361,6 +365,8 @@ public final class RemoteLayerHelper {
             acknowledge(ping.seq)
         case .snapshot(let request):
             send(.picture(picture(id: request.id)))
+        case .access(let access):
+            cmux.apply(access)
         case .quit:
             channel?.close()
         default:
