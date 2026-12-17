@@ -1335,6 +1335,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             }
             length.sections = snapshot.numberOfSections
             let liveApply = live && animated
+            #if DEBUG
+            ListApplyProbe.shared.applyPath("workspaces", liveApply ? "live" : String(
+                format: "plain(animated %d live %d first %d pages %d window %d)", animated ? 1 : 0, live ? 1 : 0,
+                firstList ? 1 : 0, pagesChanging ? 1 : 0, collectionView?.window != nil ? 1 : 0))
+            #endif
             if liveApply {
                 redrawn = applyLive(snapshot, anchor: anchor, travelled: travelled, redraw: redraw)
             } else {
@@ -1524,6 +1529,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                           let copy = cell.resizableSnapshotView(from: CGRect(origin: .zero, size: frame.size),
                                                                 afterScreenUpdates: false, withCapInsets: .zero) else {
                         liveLeavingRowsNotCopied += 1
+                        #if DEBUG
+                        ListApplyProbe.shared.applyPath("workspaces", "notCopied \(id) drawn \(drawn[id] != nil ? 1 : 0)")
+                        #endif
                         continue
                     }
                     copy.frame = frame

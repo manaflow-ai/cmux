@@ -117,6 +117,14 @@ public final class ListApplyProbe {
     /// Set by the volatility bench: a row that left the screen is drawn out by a copy of it (a fade
     /// or a slide), so its cell going is no vanish (`ListMotionAudit`).
     public var onLeaving: (@MainActor (_ list: String, _ id: String) -> Void)?
+    /// Set by each list's structure apply: which way it applied (live with copies, or plain, and
+    /// why), and the rows on screen that left it with no copy; the volatility bench names it in a
+    /// vanish's note. Cleared by the bench each frame.
+    public var applyPaths: [String: [String]] = [:]
+    public func applyPath(_ list: String, _ path: String) {
+        guard onLeaving != nil else { return }
+        applyPaths[list, default: []].append(path)
+    }
 
     /// One row cell on screen and the value it was last filled with (nil: none yet, a placeholder).
     public struct ShownRow {

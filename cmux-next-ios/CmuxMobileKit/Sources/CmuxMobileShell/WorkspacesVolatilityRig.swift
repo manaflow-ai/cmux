@@ -969,6 +969,7 @@ final class WorkspacesVolatilityRig: NSObject {
             systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now)
         leavingSinceFrame = []
         var findings = audit.add(frame)
+        defer { ListApplyProbe.shared.applyPaths["workspaces"] = nil }
         guard !findings.isEmpty else { return }
         for index in findings.indices {
             let id = findings[index].id
@@ -990,7 +991,8 @@ final class WorkspacesVolatilityRig: NSObject {
                     place += " no cell"
                 }
             }
-            findings[index].note += String(format: " > a%d %@", appliesThisFrame, place)
+            findings[index].note += String(format: " > a%d %@ by %@", appliesThisFrame, place,
+                                           (ListApplyProbe.shared.applyPaths["workspaces"] ?? []).joined(separator: ";"))
         }
         let phase = current?.name ?? "-"
         record { ledger in
