@@ -146,15 +146,20 @@ final class JoystickEngine {
 /// springs back on release.
 struct JoystickThumbOverlay: View {
     let engine: JoystickEngine
+    /// Developer > Switches > Cursor Knob Look (`JoystickLook`).
+    @AppStorage(JoystickLook.defaultsKey) private var lookSwitch = ""
 
     var body: some View {
+        let look = JoystickLook(stored: lookSwitch)
         GeometryReader { proxy in
             let origin = proxy.frame(in: .global).origin
-            if engine.showsFloatingThumb {
-                Circle()
-                    .fill(Color.white.opacity(0.9))
-                    .frame(width: 12, height: 12)
-                    .scaleEffect(engine.touching ? 1.2 : 1)
+            if engine.showsFloatingThumb, let diameter = look.floatingThumbDiameter {
+                Group {
+                    if look == .stick { StickCap() } else {
+                        JoystickThumb(diameter: diameter, edge: look != .dot && look != .bloom)
+                    }
+                }
+                    .scaleEffect(engine.touching ? (look == .stick ? 1.06 : 1.2) : 1)
                     .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                     .position(x: engine.center.x - origin.x + engine.thumb.width,
                               y: engine.center.y - origin.y + engine.thumb.height)
@@ -168,16 +173,19 @@ struct JoystickThumbOverlay: View {
 
 struct Joystick: View {
     let engine: JoystickEngine
+    /// Developer > Switches > Cursor Knob Look (`JoystickLook`).
+    @AppStorage(JoystickLook.defaultsKey) private var lookSwitch = ""
 
     var body: some View {
-        // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot.
+        // Classic cmux iOS's arrow nub: a 28 pt circle with a 12 pt dot, or one of the
+        // prototypes that read as a knob (`JoystickLook`, `JoystickFace`).
         let size = JoystickGeometry.circle
-        Circle()
-            .fill(Color.white.opacity(0.9))
-            .frame(width: 12, height: 12)
-            // While dragged the dot is drawn above the key row
+        let look = JoystickLook(stored: lookSwitch)
+        JoystickFace(look: look, pose: JoystickPose(
+            touching: engine.touching, gear: engine.gear, heading: engine.direction?.heading,
+            // While dragged the thumb is drawn above the key row
             // (`JoystickThumbOverlay`), at most on the circle's edge.
-            .opacity(engine.showsFloatingThumb ? 0 : 1)
+            thumbFloats: engine.showsFloatingThumb && look.floatingThumbDiameter != nil))
             .frame(width: size, height: size)
             // A glass circle under the dot, as classic's nub (`UIGlassEffect`);
             // not interactive: the drag owns the touch. The dot draws on top,
