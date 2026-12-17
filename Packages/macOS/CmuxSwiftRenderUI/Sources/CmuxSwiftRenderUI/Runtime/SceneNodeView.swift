@@ -296,8 +296,9 @@ private struct SceneCursor: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(HoverTracking(enabled: node.string("cursor")?.lowercased() == "pointer") { hovering in
-                guard hovering != pointerIsPushed else { return }
+            .modifier(HoverTracking(enabled: node.bool("tracksCursor")) { hovering in
+                guard node.string("cursor")?.lowercased() == "pointer",
+                      hovering != pointerIsPushed else { return }
                 pointerIsPushed = hovering
                 if hovering {
                     NSCursor.pointingHand.push()
@@ -317,8 +318,11 @@ private struct SceneCursor: ViewModifier {
 /// view several times per scroll-wheel or mouse event, and each pass checks
 /// every hover region, so a handler on every node made scrolling a large
 /// sidebar cost time in proportion to all its nodes rather than the few with
-/// a hover wash or pointer cursor. A node whose `hoverBackground` or `cursor`
-/// prop comes or goes at runtime changes structure and rebuilds below.
+/// a hover wash or pointer cursor. `enabled` comes from the `tracksHover` and
+/// `tracksCursor` marks the JS runtime sets once, when a node first sets
+/// `hoverBackground` or `cursor`, and never clears: the structure below a node
+/// stays the same while those props come and go, so its descendants keep
+/// their state.
 private struct HoverTracking: ViewModifier {
     let enabled: Bool
     let action: (Bool) -> Void
@@ -571,7 +575,8 @@ private struct SceneBoxStyle: ViewModifier {
             // right edge fixed), as opposed to paddingLeading, which indents
             // content INSIDE a full-width box.
             .padding(.leading, CGFloat(node.double("marginLeading") ?? 0))
-            .modifier(HoverTracking(enabled: node.props["hoverBackground"] != nil) { hovering in
+            .modifier(HoverTracking(enabled: node.bool("tracksHover")) { hovering in
+                guard node.props["hoverBackground"] != nil else { return }
                 withAnimation(.easeOut(duration: 0.12)) {
                     isHovered = hovering
                 }
