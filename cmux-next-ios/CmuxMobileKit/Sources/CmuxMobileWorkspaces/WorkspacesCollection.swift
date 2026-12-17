@@ -1457,6 +1457,21 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         var drawn: [String: CGRect] = [:]
         if copiesAfter {
             for (id, cell) in shown { drawn[id] = cell.layer.presentation()?.frame ?? cell.frame }
+            // A row the snapshot removes is copied now: the apply takes its cell out of the list,
+            // and a cell out of the window has nothing to copy, so after the apply every removed
+            // row on screen went with no fade (57 in burst-40, all `notCopied`, 2026-12-17).
+            // Removals are known exactly here and are few; a row that only moves off screen is
+            // known after the apply and keeps its cell, so it is copied then.
+            Self.timed("ws.ls.copies") {
+                for (id, cell) in shown where snapshot.indexOfItem(id) == nil {
+                    guard let frame = drawn[id],
+                          let copy = cell.resizableSnapshotView(from: CGRect(origin: .zero, size: frame.size),
+                                                                afterScreenUpdates: false, withCapInsets: .zero) else { continue }
+                    copy.frame = frame
+                    copy.isUserInteractionEnabled = false
+                    copies[id] = copy
+                }
+            }
         } else if anchor == nil || Self.screenChanges(shown.map(\.id), in: snapshot) {
             // The rows on screen that may leave it, when one may: the rows on screen are no longer
             // one run in the same order, or nothing keeps them in place (the top of the list).
@@ -1524,7 +1539,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let still = Set(after.map(\.id))
         if copiesAfter {
             Self.timed("ws.ls.copies") {
-                for (id, cell) in shown where !still.contains(id) {
+                for (id, cell) in shown where !still.contains(id) && copies[id] == nil {
                     guard let frame = drawn[id],
                           let copy = cell.resizableSnapshotView(from: CGRect(origin: .zero, size: frame.size),
                                                                 afterScreenUpdates: false, withCapInsets: .zero) else {

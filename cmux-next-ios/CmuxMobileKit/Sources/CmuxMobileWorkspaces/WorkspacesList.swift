@@ -673,13 +673,8 @@ public struct WorkspacesList: View {
     /// reads re-run it alone.
     func rows() -> some View {
         let inbox = inbox
-        #if DEBUG
-        let subtitle = BenchKnobs.has("nosubtitle") ? "" : subtitle(inbox)
-        #else
-        let subtitle = subtitle(inbox)
-        #endif
         return list(inbox)
-            .navigationSubtitle(subtitle)
+            .navigationSubtitle(subtitle(inbox))
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
@@ -1586,13 +1581,7 @@ struct WorkspacesSkeletonHost: View {
     let host: WorkspacesList
 
     // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
-    var body: some View {
-        #if DEBUG
-        if BenchKnobs.has("noskeleton") { EmptyView() } else { host.skeletonHost() }
-        #else
-        host.skeletonHost()
-        #endif
-    }
+    var body: some View { host.skeletonHost() }
 }
 
 /// The page's slow-refresh watch (`WorkspacesList.updatesOverRows`): "Updating…" shows in the
@@ -1605,14 +1594,6 @@ struct WorkspacesRefreshWatch: View {
     let shows: Binding<Bool>?
 
     var body: some View {
-        #if DEBUG
-        if BenchKnobs.has("norefresh") { EmptyView() } else { watch }
-        #else
-        watch
-        #endif
-    }
-
-    private var watch: some View {
         Color.clear
             .onChange(of: host.updatesOverRows, initial: true) { was, on in
                 // Why "Updating…" would show, for the session timeline: what is still being read.
@@ -1634,13 +1615,7 @@ struct WorkspacesRefreshWatch: View {
 struct WorkspacesToolbarHost: View {
     let host: WorkspacesList
 
-    var body: some View {
-        #if DEBUG
-        if BenchKnobs.has("notoolbar") { EmptyView() } else { host.toolbarHost() }
-        #else
-        host.toolbarHost()
-        #endif
-    }
+    var body: some View { host.toolbarHost() }
 }
 
 /// A row's inputs as plain values: SwiftUI compares them and skips the row

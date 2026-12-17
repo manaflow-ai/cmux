@@ -425,6 +425,38 @@ import UIKit
         #expect(host.list.liveLeavingRows >= 1, "the row that moved off screen was not drawn out")
     }
 
+    /// A row on screen the Mac removes fades out where it was: its copy is taken before the apply,
+    /// which takes its cell out of the list. Copied after, each removed row on screen had nothing
+    /// to copy and was gone from one frame to the next (57 vanishes in burst-40, 2026-12-17).
+    @Test(arguments: [Scene.atRest, .underFinger])
+    func aRowOnScreenRemovedFadesOutNeverVanishes(_ scene: Scene) throws {
+        let host = host(live: true, compensation: .screenSpace)
+        defer { host.window.isHidden = true }
+        var ids = (0..<Self.count).map { "w\($0)" }
+        try show(ids, in: host, anchor: "w300", below: 120)
+        if scene == .underFinger { host.list.fingerMoves = { _ in true } }
+        let removed = ["w303", "w306"]
+        for id in removed { #expect(Self.top(host, id) != nil, "the row to remove is not on screen") }
+        ids.removeAll { removed.contains($0) }
+        host.list.update(model: Self.model(ids, version: 2), actions: host.actions, animated: false, membershipKey: 0)
+        var vanished = 0
+        var frames = 0
+        let ends = CACurrentMediaTime() + WorkspacesListController.structureDuration * 0.8
+        while CACurrentMediaTime() < ends {
+            if scene == .underFinger { host.view.contentOffset.y += 1.5 }
+            pump()
+            guard CACurrentMediaTime() < ends else { break }
+            frames += 1
+            if host.list.leavingCopiesShown < removed.count { vanished += 1 }
+        }
+        print(String(format: "P1B-LIVE scene=onScreenRemoved-%@ comp=screenSpace live=on vanished=%ld of %ld leaving=%ld notCopied=%ld",
+                     scene.rawValue, vanished, frames, host.list.liveLeavingRows, host.list.liveLeavingRowsNotCopied))
+        #expect(host.list.shownItemIDs(inSection: "recent") == ids.map(WorkspacesListModel.rowID), "the list shows an older order")
+        #expect(host.list.liveLeavingRowsNotCopied == 0, "\(host.list.liveLeavingRowsNotCopied) removed rows on screen had no copy")
+        #expect(host.list.liveLeavingRows >= removed.count, "the removed rows were not drawn out")
+        #expect(vanished == 0, "a removed row was drawn by nothing in \(vanished) frames")
+    }
+
     /// A second change while the rows below a new row still slide: they go on from where they are
     /// drawn to their newer place (each slide adds to the one running), never jumping.
     @Test func aSecondChangeMidSlideGoesOnFromWhereTheRowsAreDrawn() throws {
