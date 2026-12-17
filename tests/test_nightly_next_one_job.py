@@ -85,6 +85,40 @@ def one_line(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+class NightlyBuildReusableContractTests(unittest.TestCase):
+    def test_caller_and_callee_preserve_raw_workflow_interface(self) -> None:
+        # Re-inlining checks the job body, but can discard the Actions call boundary.
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        caller_text = WORKFLOW.read_text(encoding="utf-8")
+        caller_workflow = yaml.load(caller_text, Loader=loader)
+        reusable_path = WORKFLOW.with_name("nightly-build-app.yml")
+        reusable = yaml.load(reusable_path.read_text(encoding="utf-8"), Loader=loader)
+        caller = caller_workflow["jobs"]["build-nightly-app"]
+        job = reusable["jobs"]["build-nightly-app"]
+        trigger = reusable.get("on", reusable.get(True))["workflow_call"]
+
+        self.assertEqual(caller["uses"], "./.github/workflows/nightly-build-app.yml")
+        self.assertEqual(set(caller["with"]), set(trigger["inputs"]))
+        self.assertIsInstance(caller["secrets"], dict)  # Never inherit unrelated caller secrets.
+        self.assertEqual(set(caller["secrets"]), set(trigger["secrets"]))
+        cache_secrets = {"CI_CACHE_R2_ACCESS_KEY_ID", "CI_CACHE_R2_ACCOUNT_ID", "CI_CACHE_R2_SECRET_ACCESS_KEY"}
+        for name, expression in caller["secrets"].items():
+            if name in cache_secrets:
+                expected = "${{ github.ref == 'refs/heads/feat-cmux-next' && secrets." + name + " || '' }}"
+            else:
+                expected = "${{ secrets." + name + " }}"
+            self.assertEqual(expression, expected, name)
+        self.assertEqual(caller["permissions"], job["permissions"])
+        self.assertEqual(caller_workflow["env"], reusable["env"])
+
+        outputs = trigger["outputs"]
+        self.assertEqual(set(outputs), set(job["outputs"]))
+        used = set(re.findall(r"needs\.build-nightly-app\.outputs\.([a-zA-Z_0-9]+)", caller_text))
+        self.assertLessEqual(used, set(outputs))
+        for name, declaration in outputs.items():
+            self.assertEqual(declaration["value"], "${{ jobs.build-nightly-app.outputs." + name + " }}", name)
+
+
 class NightlyNextOneJobTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
