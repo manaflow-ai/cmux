@@ -216,7 +216,7 @@ test("a rendered pull request chip primes cached header data before hover", asyn
     await act(async () => root.unmount());
     setChipHost(undefined);
   }
-  console.log(`pr-hover-card timings: ${timings.join(", ")}`);
+  console.error(`pr-hover-card timings: ${timings.join(", ")}`);
 });
 
 test("an inline link opens the same card: favicon, page title, host, the address with its secrets masked", async () => {
