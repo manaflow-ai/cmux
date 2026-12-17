@@ -424,6 +424,8 @@ final class WorkspacesVolatilityRig: NSObject {
         /// Frames whose run-loop pass never reached its commit before the next frame (not judged).
         var motionUnmeasured = 0
         var motionExamples: [String] = []
+        /// Rows read with a slide not begun in the presentation copy (drawn from its first value).
+        var motionUnbegunRows = 0
         /// The first frames whose reader drifted: why the row moved (bench diagnosis).
         var driftExamples: [String] = []
         /// Screens of rows the list faded from one set to another (a tap on the status bar).
@@ -885,15 +887,32 @@ final class WorkspacesVolatilityRig: NSObject {
             guard let id = source.itemIdentifier(for: path), let cell = list.cellForItem(at: path), !cell.isHidden else { continue }
             let layer = cell.layer.presentation() ?? cell.layer
             let keys = cell.layer.animationKeys() ?? []
+            // A slide committed this pass but not begun in the app's presentation copy (its begin
+            // time is still 0): the render server begins it at this commit's time, from its first
+            // value, so the row is drawn there; the presentation copy draws it at its model place.
+            var unbegun: CGFloat = 0
+            var ages: [String] = []
+            for key in keys {
+                guard let move = cell.layer.animation(forKey: key) as? CABasicAnimation, move.keyPath == "position.y",
+                      move.isAdditive, let from = move.fromValue as? CGFloat else { continue }
+                if move.beginTime == 0 {
+                    unbegun += from
+                    ages.append("u")
+                } else {
+                    ages.append(String(format: "%.0f", (CACurrentMediaTime() - move.beginTime) * 1000))
+                }
+            }
+            if unbegun != 0 { record { $0.motionUnbegunRows += 1 } }
             let paths = keys.compactMap { (cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
                 + keys.compactMap { cell.layer.animation(forKey: $0) is CAAnimationGroup ? "position" : nil }
             // The cell, the model top against the drawn one, the applies since the last frame,
             // and the live animations by rule (`live.slide.N.why`).
             let whys = keys.map { $0.split(separator: ".").last.map(String.init) ?? $0 }
-            let note = String(format: "c%03d m%.1f a%d %@", ObjectIdentifier(cell).hashValue & 0x3ff,
-                              Double(cell.layer.frame.minY - list.bounds.minY), appliesSinceFrame, whys.joined(separator: ","))
+            let note = String(format: "c%03d m%.1f a%d %@ t%@", ObjectIdentifier(cell).hashValue & 0x3ff,
+                              Double(cell.layer.frame.minY - list.bounds.minY), appliesSinceFrame, whys.joined(separator: ","),
+                              ages.joined(separator: ","))
             rows.append(ListMotionAudit.Row(
-                id: id, top: layer.frame.minY - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
+                id: id, top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
                 movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
                 fadesAnimated: paths.contains("opacity"), note: note))
@@ -1253,6 +1272,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.motionFrames += l.motionFrames
             total.motionUnmeasured += l.motionUnmeasured
             total.crossfades += l.crossfades
+            total.motionUnbegunRows += l.motionUnbegunRows
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.counts.merge(l.counts, uniquingKeysWith: +)
@@ -1345,7 +1365,7 @@ final class WorkspacesVolatilityRig: NSObject {
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
-            "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "crossfades": l.crossfades, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
+            "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "unbegun": l.motionUnbegunRows, "crossfades": l.crossfades, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
                        "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,
