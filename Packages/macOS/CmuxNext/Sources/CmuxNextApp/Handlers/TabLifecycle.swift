@@ -142,7 +142,7 @@ enum TabLifecycle {
         // shown pane whose daemon holds agent tabs.
         let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0, machine: controller?.daemon.machineID) } == true,
                                      user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
-                                     terminalFirst: ctx.services.settings?.snapshot.newTabTemplate == .terminal)
+                                     terminalFirst: ctx.services.agentTabs.terminalFirst())
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
         let slot = NewTabSlot.target(current: tab, in: controller, pane: pane.tabs, explicit: position, user: user, setting: invocation[StripNewTab.button]?.boolValue == true
                                      ? ctx.services.settings?.snapshot.newTabButtonPosition ?? .buttonDefault : ctx.services.settings?.snapshot.newTabPosition)

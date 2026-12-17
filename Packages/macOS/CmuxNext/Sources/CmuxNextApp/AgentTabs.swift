@@ -93,6 +93,9 @@ final class AgentTabStore {
     var holdOutbound: @MainActor (_ pane: PaneID, _ daemon: DaemonService) -> OutboundTab? = { _, _ in nil }
     var chatInAgentDockScoped: @MainActor (_ chat: AgentTabKey) -> Bool = { _ in false } // its pane is in the agent chat dock (#46926)
     var moveToNewWorkspace: @MainActor (_ key: String, _ machine: String, _ newWindow: Bool) async -> Bool = { _, _, _ in false } // true once its window is placed
+    /// The person works terminal-first (`tabs.newTabTemplate` `terminal`), read from the settings at each call, so a
+    /// change applies to the next new tab or workspace; unwired: no.
+    var terminalFirst: @MainActor () -> Bool = { false }
     /// Selects tab `key` in its pane without moving keyboard focus (an unfocused subagent tab).
     var selectInPane: @MainActor (String) -> Void = { _ in }
     var selectInPaneScoped: @MainActor (AgentTabKey) -> Void = { _ in }
