@@ -69,16 +69,6 @@ def steps_text(job: dict) -> str:
 
 
 class Workflows(unittest.TestCase):
-    def test_archive_asks_the_controller_for_xcode_27_without_a_picker(self) -> None:
-        doc = load(BUILD_WORKFLOW)
-        jobs = doc["jobs"]
-        self.assertNotIn("pick-archive-runner", jobs)
-        archive = jobs["archive"]
-        needs = archive["needs"] if isinstance(archive["needs"], list) else [archive["needs"]]
-        self.assertEqual(set(needs), {"guard", "stamp"})
-        self.assertIn("fromJSON('[\"cmux-mac\",\"xcode-27.2\"]')", archive["runs-on"])
-        self.assertNotIn("needs.pick-archive-runner", archive["runs-on"])
-
     def check_dispatch_only(self, path: Path) -> dict:
         doc = load(path)
         self.assertEqual(set(doc["on"]), {"workflow_dispatch", "push"}, path.name)

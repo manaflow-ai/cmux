@@ -34,7 +34,7 @@ BLACKSMITH_LINUX = re.compile(r"blacksmith-\d+vcpu-ubuntu|fromJSON\(vars\.RUNNER
 LINUX_LABEL = re.compile(r"blacksmith-\d+vcpu-ubuntu-\d{4}|ubuntu-24\.04")
 # The nightly jobs that hold no release secrets and need no Mac.
 LIGHT_NIGHTLY_JOBS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper",
-                      "prepare-nightly-variant-primary",
+                      "pick-nightly-build-runner", "prepare-nightly-variant-primary",
                       "prepare-nightly-variant",
                       "find-nightly-next-recovery")
 # Of those, the ones on our persistent Linux pool. The other three read the routing App key or the helper lookup
@@ -504,6 +504,38 @@ class NightlyPooledRoutingTests(unittest.TestCase):
             runs_on = re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1)
             with self.subTest(workflow=name):
                 self.assertNotRegex(runs_on, SINGLE_HOST)
+
+    @unittest.skipUnless((WORKFLOWS / "cmux-next.yml").exists(), "no cmux-next on this branch")
+    def test_finished_push_runs_start_a_nightly_next_with_a_thirty_minute_catch_up(self) -> None:
+        """Every finished feat-cmux-next push run asks for a NEXT nightly.
+
+        A push whose own request was cancelled by the next push, or whose
+        request waited on a stalled pool, asked for nothing. The tick closes
+        that gap from events and every 30 minutes (the dedicated builder is
+        a light mini, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
+        cmux-next or cmux-tui artifacts push run on feat-cmux-next completes,
+        whatever its conclusion, and can be started by hand. GitHub runs
+        `workflow_run` only from the default branch, so the file must exist
+        on main too.
+        """
+        path = WORKFLOWS / "nightly-next-tick.yml"
+        self.assertTrue(path.exists(), "nightly-next-tick.yml must exist")
+        text = path.read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^\s+schedule:\s*$")
+        self.assertRegex(text, r'(?m)^\s+- cron: "7,37 \* \* \* \*"$')
+        # The simple design: the timer takes the tip and asks for it; no per-commit tree walk.
+        self.assertNotIn("workflow_run:", text)
+        # A comment may name the retired chain; no command may run it.
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("request-nightly-next.sh", code)
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("heads/feat-cmux-next", text)
+        self.assertIn("promote_nightly_next_sha=", text)
+        # #76838: the tick reads the promote run's answer off the nightly-next ref over git (no REST watch), and a
+        # promotion that never lands still fails the tick at its bound.
+        self.assertIn('git ls-remote "$remote" refs/heads/nightly-next', text)
+        self.assertRegex(text, r'nightly-next did not reach \$sha within \$\{PROMOTE_WAIT_SECONDS\}s.*\n\s+exit 1\n')
+        self.assertIn("cancel-in-progress: false", text)
 
     def test_no_workflow_reads_the_retired_decide_runner_variable(self) -> None:
         """CI_NIGHTLY_DECIDE_RUNNER named a Blacksmith pool and is deleted."""

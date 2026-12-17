@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""nightly-now: ship a feat-cmux-next commit through nightly.yml.
+"""nightly-now: ship a feat-cmux-next commit to cmux NIGHTLY now.
 
-The publisher accepts an explicit source commit on main and the resulting
-nightly-next push starts the normal build and feed path. There is no separate
-tick, slot cleanup, or supersede workflow.
+    scripts/ci/nightly_now.py [SHA] [--repo OWNER/REPO] [--dry-run]
+
+1. Dispatches nightly-next-tick.yml on main for SHA (default: the tip of feat-cmux-next). A dispatch for one
+   commit skips the rolling rule's wait: the tick asks main's promote job to move nightly-next to the newest
+   buildable commit at or before SHA, and that push starts the build.
+2. Dispatches nightly-next-supersede.yml on nightly-next, which drops an older nightly-next run that holds the
+   push group with none of its build, sign or publish jobs started
+   (scripts/ci/nightly_next_supersede.py). The promotion's own push starts that workflow again, and it waits
+   out a holder's last minutes (--settle) so the new run never sits behind a stale holder.
+Nothing here cancels anything, and the build request goes first: a failed or missing cleanup only warns.
+--dry-run prints both dispatches without sending them.
 """
 from __future__ import annotations
 
@@ -14,7 +22,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 
-PUBLISHER = "nightly.yml"
+TICK, SUPERSEDE = "nightly-next-tick.yml", "nightly-next-supersede.yml"
 SOURCE_BRANCH, NIGHTLY_BRANCH = "feat-cmux-next", "nightly-next"
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 SHORT_SHA = re.compile(r"[0-9a-f]{7,39}")
@@ -62,8 +70,8 @@ def resolve(sha: str | None, repo: str, gh: Run, tip: Callable[[str, str], str])
 
 
 def dispatches(repo: str, sha: str) -> list[list[str]]:
-    return [["workflow", "run", PUBLISHER, "--repo", repo, "--ref", "main",
-             "-f", f"promote_nightly_next_sha={sha}"]]
+    return [["workflow", "run", TICK, "--repo", repo, "--ref", "main", "-f", f"sha={sha}"],
+            ["workflow", "run", SUPERSEDE, "--repo", repo, "--ref", NIGHTLY_BRANCH]]
 
 
 def main(argv: Sequence[str] | None = None, *, gh: Run = run_gh, tip: Callable[[str, str], str] = ls_remote_sha,
@@ -78,16 +86,24 @@ def main(argv: Sequence[str] | None = None, *, gh: Run = run_gh, tip: Callable[[
     except (ValueError, RuntimeError) as error:
         log(f"nightly-now: {error}")
         return 2
-    (build,) = dispatches(args.repo, sha)
+    build, cleanup = dispatches(args.repo, sha)
     if args.dry_run:
-        log("nightly-now: would run gh " + " ".join(build))
+        for command in (build, cleanup):
+            log("nightly-now: would run gh " + " ".join(command))
         return 0
     try:
         gh(build)
     except RuntimeError as error:
-        log(f"nightly-now: the publisher request failed: {error}")
+        log(f"nightly-now: the build request failed: {error}")
         return 1
-    log(f"nightly-now: asked {PUBLISHER} on main to promote {sha}; its push starts the build and feed path.")
+    log(f"nightly-now: asked for {sha} ({TICK} on main, rolling wait skipped); the tick promotes the newest "
+        "buildable commit at or before it.")
+    try:
+        gh(cleanup)
+        log(f"nightly-now: started {SUPERSEDE} on {NIGHTLY_BRANCH}: it drops older runs that never started and "
+            "hold the tip's group.")
+    except RuntimeError as error:
+        log(f"nightly-now: warning: {SUPERSEDE} could not start ({error}); the promotion's push starts it")
     return 0
 
 

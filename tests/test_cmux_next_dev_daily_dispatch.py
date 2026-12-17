@@ -105,8 +105,8 @@ if "needs: [sign, runner, sign-blacksmith]" in verify_text:
     check(selected_on_first_attempt or overflow_after_picker,
           "DEV verify must use the selected Mac with the cmux-mac fallback")
 else:
-    check("needs: sign" in verify_text and "sign-blacksmith" not in verify_text and "needs.runner" not in verify_text,
-          "DEV verify must wait for the direct sign job with controller placement")
+    check("needs: [sign, sign-blacksmith]" in verify_text and "needs.runner" not in verify_text,
+          "DEV verify must wait for both sign jobs with controller placement")
     check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}" in verify_text,
           "DEV verify must run on the controller's owned Mac label")
 check("workflow_run:" not in publish_text,

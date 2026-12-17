@@ -511,6 +511,8 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
 # why. Everything else with the trait is in GLAEDA_EXCLUSIVE_JOBS, so a job split out or added with the claim gate,
 # the claim script or a signing secret on an owned route is classified when it lands, not after it signs.
 EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
+    ("cmux-next-dev-daily.yml", "sign-blacksmith"):
+        "sign's Blacksmith twin (rule 3): the same steps, so the same gate, on Blacksmith labels only",
     ("cmux-tui-team-signed.yml", "sign"):
         "signs the Team-signed tree on a literal Blacksmith label only (keychain rule 7); no route reaches an owned Mac",
     ("cmux-tui-team-signed.yml", "sign-helper"):

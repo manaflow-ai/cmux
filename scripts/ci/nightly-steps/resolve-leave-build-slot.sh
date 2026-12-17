@@ -283,7 +283,11 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # 09:51 and a retry started the build over. With NIGHTLY_NEXT_SLOTS signer slots the newer commit builds beside
   # this one, so leaving frees a Mac nothing waits for and costs a whole build. Main's tick is still asked at once,
   # so the newest buildable commit is promoted and builds in another slot meanwhile.
-  echo "no slot handoff: the publisher consumes the newest landed commit directly"
+  if gh_bounded workflow run nightly-next-tick.yml --repo "$REPOSITORY" --ref main; then
+    echo "asked main's nightly-next tick to promote the newest buildable commit"
+  else
+    echo "::warning::could not ask main's nightly-next tick; wake-nightly-next-tick asks again when this job ends"
+  fi
   echo "$stale, and feat-cmux-next is at $tip; nightly-next has not moved past $TIP_SHA: building it now (a run at the signer never leaves for an unpromoted commit)"
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
