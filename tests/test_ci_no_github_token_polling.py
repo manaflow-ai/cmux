@@ -126,8 +126,6 @@ ALLOWED: dict[str, str] = {
         'the scan reads every loop of a script the step runs; CMUX_TUI_TREE_PUBLISHER_WAIT_SECONDS=0 and CMUX_TUI_TREE_RECHECK_SECONDS=0: one look, no sleep',
     'nightly-tag-permission-probe.yml: Verify app token moves the workflow-changing ref':
         'uses the minted App token: its mint has no continue-on-error, so the github.token fallback never applies',
-    'nightly.yml: Continue the newest accepted pending notarization':
-        'walks at most 5 recovery candidates once each; the only sleep retries feed reads from files.cmux.com',
     'nightly.yml: Build the tip while its tree publishes':
         "the scan reads every loop of a script the step runs; the step reads pin-cmux-tui.sh runs-state once per same-key candidate and active-publisher once, no polling; github_get sleeps only through a rate-limit refusal",
     'nightly.yml: Resolve cmux-tui client commit':
@@ -175,8 +173,6 @@ ALLOWED: dict[str, str] = {
         'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
     'pr-status.yml: Write the line':
         'pr_status.py: a request is retried only after a rate limit or 5xx (at most 5 waits); the settle re-read after a write runs at most 4 rounds',
-    'nightly-next-train.yml: Run the train':
-        "a train run: waits for its candidate builds, one run read per pending build every 60 s, within the train's cap (NIGHTLY_NEXT_TRAIN_CAP_MINUTES, default 120)",
     "tui-publish-npm.yml: Require successful verified artifact run": "a release, by hand: at most 24 reads",
     "tui-publish-pypi.yml: Require successful verified artifact run": "a release, by hand: at most 24 reads",
     'cas-replay.yml: Replay the newest web bundle publishes (W1)':
@@ -229,9 +225,6 @@ ALLOWED: dict[str, str] = {
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
-    'nightly-next-canary.yml: Write the verdict to R2':
-        "retry only: one workflow dispatch, retried only after a 403/429 or rate-limit answer, at most 3 tries, 15 and "
-        "30 s apart",
     'cmux-next-perf-bench.yml: xbench on a fleet mini':
         "xbench.py runs on a fleet mini (cmux-ci run --script); its sleeping loops wait on the app's local DevTools "
         "port and control socket, which the scan counts as API calls (urlopen)",
@@ -367,17 +360,6 @@ class GithubTokenPollingTests(unittest.TestCase):
         if cls._repo_polling_snapshot is None:
             cls._repo_polling_snapshot = MappingProxyType(dict(polling_steps(WORKFLOWS)))
         return cls._repo_polling_snapshot
-
-    def test_nightly_tick_waits_on_the_published_ref_after_dispatch(self) -> None:
-        text = (WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8")
-        start = text.index("      - name: Ask for a nightly of the tip, unless one is running")
-        end = text.find("\n      - name:", start + 1)
-        step = text[start:] if end < 0 else text[start:end]
-        self.assertIn("git ls-remote", step)
-        self.assertIn("refs/heads/nightly-next", step)
-        self.assertIn("PROMOTE_WAIT_SECONDS", step)
-        self.assertNotIn("gh run list", step)
-        self.assertNotIn("gh run watch", step)
 
     def test_no_new_github_token_polling_loop(self) -> None:
         new = {key: line for key, line in self.repo_polling_snapshot().items() if key not in ALLOWED}

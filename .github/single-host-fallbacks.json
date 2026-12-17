@@ -584,67 +584,6 @@
     }
   },
   "nightly_job_outputs": {
-    "nightly.yml:pick-nightly-build-runner.trusted": {
-      "labels": [
-        "vars.CI_NIGHTLY_NEXT_TRUSTED_POOL"
-      ],
-      "array_pin": "glaeda-runner-",
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "needs.pick-nightly-build-runner.outputs.owned, then needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in build-nightly-app's runs-on; the job reads trusted only when pick-nightly-build-runner.outputs.attempt is the run's own attempt, and the picker job is continue-on-error, so a failed pick reads as empty."
-    },
-    "nightly.yml:pick-nightly-build-runner.owned": {
-      "labels": [
-        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
-        "vars.CI_SIDE_LANE_RUNNER",
-        "glaeda-side-std-xcode-27.2"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "on nightly-next, build-nightly-app with no current-attempt trusted or owned pick takes vars.CI_NIGHTLY_ONLY_RUNNER, then mac-nightly-only. verify-recovered-nightly-next takes vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
-    },
-    "nightly.yml:pick-nightly-build-runner.helper": {
-      "labels": [
-        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
-        "vars.CI_SIDE_LANE_RUNNER",
-        "glaeda-side-std-xcode-27.2"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "build-nightly-ghostty-cli-helper reads helper only on a nightly-next run whose pick-nightly-build-runner.outputs.attempt is the run's own attempt and only when helper differs from pick-nightly-build-runner.outputs.dedicated; otherwise, or when empty, needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
-    },
-    "nightly.yml:pick-nightly-app-runner.cloud": {
-      "labels": [
-        "blacksmith-12vcpu-macos-26",
-        "blacksmith-6vcpu-macos-26"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the literal blacksmith-12vcpu-macos-26 in the same runs-on expression; the pick steps are continue-on-error with their own timeouts, so a failed pick reads as an empty output."
-    },
-    "nightly.yml:pick-classic-sign-runner.runner": {
-      "labels": [
-        "blacksmith-6vcpu-macos-26",
-        "blacksmith-12vcpu-macos-26"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the literal blacksmith-6vcpu-macos-26 in the same runs-on expression; the pick job's steps are continue-on-error, so a failed pick reads as an empty output."
-    },
-    "nightly.yml:pick-classic-sign-runner.alternate": {
-      "labels": [
-        "blacksmith-6vcpu-macos-26",
-        "blacksmith-12vcpu-macos-26"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "needs.pick-classic-sign-runner.outputs.runner, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
-    },
-    "ios-beta-testflight.yml:pick-archive-runner.fallback": {
-      "labels": [
-        "vars.MACOS_RUNNER_26",
-        "blacksmith-6vcpu-macos-26",
-        "cmux-mac",
-        "xcode-27.2"
-      ],
-      "array_pin": "glaeda-runner-",
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists; an empty output (the pick failed) takes the same array literal in the runs-on expression."
-    },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
         "glaeda-session-std-xcode-27.2",
@@ -735,12 +674,6 @@
       "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
       "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
     },
-    "nightly.yml:pick-nightly-build-runner.rc_xl_builder": {
-      "labels": [
-        "mac-nightly-only-xl-builder"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "build-nightly-app reads rc_xl_builder only on the first attempt of an Intel-bearing rc/* run, and only when it is non-empty; empty (the xl builder busy or offline, its runners unreadable, or cmux-infra's nightly_build_runner.py without the rc-xl mode) leaves the job on vars.CI_NIGHTLY_ONLY_RUNNER, then mac-nightly-only, in the same runs-on expression (cmux#80376)."
     }
   }
 }

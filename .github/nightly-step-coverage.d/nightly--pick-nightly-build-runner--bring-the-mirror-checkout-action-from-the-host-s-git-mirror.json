@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "pick-nightly-build-runner",
-  "step": "Bring the mirror-checkout action from the host's git mirror",
-  "plumbing": true,
-  "note": "archives the local mirror-checkout action from the host's git mirror (#84174); continue-on-error, no product check"
-}

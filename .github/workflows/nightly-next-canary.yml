@@ -37,9 +37,6 @@ concurrency:
 
 env:
   NIGHTLY_NEXT_FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
-  # The verdicts stay in the retired feed's folder, where nightly-next-verdict.yml writes them and
-  # the app reads them (nightly.yml NIGHTLY_NEXT_VERDICTS_BASE).
-  NIGHTLY_NEXT_VERDICTS_BASE: https://files-next.cmux.com/nightly-next/next
   # Bumping it verifies every feed build again.
   CANARY_CACHE_PREFIX: nightly-next-canary-v1-
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -61,11 +58,11 @@ jobs:
       # The item's sparkle:edSignature, which the downloaded DMG's bytes must verify against.
       ed_signature: ${{ steps.feed.outputs.ed_signature }}
       # The commit the build was made from, which the app's CMUXCommit must name; empty when it
-      # cannot be read now, and then no canary runs (no verdict, the next tick tries again).
+      # cannot be read now, and then no canary runs until the next scheduled check.
       source_commit: ${{ steps.source.outputs.commit }}
       source_commit_from: ${{ steps.source.outputs.commit_source }}
-      # Checked only when the marker and the durable verdict document both exist.
-      checked: ${{ steps.seen.outputs.cache-hit == 'true' && steps.durable.outputs.written == 'true' }}
+      # A cache marker means this build has already been checked.
+      checked: ${{ steps.seen.outputs.cache-hit == 'true' }}
       mode: ${{ steps.mode.outputs.mode }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -121,7 +118,7 @@ jobs:
           PY
           cat "$GITHUB_OUTPUT"
 
-      # One verdict per build: a scheduled tick skips a build an earlier tick
+      # One verdict per build: a scheduled check skips a build an earlier check
       # checked (pass or fail). A dispatch or a pull request always runs.
       - name: Skip a build already checked
         id: seen
@@ -132,33 +129,13 @@ jobs:
           key: ${{ env.CANARY_CACHE_PREFIX }}${{ steps.feed.outputs.build }}
           lookup-only: true
 
-      # The marker says only that a dispatch was accepted. nightly-next-verdict.yml
-      # can still fail after that, so the build counts as checked only while its
-      # verdicts/<build>.json is readable; otherwise this tick checks it again.
-      - name: Read the build's durable verdict
-        id: durable
-        if: github.event_name == 'schedule' && steps.seen.outputs.cache-hit == 'true'
-        env:
-          BUILD: ${{ steps.feed.outputs.build }}
-        run: |
-          set -uo pipefail
-          url="${NIGHTLY_NEXT_VERDICTS_BASE}/verdicts/${BUILD}.json"
-          if curl -fsSL --retry 3 -A "cmux-nightly-next-canary/1" -H "Cache-Control: no-cache" -o verdict.json "$url?canary=$GITHUB_RUN_ID" \
-            && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(d.get("build") != sys.argv[2] or d.get("verdict") not in ("pass", "fail"))' verdict.json "$BUILD"; then
-            echo "written=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=nightly-next canary::build $BUILD is marked checked but has no readable verdict at $url; checking it again"
-          fi
-
       # The commit the build was made from: its signed release notes' head. Without signed notes
       # the source is unknown (nightly_next_artifact_check.py expected-commit).
       # Unreadable now prints commit= (empty) and a warning, so the canary job does not run: no
-      # verdict, nothing cached, and the next tick tries again. A crash fails the job, also with
-      # no verdict.
+      # no cache marker. A crash fails the job, also with no marker.
       - name: Resolve the build's source commit
         id: source
-        # Also when the marker has no durable verdict behind it, since the canary runs again then.
-        if: steps.seen.outputs.cache-hit != 'true' || steps.durable.outputs.written != 'true'
+        if: steps.seen.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.feed.outputs.build }}

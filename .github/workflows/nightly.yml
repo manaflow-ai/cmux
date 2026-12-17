@@ -6529,11 +6529,6 @@ jobs:
         if: *sign-fresh
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
-      - name: Ask main's nightly-next tick at notarization
-        if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        env: {GH_TOKEN: "${{ github.token }}", GH_BUDGET_WAIT_MAX_SECONDS: "0"}
-        run: bash .publish-tooling/scripts/ci/timeout.sh 60 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Start the nearest bases and the notes fetch (no key, no token)
         if: &same-if-36 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env: &bases-start-env

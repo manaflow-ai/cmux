@@ -348,7 +348,6 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
-    "cmux-next-dev-daily.yml#sign-blacksmith": "apple-signing-release",
     "cmux-next-dev-daily.yml#verify": {
       "class": "apple-signing-release",
       "picker_followup": "CI v2 R2 (RFD 0106): cmux-mac, which the fleet scheduler places; the pool picker is deleted (#75690)."
@@ -484,7 +483,6 @@
       "class": "apple-gui",
       "placement_followup": "CI v2 step 9 (#75263): attempt 1 asks the CI controller for cmux-mac + cmux-gui-ready; a rerun falls back to vars.CI_SIDE_LANE_RUNNER, the pool picker is gone."
     },
-    "nightly-next-train.yml#build": "apple-app-build",
     "nightly.yml#build-nightly-app": "apple-app-build",
     "nightly.yml#macos-matrix-nightly": {
       "class": "macos-runtime-tests"
@@ -507,9 +505,6 @@
     "nightly.yml#decide": {
       "class": "portable-checks"
     },
-    "nightly.yml#pick-nightly-next-signer": {
-      "class": "portable-checks"
-    },
     "nightly.yml#await-release-surface-ack": {
       "class": "portable-checks"
     },
@@ -521,9 +516,6 @@
     },
     "nightly.yml#supersede-queued-nightly-next": {
       "class": "apple-signing-release"
-    },
-    "nightly.yml#pick-nightly-build-runner": {
-      "class": "portable-checks"
     },
     "nightly.yml#build-nightly-inputs": {
       "class": "portable-checks"
@@ -591,7 +583,6 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "release.yml#build-sign-notarize": "apple-signing-release",
-    "release.yml#build-sign-notarize-blacksmith": "apple-signing-release",
     "reload-build.yml#build": "apple-app-build",
     "remote-daemon.yml#remote-daemon-macos-tests": "macos-runtime-tests",
     "resume-nightly-notarization.yml#resume": {
@@ -2036,13 +2027,7 @@
         "failover": 8,
         "measured": {},
         "why": "Kept in the maintainers' notes."
-      },
-      "release.yml#pick-sign-runner": {
-        "size": 4,
-        "failover": 8,
-        "measured": {},
-        "why": "Kept in the maintainers' notes."
-      },
+    },
       "remote-daemon.yml#remote-daemon-tests": {
         "size": 4,
         "failover": 8,
