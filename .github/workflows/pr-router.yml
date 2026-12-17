@@ -132,6 +132,16 @@ jobs:
       machine_channel_aarch64_target_set: ${{ steps.machine-channel.outputs.aarch64_target_set }}
       machine_channel_lto: ${{ steps.machine-channel.outputs.lto }}
       machine_channel_artifact_prefix: ${{ steps.machine-channel.outputs.artifact_prefix }}
+      # The fast gates' compile route (the compile-route step below), handed to cmux-next-fast-gates.yml as inputs so
+      # its compile-route picker job takes no runner. Empty when the step skipped or failed: that job answers then.
+      compile_routed: ${{ steps.compile-route.outputs.routed }}
+      compile_swift: ${{ steps.compile-route.outputs.swift }}
+      compile_rust: ${{ steps.compile-route.outputs.rust }}
+      compile_swift_test_packages: ${{ steps.compile-route.outputs.swift_test_packages }}
+      compile_locks: ${{ steps.compile-route.outputs.locks }}
+      compile_ts_workspaces: ${{ steps.compile-route.outputs.ts_workspaces }}
+      compile_static: ${{ steps.compile-route.outputs.static }}
+      compile_settings: ${{ steps.compile-route.outputs.settings }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -222,6 +232,11 @@ jobs:
             scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            /Packages/**/Package.swift
+            /vendor/**/Package.swift
+            /Packages/macOS/CmuxNext/ci-target-graph.json
+            scripts/ci/
+            scripts/cmux-next/
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -415,6 +430,40 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
+      # cmux-next-fast-gates.yml's compile route, here (RFD 0019: pickers become functions of the router, not jobs).
+      # The callee's compile-route job checked out the merge commit on its own runner for about 40 s to run this same
+      # diff and plan: 1,918 jobs and 1,297 runner-min a day (controller timing feed, 2026-12-16). This `if:` is that
+      # job's own, so a head it skipped skips here too and hands the callee nothing. A failure here hands nothing as
+      # well, and the callee's compile-route job then reads the change itself, as before.
+      - name: Route the change to the fast gates' compile checks
+        id: compile-route
+        if: ${{ contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_COMPILE) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+        working-directory: .ci-sparse/pr-router-route
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          swift=false rust=false locks=false tests="" ts="" static=true settings=false
+          if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
+            changed="$(git diff --no-renames --name-only "$base" HEAD)"
+            grep -qE '^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
+            grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
+            grep -qE '(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/' <<<"$changed" && locks=true
+            grep -qE '^schemas/settings/|^cmux-tui/crates/cmux-config/|^scripts/cmux-next/cmux-config-schema-tests\.sh$' <<<"$changed" && settings=true
+            printf '%s\n' "$changed" > "$RUNNER_TEMP/compile-route-changed.txt"
+            if plan="$(python3 scripts/ci/compile_test_plan.py --changed-files "$RUNNER_TEMP/compile-route-changed.txt")"; then
+              tests="$(awk 'NF { n = split($1, part, "/"); printf "%s%s", sep, part[n]; sep = "," }' <<<"$plan")"
+            else
+              echo "::warning title=compile route::compile_test_plan.py failed; compiling CmuxNext's test targets"
+              tests=CmuxNext
+            fi
+            ts="$(python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$RUNNER_TEMP/compile-route-changed.txt" | sed -n 's/^ts_workspaces=//p')"
+            static="$(python3 -I scripts/ci/fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/compile-route-changed.txt")" || static=true
+          else
+            echo "no merge commit (the head conflicts with its base): nothing to route"
+          fi
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static settings=$settings"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; echo "settings=$settings"; echo "routed=true"; } >> "$GITHUB_OUTPUT"
       # The route's landing statuses share one cmux-bot App token. The land tier's handoff is `pending` while this
       # head runs the cheap tier, `success` once it runs the full tier, and the iOS/UI verdicts use the same App hour.
       # The post goes out on the cmux-bot App's token, as cmux-next.yml's same-tree statuses do, with the job's
@@ -1192,6 +1241,16 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
+    # The route job's compile route (its compile-route step): the callee's compile-route job then takes no runner.
+    with:
+      compile_routed: ${{ needs.route.outputs.compile_routed }}
+      compile_swift: ${{ needs.route.outputs.compile_swift }}
+      compile_rust: ${{ needs.route.outputs.compile_rust }}
+      compile_swift_test_packages: ${{ needs.route.outputs.compile_swift_test_packages }}
+      compile_locks: ${{ needs.route.outputs.compile_locks }}
+      compile_ts_workspaces: ${{ needs.route.outputs.compile_ts_workspaces }}
+      compile_static: ${{ needs.route.outputs.compile_static }}
+      compile_settings: ${{ needs.route.outputs.compile_settings }}
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-fast-gates-${{ needs.route.outputs.qkey || github.run_id }}
       cancel-in-progress: false
