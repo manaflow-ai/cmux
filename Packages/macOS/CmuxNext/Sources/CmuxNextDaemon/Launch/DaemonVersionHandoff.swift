@@ -129,19 +129,14 @@ extension DaemonLauncher {
     /// every apps request, the Cloud machine list among them, failed with "this daemon has no app
     /// host" until the person restarted the daemon by hand.
     public static func launchDecision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?,
-                                      executableGone: (DaemonIdentity) -> Bool = DaemonLauncher.runsGoneExecutable,
-                                      appHostMissing: (DaemonIdentity) -> Bool = { _ in false })
+                                      executableGone: (DaemonIdentity) -> Bool = DaemonLauncher.runsGoneExecutable)
         -> DaemonVersionDecision {
         let decision = versionDecision(running: DaemonBuildStamp(identity: identity), bundled: bundled)
-        guard case .keep = decision, let bundled else { return decision }
-        let executableGone = executableGone(identity)
-        let appHostMissing = appHostMissing(identity)
-        guard executableGone || appHostMissing else { return decision }
+        guard case .keep = decision, let bundled, executableGone(identity) else { return decision }
         let running = DaemonBuildStamp(identity: identity)
         let from = running.id ?? running.commit ?? "unknown"
         let to = bundled.id ?? bundled.commit ?? "unknown"
-        let reason = executableGone ? "executable gone" : "app host missing"
-        return .restart(running: "\(from) (\(reason))", bundled: to)
+        return .restart(running: "\(from) (executable gone)", bundled: to)
     }
 
     /// Whether the owner's own binary (`cli_path` in `identify`, the path it started from) has no
