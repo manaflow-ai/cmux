@@ -75,11 +75,24 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// into CEF's feature list.
     static let overlayScrollbars = "enable-features=OverlayScrollbar:mode/overlay"
 
-    /// Disables Chromium's redundant built-in spare renderer (cmux manages its own spares) and idle disk writers.
-    /// `CEFShim` merges every `disable-features=` entry into one list (`CEFShim/src/command_line_switches.h`).
+    /// Renderers start V8's young generation at 32 MB a semi-space instead of growing it from 1 MB. A streaming
+    /// chat makes short-lived garbage on every token, and a long chat's renderer scavenged far more often than a
+    /// short one's (309 against 92 over one replay, median 30 ms against 14). On the paired transcript replay
+    /// (god chat, 34,641 rows, against a small one; 8 rounds on the build fleet, CPU clock) the god / small p95
+    /// went from 1.41 to 1.07 for thought updates and from 1.49 to 1.37 for tokens, and the god chat's thought
+    /// p95 from 8.37 to 5.64 ms. The renderer's memory did not grow: 153 MB with one chat and 472 MB with ten,
+    /// against 154 and 478 MB without it (chat-pages-memory, 3 runs a side). Leo, 2026-11-12: a god chat shows
+    /// "no perceivable difference" from a small one (within 1.2x).
+    static let youngGeneration = "js-flags=--min-semi-space-size=32"
+
+    /// Chromium's own spare renderer is off: cmux keeps its own spares. `CEFShim` merges every
+    /// `disable-features=` entry into one list (`CEFShim/src/command_line_switches.h`).
     static let spareRendererOff = "disable-features=SpareRendererForSitePerProcess"
+    /// Background services cmux does not use, which wake and write to the profile at idle. Component updates
+    /// stay on: they deliver the CRLSet and the Certificate Transparency log list, and Chromium stops
+    /// enforcing CT once that list is 10 weeks old (docs: chrome-parity, Component Updater row).
     static let idleDiskWriteOffSwitches = [
-        "disable-component-update", "disable-domain-reliability", "disable-sync",
+        "disable-domain-reliability", "disable-sync",
         "disable-default-apps", "no-pings", "metrics-recording-only",
         "disable-features=OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,LiveCaption,GlobalMediaControls,BackgroundTracing",
     ]
@@ -153,6 +166,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
         // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
         result.append(Self.noPerformanceDetection)
+        result.append(Self.youngGeneration)
         result.append(Self.spareRendererOff)
         result.append(contentsOf: Self.idleDiskWriteOffSwitches)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by

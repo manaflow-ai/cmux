@@ -2,19 +2,18 @@ import Foundation
 import Testing
 @testable import CmuxNextBrowser
 
-/// Global `js-flags=--min-semi-space-size=32` forced a 64 MB V8 young generation in every renderer
-/// (uBlock, spares, Home, and idle web tabs). Renderers instead grow from V8's default, Chromium's
-/// redundant built-in spare renderer is disabled (`SpareRendererForSitePerProcess`), and idle
-/// background disk writers are turned off.
+/// A long chat's renderer scavenged its young generation far more often than a short chat's while streaming
+/// (CEFSwitches.youngGeneration), so renderers start with a 32 MB semi-space. Chromium's own spare renderer and
+/// idle background services are off; component updates stay on (CRLSet, CT log list).
 @Suite struct CEFYoungGenerationSwitchTests {
-    @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
-    func renderersDoNotForceGlobalLargeYoungGeneration(bundle: String) {
+    @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.debug.tag"])
+    func renderersStartWithALargerYoungGeneration(bundle: String) {
         let switches = CEFSwitches.current(forkAPIVersion: 7, bundleIdentifier: bundle, environment: [:])
-        #expect(!switches.arguments.contains { $0.contains("min-semi-space-size") })
+        #expect(switches.arguments.contains("js-flags=--min-semi-space-size=32"))
     }
 
     @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
-    func chromiumBuiltInSpareRendererAndIdleDiskWritersAreOff(bundle: String) {
+    func chromiumBuiltInSpareRendererAndIdleServicesAreOff(bundle: String) {
         let args = CEFSwitches.current(forkAPIVersion: 30, bundleIdentifier: bundle, environment: [:]).arguments
         let disabledFeatures = Set(
             args.filter { $0.hasPrefix("disable-features=") }
@@ -36,14 +35,21 @@ import Testing
             #expect(disabledFeatures.contains(feature), "missing disabled feature: \(feature)")
         }
         for flag in [
-            "disable-component-update",
             "disable-domain-reliability",
             "disable-sync",
             "disable-default-apps",
             "no-pings",
             "metrics-recording-only",
         ] {
-            #expect(args.contains(flag), "missing idle disk-write switch: \(flag)")
+            #expect(args.contains(flag), "missing idle switch: \(flag)")
         }
+    }
+
+    /// Component updates deliver the CRLSet and the Certificate Transparency log list; Chromium stops enforcing
+    /// CT once that list is 10 weeks old (docs/security/chrome-parity.md).
+    @Test(arguments: ["com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.debug.tag"])
+    func componentUpdatesStayOn(bundle: String) {
+        let args = CEFSwitches.current(forkAPIVersion: 30, bundleIdentifier: bundle, environment: [:]).arguments
+        #expect(!args.contains { CEFSwitches.normalizedSwitchName($0) == "disable-component-update" })
     }
 }
