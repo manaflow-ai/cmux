@@ -30,11 +30,13 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const roots = [...document.querySelectorAll(".nt-composer, .nt-popover")];
         const moving = roots.some((root) =>
-          root.getAnimations({ subtree: true }).some(
-            (animation) =>
-              (animation.pending || animation.playState === "running") &&
-              Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity),
-          ),
+          root
+            .getAnimations({ subtree: true })
+            .some(
+              (animation) =>
+                (animation.pending || animation.playState === "running") &&
+                Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity),
+            ),
         );
         const geometry = JSON.stringify(
           [...document.querySelectorAll(selectors)].map((element) => {

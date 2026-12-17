@@ -383,3 +383,69 @@ fn a_recent_reply_refuses_a_running_identity_that_cannot_fit_as_a_stub() {
     let error = recent_values(vec![process], 0, 0, 100, 1_000, |_| 0).unwrap_err();
     assert_eq!(error.data.as_ref().unwrap()["reason"], "message.too_large");
 }
+
+#[test]
+fn newest_finished_summary_pagination_handles_50k_processes_in_constant_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut table = ProcessTable::default();
+    let total = 50_000_usize;
+    for i in 0..total {
+        let mut p = make(i, format!("bun test suite-{i}.test.ts"));
+        if i == total - 1 {
+            p.state = ProcessState::Running;
+        } else {
+            p.ended_at = Some(i as u64 * 1000 + 500);
+            p.exit_code = Some(0);
+        }
+        p.output_file = Some(format!("/nonexistent/output-{i}.log"));
+        table.upsert(p);
+    }
+
+    let started = std::time::Instant::now();
+    let (page1, has_more1, total_finished1) = table
+        .page_snapshot_filtered(50, None, ProcessListOrder::Newest, ProcessListState::Finished)
+        .expect("page 1");
+    let page1_elapsed = started.elapsed();
+
+    assert_eq!(total_finished1, total - 1);
+    assert!(has_more1);
+    assert_eq!(page1.len(), 50);
+    assert_eq!(page1[0].id, format!("session/task-{}", total - 2));
+    assert_eq!(page1[49].id, format!("session/task-{}", total - 51));
+    assert!(page1_elapsed.as_millis() < 500, "page 1 took {:?}", page1_elapsed);
+
+    let stat_calls = AtomicUsize::new(0);
+    let reply1 = process_page_values_with_options(
+        page1,
+        has_more1,
+        PROCESS_PAGE_BUDGET,
+        true,
+        Some(total_finished1),
+        |_| {
+            stat_calls.fetch_add(1, Ordering::Relaxed);
+            999
+        },
+    )
+    .expect("reply 1");
+    assert_eq!(stat_calls.load(Ordering::Relaxed), 0, "summary mode must not stat output files");
+    assert_eq!(reply1["hasMore"], json!(true));
+    assert_eq!(reply1["totalFinished"], json!(total - 1));
+    let cursor1 = reply1["nextCursor"].as_str().expect("nextCursor");
+    assert_eq!(cursor1, format!("session/task-{}", total - 51));
+    assert!(reply1["processes"][0].get("outputBytes").is_none());
+    let page1_bytes = reply1.to_string().len();
+    assert!(page1_bytes < 32_768, "summary page 1 should be lightweight, got {page1_bytes} bytes");
+
+    let (page2, has_more2, _) = table
+        .page_snapshot_filtered(
+            50,
+            Some(cursor1),
+            ProcessListOrder::Newest,
+            ProcessListState::Finished,
+        )
+        .expect("page 2");
+    assert!(has_more2);
+    assert_eq!(page2.len(), 50);
+    assert_eq!(page2[0].id, format!("session/task-{}", total - 52));
+    assert_eq!(page2[49].id, format!("session/task-{}", total - 101));
+}

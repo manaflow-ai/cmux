@@ -72,6 +72,8 @@ import {
 } from "./harnessSetup";
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
+import { callNative } from "./callNative";
+import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
@@ -895,11 +897,13 @@ export function ComposerPickers({
     const entry = pickerCatalog?.harnesses.find(
       (candidate) => (candidate.acpmuxHarness ?? candidate.id) === pick.harness,
     );
+    const fallbackLogin = terminalLoginFor([], snapshot.catalog, pick.harness);
     startHarnessSetup(picked, {
-      native: postNative,
+      native: callNative,
       ...(setupCwd ? { cwd: setupCwd } : {}),
       ...(install ? { install } : {}),
       ...(login ? { login } : {}),
+      ...(fallbackLogin ? { fallbackLogin } : {}),
       ...(entry?.docsUrl ? { docsUrl: entry.docsUrl } : {}),
       ...(catalogRefresh ? { refreshCatalog: async () => await catalogRefresh.refresh() } : {}),
       // The pane's own Log In (a terminal tab running the login); a page with none opens the same tab.
@@ -1343,8 +1347,8 @@ export function ComposerPickers({
   const heldShort = heldChoice && heldChoice.id !== "ultracode" ? shortLevel(heldChoice, t) : undefined;
   // Before a chat reports its modes, the access chip names the mode acpmux says it will start in
   // (`_acpmux/start_mode`: kept answer first, then the asked one), never the harness's last chat's
-  // mode; nothing when none is set. A chat on another machine (peer, cloud) shows none until it
-  // reports. A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
+  // mode; nothing when none is set. An existing chat can name the mode in its own list row.
+  // A new chat here sent to a Cloud machine (`startsOnCloud`) starts at the person's start
   // level there (cloudStartMode): this Mac's answer for the machine's agent tells the level, never
   // the mode itself (cloud-ergo-start-chat).
   const local = fresh && snapshot.origin !== "remote" && snapshot.origin !== "peer" && !snapshot.startsOnCloud;
@@ -1424,14 +1428,14 @@ export function ComposerPickers({
   // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
   // this Mac's connection; its summary or listed row names the peer (server/peer_forward.rs adds
   // `peer` to the reply, not the session, so the attach detail has none).
-  const listedPeer = summary?.sessionId
-    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)?.peer
+  const listedEntry = summary?.sessionId
+    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)
     : undefined;
   const onThisMac =
     snapshot.origin !== "remote" &&
     snapshot.origin !== "peer" &&
     !summary?.peer &&
-    !listedPeer &&
+    !listedEntry?.peer &&
     !summary?.host &&
     summary?.hostKind !== "cloud";
   // A local chat whose menu has a full-access row probes whether full access is managed off, and
@@ -1588,6 +1592,21 @@ export function ComposerPickers({
     : startMode
       ? t(PICKER_LABELS.mode)
       : undefined;
+  // Before full mode details arrive, the inert chip can name a known permission mode from the
+  // selected chat's row. ACP also uses mode ids for settings such as thinking effort.
+  const listedModeId =
+    !fresh && !switching && modesAwaited ? (opening ? openingEntry : listedEntry)?.currentModeId : undefined;
+  const listedModeMenu = listedModeId ? harnessFamilyMenu(chipFamily, chipHarness) : undefined;
+  const listedMode =
+    listedModeMenu?.rows.find((row) => row.id === listedModeId) ??
+    (listedModeMenu && listedModeMenu.remoteStart.id === listedModeId
+      ? remoteStartMode(chipFamily, chipHarness)
+      : undefined);
+  const pendingModeLabel = listedMode?.name ?? startModeName;
+  const pendingModeId = listedMode?.id ?? shownStart?.modeId;
+  const pendingModeIcon = (listedMode ? listedModeMenu : pendingMenu)?.rows.find(
+    (row) => row.id === pendingModeId,
+  )?.icon;
   // The start mode the chip names: none for the "Mode" placeholder or a borrowed answer.
   const namedStart = startMode && !startMode.borrowed ? startMode : undefined;
   // Until the chat reports modes, the access chip is a live menu where a pick is held
@@ -1597,8 +1616,13 @@ export function ComposerPickers({
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
   // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
   const openCodeCurrent =
-    !startsChat && !switching && !cloudAsking && onThisMac && summary?.sessionId &&
-    summary.harness === "opencode" && summary.openCodeAccess === true
+    !startsChat &&
+    !switching &&
+    !cloudAsking &&
+    onThisMac &&
+    summary?.sessionId &&
+    summary.harness === "opencode" &&
+    summary.openCodeAccess === true
       ? OPENCODE_ACCESS_ROWS.find((row) => openCodePolicy(row.id) === summary.enforcement?.policy)?.id
       : undefined;
   const accessModes = openCodeCurrent ? [...OPENCODE_ACCESS_ROWS] : cloudAsking ? [] : modes;
@@ -2030,19 +2054,16 @@ export function ComposerPickers({
         )
       ) : (
         <>
-          {picksModel && accessModes.length === 0 && startMode && startModeName && pendingAccessModes.length === 0 && (
-            <PendingMode
-              label={startModeName}
-              modeId={shownStart?.modeId}
-              icon={pendingMenu?.rows.find((row) => row.id === shownStart?.modeId)?.icon}
-            />
+          {picksModel && accessModes.length === 0 && pendingModeLabel && pendingAccessModes.length === 0 && (
+            <PendingMode label={pendingModeLabel} modeId={pendingModeId} icon={pendingModeIcon} />
           )}
           {(accessModes.length > 0 || pendingAccessModes.length > 0) && (
             <AccessMenu
               label={t(PICKER_LABELS.mode)}
               modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
               current={
-                (openCodeCurrent ?? (cloudAsking ? undefined : planFace ? planFace.id : mode?.id)) ??
+                openCodeCurrent ??
+                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}
@@ -3274,6 +3295,7 @@ const SHORT_LEVEL_KEYS: Record<string, StringKey> = {
   medium: "effort.short.medium",
   high: "effort.short.high",
   xhigh: "effort.short.xhigh",
+  "extra-high": "effort.short.xhigh",
   max: "effort.short.max",
 };
 

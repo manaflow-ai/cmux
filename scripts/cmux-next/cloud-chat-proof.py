@@ -69,7 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
-from app_launch_env import launch_env  # noqa: E402
+from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -172,6 +172,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# The launched app's own Chief home (app_launch_env.own_chief_args), removed in finish() after the quit.
+CHIEF_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
 CHECK_STUB = None
 # The cached login entries this run stored, removed in finish().
@@ -267,6 +269,7 @@ evidence = {
     "expected_api_origin": args.expected_api_origin,
     "app": str(Path(args.app).resolve()),
 }
+event_proof: dict = {}
 app_launcher = None
 owned_app = False
 # The launched app's own stdout and stderr (`open --stdout/--stderr`): a Swift fatal error, or a refusal printed
@@ -455,6 +458,8 @@ def finish(result: str) -> None:
     if CLAUDE_ACP_HOME:
         # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
         shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
+    if CHIEF_HOME:
+        shutil.rmtree(CHIEF_HOME, ignore_errors=True)
     if FOLDER_PROOF_DIR:
         shutil.rmtree(FOLDER_PROOF_DIR, ignore_errors=True)
     if CONFIG_DIR:
@@ -465,6 +470,13 @@ def finish(result: str) -> None:
     # prod ended "app exited: exit 0", then exit 1 with no line saying why).
     print(f"[{'ok' if result == 'pass' else 'FAIL'}] proof result: {result}", flush=True)
     if result != "pass":
+        if result == "fail: the Cloud agent did not produce a browser navigation and page readback":
+            pane_ids = ",".join(event_proof.get("browser_pane_ids") or ()) or "none"
+            targets = ",".join(event_proof.get("event_targets") or ()) or "none"
+            calls = ",".join(event_proof.get("browser_call_ids") or ()) or "none"
+            terminals = ",".join(event_proof.get("browser_terminal_ids") or ()) or "none"
+            print(f"[debug] browser pane ids: {pane_ids}; event targets: {targets}; "
+                  f"browser call ids: {calls}; browser terminal ids: {terminals}", flush=True)
         print(f"::error::cloud chat proof: {result}", flush=True)
     Path(args.evidence).parent.mkdir(parents=True, exist_ok=True)
     Path(args.evidence).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
@@ -933,6 +945,45 @@ def terminal_ids(value: object) -> set[str]:
     return set()
 
 
+def browser_event_identifiers(events: list[dict]) -> tuple[set[str], set[str]]:
+    """Extract safe pane and target identifiers for a failed browser assertion."""
+    pane_ids: set[str] = set()
+    targets: set[str] = set()
+
+    def scalar(value: object) -> str | None:
+        if not isinstance(value, str) or not value or len(value) > 160:
+            return None
+        return clean(value, 160)
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                normalized = key.lower().replace("-", "_")
+                compact = normalized.replace("_", "")
+                if compact in {"paneid", "browserpaneid"}:
+                    found = scalar(nested)
+                    if found:
+                        pane_ids.add(found)
+                elif normalized in {"target", "event_target"} or compact in {"targetid", "eventtarget"}:
+                    found = scalar(nested)
+                    if found:
+                        targets.add(found)
+                    elif isinstance(nested, dict):
+                        for target_key, target_value in nested.items():
+                            target_compact = target_key.lower().replace("-", "_").replace("_", "")
+                            if target_compact in {"id", "paneid", "browserpaneid", "targetid"}:
+                                found = scalar(target_value)
+                                if found:
+                                    targets.add(found)
+                visit(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                visit(nested)
+
+    visit(events)
+    return pane_ids, targets
+
+
 def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
@@ -981,6 +1032,7 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
 
     browser_result_seen = False
     browser_said = ""
+    browser_pane_ids, event_targets = browser_event_identifiers(events)
     for call_id in sorted(browser_call_ids):
         # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
         terminal = "".join(terminal_output.get(call_id, []))
@@ -1004,6 +1056,10 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        "browser_pane_ids": sorted(browser_pane_ids),
+        "event_targets": sorted(event_targets),
+        "browser_call_ids": sorted(browser_call_ids),
+        "browser_terminal_ids": sorted(terminal_call_ids),
         **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
             else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
@@ -1184,6 +1240,10 @@ launch.extend(["--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET_PATH}"])
 # instance.lock); a second launch hands off to the copy already running on the Mac and exits before it binds
 # this socket, so `app identify` never reached it (kinds run 45821171663, job 139987363954). Opt out, as a test run.
 launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
+# Never the runner account's Chief: its home and ~/.acpmux would start the account's Chief turns on a CI Mac
+# (app_launch_env.own_chief_args).
+CHIEF_HOME = scratch_chief_home()
+launch.extend(own_chief_args(CHIEF_HOME))
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.

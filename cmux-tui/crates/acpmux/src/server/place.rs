@@ -34,6 +34,9 @@ mod hub_health;
 /// (`placement::sign_in`), or that cannot sign a Claude start in from another machine
 /// (`placement::signed_in`), is not a candidate, in `down` with why.
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
+    if crate::placement::move_place::asked(params) {
+        return move_cloud(params).await;
+    }
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
         _ => Work::Agent,
@@ -61,6 +64,32 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
+}
+
+/// `_acpmux/place` with `"to": "cloud"`: a move to Cloud (`placement::move_place`), held by the
+/// same holds and placement hold as every placement, through the plan caps, and logged as an
+/// admission line (site `move-cloud`). With the caps on and no plan given, this machine's own
+/// Cloud credential reads the plan and machines when it has one.
+async fn move_cloud(params: &Value) -> Value {
+    use crate::placement::{move_place, tier_gate};
+    #[allow(unused_mut)]
+    let mut ask = move_place::Ask::of(params);
+    let caps_on = tier_gate::on();
+    #[cfg(unix)]
+    if caps_on && ask.plan.is_none() {
+        use tier_gate::Fleet as _;
+        let env = |k: &str| std::env::var(k).ok();
+        if let Ok(cloud) = crate::placement::sub_fork::CloudMachines::from_env(env) {
+            if let Ok((plan, list)) = cloud.read().await {
+                ask.plan = Some(plan);
+                ask.machines = Some(list);
+            }
+        }
+    }
+    let registry = crate::placement::load_registry();
+    let held = |name: &str| crate::placement::held(registry.as_ref(), name);
+    let verdict = move_place::decide(&ask, held, caps_on);
+    crate::shadow_admission::with_shadow("move-cloud", verdict, &[])
 }
 
 /// `candidates` without the ones `skip` names (`place`), each in `down` with why.
