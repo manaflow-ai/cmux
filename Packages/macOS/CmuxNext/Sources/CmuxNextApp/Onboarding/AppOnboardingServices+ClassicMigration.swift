@@ -72,7 +72,7 @@ extension AppOnboardingServices {
         return try await run.value
     }
 
-    /// The one confirmation path for launch and manual migration: the same prompt for both. After the launch's
+    /// The manual migration's prompt (the launch's run asks nothing). After its
     /// Not Now, its toast offers Import….
     func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
         if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
