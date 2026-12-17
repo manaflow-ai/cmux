@@ -64,7 +64,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         let toast = toastLine(app)
         let name = step.split(separator: "@").first.map(String.init) ?? step
         XCTAssertTrue(waitLabel(toast, line, timeout: Double(Self.detachAt) + 10), "the toast says \(line)\n\(app.debugDescription)")
-        let retry = app.buttons["terminal.retry"]
+        let retry = app.buttons["terminal.retry"].firstMatch
         XCTAssertTrue(retry.exists, "Retry beside it")
         shot(app, "\(a)-\(name)-held")
         // It stays: no reattach fight with the client that took the view.
@@ -85,12 +85,12 @@ final class TerminalDetachReattachUITests: XCTestCase {
         let app = openZsh(a, script: "\(Self.detachAt):network+8")
         let toast = toastLine(app)
         XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "detached\n\(app.debugDescription)")
-        let field = app.textViews["terminal.composer.field"]
+        let field = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
         field.tap()
         field.typeText("echo typed-while-detached")
         shot(app, "\(a)-typed-while-detached-typing")
-        app.buttons["terminal.composer.send"].tap()
+        app.buttons["terminal.composer.send"].firstMatch.tap()
         pause(0.5)
         shot(app, "\(a)-typed-while-detached-queued")
         XCTAssertTrue(waitGone(toast, timeout: 15), "attached again")
@@ -110,7 +110,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         let toast = toastLine(app)
         XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "detached\n\(app.debugDescription)")
         let draft = "draft kept while detached"
-        let field = app.textViews["terminal.composer.field"]
+        let field = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
         field.tap()
         field.typeText(draft)
@@ -122,14 +122,14 @@ final class TerminalDetachReattachUITests: XCTestCase {
         shot(app, "\(a)-draft-left")
         XCTAssertTrue(page(app, to: "t-strip-zsh"), "came back")
         pause(1.0)
-        let back = app.textViews["terminal.composer.field"]
+        let back = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertEqual(back.value as? String, draft, "the draft is still in the composer after leaving and coming back")
         XCTAssertFalse(app.descendants(matching: .any)["terminal.composer.notSent"].exists, "no 'not sent' toast for a draft")
         shot(app, "\(a)-draft-back")
         XCTAssertTrue(waitGone(toast, timeout: 15), "attached again")
         pause(1.0)
-        XCTAssertEqual(app.textViews["terminal.composer.field"].value as? String, draft, "the draft rides out the reattach")
+        XCTAssertEqual(app.textViews["terminal.composer.field"].firstMatch.value as? String, draft, "the draft rides out the reattach")
         shot(app, "\(a)-draft-after-reattach")
         record("case=draft-survives-leaving appearance=\(a) kept=true")
     }
@@ -163,7 +163,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "workspace row\n\(app.debugDescription)")
         row.tap()
-        let strip = app.descendants(matching: .any)["tabs.strip"]
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let order = chipIDs(app)
@@ -183,7 +183,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
 
     /// Pages the tab strip to `tab` (one fling per chip). True once it is the active tab.
     private func page(_ app: XCUIApplication, to tab: String) -> Bool {
-        let strip = app.descendants(matching: .any)["tabs.strip"]
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
         guard strip.exists else { return false }
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
         let order = chipIDs(app)
@@ -199,7 +199,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
     }
 
     private func toastLine(_ app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)["terminal.connectionLine"]
+        app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
     }
 
     private func waitLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval) -> Bool {
@@ -222,8 +222,8 @@ final class TerminalDetachReattachUITests: XCTestCase {
 
     /// The page shows the Mac's terminal: no connecting cover, and the Mac's grid note.
     private func waitAttached(_ app: XCUIApplication, timeout: TimeInterval) -> TimeInterval? {
-        let cover = app.descendants(matching: .any)["terminal.connecting"]
-        let note = app.descendants(matching: .any)["terminal.hostGridNote"]
+        let cover = app.descendants(matching: .any)["terminal.connecting"].firstMatch
+        let note = app.descendants(matching: .any)["terminal.hostGridNote"].firstMatch
         let start = Date()
         while cover.exists || !note.exists {
             if Date().timeIntervalSince(start) > timeout { return nil }
