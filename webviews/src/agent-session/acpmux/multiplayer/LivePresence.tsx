@@ -5,7 +5,9 @@
 // pane shows it. A snapshot's own `presence` (a gallery fixture) draws while no client has set one.
 import { memo } from "react";
 import { PresenceStack, TypingLine } from "./Faces";
-import { useShown, type Props } from "./useLivePresence";
+import { useHasLivePresence, useShown, type Props } from "./useLivePresence";
+
+export { useHasLivePresence };
 
 /// Who else has the chat open, in the header.
 function LivePresenceStackView(props: Props) {
