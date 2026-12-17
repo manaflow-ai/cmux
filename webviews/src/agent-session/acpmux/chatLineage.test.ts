@@ -1,10 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { ChatLineage, chatKeyFor } from "./chatLineage";
+import { ChatLineage, chatKeyFor, continuesChat } from "./chatLineage";
 import { HarnessSwitch, applySwitch, type SwitchPort } from "./harnessSwitch";
 import type { AcpmuxSnapshot } from "./model";
 
 // Leo, 2026-12-08: "are there other casees where it'd reload the chat? we basically never want that".
 describe("chat lineage", () => {
+  test("does not suppress a New Tab for a stale key without a session", () => {
+    expect(continuesChat({ chatKey: "old-chat", sessionId: undefined, switching: undefined })).toBe(false);
+    expect(
+      continuesChat({
+        chatKey: "old-chat",
+        sessionId: undefined,
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+    ).toBe(true);
+    expect(continuesChat({ chatKey: "old-chat", sessionId: "new-session", switching: undefined })).toBe(true);
+  });
+
   test("a switch's new session keeps the chat it began from, through every hop", () => {
     const lineage = new ChatLineage();
     expect(lineage.of("a")).toBe("a");

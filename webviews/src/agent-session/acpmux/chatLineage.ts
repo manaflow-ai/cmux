@@ -1,3 +1,5 @@
+import type { AcpmuxSnapshot } from "./model";
+
 /// One chat keeps one view for its whole life (Leo, 2026-12-08: "are there other casees where it'd
 /// reload the chat? we basically never want that"; "i also want my composer/the pane to not reload
 /// when im picking between things").
@@ -40,6 +42,16 @@ export class ChatLineage {
   get revision(): number {
     return this.version;
   }
+}
+
+/// The pane is continuing a chat while its switch is drawn, or while a new session id for that chat
+/// is on screen. A lineage key without a session is the stale empty-page snapshot during a New Tab
+/// mount, so it must not suppress the New Tab page.
+export function continuesChat(snapshot: Pick<AcpmuxSnapshot, "chatKey" | "sessionId" | "switching">): boolean {
+  return (
+    snapshot.chatKey !== undefined &&
+    (snapshot.switching !== undefined || (snapshot.sessionId !== undefined && snapshot.chatKey !== snapshot.sessionId))
+  );
 }
 
 /// The key a pane's chat views take (`AcpmuxSnapshot.chatKey`): the chat of the session on screen,

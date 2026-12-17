@@ -213,6 +213,7 @@ import { usePickerCatalog } from "./modelCatalogHost";
 import { workedProfiles } from "./modelCatalogData";
 import { isDefaultChoice } from "./defaultChoice";
 import { applySwitch, browserSwitchClock, HarnessSwitch } from "./harnessSwitch";
+import { continuesChat } from "./chatLineage";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
 import { harnessModeName, highestMode } from "./harnessModes";
@@ -1040,14 +1041,6 @@ const answerSecret = (ask: AcpmuxSecretAsk) => (value?: string, keep?: boolean) 
 };
 
 /// A peer's chat, reached over this Mac's acpmux (server/peer_forward.rs), as ComposerPickers' `onThisMac` reads it: its summary or listed row names the peer. The peer takes only a signed one-time Allow and a Deny from this Mac (mac_approvers.rs).
-/// The chat on screen is moving to a new session of the same chat (a harness or account switch, a fork):
-/// the switch is drawn, or the session on screen continues an earlier one (chatLineage.ts).
-function continuesChat(snapshot: AcpmuxSnapshot): boolean {
-  return (
-    snapshot.chatKey !== undefined && (snapshot.switching !== undefined || snapshot.chatKey !== snapshot.sessionId)
-  );
-}
-
 function chatOnPeer(snapshot: AcpmuxSnapshot): boolean {
   const summary = snapshot.summary;
   const listedPeer = summary?.sessionId ? findSession(snapshot.sessions, summary.sessionId)?.peer : undefined;
