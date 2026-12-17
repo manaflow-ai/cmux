@@ -459,6 +459,10 @@ export type PaneBodyDeps = NewTabShown &
     backgroundList: BackgroundGroup[];
     /// acpmux's list of the chat's subagents has not answered yet (backgroundTasks/useListedSubagents.ts).
     backgroundListing: boolean;
+    backgroundOmittedFinished: number;
+    backgroundHasMoreFinished: boolean;
+    backgroundLoadingMoreFinished: boolean;
+    onLoadMoreBackgroundFinished?: () => void;
     clientEpoch: number;
     backgroundFocus: BackgroundFocus | undefined;
     stopSubagent: ((id: string) => Promise<unknown>) | undefined;
@@ -766,6 +770,10 @@ export function drawPaneBody({
   backgroundPanel,
   backgroundList,
   backgroundListing,
+  backgroundOmittedFinished,
+  backgroundHasMoreFinished,
+  backgroundLoadingMoreFinished,
+  onLoadMoreBackgroundFinished,
   clientEpoch,
   backgroundFocus,
   stopSubagent,
@@ -1238,10 +1246,10 @@ export function drawPaneBody({
                               (allowReconnect || directClient.current === client);
                           },
                           // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                          leave: () => {
+                          leave: (sent) => {
                             holdComposerPlace();
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
-                            leaveNewTabForStart();
+                            leaveNewTabForStart(sent);
                           },
                           selectSession,
                           showAllChats,
@@ -1856,6 +1864,10 @@ export function drawPaneBody({
               <BackgroundTasksPanel
                 groups={backgroundList}
                 loading={backgroundListing}
+                omittedFinished={backgroundOmittedFinished}
+                hasMoreFinished={backgroundHasMoreFinished}
+                loadingMoreFinished={backgroundLoadingMoreFinished}
+                onLoadMoreFinished={onLoadMoreBackgroundFinished}
                 readsOutput={
                   chatProcessesHere(snapshot.summary) &&
                   clientEpoch > 0 &&

@@ -191,11 +191,13 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
 RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
-# #80259 gave retry-nightly-next the release App key. It uses the reserved secret Linux control route, as
-# the other secret-bearing nightly controls do, so that key never reaches a shared mini.
+# #80259 gave retry-nightly-next an App key. It uses the reserved secret Linux control route, as
+# the other secret-bearing nightly controls do, so that key never reaches a shared mini. It holds the cmux bot App
+# key: the release App's installation grants no actions permission (run 49819472092), so it cannot mint a dispatch token.
 RESERVED_LINUX_CONTROLS = {
-    "retry-nightly-next": "dispatches nightly-next loop retries with the release App key on the reserved Linux control pool",
+    "retry-nightly-next": "dispatches nightly-next loop retries with the cmux bot App key on the reserved Linux control pool",
 }
+RESERVED_LINUX_CONTROL_SECRETS = {"CMUX_BOT_APP_KEY"}
 RESERVED_LINUX_CONTROL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
@@ -364,8 +366,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in RESERVED_LINUX_CONTROLS:
                 if (workflow_jobs.runs_on_cells(job) != [RESERVED_LINUX_CONTROL_RUNS_ON]
-                        or not credential_names(job) <= {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"}):
-                    failures[name] = "a release control takes the reserved Linux label and holds only its release App keys"
+                        or not credential_names(job) <= RESERVED_LINUX_CONTROL_SECRETS):
+                    failures[name] = "a release control takes the reserved Linux label and holds only its App key"
                 continue
             if name in VM_HOST_JOBS:
                 if job.get("runs-on") != VM_HOST_RUNS_ON[name] or credential_names(job):

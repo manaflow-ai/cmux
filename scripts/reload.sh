@@ -981,14 +981,25 @@ measurement_derived_data_path() {
 # can hold a module of the app FFI that is older than its header, and that build fails with exit 65 ("has been
 # modified since the module file ... was built"), so its xcodebuild runs through stale-module-second-build.sh:
 # after that failure it clears the folder's build state and builds one more time. The helper runs inside the
-# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot.
+# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot. A warm DEV slot
+# (scripts/cmux-next/loop.py) keeps its DerivedData too, ~/Library/Caches/cmux-warm/slot-S/dd-live or dd-debug, and
+# its build takes the same retry: without it a stale module left the slot unhealthy until a person cleared it
+# (two warm slots, 2026-12-16).
+reload_derived_data_is_warm_slot() {
+  [[ -n "$DERIVED_DATA" && -n "${HOME:-}" ]] || return 1
+  local slot_dir="${DERIVED_DATA%/*}"
+  [[ "${slot_dir%/*}" == "$HOME/Library/Caches/cmux-warm" && "${slot_dir##*/}" == slot-?* ]] || return 1
+  [[ "${DERIVED_DATA##*/}" == dd-live || "${DERIVED_DATA##*/}" == dd-debug ]]
+}
+
 set_xcodebuild_command() {
   local build_command=(xcodebuild)
   if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
     build_command=("$SCRIPT_DIR/ci/run-xcodebuild-with-diagnostics.sh" -- xcodebuild)
   fi
   XCODEBUILD_COMMAND=("${build_command[@]}")
-  if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
+  if { reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; } \
+      || reload_derived_data_is_warm_slot; then
     XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" "${build_command[@]}")
   fi
 }
@@ -2202,6 +2213,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
+fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")

@@ -2,6 +2,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextSidebar
+import CmuxNextWakeups
 import Foundation
 import os
 
@@ -43,23 +44,11 @@ nonisolated struct SidebarSnapshotFile: Sendable {
 
     static func log(_ event: Event) {
         switch event {
-        case let .compacted(c):
-            logger.notice("""
-            sidebar snapshot compacted to fit: \(c.bytesBefore, privacy: .public) -> \(c.bytesAfter, privacy: .public) bytes, \
-            limit \(c.limit, privacy: .public); row detail dropped \(c.droppedRowDetail, privacy: .public), \
-            windows dropped \(c.droppedWindows, privacy: .public), rows dropped \(c.droppedRows, privacy: .public)
-            """)
-        case let .skipped(.tooLarge(bytes, limit)):
-            logger.error("sidebar snapshot not read: \(bytes, privacy: .public) bytes is over the limit of \(limit, privacy: .public)")
-        case let .skipped(.unreadable(reason)):
-            logger.error("sidebar snapshot not read: unreadable: \(reason, privacy: .public)")
-        case let .skipped(.undecodable(reason)):
-            logger.error("sidebar snapshot not read: undecodable: \(reason, privacy: .public)")
-        case let .skipped(.otherSchema(version)):
-            logger.error("""
-            sidebar snapshot not read: schema \(version, privacy: .public), \
-            this build reads \(SidebarSnapshotDocument.schemaVersion, privacy: .public)
-            """)
+        case let .compacted(c): logger.notice("sidebar snapshot compacted to fit: \(c.bytesBefore, privacy: .public) -> \(c.bytesAfter, privacy: .public) bytes, limit \(c.limit, privacy: .public); row detail dropped \(c.droppedRowDetail, privacy: .public), windows dropped \(c.droppedWindows, privacy: .public), rows dropped \(c.droppedRows, privacy: .public)")
+        case let .skipped(.tooLarge(bytes, limit)): logger.error("sidebar snapshot not read: \(bytes, privacy: .public) bytes is over the limit of \(limit, privacy: .public)")
+        case let .skipped(.unreadable(reason)): logger.error("sidebar snapshot not read: unreadable: \(reason, privacy: .public)")
+        case let .skipped(.undecodable(reason)): logger.error("sidebar snapshot not read: undecodable: \(reason, privacy: .public)")
+        case let .skipped(.otherSchema(version)): logger.error("sidebar snapshot not read: schema \(version, privacy: .public), this build reads \(SidebarSnapshotDocument.schemaVersion, privacy: .public)")
         }
     }
 
@@ -85,6 +74,9 @@ nonisolated struct SidebarSnapshotFile: Sendable {
         }
         return support.appending(path: launch.bundleID ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
     }
+
+    /// Reads and decodes the saved sidebar snapshot off the main actor on `work`'s file lane while AppKit starts.
+    func startLaunchRead(on work: BackgroundWork) -> Task<SidebarSnapshotDocument?, Never> { Task { try? await work.run(.userBlocking, mayBlock: .files) { self.read() } } }
 
     /// The saved document; nil when missing, too large, unreadable or of
     /// another schema. Every case but missing is reported with its reason.

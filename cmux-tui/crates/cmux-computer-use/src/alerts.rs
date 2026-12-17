@@ -24,8 +24,12 @@
 //! `DIALOG_KINDS` and `KNOWN_ALERTS`, `console_hygiene.py`, leo-workspace
 //! `tools/mac_prompt_sweep.py`), so those tools can call this instead.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::desktop::Rect;
 
 /// The setting that turns the two alert tools on.
 pub const SETTING: &str = "computerUse.alerts";
@@ -470,6 +474,73 @@ pub fn off_message(tool: &str) -> String {
     format!(
         "{tool} is off: reading and putting off system alerts needs the {SETTING} setting, which is off by default and only the person (or the machine's owner) turns on. No Computer Use tool changes it."
     )
+}
+
+/// Where the words of an on-screen alert window are, among the
+/// accessibility windows of its process ([`holder`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Holder {
+    /// Accessibility lists the window itself (its index in the windows).
+    Own(usize),
+    /// The window is the alert's padding layer; the alert is this sibling.
+    Sibling(usize),
+    /// The window pads an alert another on-screen row already reads: it is
+    /// no alert of its own.
+    Padding,
+    /// Accessibility lists neither the window nor an unread window inside it
+    /// with a text or a button.
+    Unlisted,
+}
+
+/// Which accessibility window holds the words of the on-screen alert window
+/// `id` with window-server bounds `outer`. `windows` are its process's
+/// accessibility windows (window id, frame), `claimed` the window ids other
+/// rows read (every on-screen candidate's own id among them), and `reads(i)`
+/// whether window `i` has a text or a button.
+///
+/// macOS 27 shows a UserNotificationCenter privacy alert as two windows of
+/// one pid: an on-screen padding layer (410 x 358 around a 260 x 208 alert)
+/// that accessibility does not list, and the alert itself, off screen in the
+/// window server's list, whose tree reads in full. Read only by its own
+/// window id, every such alert answered "accessibility does not list this
+/// window", with no text and no button, while it was a plain screen-picker
+/// or media-library ask.
+pub fn holder(
+    id: u32,
+    outer: &Rect,
+    windows: &[(Option<u32>, Option<Rect>)],
+    claimed: &HashSet<u32>,
+    mut reads: impl FnMut(usize) -> bool,
+) -> Holder {
+    if let Some(i) = windows.iter().position(|(w, _)| *w == Some(id)) {
+        return Holder::Own(i);
+    }
+    let mut pads_a_read_one = false;
+    for (i, (w, frame)) in windows.iter().enumerate() {
+        let (Some(w), Some(frame)) = (w, frame) else {
+            continue;
+        };
+        if !inside(frame, outer) {
+            continue;
+        }
+        if claimed.contains(w) {
+            pads_a_read_one = true;
+            continue;
+        }
+        if reads(i) {
+            return Holder::Sibling(i);
+        }
+    }
+    if pads_a_read_one { Holder::Padding } else { Holder::Unlisted }
+}
+
+fn inside(inner: &Rect, outer: &Rect) -> bool {
+    inner.width > 0.0
+        && inner.height > 0.0
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
 }
 
 #[cfg(test)]

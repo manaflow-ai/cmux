@@ -847,8 +847,7 @@ pub(crate) struct UltraUnderlay {
     group: Option<Group>,
     /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
     holding: bool,
-    /// Repair bytes the bulk class may still send ([`UltraUnderlay::bulk_parities`]); under
-    /// zero after a parity it was lent.
+    /// Repair bytes the bulk class may still send ([`UltraUnderlay::bulk_parities`]).
     bulk_credit: i64,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
@@ -1060,34 +1059,36 @@ impl UltraUnderlay {
         self.close_group_at(false);
     }
 
-    /// The most parities a bulk group that closes now may send, and the charge for them.
+    /// The most parities a bulk group cut short by another class may send, and the charge
+    /// for them.
     ///
     /// A group holds consecutive datagrams of one class, so a transfer whose datagrams leave
     /// between others (the ACKs of what the peer sends, keystrokes) is cut into groups of one
     /// or two, and each was sent the two parities a short group gets: twice a lone
     /// datagram's bytes. Measured on a 1.5 Mbit/s path with nothing lost: 5.07 MB of repair
-    /// beside 3.57 MB of an upload, which took 79.8 s for 27 s. So the bulk class pays its
-    /// parity from what its data earned, the mode's `parity / group` of its bytes (a half),
-    /// however its groups are cut: a full group still gets its two parities, a lone datagram
-    /// one every second time. At the `end` of a flow (a pass that ends with nothing held by
-    /// the pacer) a group with no credit is lent one parity, so a transfer's last datagrams
-    /// do not wait for a timeout; the next data pays it back.
-    fn bulk_parities(&mut self, group: &Group, k: u8, m: u8, end: bool) -> usize {
+    /// beside 3.57 MB of an upload, which took 79.8 s for 27 s. So a group another class cut
+    /// pays its parity from what the transfer's data earned, the mode's `parity / group` of
+    /// its bytes (a half): a full group still gets its two parities, a lone datagram one every
+    /// second time.
+    ///
+    /// A group that closes at the end of a pass with nothing held by the pacer is not one of
+    /// those and is not charged ([`Self::close_group_at`]).
+    fn bulk_parities(&mut self, group: &Group, k: u8, m: u8) -> usize {
         let parity = (PARITY_HEADER + group.ciphertexts.iter().map(Vec::len).max().unwrap_or(0))
             .max(1) as i64;
         let earned: usize =
             group.ciphertexts.iter().map(|member| PARITY_HEADER + member.len()).sum();
-        let lend = end && self.bulk_credit >= 0;
         self.bulk_credit += (earned * usize::from(m) / usize::from(k).max(1)) as i64;
-        let mut most = usize::try_from(self.bulk_credit / parity).unwrap_or(0).min(usize::from(m));
-        if most == 0 && lend {
-            most = 1;
-        }
+        let most = usize::try_from(self.bulk_credit / parity).unwrap_or(0).min(usize::from(m));
         self.bulk_credit = (self.bulk_credit - most as i64 * parity).min(2 * parity);
         most
     }
 
-    /// [`Self::close_group`]; `end`: the pass ended with nothing more of the flow held.
+    /// [`Self::close_group`]; `end`: the pass ended with nothing more of the flow held. Such a
+    /// group gets the parities a group of its size always got, outside the bulk class's budget:
+    /// they are the last of a flight, where a loss otherwise waits for a timeout. Paid from
+    /// the budget instead (one parity, lent), a download through a link it fills took 1.98
+    /// times as long as with repair off where it had taken 1.38 (`tests/ultra_saturated.rs`).
     fn close_group_at(&mut self, end: bool) {
         let Some(group) = self.group.take() else { return };
         let mode = if self.mode == UltraMode::Off && self.floor { FLOOR_MODE } else { self.mode };
@@ -1100,8 +1101,8 @@ impl UltraUnderlay {
                 } else {
                     (self.mode != self.configured).then_some(MAX_AGREED_OVERHEAD)
                 };
-                let most = if group.priority == Some(Priority::Bulk) {
-                    self.bulk_parities(&group, k, m, end)
+                let most = if group.priority == Some(Priority::Bulk) && !end {
+                    self.bulk_parities(&group, k, m)
                 } else {
                     usize::MAX
                 };

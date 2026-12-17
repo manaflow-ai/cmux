@@ -906,7 +906,7 @@ fn a_held_groups_parity_leaves_when_the_pacer_holds_nothing() {
     assert_eq!(wire.lock().unwrap().len(), 1, "the group waits for the pacer's next datagram");
     ultra.hold_bulk(false);
     ultra.flush();
-    assert_eq!(wire.lock().unwrap().len(), 2, "a lone datagram and the parity it is lent");
+    assert_eq!(wire.lock().unwrap().len(), 3, "a lone datagram and its two parities");
 }
 
 /// A keystroke's group is never held: its parity leaves with its pass, whatever the pacer
