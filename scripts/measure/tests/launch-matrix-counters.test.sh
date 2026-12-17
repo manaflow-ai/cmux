@@ -33,5 +33,12 @@ func testLaunchCounters() {
     print("launch-matrix counters: 90% of a core, 53.3% in the top process")
 }
 SWIFT
+# This probe imports AppKit and Darwin, so it is a macOS-only compile. The
+# tooling test also runs on Linux to cover the rest of the measure scripts.
+# Keep the platform boundary explicit rather than failing with "xcrun not found".
+if [[ "$(uname -s)" != Darwin ]]; then
+    echo "SKIP launch-matrix counters: macOS AppKit probe on $(uname -s)"
+    exit 0
+fi
 xcrun swiftc -D TEST_LAUNCH_COUNTERS "$out/main.swift" "$out/counters.swift" -o "$out/test"
 LM_GROWTH_TOP=1 "$out/test" counters

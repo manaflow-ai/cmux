@@ -48,6 +48,25 @@ export interface AddTabsToTabGroupRequest extends CmuxRequestBase {
 }
 export type AddTabsToTabGroupResult = T.TabGroupOutcome;
 
+/** Protocol v12; authority: control. */
+export interface ApiDescribeRequest extends CmuxRequestBase {
+  cmd: "api-describe";
+  "method": string;
+}
+export type ApiDescribeResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
+export interface ApiListRequest extends CmuxRequestBase {
+  cmd: "api-list";
+}
+export type ApiListResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
+export interface ApiLlmsRequest extends CmuxRequestBase {
+  cmd: "api-llms";
+}
+export type ApiLlmsResult = T.JsonValue;
+
 /** Protocol v6; authority: control. */
 export interface ApplyLayoutRequest extends CmuxRequestBase {
   cmd: "apply-layout";
@@ -370,7 +389,8 @@ export interface CloseTerminalRequest extends CmuxRequestBase {
   "expected_revision"?: (bigint) | null;
   "mutation_id"?: (string) | null;
   "origin"?: (string) | null;
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
 }
 
@@ -1263,6 +1283,12 @@ export interface DeleteWorkspaceGroupRequest extends CmuxRequestBase {
 }
 export type DeleteWorkspaceGroupResult = T.JsonValue;
 
+/** Protocol v12; authority: control. */
+export interface DescribeApiRequest extends CmuxRequestBase {
+  cmd: "describe-api";
+}
+export type DescribeApiResult = T.JsonValue;
+
 /** Protocol v10; authority: frontend. */
 export interface DetachAttachedViewRequest extends CmuxRequestBase {
   cmd: "detach-attached-view";
@@ -1552,6 +1578,7 @@ export type ListNotificationsResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface ListPersonalRequest extends CmuxRequestBase {
   cmd: "list-personal";
+  "known"?: (T.ListPersonalKnown) | null;
 }
 export type ListPersonalResult = T.JsonValue;
 
@@ -1602,6 +1629,7 @@ export type ListWorkspaceGroupsResult = T.JsonValue;
 export interface ListWorkspacesRequest extends CmuxRequestBase {
   cmd: "list-workspaces";
   "after"?: (bigint) | null;
+  "have"?: (T.ListWorkspacesHave) | null;
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
@@ -2440,7 +2468,8 @@ export interface ResizeSurfaceRequest extends CmuxRequestBase {
 /** Protocol v9; authority: control. */
 export interface ResolveTerminalRequest extends CmuxRequestBase {
   cmd: "resolve-terminal";
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
 }
 
 /** Protocol v12; authority: control. */
@@ -2522,7 +2551,7 @@ export interface SendRequest extends CmuxRequestBase {
   "expect_agent"?: (T.SendExpectAgent) | null;
   "expect_foreground"?: (string) | null;
   "flow"?: (bigint) | null;
-  "key"?: (string) | null;
+  "input_id"?: (string) | null;
   "paste"?: boolean;
   "submit"?: boolean;
   "surface"?: (T.Id) | null;
@@ -2530,6 +2559,7 @@ export interface SendRequest extends CmuxRequestBase {
   "text"?: (string) | null;
 }
 export type SendResult = {
+  "duplicate"?: boolean;
   "queued"?: boolean;
 };
 
@@ -3277,6 +3307,9 @@ export type CmuxRequest =
   | AckTabNotificationsRequest
   | AddScreensToScreenGroupRequest
   | AddTabsToTabGroupRequest
+  | ApiDescribeRequest
+  | ApiListRequest
+  | ApiLlmsRequest
   | ApplyLayoutRequest
   | AttachSurfaceRequest
   | BindConversationTabSessionRequest
@@ -3386,6 +3419,7 @@ export type CmuxRequest =
   | DeleteSavedTabGroupRequest
   | DeleteTerminalCommandsRequest
   | DeleteWorkspaceGroupRequest
+  | DescribeApiRequest
   | DetachAttachedViewRequest
   | DetachClientRequest
   | DeviceSetupRequest
@@ -3618,6 +3652,30 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "tab-groups-v1";
+    stream: null;
+  };
+  "api-describe": {
+    request: ApiDescribeRequest;
+    result: ApiDescribeResult;
+    authority: "control";
+    since: 12;
+    capability: "api-describe-v1";
+    stream: null;
+  };
+  "api-list": {
+    request: ApiListRequest;
+    result: ApiListResult;
+    authority: "control";
+    since: 12;
+    capability: "api-list-v1";
+    stream: null;
+  };
+  "api-llms": {
+    request: ApiLlmsRequest;
+    result: ApiLlmsResult;
+    authority: "control";
+    since: 12;
+    capability: "api-list-v1";
     stream: null;
   };
   "apply-layout": {
@@ -4490,6 +4548,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "workspace-groups-v1";
+    stream: null;
+  };
+  "describe-api": {
+    request: DescribeApiRequest;
+    result: DescribeApiResult;
+    authority: "control";
+    since: 12;
+    capability: "api-describe-v1";
     stream: null;
   };
   "detach-attached-view": {

@@ -246,6 +246,12 @@ public protocol TerminalSession: AnyObject {
     /// it asked (a mirror reset and a longer replay follow).
     @discardableResult
     func loadOlderHistory() -> Bool
+    /// The same, from a screen that holds `rows` rows of history above the terminal's screen:
+    /// the fetch brings rows older than those, however many the terminal wrote since the
+    /// screen attached (rows counted from the terminal's end alone brought fewer older rows
+    /// the longer it streamed, and none at 2,000 new rows).
+    @discardableResult
+    func loadOlderHistory(holding rows: Int) -> Bool
     /// Before the first attach: the screen will put a reader back on a row
     /// `rows` rows above the end (a tab back from the warm set,
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
@@ -285,6 +291,9 @@ extension TerminalSession {
 
     @discardableResult
     public func loadOlderHistory() -> Bool { false }
+
+    @discardableResult
+    public func loadOlderHistory(holding rows: Int) -> Bool { loadOlderHistory() }
 
     public func requestHistoryRows(_ rows: Int) {}
 

@@ -30,7 +30,8 @@ fn a_verb_on_right_resolves_the_tab_then_runs_on_it() {
 #[test]
 fn navigate_on_right_sends_the_url_and_skips_a_second_load_of_a_new_tab() {
     let opened = json!({ "id": 1, "ok": true, "result": { "tab": "tab_new", "created": true, "navigated": true } });
-    let (socket, app) = fake_app(vec![opened]);
+    let loaded = json!({ "id": 2, "ok": true, "result": { "tab": "tab_new", "waited": true } });
+    let (socket, app) = fake_app(vec![opened, loaded]);
     let command = parse(&args(&[
         "browser",
         "right",
@@ -43,17 +44,41 @@ fn navigate_on_right_sends_the_url_and_skips_a_second_load_of_a_new_tab() {
     .unwrap();
     assert_eq!(run(&global_for(&socket), command), 0);
     let connections = app.join().unwrap();
-    let [only] = connections[0].as_slice() else { panic!("{connections:?}") };
+    let [only, wait] = connections[0].as_slice() else { panic!("{connections:?}") };
     assert_eq!(only["method"], "browser.page.right");
     assert_eq!(only["params"]["url"], "https://cmux.com");
     assert_eq!(only["params"]["agent"], "Cloud Chief");
+    // Then it waits for the new tab's page to load, not a second navigation.
+    assert_eq!(wait["method"], "browser.page.wait");
+    assert_eq!(wait["params"]["tab"], "tab_new");
+    assert_eq!(wait["params"]["load_state"], "complete");
+}
+
+/// 2026-12-15: `browser right text h1` straight after `navigate` answered "Element not found: h1", because
+/// the navigation returned before its page loaded. A page that does not load in time is reported in the
+/// answer (`loaded: false`); the navigation itself ran, so the command still succeeds.
+#[test]
+fn navigate_on_right_reports_a_page_that_did_not_load_in_time() {
+    let opened = json!({ "id": 1, "ok": true, "result": { "tab": "tab_new", "created": true, "navigated": true } });
+    let slow = json!({ "id": 2, "ok": false, "error": { "code": "timeout", "message": "browser.page.wait did not finish" } });
+    let (socket, app) = fake_app(vec![opened, slow]);
+    let command =
+        parse(&args(&["browser", "right", "navigate", "https://cmux.com", "--agent", "Chief"]))
+            .unwrap()
+            .unwrap();
+    assert_eq!(run(&global_for(&socket), command), 0);
+    let connections = app.join().unwrap();
+    let [_, wait] = connections[0].as_slice() else { panic!("{connections:?}") };
+    assert_eq!(wait["method"], "browser.page.wait");
+    assert!(super::super::navigate_load::note("tab_new").contains("cmux browser tab_new wait"));
 }
 
 #[test]
 fn navigate_on_an_own_tab_loads_the_url_there() {
     let own = json!({ "id": 1, "ok": true, "result": { "tab": "tab_own", "created": false, "navigated": false } });
-    let loaded = json!({ "id": 2, "ok": true, "result": { "tab": "tab_own" } });
-    let (socket, app) = fake_app(vec![own, loaded]);
+    let navigated = json!({ "id": 2, "ok": true, "result": { "tab": "tab_own" } });
+    let loaded = json!({ "id": 3, "ok": true, "result": { "tab": "tab_own", "waited": true } });
+    let (socket, app) = fake_app(vec![own, navigated, loaded]);
     let command = parse(&args(&[
         "browser",
         "right",
@@ -66,10 +91,13 @@ fn navigate_on_an_own_tab_loads_the_url_there() {
     .unwrap();
     assert_eq!(run(&global_for(&socket), command), 0);
     let connections = app.join().unwrap();
-    let [_, second] = connections[0].as_slice() else { panic!("{connections:?}") };
+    let [_, second, third] = connections[0].as_slice() else { panic!("{connections:?}") };
     assert_eq!(second["method"], "browser.page.navigate");
     assert_eq!(second["params"]["tab"], "tab_own");
     assert_eq!(second["params"]["url"], "https://cmux.com/docs");
+    assert_eq!(third["method"], "browser.page.wait");
+    assert_eq!(third["params"]["tab"], "tab_own");
+    assert_eq!(third["params"]["load_state"], "complete");
 }
 
 #[test]
@@ -258,16 +286,18 @@ fn passkey_with_no_selector_sends_none_so_the_app_finds_the_control() {
 #[test]
 fn new_tab_on_right_sends_its_url_and_opens_one_tab() {
     let opened = json!({ "id": 1, "ok": true, "result": { "tab": "tab_new", "created": true, "navigated": true } });
-    let (socket, app) = fake_app(vec![opened]);
+    let loaded = json!({ "id": 2, "ok": true, "result": { "tab": "tab_new", "waited": true } });
+    let (socket, app) = fake_app(vec![opened, loaded]);
     let command =
         parse(&args(&["browser", "right", "new-tab", "https://cmux.com", "--agent", "Chief"]))
             .unwrap()
             .unwrap();
     assert_eq!(run(&global_for(&socket), command), 0);
     let connections = app.join().unwrap();
-    let [only] = connections[0].as_slice() else { panic!("{connections:?}") };
+    let [only, wait] = connections[0].as_slice() else { panic!("{connections:?}") };
     assert_eq!(only["method"], "browser.page.right");
     assert_eq!(only["params"]["url"], "https://cmux.com");
+    assert_eq!(wait["method"], "browser.page.wait");
 }
 
 /// With no URL, `right new-tab` sends none: the app opens no blank tab for it.

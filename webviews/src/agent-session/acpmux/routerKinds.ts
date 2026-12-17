@@ -12,5 +12,7 @@ export function isModelRouterKind(kind: unknown): boolean {
  *  one rule, so a harness the person added (a profile such as claude-sr2) shows in every picker or
  *  in none (#79893). */
 export function isPickerHarness(row: { kind?: unknown; pickerHidden?: unknown } & ParticleRow, id?: string): boolean {
-  return row.kind !== "terminal" && !isModelRouterKind(row.kind) && row.pickerHidden !== true && !particleHidden(row, id);
+  return (
+    row.kind !== "terminal" && !isModelRouterKind(row.kind) && row.pickerHidden !== true && !particleHidden(row, id)
+  );
 }

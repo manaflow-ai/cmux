@@ -196,13 +196,7 @@ open class PopupRowView: NSView {
 
     open override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = nil
-        guard isInteractive else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                                  owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], enabled: isInteractive)
     }
 
     open override func mouseEntered(with event: NSEvent) {
