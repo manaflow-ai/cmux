@@ -9,7 +9,9 @@ on the host by vm.sh). The guest needs no python3, no Accessibility grant and no
 
 Steps (each one ok/FAIL in result.json, with a VNC screenshot shot-<step>.png):
   launch     the app starts and answers a ping, and shows a window (window list)
-  first_run  the first-run sheet ("Make cmux Yours"), when it shows, closes with Esc (its Skip key)
+  first_run  the first-launch onboarding, when it shows, closes with Esc (its Skip key): the immersive
+             walk ("One workspace for your AI agents", "Get Started") a shipping NIGHTLY opens at its
+             first launch, or the older first-run sheet ("Make cmux Yours")
   home       the Home workspace and its Chief chat are there (workspace list, tab list) and the
              screen shows "Chief"
   terminal   a new terminal tab runs `echo cmux-matrix-$((6*7))` in its shell and the screen
@@ -229,11 +231,16 @@ class Basics:
             return
         self.front()
 
-        shown = self.sees(r"Make cmux Yours", 20)
+        # A shipping NIGHTLY opens the immersive onboarding walk at its first launch
+        # (FirstLaunchOnboarding.opensAtLaunch), and every action waits behind it: run 49045229526's macOS 14
+        # leg read "openBrowser is disabled right now" with the walk still up. Escape is its Skip
+        # (OnboardingWindowController.cancelOperation: skipAll). OCR reads "AI" as "Al": match "Get Started".
+        onboarding = r"Make cmux Yours|Get Started|One workspace for your"
+        shown = self.sees(onboarding, 20)
         closed = True
         if shown:
             self.key("esc")
-            closed = self.sees(r"Make cmux Yours", 20, gone=True)
+            closed = self.sees(onboarding, 20, gone=True)
         self.step("first_run", closed, {"sheet_shown": shown, "closed_with_esc": closed if shown else None})
 
         home_ws = next((w for w in self.workspaces() if (w.get("extra") or {}).get("kind") == "home"), None)
