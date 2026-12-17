@@ -44,11 +44,17 @@ final class HomeRoundButtonSurface {
             button.contentTintColor = lit ? .controlAccentColor : nil
             return
         }
-        // A plain bezel, as the composer's borderless buttons (Materials.swift): a borderless button left
-        // on the glass bezel still drew its glyph the glass's way, so the first switch from Glass to
-        // Solid showed bare discs (the real app, light, 2026-12-17) until another look repainted it.
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
+        // A plain bezel, as the composer's borderless buttons (Materials.swift). Only on a change: apply
+        // runs on every layout. Leaving the glass bezel drops the glyph it drew (the first Glass to Solid
+        // switch in light showed bare discs until a second apply, the real app 2026-12-17), so the button
+        // takes its image again after the bezel changes and draws it the plain bezel's way.
+        if button.isBordered || button.bezelStyle != .regularSquare {
+            button.isBordered = false
+            button.bezelStyle = .regularSquare
+            let image = button.image
+            button.image = nil
+            button.image = image
+        }
         defer { button.needsDisplay = true }
         button.performWithTheme {
             let dark = button.themeTokens.isDark
