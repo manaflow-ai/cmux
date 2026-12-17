@@ -24,10 +24,7 @@ pub(super) fn now_ms() -> u64 {
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(default)
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
 pub(super) fn hex(key: &str) -> String {
@@ -65,9 +62,7 @@ fn asks_path(lock_path: &Path) -> PathBuf {
 }
 
 fn asks_len(lock_path: &Path) -> u64 {
-    std::fs::metadata(asks_path(lock_path))
-        .map(|m| m.len())
-        .unwrap_or(0)
+    std::fs::metadata(asks_path(lock_path)).map(|m| m.len()).unwrap_or(0)
 }
 
 /// A row in the ledger (best effort).
@@ -86,11 +81,8 @@ pub fn record(dir: &Path, row: Value) {
         }
     }
     let line = format!("{row}\n");
-    if let Ok(mut f) = crate::home_fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(&path)
+    if let Ok(mut f) =
+        crate::home_fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&path)
     {
         let _ = f.write_all(line.as_bytes());
     }
@@ -163,11 +155,7 @@ pub(super) fn run_kept(
         .output();
     match out {
         Ok(o) => (exit_code(o.status), o.stdout, o.stderr),
-        Err(e) => (
-            127,
-            Vec::new(),
-            format!("collate: {program}: {e}\n").into_bytes(),
-        ),
+        Err(e) => (127, Vec::new(), format!("collate: {program}: {e}\n").into_bytes()),
     }
 }
 
@@ -264,9 +252,7 @@ pub fn single_read(
             seen = n;
         }
         if seen > 4096 {
-            let asks = crate::home_fs::OpenOptions::new()
-                .write(true)
-                .open(asks_path(lock_path));
+            let asks = crate::home_fs::OpenOptions::new().write(true).open(asks_path(lock_path));
             let _ = asks.and_then(|f| f.set_len(0));
         }
     }
@@ -285,11 +271,7 @@ pub fn single_read(
         fetch_head: if exit == 0 { capture() } else { None },
         etag: None,
     };
-    let outcome = if held.is_some() {
-        Outcome::Ran
-    } else {
-        Outcome::Unshared
-    };
+    let outcome = if held.is_some() { Outcome::Ran } else { Outcome::Unshared };
     if held.is_some() && out.len() + err.len() <= MAX_KEPT {
         write_kept(kept_path, &kept);
     }
@@ -322,14 +304,9 @@ pub(super) fn fetch(
     let ttl_ms = env_u64(FETCH_TTL_ENV, DEFAULT_FETCH_TTL_S) * 1000;
     let head = git_dir.join("FETCH_HEAD");
     let run = || run_kept(git, args, cwd, path_env);
-    let capture = || {
-        std::fs::read_to_string(&head)
-            .ok()
-            .filter(|t| t.len() <= MAX_KEPT)
-    };
-    let (kept, outcome) = single_read(
-        dir, "fetch", &repo_lock, &kept_path, key, ttl_ms, &run, &capture,
-    );
+    let capture = || std::fs::read_to_string(&head).ok().filter(|t| t.len() <= MAX_KEPT);
+    let (kept, outcome) =
+        single_read(dir, "fetch", &repo_lock, &kept_path, key, ttl_ms, &run, &capture);
     if matches!(outcome, Outcome::Shared | Outcome::Cached)
         && let Some(text) = &kept.fetch_head
     {
@@ -352,16 +329,8 @@ pub(super) fn ls_remote(
     let kept_path = dir.join(format!("ls-remote-{h}.json"));
     let ttl_ms = env_u64(LS_REMOTE_TTL_ENV, DEFAULT_LS_REMOTE_TTL_S) * 1000;
     let run = || run_kept(git, args, cwd, path_env);
-    let (kept, _) = single_read(
-        dir,
-        "ls-remote",
-        &lock_path,
-        &kept_path,
-        key,
-        ttl_ms,
-        &run,
-        &|| None,
-    );
+    let (kept, _) =
+        single_read(dir, "ls-remote", &lock_path, &kept_path, key, ttl_ms, &run, &|| None);
     replay(&kept)
 }
 
@@ -386,16 +355,8 @@ pub fn history(
         let (slot, _) = take_slot(dir, scan_slots(), SLOT_WAIT);
         run_kept_with_slot(git, args, cwd, path_env, slot)
     };
-    let (kept, _) = single_read(
-        dir,
-        "history",
-        &lock_path,
-        &kept_path,
-        key,
-        u64::MAX,
-        &run,
-        &|| None,
-    );
+    let (kept, _) =
+        single_read(dir, "history", &lock_path, &kept_path, key, u64::MAX, &run, &|| None);
     replay(&kept)
 }
 
@@ -403,9 +364,7 @@ pub fn history(
 /// [`SCAN_SLOTS_ENV`] over the setting [`SETTING_SCAN_SLOTS`] over a quarter of the cores (at
 /// least 2).
 pub fn scan_slots() -> usize {
-    let cores = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     scan_slots_with(
         std::env::var(SCAN_SLOTS_ENV).ok().as_deref(),
         setting_u64(SETTING_SCAN_SLOTS),
@@ -426,17 +385,12 @@ pub fn scan_slots_with(env: Option<&str>, setting: Option<u64>, cores: usize) ->
 /// The CPU-seconds one scan may use: [`SCAN_CPU_ENV`] over the setting [`SETTING_SCAN_CPU`] over
 /// the default (1800). 0 is no limit.
 pub fn scan_cpu_s() -> u64 {
-    scan_cpu_with(
-        std::env::var(SCAN_CPU_ENV).ok().as_deref(),
-        setting_u64(SETTING_SCAN_CPU),
-    )
+    scan_cpu_with(std::env::var(SCAN_CPU_ENV).ok().as_deref(), setting_u64(SETTING_SCAN_CPU))
 }
 
 /// [`scan_cpu_s`] for the switch's value `env` and the setting's `setting`.
 pub fn scan_cpu_with(env: Option<&str>, setting: Option<u64>) -> u64 {
-    env.and_then(|v| v.trim().parse::<u64>().ok())
-        .or(setting)
-        .unwrap_or(DEFAULT_SCAN_CPU_S)
+    env.and_then(|v| v.trim().parse::<u64>().ok()).or(setting).unwrap_or(DEFAULT_SCAN_CPU_S)
 }
 
 /// A whole-number setting, `None` when it is unset or not one.
@@ -522,10 +476,7 @@ fn limit_cpu(cpu_s: u64) {
     if cpu_s == 0 {
         return;
     }
-    let mut lim = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: getrlimit and setrlimit on this process, into a struct this function owns.
     unsafe {
         if libc::getrlimit(libc::RLIMIT_CPU, &mut lim) == 0 {
@@ -583,11 +534,7 @@ fn run_kept_with_slot(
     #[cfg(unix)]
     limit_cpu(env_u64(SCAN_CPU_ENV, DEFAULT_SCAN_CPU_S));
     let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .env("PATH", path_env)
-        .env(DONE_ENV, "1")
-        .stdin(Stdio::null());
+    cmd.args(args).current_dir(cwd).env("PATH", path_env).env(DONE_ENV, "1").stdin(Stdio::null());
     #[cfg(unix)]
     {
         use std::os::fd::AsFd;
@@ -601,11 +548,7 @@ fn run_kept_with_slot(
     drop(slot);
     match result {
         Ok(out) => (exit_code(out.status), out.stdout, out.stderr),
-        Err(e) => (
-            127,
-            Vec::new(),
-            format!("collate: {program}: {e}\n").into_bytes(),
-        ),
+        Err(e) => (127, Vec::new(), format!("collate: {program}: {e}\n").into_bytes()),
     }
 }
 
@@ -654,10 +597,7 @@ pub fn stats_of(rows: &[Value], since_ms: u64) -> Value {
 
 /// The row's session, `"-"` for a call from no session acpmux started.
 fn row_session(row: &Value) -> &str {
-    row.get("session")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("-")
+    row.get("session").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("-")
 }
 
 /// What collation cost and saved each session over `rows` since `since_ms` (RFD
@@ -730,18 +670,12 @@ pub fn session_cost(session: &str) -> Option<Value> {
     }
     let dir = state_dir()?;
     let rows = ledger_rows(&dir, Some(session));
-    stats_by_session(&rows, 0, Some(session))
-        .get(session)
-        .cloned()
+    stats_by_session(&rows, 0, Some(session)).get(session).cloned()
 }
 
 /// Adds `collate` (this machine's [`session_cost`] for its `sessionId`) to a session's record.
 pub fn add_session_cost(record: &mut Value) {
-    let Some(id) = record
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
+    let Some(id) = record.get("sessionId").and_then(Value::as_str).map(str::to_owned) else {
         return;
     };
     if let (Some(cost), Some(obj)) = (session_cost(&id), record.as_object_mut()) {
@@ -771,9 +705,7 @@ pub fn session_cost_line(record: &Value) -> Option<String> {
 
 /// [`session_cost_line`] as a suffix for the line before it: a newline and the line, or nothing.
 pub fn session_cost_suffix(record: &Value) -> String {
-    session_cost_line(record)
-        .map(|l| format!("\n{l}"))
-        .unwrap_or_default()
+    session_cost_line(record).map(|l| format!("\n{l}")).unwrap_or_default()
 }
 
 /// `acpmux collate stats --by-session [--session ID] [--since-s N] [--json]`.
@@ -782,26 +714,16 @@ pub fn stats_by_session_main(
     only: Option<&str>,
     json_out: bool,
 ) -> anyhow::Result<()> {
-    let Some(dir) = state_dir() else {
-        anyhow::bail!("collate: no cache dir")
-    };
+    let Some(dir) = state_dir() else { anyhow::bail!("collate: no cache dir") };
     let rows = ledger_rows(&dir, only);
-    let since = since_s
-        .map(|s| now_ms().saturating_sub(s * 1000))
-        .unwrap_or(0);
+    let since = since_s.map(|s| now_ms().saturating_sub(s * 1000)).unwrap_or(0);
     let stats = stats_by_session(&rows, since, only);
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&stats).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(&stats).unwrap_or_default());
         return Ok(());
     }
     let Some(map) = stats.as_object().filter(|m| !m.is_empty()) else {
-        println!(
-            "nothing collated yet ({})",
-            dir.join("ledger.jsonl").display()
-        );
+        println!("nothing collated yet ({})", dir.join("ledger.jsonl").display());
         return Ok(());
     };
     let mut sessions: Vec<_> = map.iter().collect();
@@ -824,26 +746,16 @@ pub fn stats_by_session_main(
 
 /// `acpmux collate stats [--since-s N]`.
 pub fn stats_main(since_s: Option<u64>, json_out: bool) -> anyhow::Result<()> {
-    let Some(dir) = state_dir() else {
-        anyhow::bail!("collate: no cache dir")
-    };
+    let Some(dir) = state_dir() else { anyhow::bail!("collate: no cache dir") };
     let rows = ledger_rows(&dir, None);
-    let since = since_s
-        .map(|s| now_ms().saturating_sub(s * 1000))
-        .unwrap_or(0);
+    let since = since_s.map(|s| now_ms().saturating_sub(s * 1000)).unwrap_or(0);
     let stats = stats_of(&rows, since);
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&stats).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(&stats).unwrap_or_default());
         return Ok(());
     }
     let Some(map) = stats.as_object().filter(|m| !m.is_empty()) else {
-        println!(
-            "nothing collated yet ({})",
-            dir.join("ledger.jsonl").display()
-        );
+        println!("nothing collated yet ({})", dir.join("ledger.jsonl").display());
         return Ok(());
     };
     for (kind, s) in map {

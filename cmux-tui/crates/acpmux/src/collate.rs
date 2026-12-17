@@ -297,13 +297,9 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
         return pass(&real_s, args, &path_env);
     }
     match intent {
-        Intent::Fetch {
-            common,
-            git_dir,
-            key,
-        } => fetch(
-            &dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key,
-        ),
+        Intent::Fetch { common, git_dir, key } => {
+            fetch(&dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key)
+        }
         Intent::LsRemote { key } => ls_remote(&dir, &real_s, args, &cwd, &path_env, &key),
         Intent::HistoryScan { common, key } => {
             history(&dir, &real_s, args, &cwd, &path_env, &common, &key)
@@ -340,12 +336,8 @@ pub fn cli_main(words: &[String]) -> anyhow::Result<()> {
     match words.first().map(String::as_str) {
         Some("stats") | None => {
             let json_out = words.iter().any(|w| w == "--json");
-            let value_of = |flag: &str| {
-                words
-                    .iter()
-                    .position(|w| w == flag)
-                    .and_then(|i| words.get(i + 1))
-            };
+            let value_of =
+                |flag: &str| words.iter().position(|w| w == flag).and_then(|i| words.get(i + 1));
             let since = value_of("--since-s").and_then(|v| v.parse().ok());
             let session = value_of("--session").map(String::as_str);
             if session.is_some() || words.iter().any(|w| w == "--by-session") {
@@ -413,11 +405,7 @@ fn pass(program: &str, args: &[String], path_env: &str) -> i32 {
     }
     #[cfg(not(unix))]
     {
-        match cmux_process::Command::new(program)
-            .args(args)
-            .env("PATH", path_env)
-            .status()
-        {
+        match cmux_process::Command::new(program).args(args).env("PATH", path_env).status() {
             Ok(s) => s.code().unwrap_or(1),
             Err(_) => 127,
         }
