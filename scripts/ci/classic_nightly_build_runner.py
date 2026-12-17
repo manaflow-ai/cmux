@@ -75,7 +75,8 @@ SIZES = {"12vcpu": LARGE, "6vcpu": SMALL}
 # Or the trusted pool's version-free name (cmuxterm-hq RFD 0185; runner_label_policy.TRUSTED_MAC_LABEL).
 TRUSTED_POOL = re.compile(
     r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*|mac-trusted-(?:xl|std|light|gui)")
-TRUSTED_RUNNER = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9-]*")
+# cmux-runner-<name> is the plain twin every runner carries (cmux#85861), the only form a variable may hold (cmux#86026).
+TRUSTED_RUNNER = re.compile(r"(?:cmux|glaeda)-runner-[a-z0-9][a-z0-9-]*")
 # The nightly's own runs read for the pinned runner's backlog when the runner list is unread.
 NIGHTLY_WORKFLOW = "nightly.yml"
 BACKLOG_RUNS = 10
