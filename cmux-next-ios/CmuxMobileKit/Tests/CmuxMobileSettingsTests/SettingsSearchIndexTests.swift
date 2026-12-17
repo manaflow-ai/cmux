@@ -31,7 +31,7 @@ import Testing
                                       .developer, .internalSettings] {
             #expect(!routes.contains(hidden), "\(hidden) shows without its gate")
         }
-        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id == "diagnostics" })
+        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id.hasPrefix("diagnostics") })
     }
 
     /// Share diagnostics sits on the root itself: its result pushes no page (the root scrolls to the row).
@@ -39,7 +39,10 @@ import Testing
         let entry = SettingsSearchIndex.entries(everything).first { $0.id == "diagnostics" }
         #expect(entry?.path == [])
         #expect(entry?.trail == nil)
-        #expect(SettingsSearchIndex.results("crash reports", in: SettingsSearchIndex.entries(everything)).contains { $0.id == "diagnostics" })
+        #expect(SettingsSearchIndex.results("analytics", in: SettingsSearchIndex.entries(everything)).contains { $0.id == "diagnostics" })
+        let crash = SettingsSearchIndex.entries(everything).first { $0.id == "diagnostics.crashReports" }
+        #expect(crash?.path == [])
+        #expect(SettingsSearchIndex.results("crash reports", in: SettingsSearchIndex.entries(everything)).contains { $0.id == "diagnostics.crashReports" })
     }
 
     @Test func nestedSettingsPushTheirParentFirst() {

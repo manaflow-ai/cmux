@@ -51,6 +51,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     /// The search field's text (Search Settings, at the bottom).
     @State private var query = ""
+    /// Whether the search field is active; a jump to a root setting ends the search (keyboard down).
+    @State private var searching = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
@@ -182,10 +184,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     .accessibilityIdentifier("settings.privacy")
                 }
-                // Share diagnostics: the root's one switch, every other row opens a page. Inline so the person
+                // Send crash reports and Share diagnostics: the root's only switches, every other row opens a page. Inline so the person
                 // sees the choice (App Store and cmux β accounts outside the team) without looking for it.
                 if diagnosticsSharing != .none {
                     Section {
+                        DiagnosticsCrashReportsRow(sharing: diagnosticsSharing)
+                            .id("diagnostics.crashReports")
                         DiagnosticsSharingRow(sharing: diagnosticsSharing)
                     } footer: {
                         DiagnosticsSharingNotice(sharing: diagnosticsSharing)
@@ -234,9 +238,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         path = entry.path
                         return
                     }
-                    // A setting on the root itself (Share diagnostics): back to the root, at its row, once the
-                    // root's rows are drawn again.
+                    // A setting on the root itself (Send crash reports, Share diagnostics): back to the root, at
+                    // its row, once the root's rows are drawn again, with the search ended so the keyboard
+                    // does not cover the row.
                     query = ""
+                    searching = false
                     Task { @MainActor in
                         await Task.yield()
                         withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(entry.id, anchor: .center) }
@@ -244,7 +250,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 }
               }
             }
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
             .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,

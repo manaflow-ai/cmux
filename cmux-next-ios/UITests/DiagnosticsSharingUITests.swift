@@ -1,7 +1,8 @@
 import XCTest
 
-/// The App Store choice on a simulator, without starting an uploader: Share diagnostics is a native switch on
-/// the Settings root itself (the root's one switch), and nowhere else.
+/// The App Store choices on a simulator, without starting an uploader: Send crash reports and Share
+/// diagnostics are native switches on the Settings root itself (the root's only switches), each stores its
+/// own choice, and neither appears anywhere else.
 final class DiagnosticsSharingUITests: XCTestCase {
     @MainActor func testRootSwitchStoresTheChoiceAndIsTheOnlyCopy() throws {
         continueAfterFailure = false
@@ -11,6 +12,7 @@ final class DiagnosticsSharingUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings"]
         let choice = app.switches["settings.diagnostics.share"].firstMatch
+        let crash = app.switches["settings.diagnostics.crashReports"].firstMatch
         app.launchArguments += ["-cmuxMobile.settings.appearance", "light"]
         app.launch()
         app.passFirstRunSetup()
@@ -19,10 +21,18 @@ final class DiagnosticsSharingUITests: XCTestCase {
         // The footer: why, what is kept, and the policy.
         XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.notice"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["settings.diagnostics.policy"].exists)
+        XCTAssertTrue(crash.exists)
         if choice.value as? String == "0" { toggle(choice, expecting: "1") }
+        if crash.value as? String == "0" { toggle(crash, expecting: "1") }
         capture(app, "root-enabled")
         toggle(choice, expecting: "0")
+        // Turning usage off leaves crash reports alone; then crash reports go off on their own.
+        XCTAssertEqual(crash.value as? String, "1")
+        toggle(crash, expecting: "0")
+        XCTAssertEqual(choice.value as? String, "0")
         capture(app, "root-disabled")
+        toggle(choice, expecting: "1")
+        XCTAssertEqual(crash.value as? String, "0")
         app.terminate()
 
         // The choice survives a relaunch.
@@ -31,20 +41,21 @@ final class DiagnosticsSharingUITests: XCTestCase {
         app.passFirstRunSetup()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         reveal(choice, in: app)
-        XCTAssertEqual(choice.value as? String, "0")
-        capture(app, "root-disabled-relaunch-dark")
+        XCTAssertEqual(choice.value as? String, "1")
+        XCTAssertEqual(crash.value as? String, "0")
+        capture(app, "root-relaunch-dark")
 
-        // Search finds it and lands on the root's row.
+        // Search finds the crash switch and lands on the root's row. The field shows at the top of the root.
         let field = app.searchFields.firstMatch
-        if field.waitForExistence(timeout: 5) {
-            field.tap()
-            field.typeText("diagnostics")
-            let result = app.descendants(matching: .any)["settings.search.result.diagnostics"].firstMatch
-            XCTAssertTrue(result.waitForExistence(timeout: 5))
-            result.tap()
-            XCTAssertTrue(choice.waitForExistence(timeout: 5))
-            capture(app, "root-from-search")
-        }
+        for _ in 0..<12 where !field.exists { app.swipeDown(velocity: 500) }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Settings search field")
+        field.tap()
+        field.typeText("crash reports")
+        let result = app.descendants(matching: .any)["settings.search.result.diagnostics.crashReports"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        XCTAssertTrue(crash.waitForExistence(timeout: 5))
+        capture(app, "root-from-search")
 
         // No second copy on Privacy & Security or Help.
         for (row, title) in [("settings.privacy", "Privacy & Security"), ("settings.help", "Help")] {
@@ -53,6 +64,7 @@ final class DiagnosticsSharingUITests: XCTestCase {
             link.tap()
             XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10))
             XCTAssertFalse(app.switches["settings.diagnostics.share"].exists, "\(title) still has a Share diagnostics switch")
+            XCTAssertFalse(app.switches["settings.diagnostics.crashReports"].exists, "\(title) has a Send crash reports switch")
             app.navigationBars[title].buttons.firstMatch.tap()
             XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         }

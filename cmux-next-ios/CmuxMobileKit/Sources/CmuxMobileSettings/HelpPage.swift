@@ -81,11 +81,41 @@ struct HelpPage: View {
     }
 }
 
+/// Settings → Send crash reports, beside Share diagnostics on the root: Sentry only, on until the person
+/// turns it off (``TelemetryPreference/appStoreSendsCrashReports(_:)``; someone who turned Share diagnostics
+/// off before the split starts off). Same shapes as ``DiagnosticsSharingRow``.
+struct DiagnosticsCrashReportsRow: View {
+    let sharing: HelpPage.Sharing
+    @AppStorage(TelemetryPreference.crashReportsKey) private var choice: Bool?
+    @AppStorage(TelemetryPreference.key) private var legacyChoice: Bool?
+
+    var body: some View {
+        switch sharing {
+        case .choice:
+            Toggle(isOn: Binding(get: { choice ?? legacyChoice ?? TelemetryPreference.crashReportsDefaultOn },
+                                 set: { TelemetryPreference.setCrashReportsChoice($0) })) { label }
+                .accessibilityIdentifier("settings.diagnostics.crashReports")
+        case .always:
+            Toggle(isOn: .constant(true)) { label }
+                .disabled(true)
+                .accessibilityIdentifier("settings.diagnostics.crashReports")
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private var label: SettingsTileLabel {
+        SettingsTileLabel(verbatim: String(localized: "mobile.diagnostics.crashReports", defaultValue: "Send crash reports", bundle: .module),
+                          symbol: SettingsSearchIndex.crashReports.symbol, tint: SettingsSearchIndex.crashReports.tint)
+    }
+}
+
 /// Settings → Share diagnostics, on the root itself: the one switch there, every other root row opens a
 /// page, so the person sees the choice without looking for it. A native switch where the person chooses
 /// (``HelpPage/Sharing/choice``), on and dimmed where the build always sends (``HelpPage/Sharing/always``),
-/// nothing where it sends nothing. The setter posts ``TelemetryPreference/didChange``, so collection and
-/// crash reporting follow at once.
+/// nothing where it sends nothing. Usage and performance reports only; crash reports have their own switch
+/// (``DiagnosticsCrashReportsRow``). The setter posts ``TelemetryPreference/didChange``, so collection
+/// follows at once.
 struct DiagnosticsSharingRow: View {
     let sharing: HelpPage.Sharing
     @AppStorage(TelemetryPreference.key) private var shares = TelemetryPreference.appStoreDefaultOn

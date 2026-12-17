@@ -15,6 +15,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
       }
     },
+    "mobile.diagnostics.crashReports": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send crash reports"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Absturzberichte senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer les rapports de plantage"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال تقارير الأعطال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar informes de fallos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送當機報告"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送崩溃报告"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "충돌 보고서 보내기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラッシュレポートを送信"}}
+      }
+    },
     "mobile.diagnostics.why": {
       "extractionState": "manual",
       "localizations": {
