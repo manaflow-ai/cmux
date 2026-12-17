@@ -1,4 +1,5 @@
 name: Nightly macOS build
+# Leo, 2026-11-11: "aren't there things we can just be like 'ok just get this one in asap'".
 # Why: name.md
 run-name: >-
   ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)

@@ -308,6 +308,7 @@ jobs:
 
   publish:
     name: Publish cmux NEXT DEV
+    # Leo, 2026-11-18: "surely we measured the signign we dont need 32/16 just for signing".
     # Leo: "skip whatever else slows it (smoke, train gating, waiting for
     # nightly)." Signing and codesign verification remain the admission gate;
     # the sidecar verification job runs independently and never blocks the
