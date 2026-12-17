@@ -9,9 +9,11 @@ public enum TelemetryBuildConfig: String, Sendable, Equatable, Codable, CaseIter
     case production = "Production"
     case debug = "Debug"
 
-    /// An unknown name is a debug build: it sends nothing without the developer switch.
+    /// An unknown name is a debug build: it sends nothing without the developer switch. `Beta` (cmux β,
+    /// `com.cmux.app.beta`, the public TestFlight beta) is the AppStore configuration under its own bundle
+    /// id, so it follows the App Store's rule; its uploads keep `config: "Beta"`.
     public init(name: String) {
-        self = Self(rawValue: name) ?? .debug
+        self = name == "Beta" ? .appStore : Self(rawValue: name) ?? .debug
     }
 
     /// The `client.channel` this build reports (OBSERVABILITY.md): TestFlight and INTERNAL builds are

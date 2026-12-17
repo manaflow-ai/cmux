@@ -6,10 +6,16 @@ import CmuxConnectivityTelemetry
 import CmuxTelemetryUplink
 @testable import CmuxMobileSettings
 
-/// Settings → Help → Diagnostics: who may switch sharing off (docs/OBSERVABILITY.md, "Who sends").
+/// Settings → Share diagnostics (the root's switch): who may switch sharing off (docs/OBSERVABILITY.md, "Who sends").
 @MainActor @Suite struct HelpPageTests {
     @Test func appStoreBuildLetsAnonymousAccountsChoose() {
         #expect(HelpPage.sharing(bundleID: "com.cmux.app", audience: .everyone) == .choice)
+    }
+
+    /// cmux β is the AppStore configuration: it showed no row, so its testers outside the team could not opt in.
+    @Test func publicBetaHasTheAppStoreChoice() {
+        #expect(HelpPage.sharing(bundleID: "com.cmux.app.beta", audience: .everyone) == .choice)
+        #expect(HelpPage.sharing(bundleID: "com.cmux.app.beta", audience: .team) == .always)
     }
 
     @Test func teamAccountsAndTestFlightAlwaysShare() {

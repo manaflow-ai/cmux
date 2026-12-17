@@ -32,8 +32,8 @@ struct SettingsSearchAvailability: Equatable, Sendable {
     var cloud = false
     var internalSettings = false
     var developer = false
-    /// Share diagnostics is the person's own switch on this build (``HelpPage/Sharing/choice``).
-    var diagnosticsChoice = false
+    /// The root shows the Share diagnostics row: the person's switch, or on for the team (not `.none`).
+    var diagnostics = false
 }
 
 /// Settings search: every page and setting a person can reach, as ``SettingsSearchEntry`` values, and the
@@ -56,6 +56,8 @@ enum SettingsSearchIndex {
     static let developer = (symbol: "hammer.fill", tint: SettingsTint.graphite)
     static let internalSettings = (symbol: "testtube.2", tint: SettingsTint.purple)
     static let help = (symbol: "questionmark", tint: SettingsTint.teal)
+    /// Share diagnostics, the root's one switch (``DiagnosticsSharingRow``).
+    static let diagnostics = (symbol: "stethoscope", tint: SettingsTint.green)
     static let about = (symbol: "info", tint: SettingsTint.pink)
     static let account = (symbol: "person.fill", tint: SettingsTint.gray)
     static let team = (symbol: "person.2.fill", tint: SettingsTint.orange)
@@ -147,9 +149,10 @@ enum SettingsSearchIndex {
         add("privacy", privacy, [.privacy], Self.privacy, ["security", "lock"])
         add("privacy.faceID", String(localized: "Require Face ID"), in: privacy, [.privacy], Self.privacy, ["passcode", "lock", "biometric", "touch id"])
         add("privacy.folders", String(localized: "Folders on Macs"), in: privacy, [.privacy, .folderAccess], Self.privacy, ["files", "browse", "access"])
-        if available.diagnosticsChoice {
-            add("privacy.diagnostics", String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module),
-                in: privacy, [.privacy], Self.privacy, ["telemetry", "analytics", "crash reports"])
+        if available.diagnostics {
+            // On the root itself: no page to push (`path` is empty), so the root scrolls to its row instead.
+            add("diagnostics", String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module),
+                [], Self.diagnostics, ["telemetry", "analytics", "crash reports", "privacy"])
         }
 
         if available.developer {

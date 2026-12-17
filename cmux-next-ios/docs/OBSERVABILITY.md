@@ -7,9 +7,10 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   **Sentry**. MetricKit feeds the metrics Sentry does not see (exit reasons, CPU and disk-write exceptions, the OS's
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
-- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
+- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution) and cmux β (`com.cmux.app.beta`,
+  the public TestFlight beta, config `Beta`), Share diagnostics
   defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
-  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
+  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). The switch is on the Settings root itself, the root's one switch (every other row opens a page).
   Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
   Here, `TestFlight` in a build configuration means cmux INTERNAL.
 - **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
@@ -44,7 +45,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 | MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
 | Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
 | Workspaces list fetch (`workspace_list_fetch`, `ttu` `ws_list_*`) | `CmuxMobileModel` (`WorkspaceListLoad`, `WorkspaceListLoadTelemetry`) | list telemetry |
-| Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
+| Settings → Share diagnostics (the root's switch); Settings → Help → Diagnostics (Copy Logs, diagnostic id) | `CmuxMobileSettings` | settings |
 | Verbose session timeline (`timeline_event`), manaflow.ai accounts only | `CmuxTelemetryUplink` `Timeline/`, hooks per surface, `cmux-mobile-host` `timeline.rs` | timeline |
 
 ## Wire

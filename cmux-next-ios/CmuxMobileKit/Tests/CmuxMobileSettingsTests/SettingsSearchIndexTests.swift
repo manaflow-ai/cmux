@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite struct SettingsSearchIndexTests {
     private let everything = SettingsSearchAvailability(
         team: "Manaflow", screenSharing: true, chiefCalls: true, longPressMenus: true, matchMacTheme: true,
-        cloud: true, internalSettings: true, developer: true, diagnosticsChoice: true)
+        cloud: true, internalSettings: true, developer: true, diagnostics: true)
 
     @Test func everyRootPageHasAnEntry() {
         let roots = Set(SettingsSearchIndex.entries(everything).filter { $0.trail == nil }.compactMap(\.path.first))
@@ -31,7 +31,15 @@ import Testing
                                       .developer, .internalSettings] {
             #expect(!routes.contains(hidden), "\(hidden) shows without its gate")
         }
-        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id == "privacy.diagnostics" })
+        #expect(!entries.contains { $0.id == "appearance.matchMac" || $0.id == "diagnostics" })
+    }
+
+    /// Share diagnostics sits on the root itself: its result pushes no page (the root scrolls to the row).
+    @Test func diagnosticsIsARootSettingWithNoPage() {
+        let entry = SettingsSearchIndex.entries(everything).first { $0.id == "diagnostics" }
+        #expect(entry?.path == [])
+        #expect(entry?.trail == nil)
+        #expect(SettingsSearchIndex.results("crash reports", in: SettingsSearchIndex.entries(everything)).contains { $0.id == "diagnostics" })
     }
 
     @Test func nestedSettingsPushTheirParentFirst() {

@@ -15,6 +15,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
       }
     },
+    "mobile.diagnostics.why": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Crash and connection reports help us find and fix problems in cmux."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Absturz- und Verbindungsberichte helfen uns, Probleme in cmux zu finden und zu beheben."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les rapports de plantage et de connexion nous aident à trouver et corriger les problèmes de cmux."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تساعدنا تقارير الأعطال والاتصال في العثور على المشكلات في cmux وإصلاحها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los informes de fallos y de conexión nos ayudan a encontrar y corregir problemas en cmux."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "當機與連線報告能幫助我們找出並修正 cmux 的問題。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "崩溃和连接报告可帮助我们发现并修复 cmux 中的问题。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "충돌 및 연결 보고서는 cmux의 문제를 찾아 해결하는 데 도움이 됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラッシュと接続のレポートは、cmux の問題を見つけて修正するのに役立ちます。"}}
+      }
+    },
     "mobile.diagnostics.policy": {
       "extractionState": "manual",
       "localizations": {

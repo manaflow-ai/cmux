@@ -61,6 +61,19 @@ import Testing
         #expect(TelemetryBuildConfig(name: "Production").channel == .production)
     }
 
+    /// cmux β is the AppStore configuration: before this mapping it read as Debug and sent nothing, not
+    /// even for a team account or a person who turned Share diagnostics on.
+    @Test func publicBetaFollowsTheAppStoreRule() {
+        #expect(TelemetryBuildConfig(name: "Beta") == .appStore)
+        #expect(TelemetryBuildConfig(name: "Beta").channel == .production)
+        #expect(TelemetryEnablement(config: TelemetryBuildConfig(name: "Beta"), isTeam: true, appStoreShares: false,
+                                    developerSwitch: false).isEnabled)
+        #expect(TelemetryEnablement(config: TelemetryBuildConfig(name: "Beta"), isTeam: false, appStoreShares: true,
+                                    developerSwitch: false).isEnabled)
+        #expect(!TelemetryEnablement(config: TelemetryBuildConfig(name: "Beta"), isTeam: false, appStoreShares: false,
+                                     developerSwitch: false).isEnabled)
+    }
+
     @Test func savingModesDeferASendUntilTheOutboxIsLarge() {
         let small = TelemetryConditions.largeOutboxBytes - 1
         #expect(TelemetryConditions.normal.allowsSend(outboxBytes: small))
