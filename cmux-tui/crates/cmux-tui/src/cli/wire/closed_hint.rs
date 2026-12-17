@@ -16,8 +16,8 @@ use std::time::Duration;
 use cmux_tui_core::resource::ResourceOperation;
 use serde_json::{Map, Value};
 
-use super::command::{RequestPlan, WireOperation};
-use super::resolve::read;
+use super::super::command::{RequestPlan, WireOperation};
+use super::super::resolve::read;
 
 type Reader = std::io::BufReader<Box<dyn cmux_tui_core::platform::transport::Stream>>;
 
@@ -83,7 +83,7 @@ pub(super) fn annotate_not_found(plan: &RequestPlan, reader: &mut Reader, error:
     let (kind, selector) = (kind.to_owned(), selector.to_owned());
     let closed = plan.params.as_object().and_then(|params| {
         reader.get_mut().set_read_timeout(Some(LOOKUP_TIMEOUT)).ok()?;
-        let mut query = super::resolve::route(params);
+        let mut query = super::super::resolve::route(params);
         query.insert("limit".into(), Value::from(CLOSED_LIST_LIMIT));
         read(reader, ResourceOperation::ClosedList, query).ok()
     });

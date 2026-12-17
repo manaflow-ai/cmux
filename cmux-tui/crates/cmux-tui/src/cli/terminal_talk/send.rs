@@ -188,7 +188,7 @@ impl From<CallFailure> for SendFailure {
 }
 
 /// A daemon request from CLI words with plain ids (no name lookup).
-fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
+pub(super) fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
     let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     match command::parse(&words, Surface::CmuxTui) {
         Ok(CommandPlan::Protocol(plan)) => Ok(*plan),
@@ -326,31 +326,6 @@ pub(in crate::cli) fn find_terminal<'a>(
             1,
         )),
     }
-}
-
-/// A `term_` id no terminal has any more: say it was closed and name its reopen when the closed
-/// history has it, else the list command (closed_hint.rs). A failed lookup keeps the plain answer.
-fn closed_terminal_hint<B: Daemon + ?Sized>(
-    backend: &B,
-    session: Option<&str>,
-    target: &str,
-    mut failure: SendFailure,
-) -> SendFailure {
-    if failure.failure.error.get("code").and_then(Value::as_str) != Some("selector.not_found")
-        || !target.starts_with("term_")
-    {
-        return failure;
-    }
-    let Ok(closed) = plan(&["closed", "list"]).and_then(|plan| Ok(backend.request(session, plan)?))
-    else {
-        return failure;
-    };
-    let items = closed.as_array().map(Vec::as_slice).unwrap_or_default();
-    failure.failure.error.set(
-        "message",
-        json!(super::super::closed_hint::not_found_message("terminal", target, items)),
-    );
-    failure
 }
 
 /// One look at the terminal while the wait runs.
@@ -618,8 +593,7 @@ pub(in crate::cli) fn run_on<B: Daemon + ?Sized>(
         None => None,
     };
     let snapshot = snapshot(backend, session)?;
-    let terminal = find_terminal(&snapshot, &request.target)
-        .map_err(|failure| closed_terminal_hint(backend, session, &request.target, failure))?;
+    let terminal = super::closed_target::find(backend, session, &snapshot, &request.target)?;
     let id = terminal["id"].as_str().unwrap_or_default().to_owned();
     let before = last_command(terminal).cloned();
     // A send's durable child keys include this resolved terminal identity.
