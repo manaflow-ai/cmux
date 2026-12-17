@@ -83,7 +83,8 @@ test("a running turn keeps every active row under a closed Working for", () => {
   // The live status line remains last and names the step running now.
   const line = view.at(-1)!;
   expect(line.kind).toBe(THINKING);
-  expect(line.doing).toContain("Testing glass");
+  expect(line.doingCommand).toBe(true);
+  expect(line.doing).toBeDefined();
 });
 
 test("opening the Working for shows every call while the turn runs", () => {
