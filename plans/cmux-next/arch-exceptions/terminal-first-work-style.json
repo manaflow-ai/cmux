@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "row": "app_lines",
+  "allow": 17,
+  "why": "Terminal-First (app.terminalFirst): the rules live outside the App (TerminalFirstSetting in CmuxNextSettings, WorkspaceSpawn.terminalFirst in CmuxNextAppCore, ChiefBrainKeeper.followOff in CmuxNextHomeEngine, WorkStyleAsk in CmuxNextOnboarding). The App keeps only one-line call sites where its own flows decide: the create funnel (startWorkspace), Cmd-N before its key hold, the launch landing and Meet Chief gates, HomeService.chiefOff, the dock host forward and the launch's work-style question.",
+  "author": "claude session (One-click terminal-first mode)",
+  "owner": "the session that moves WindowManager and HomeService out of CmuxNextApp (Windows and Home rows of the destination map)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at c0ad119329482211f62d36f91f239316ffdaae84",
+  "expiry": "2027-03-16"
+}
