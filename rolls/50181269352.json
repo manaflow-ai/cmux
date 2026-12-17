@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50181269352",
+  "recorded_at": "2026-12-17T23:32:19Z",
+  "reason": "cmux-tui 110e658dfacb changes the image's cmux-tui (pinned e6df8ee22dc5)",
+  "dry_run": false,
+  "cmux_tui": "110e658dfacb79a943d9ffc2a99750799c806d58",
+  "fixes": [
+    {
+      "sha": "51fe85de34981aa804d90ce093d6a678051bc0e0",
+      "mergedAt": "2026-12-17T14:27:11-08:00",
+      "subject": "fix(sidebar): simplify the workspace and chief menu (#86134)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T23:32:19Z",
+    "snapshot_id": "sh-4f5775a103f8402f9a5745c7aa09ca52",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50181269352): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "439895a34c3c821b7d5c852cde1c350ca49094df",
+    "image": "cloud-native-auto-110e658d-50181269352-1",
+    "revision": "ci-50181269352-1",
+    "at": "2026-12-17T23:32:19Z"
+  },
+  "rolled_back": false
+}
