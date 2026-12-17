@@ -275,11 +275,22 @@ impl Hub {
         // Whether the attempt reached the chat (its turn started): one refused before that
         // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let make_opts = |retry_new_attempt| {
+        let accepted_turn = Arc::new(std::sync::Mutex::new(None::<String>));
+        let make_opts = |retry_new_attempt: bool| {
             let accepted = accepted.clone();
+            let accepted_turn = accepted_turn.clone();
+            let after_turn = if retry_new_attempt {
+                accepted_turn.lock().unwrap_or_else(|e| e.into_inner()).clone()
+            } else {
+                Some(cut_turn.to_owned())
+            };
             PromptOptions {
-                on_accepted: Some(Box::new(move |_: Value| {
-                    accepted.store(true, std::sync::atomic::Ordering::SeqCst)
+                on_accepted: Some(Box::new(move |value: Value| {
+                    accepted.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(turn_id) = value.get("turnId").and_then(Value::as_str) {
+                        *accepted_turn.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(turn_id.to_owned());
+                    }
                 })),
                 prompt_id: Some(format!("{root}{SUFFIX}{attempt}")),
                 resend: !retry_new_attempt,
@@ -288,7 +299,7 @@ impl Hub {
                 trust_gate: cut.trust_gate,
                 full_access_device: cut.device.map(str::to_owned),
                 provenance: Some(provenance.clone()),
-                after_turn: Some(cut_turn.to_owned()),
+                after_turn: after_turn.or_else(|| Some(cut_turn.to_owned())),
                 fired: Some(fired_gen),
                 ..PromptOptions::default()
             }
@@ -365,9 +376,7 @@ impl Hub {
                 None => Err(RpcError::internal("Codex turn reconciliation has no active agent")),
             };
             result = match reconciliation {
-                Ok(()) => {
-                    self.prompt_with(session, blocks, "acpmux", false, make_opts(true)).await
-                }
+                Ok(()) => self.prompt_with(session, blocks, "acpmux", false, make_opts(true)).await,
                 Err(error) => Err(error),
             };
         }

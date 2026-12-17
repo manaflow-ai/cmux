@@ -52,11 +52,7 @@ pub(super) fn begin_outcome(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(id, _, _)| id != prompt_id);
-        session
-            .pending_acceptances
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(prompt_id);
+        session.pending_acceptances.lock().unwrap_or_else(|e| e.into_inner()).remove(prompt_id);
     }
     match ledger.iter().find(|(id, _)| id == prompt_id) {
         Some((_, outcome)) => Err((outcome_token(outcome), outcome.subscribe())),
