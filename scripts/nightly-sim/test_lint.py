@@ -166,6 +166,22 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_cone_mode_has_the_files_directly_inside_ancestor_directories():
+    # git cone mode: sparse-checkout scripts/ci also checks out scripts/*, not scripts/<other dir>/*.
+    co = {"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "scripts/ci"}}
+    w = wf(co, {"name": "R", "run": "bash scripts/nightly-next-no-cancel.sh"})
+    assert "script-not-checked-out" not in rules(w)
+    w = wf(co, {"name": "R", "run": "bash scripts/cmux-next/tests/nightly-next-started-build-guard.test.sh"})
+    assert "script-not-checked-out" in rules(w)
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
+           {"name": "R", "run": "bash scripts/nightly-next-no-cancel.sh"})
+    assert "script-not-checked-out" in rules(w)
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6",
+            "with": {"sparse-checkout": "scripts/ci", "sparse-checkout-cone-mode": False}},
+           {"name": "R", "run": "bash scripts/nightly-next-no-cancel.sh"})
+    assert "script-not-checked-out" in rules(w)
+
+
 def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
     w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
                 "sparse-checkout": "scripts/ci/package-test-lane.sh",

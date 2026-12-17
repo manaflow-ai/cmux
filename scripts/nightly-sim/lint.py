@@ -219,6 +219,9 @@ def _covered(rel: str, cover) -> bool:
     if cone:
         if "/" not in rel:
             return True  # cone mode always has the root's files
+        parent = rel.rsplit("/", 1)[0] + "/"
+        if any((p.strip("/") + "/").startswith(parent) for p in pats):
+            return True  # cone mode also has the files directly inside each listed directory's ancestors
         if any(rel == p.strip("/") for p in pats):
             return True  # actions/checkout accepts an exact file alongside cone directories
         return any(rel.startswith(p.strip("/") + "/") for p in pats)
