@@ -6,8 +6,8 @@ public enum TaskLaunch: String, Hashable, Sendable, Codable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .chat: "Chat"
-        case .terminal: "Terminal"
+        case .chat: String(localized: "mobile.taskLaunch.chat", defaultValue: "Chat", bundle: .module)
+        case .terminal: String(localized: "mobile.taskLaunch.terminal", defaultValue: "Terminal", bundle: .module)
         }
     }
 

@@ -13,7 +13,7 @@ public enum TransportKind: String, CaseIterable, Codable, Sendable {
         switch self {
         case .webRTC: "WebRTC"
         // As Settings > Connection names it (TransportKind.title in CmuxMobileModel).
-        case .wireGuard: "Built-in"
+        case .wireGuard: String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
         case .tailnet: "Tailscale"
         }
     }

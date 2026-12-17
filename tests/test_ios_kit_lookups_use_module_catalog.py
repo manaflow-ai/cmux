@@ -99,6 +99,34 @@ def debug_only(text: str) -> bool:
     return False
 
 
+# A `var title: String` (or `label`, `name`, `displayName`) whose switch returns English (`case .right: "Split Right"`):
+# a plain String, never looked up, so a German phone read "Split Right", and the Fork Conversation dialog had a German
+# title over English choices ("To the Right", "In a New Tab"). Proper nouns and key caps stay as they are.
+TITLE_HEAD = re.compile(r"^(\s*)(?:(?:public|package|static|private|fileprivate) )*var (?:title|label|displayName|name): String \{\s*$")
+TITLE_ARM = re.compile(r'^\s*case \.[A-Za-z]+(?:\([^)]*\))?(?:, \.[A-Za-z]+)*: "([A-Z][^"\\]*)"\s*$')
+TITLE_ARM_EXEMPT = {
+    "Apple", "Google", "GitHub", "Chief", "Claude", "Codex", "Ollama", "Tailscale", "WebRTC", "WireGuard",
+    "Esc", "Tab", "Home", "End", "PgUp", "PgDn",
+}
+
+
+def title_arms(text: str) -> list[str]:
+    """English literals a `var title: String` switch returns, outside the proper nouns and key caps."""
+    lines = text.splitlines()
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        head = TITLE_HEAD.match(line)
+        if not head:
+            continue
+        for arm in lines[index + 1 : index + 60]:
+            if arm.startswith(head.group(1) + "}"):
+                break
+            match = TITLE_ARM.match(arm)
+            if match and match.group(1) not in TITLE_ARM_EXEMPT:
+                out.append(arm.strip())
+    return out
+
+
 def bare_lookups(text: str, lab: bool = False) -> list[str]:
     """Every literal lookup in `text` that names no bundle (`lab`: a lab or demo screen's file)."""
     found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
@@ -107,6 +135,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
         found += [match.group(0) for match in DIALOG.finditer(text)]
         found += [m.group(0) for m in ARRAY_LABELS.finditer(text)]
         if not lab:
+            found += title_arms(text)
             found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
@@ -258,6 +287,10 @@ def test_patterns() -> None:
     assert bare_lookups('#if os(iOS)\n.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
     assert bare_lookups('searchable(text: $q, placement: .automatic, prompt: "Search")') != []
     assert bare_lookups('isSearchable(text: $q, prompt: "Search")') == []
+    assert bare_lookups('public var title: String {\n    switch self {\n    case .right: "Split Right"\n    }\n}') == ['case .right: "Split Right"']
+    assert bare_lookups('var title: String {\n    switch self {\n    case .apple: "Apple"\n    case .tab: "Tab"\n    }\n}') == []
+    assert bare_lookups('var title: String {\n    switch self {\n    case .right: String(localized: "k", defaultValue: "Split Right", bundle: .module)\n    }\n}') == []
+    assert bare_lookups('var symbol: String {\n    switch self {\n    case .right: "Rectangle"\n    }\n}') == []
     assert bare_lookups('.searchable(text: $q, placement: .automatic, prompt: "Search")') != []
     assert bare_lookups('.searchable(text: $q, prompt: String(localized: "a", defaultValue: "Search", bundle: .module))') == []
     assert bare_lookups('.searchable(text: $q, prompt: "Search chats")', lab=True) == []

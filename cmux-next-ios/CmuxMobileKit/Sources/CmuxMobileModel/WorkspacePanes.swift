@@ -480,10 +480,10 @@ public enum PaneSplit: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .right: "Split Right"
-        case .down: "Split Down"
-        case .left: "Split Left"
-        case .up: "Split Up"
+        case .right: String(localized: "mobile.panes.split.right", defaultValue: "Split Right", bundle: .module)
+        case .down: String(localized: "mobile.panes.split.down", defaultValue: "Split Down", bundle: .module)
+        case .left: String(localized: "mobile.panes.split.left", defaultValue: "Split Left", bundle: .module)
+        case .up: String(localized: "mobile.panes.split.up", defaultValue: "Split Up", bundle: .module)
         }
     }
 
@@ -508,10 +508,10 @@ public enum PaneSwap: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .left: "Swap Pane Left"
-        case .right: "Swap Pane Right"
-        case .up: "Swap Pane Up"
-        case .down: "Swap Pane Down"
+        case .left: String(localized: "mobile.panes.swap.left", defaultValue: "Swap Pane Left", bundle: .module)
+        case .right: String(localized: "mobile.panes.swap.right", defaultValue: "Swap Pane Right", bundle: .module)
+        case .up: String(localized: "mobile.panes.swap.up", defaultValue: "Swap Pane Up", bundle: .module)
+        case .down: String(localized: "mobile.panes.swap.down", defaultValue: "Swap Pane Down", bundle: .module)
         }
     }
 
@@ -534,10 +534,10 @@ public enum TabSplitEdge: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .right: "To the Right"
-        case .left: "To the Left"
-        case .up: "Above"
-        case .down: "Below"
+        case .right: String(localized: "mobile.direction.toTheRight", defaultValue: "To the Right", bundle: .module)
+        case .left: String(localized: "mobile.direction.toTheLeft", defaultValue: "To the Left", bundle: .module)
+        case .up: String(localized: "mobile.direction.above", defaultValue: "Above", bundle: .module)
+        case .down: String(localized: "mobile.direction.below", defaultValue: "Below", bundle: .module)
         }
     }
 
@@ -558,10 +558,10 @@ public enum DockEdge: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .left: "Left"
-        case .right: "Right"
-        case .top: "Top"
-        case .bottom: "Bottom"
+        case .left: String(localized: "mobile.panes.dock.left", defaultValue: "Left", bundle: .module)
+        case .right: String(localized: "mobile.panes.dock.right", defaultValue: "Right", bundle: .module)
+        case .top: String(localized: "mobile.panes.dock.top", defaultValue: "Top", bundle: .module)
+        case .bottom: String(localized: "mobile.panes.dock.bottom", defaultValue: "Bottom", bundle: .module)
         }
     }
 
@@ -587,13 +587,13 @@ public enum ChatForkDestination: String, CaseIterable, Hashable, Sendable, Ident
     /// The choice in the phone's Fork Conversation list.
     public var title: String {
         switch self {
-        case .right: "To the Right"
-        case .left: "To the Left"
-        case .up: "Above"
-        case .down: "Below"
-        case .column: "In a New Column"
-        case .tab: "In a New Tab"
-        case .workspace: "In a New Workspace"
+        case .right: String(localized: "mobile.direction.toTheRight", defaultValue: "To the Right", bundle: .module)
+        case .left: String(localized: "mobile.direction.toTheLeft", defaultValue: "To the Left", bundle: .module)
+        case .up: String(localized: "mobile.direction.above", defaultValue: "Above", bundle: .module)
+        case .down: String(localized: "mobile.direction.below", defaultValue: "Below", bundle: .module)
+        case .column: String(localized: "mobile.panes.fork.column", defaultValue: "In a New Column", bundle: .module)
+        case .tab: String(localized: "mobile.panes.fork.tab", defaultValue: "In a New Tab", bundle: .module)
+        case .workspace: String(localized: "mobile.panes.fork.workspace", defaultValue: "In a New Workspace", bundle: .module)
         }
     }
 

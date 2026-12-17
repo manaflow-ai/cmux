@@ -52,9 +52,9 @@ public enum SignInMethod: Hashable, Sendable, Identifiable {
         case .google: "Google"
         case .github: "GitHub"
         case .oauth(let provider): provider.prefix(1).uppercased() + provider.dropFirst()
-        case .emailCode: "Email code"
-        case .password: "Password"
-        case .passkey: "Passkey"
+        case .emailCode: String(localized: "mobile.account.method.emailCode", defaultValue: "Email code", bundle: .module)
+        case .password: String(localized: "mobile.account.method.password", defaultValue: "Password", bundle: .module)
+        case .passkey: String(localized: "mobile.account.method.passkey", defaultValue: "Passkey", bundle: .module)
         }
     }
 

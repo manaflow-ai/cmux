@@ -354,10 +354,10 @@ public enum TabGroupEdge: String, Hashable, Sendable, CaseIterable, Identifiable
 
     public var title: String {
         switch self {
-        case .right: "To the Right"
-        case .left: "To the Left"
-        case .up: "Above"
-        case .down: "Below"
+        case .right: String(localized: "mobile.direction.toTheRight", defaultValue: "To the Right", bundle: .module)
+        case .left: String(localized: "mobile.direction.toTheLeft", defaultValue: "To the Left", bundle: .module)
+        case .up: String(localized: "mobile.direction.above", defaultValue: "Above", bundle: .module)
+        case .down: String(localized: "mobile.direction.below", defaultValue: "Below", bundle: .module)
         }
     }
 
@@ -1643,10 +1643,10 @@ public enum NewTabPosition: String, Hashable, Sendable, CaseIterable {
     /// The Mac's titles (`action.newTab.ofKind`, `.toRight`, `.atStart`, `.atEnd`).
     public var title: String {
         switch self {
-        case .sameKind: "New Tab of the Same Kind"
-        case .afterCurrent: "New Tab to the Right"
-        case .start: "New Tab at Start"
-        case .end: "New Tab at End"
+        case .sameKind: String(localized: "mobile.newTab.sameKind", defaultValue: "New Tab of the Same Kind", bundle: .module)
+        case .afterCurrent: String(localized: "mobile.newTab.toRight", defaultValue: "New Tab to the Right", bundle: .module)
+        case .start: String(localized: "mobile.newTab.atStart", defaultValue: "New Tab at Start", bundle: .module)
+        case .end: String(localized: "mobile.newTab.atEnd", defaultValue: "New Tab at End", bundle: .module)
         }
     }
 

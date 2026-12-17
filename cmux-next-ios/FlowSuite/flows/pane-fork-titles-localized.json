@@ -1,0 +1,13 @@
+{
+  "id": "pane-fork-titles-localized",
+  "title": "On a German phone the Panes menu and the Fork Conversation choices read German (Rechts teilen, In einem neuen Tab), not English under a German title",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileModelTests/PaneTitlesLocalizedTests"],
+  "ui": ["AgentHarnessSwitchUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspacePanes.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/PanesScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacePages.swift"
+  ]
+}
