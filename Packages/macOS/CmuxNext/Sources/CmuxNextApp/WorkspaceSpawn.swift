@@ -20,7 +20,7 @@ extension WindowManager {
     /// the workspace id (`WorkspaceSpawner.start`).
     func startWorkspace(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String? = nil,
                         frame: CGRect? = nil) -> () async throws -> String {
-        WorkspaceSpawner(windows: self, spawn: spawn, daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
+        WorkspaceSpawner(windows: self, spawn: spawn.terminalFirst(TerminalFirstSetting.isOn(services.settings?.snapshot)), daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
     }
 }
 

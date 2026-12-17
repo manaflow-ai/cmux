@@ -661,6 +661,138 @@
         }
       }
     },
+    "handlers.refusal.chiefOff": {
+      "comment": "Refusal: Show/Hide Chief or a global Chief key while Chief is off (Settings > General > Work Style: Terminals).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief ist aus, weil die Arbeitsweise „Terminals“ ist. Wähle unter Einstellungen > Allgemein > Arbeitsweise „GUI“, um ihn einzuschalten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief está desactivado porque la forma de trabajar es Terminales. Elige GUI en Ajustes > General > Forma de trabajar para activarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業スタイルが「ターミナル」のため、Chief はオフです。設定 > 一般 > 作業スタイル で「GUI」を選ぶとオンになります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作方式为“终端”，所以 Chief 已关闭。在 设置 > 通用 > 工作方式 中选择“GUI”即可开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on."
+          }
+        }
+      }
+    },
     "handlers.refusal.chiefNotDocked": {
       "comment": "Refusal: Undock Chief while this window's Chief panel is not docked.",
       "extractionState": "manual",

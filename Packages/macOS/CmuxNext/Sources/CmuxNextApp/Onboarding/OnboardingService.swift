@@ -213,9 +213,16 @@ final class OnboardingService {
         }
     }
 
+    /// The launch's Agent-First or Terminal-First question, once (``WorkStyleAsk``), after any walk; Terminal-First ends Meet Chief.
+    func askWorkStyle() async {
+        await untilImmersiveOnboardingFinished()
+        if await WorkStyleAsk.askOnce(settings: services.settings, launchAsks: services.environment.launchSteps != .none, in: services.windows.active?.window) == .terminal, chief.shows { chief.finish() }
+    }
+
     /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page or for terminal-first.
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
+        await askWorkStyle() // Agents First or Terminal First, once; before the first chat it decides
         await presenter.untilClosed(); await chief.untilEnded() // Home and Meet Chief stay in front until Meet Chief ended
         let terminalFirst = (firstRunChoices.pickedWorkStyle ?? firstRunChoices.currentChoices().workStyle) == .terminal
         guard services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
@@ -267,7 +274,7 @@ final class OnboardingService {
         launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
-            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
+            await untilImmersiveOnboardingFinished(); await askWorkStyle(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)

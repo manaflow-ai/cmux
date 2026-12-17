@@ -4,6 +4,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
 import CmuxNextWindowRules
+import CmuxNextSettings
 
 /// Dock Column, Dock Column Left/Right/Top/Bottom, Float Column and Undock
 /// Column (plans/cmux-next/layout-model.md). With no arguments a dock uses
@@ -32,7 +33,9 @@ enum DockColumnHandlers {
         registry.bind("column.float", requires: capability, daemon: ctx.services.activeDaemon, run: { invocation in
             try dock(invocation, edge: nil, mode: .overlay, ctx)
         })
-        WindowDockActions(host: ctx.services).bind(into: registry)
+        WindowDockActions(host: ctx.services, chiefOff: { TerminalFirstSetting.isOn(ctx.services.settings?.snapshot) }).bind(into: registry)
+        // Chief off with Work Style: Terminals: its brain host never starts, and stops when the person picks Terminals.
+        ctx.services.home.brain.followOff { TerminalFirstSetting.isOn(ctx.services.settings?.snapshot) }
         ctx.services.chiefSidePanel.follow(host: ctx.services) // Chief in Side Panel follows its setting into every window
         registry.bind("column.undock", requires: capability, daemon: ctx.services.activeDaemon, run: { invocation in
             guard let (content, column) = ColumnHandlers.column(invocation, ctx) else { return }

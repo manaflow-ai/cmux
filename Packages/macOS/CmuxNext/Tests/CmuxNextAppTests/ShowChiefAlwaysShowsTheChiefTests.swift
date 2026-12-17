@@ -69,6 +69,7 @@ struct ShowChiefAlwaysShowsTheChiefTests {
         var dockFrames: [any WindowDockFrame] { [frame] }
         var chiefDockOpensBeside: Bool { false }
         var chiefHomeIsClassic: Bool { false }
+        var chiefOff: Bool { false }
         func chiefHome(in windowID: String) -> String? { frame.home }
         func chiefMakeHome(in windowID: String) async -> String? {
             frame.home = "home"

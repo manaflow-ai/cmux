@@ -40,6 +40,11 @@ nonisolated extension RefusalStrings {
     public static var chiefDockUnavailable: String {
         text("handlers.refusal.chiefDockUnavailable", "The Chief can't dock yet. Open Home first.")
     }
+
+    /// Show/Hide Chief (Cmd-I) or a global Chief key while the person turned Chief off (Work Style: Terminals).
+    public static var chiefOff: String {
+        text("handlers.refusal.chiefOff", "Chief is off because Work Style is Terminals. Choose GUI in Settings > General > Work Style to turn it on.")
+    }
 }
 
 // The Dock sidebar (cmux#74660): Toggle Right Dock (Cmd-Opt-B) seeds a new right dock from dock.json or classic's Dock.
