@@ -120,7 +120,10 @@ mod tests {
     #[tokio::test]
     async fn missing_peer_session_allows_relay_but_other_rpc_errors_do_not() {
         for (error, should_relay) in [
-            (RpcError::not_found("no session matches \"peer/name\""), true),
+            (
+                RpcError::not_found("no session matches \"peer/name\""),
+                true,
+            ),
             (RpcError::invalid_params("ambiguous session"), false),
             (RpcError::internal("credentials not found"), false),
         ] {
@@ -150,7 +153,11 @@ mod tests {
             let client = Client::connect(&socket).await.unwrap();
             let error = resolve_id(&client, "peer/name").await.unwrap_err();
             server.await.unwrap();
-            assert_eq!(crate::send_relay::no_such_session(&error), should_relay, "{error}");
+            assert_eq!(
+                crate::send_relay::no_such_session(&error),
+                should_relay,
+                "{error}"
+            );
         }
     }
 }

@@ -73,7 +73,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let client = connect(true).await?;
             crate::cli::bg::run(client.as_ref(), cmd, json_out).await
         }
-        Command::Notices { session, thread, mark_read } => {
+        Command::Notices {
+            session,
+            thread,
+            mark_read,
+        } => {
             let session = session
                 .or_else(|| std::env::var(crate::acpmux_mcp::SESSION_ENV).ok())
                 .filter(|id| !id.trim().is_empty())
@@ -114,11 +118,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let client = connect(true).await?;
             let matcher = match (match_text, regex) {
                 (Some(t), _) => Some(orchestrate::Matcher::Text(t)),
-                (None, Some(r)) => {
-                    Some(orchestrate::Matcher::Regex(regex::Regex::new(&r).map_err(|e| {
+                (None, Some(r)) => Some(orchestrate::Matcher::Regex(
+                    regex::Regex::new(&r).map_err(|e| {
                         errors::AppError::new(errors::Code::Usage, "invalid_regex", e.to_string())
-                    })?))
-                }
+                    })?,
+                )),
                 _ => None,
             };
             orchestrate::wait(
@@ -177,9 +181,21 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::SessionSearch(args) => {
             crate::cli::session_search::run(connect(true).await?, args, json_out).await
         }
-        Command::TagCmd { session, assignments, remove, ttl } => {
-            orchestrate::tag(connect(true).await?, &session, assignments, remove, ttl, json_out)
-                .await
+        Command::TagCmd {
+            session,
+            assignments,
+            remove,
+            ttl,
+        } => {
+            orchestrate::tag(
+                connect(true).await?,
+                &session,
+                assignments,
+                remove,
+                ttl,
+                json_out,
+            )
+            .await
         }
         Command::UnsettleCmd { session } => {
             orchestrate::unsettle(connect(true).await?, &session, json_out).await
@@ -193,10 +209,18 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::Unarchive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, false, json_out).await
         }
-        Command::RulesCmd { session, rules, clear } => {
-            orchestrate::rules(connect(true).await?, &session, rules, clear, json_out).await
-        }
-        Command::Compare { harnesses: agents, prompt, cwd, policy, timeout } => {
+        Command::RulesCmd {
+            session,
+            rules,
+            clear,
+        } => orchestrate::rules(connect(true).await?, &session, rules, clear, json_out).await,
+        Command::Compare {
+            harnesses: agents,
+            prompt,
+            cwd,
+            policy,
+            timeout,
+        } => {
             let prompt = arg_or_stdin(&prompt)?;
             orchestrate::compare(
                 connect(true).await?,
@@ -214,17 +238,28 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Models { refresh } => {
             let client = connect(true).await?;
-            let v = client.request("_acpmux/models", json!({"refresh": refresh})).await?;
+            let v = client
+                .request("_acpmux/models", json!({"refresh": refresh}))
+                .await?;
             if json_out {
                 print_json(&v);
                 return Ok(());
             }
-            for h in v.get("harnesses").and_then(Value::as_array).into_iter().flatten() {
+            for h in v
+                .get("harnesses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 let agent = h.get("harness").and_then(Value::as_str).unwrap_or("?");
                 let ids: Vec<&str> = h
                     .get("models")
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|m| m.get("id").and_then(Value::as_str)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|m| m.get("id").and_then(Value::as_str))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 println!("{agent} ({})", ids.len());
                 for id in ids {
@@ -249,7 +284,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if json_out {
                 print_json(&v);
             } else {
-                let count = v.get("harnesses").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+                let count = v
+                    .get("harnesses")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .unwrap_or(0);
                 println!("reloaded catalog ({count} harnesses; existing sessions kept running)");
             }
             Ok(())
@@ -259,9 +298,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let _ = std::io::stdout().write_all(crate::schema::SCHEMA.inflate().as_bytes());
             Ok(())
         }
-        Command::Defaults { family, pairs, clear } => {
-            orchestrate::defaults(connect(true).await?, family, pairs, clear, json_out).await
-        }
+        Command::Defaults {
+            family,
+            pairs,
+            clear,
+        } => orchestrate::defaults(connect(true).await?, family, pairs, clear, json_out).await,
         Command::Skill => {
             use std::io::Write;
             let _ = std::io::stdout().write_all(orchestrate::guide().as_bytes());
@@ -331,7 +372,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .into());
             }
             // A name that reads as an id gets a one-line hint; it is never refused.
-            if let Some(hint) = launch.name.as_deref().and_then(crate::session_name::naming_hint) {
+            if let Some(hint) = launch
+                .name
+                .as_deref()
+                .and_then(crate::session_name::naming_hint)
+            {
                 eprintln!("{hint}");
             }
             let setup_name = launch.name.as_deref().unwrap_or("new");
@@ -512,7 +557,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             // This create's key (`hub/create_key.rs`): sent again with it after a restart, it
             // gets the session the first one made, or makes it, never a second one.
-            meta.set(crate::hub::create_key::FIELD, json!(uuid::Uuid::now_v7().to_string()));
+            meta.set(
+                crate::hub::create_key::FIELD,
+                json!(uuid::Uuid::now_v7().to_string()),
+            );
             let mut p = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
             if let Some(cwd) = &cwd {
                 p["cwd"] = json!(cwd);
@@ -620,7 +668,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         // (canonical names, as the daemon compares them): that is no next machine.
                         let again = |n: &String| {
                             let n = crate::placement::canonical(n);
-                            refused_here.iter().any(|r| crate::placement::canonical(r) == n)
+                            refused_here
+                                .iter()
+                                .any(|r| crate::placement::canonical(r) == n)
                         };
                         if next.as_ref().is_some_and(again) {
                             return Err(error);
@@ -628,8 +678,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         host = next;
                         key = key_on(&host);
                         // `p` was built above as `{"_meta": {"acpmux": {..}}}`: both are objects.
-                        if let Some(m) =
-                            p.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+                        if let Some(m) = p
+                            .pointer_mut("/_meta/acpmux")
+                            .and_then(Value::as_object_mut)
                         {
                             match &host {
                                 Some(h) => {
@@ -694,7 +745,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .unwrap_or(session_id)
                 .to_owned();
             // Its name was taken there: it runs under the suffixed one (`ifNameTaken`).
-            if let Some(asked) = v.pointer("/_meta/acpmux/requestedName").and_then(Value::as_str) {
+            if let Some(asked) = v
+                .pointer("/_meta/acpmux/requestedName")
+                .and_then(Value::as_str)
+            {
                 eprintln!("{asked:?} is taken there, so the session is named {name:?}");
             }
             // A failed sidebar step is an error after the session has been
@@ -704,8 +758,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 if let Some(group) = &args.group {
                     // Only explicit names opt into the app's predecessor-row reuse.
                     // Generated names can be identical on independent peers.
-                    let title =
-                        launch.name.as_ref().map(|_| launch.title.as_deref().unwrap_or(&name));
+                    let title = launch
+                        .name
+                        .as_ref()
+                        .map(|_| launch.title.as_deref().unwrap_or(&name));
                     // An unnamed launch still names its workspace for the session (never
                     // `workspace-N`), through an argument that reuses no predecessor row.
                     let peer = v.get("peer").and_then(Value::as_str);
@@ -837,12 +893,19 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 println!("{line}");
                 if let Some(w) = v.pointer("/_meta/acpmux/worktree") {
                     let g = |k: &str| w.get(k).and_then(Value::as_str).unwrap_or_default();
-                    println!("  worktree {} on {} from {}", g("root"), g("branch"), g("base"));
+                    println!(
+                        "  worktree {} on {} from {}",
+                        g("root"),
+                        g("branch"),
+                        g("base")
+                    );
                 }
                 // Before it works: an allow it asks for is the app's alone.
                 if on_permission == OnPermission::Wait
                     && let Ok(info) = before_deadline(deadline, route_id, async {
-                        Ok(client.request(method::MUX_INFO, json!({"sessionId": route_id})).await)
+                        Ok(client
+                            .request(method::MUX_INFO, json!({"sessionId": route_id}))
+                            .await)
                     })
                     .await?
                     && let Some(note) = crate::question_answer::app_allow_note(&info, &name)
@@ -1011,7 +1074,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             prompt_id.supersede = supersede;
             let classed = class.is_some();
             // Clap already validated the explicit class. Keep it separate from inferred defaults.
-            let relay_class = class.as_deref().and_then(crate::prompt_class::PromptClass::parse);
+            let relay_class = class
+                .as_deref()
+                .and_then(crate::prompt_class::PromptClass::parse);
             prompt_id.class = class;
             prompt_id.within = within;
             prompt_id.notice = notice.as_ref().map(|n| n.0.clone());
@@ -1025,9 +1090,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // `--gather` (`hub/cold_wake.rs`): a named sender's message that can wait for the
             // receiver's batch, refused here as the daemon would refuse it.
             if gather {
-                let fire =
-                    notice.as_ref().and_then(|n| n.0.get("severity")).and_then(Value::as_str)
-                        == Some("fire");
+                let fire = notice
+                    .as_ref()
+                    .and_then(|n| n.0.get("severity"))
+                    .and_then(Value::as_str)
+                    == Some("fire");
                 if let Some(refused) =
                     crate::hub::cold_wake::gather_refusal(agent, relay_class, fire, false)
                 {
@@ -1081,7 +1148,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let text = crate::cli::send_notice::text(notice.as_ref(), &text);
             // A team address (`@member/agent`, `@team/role`); a bare `@` is the caller's own
             // session (`orchestrate::expand_session_key`), never the team path.
-            if session.strip_prefix('@').is_some_and(|rest| !rest.is_empty()) {
+            if session
+                .strip_prefix('@')
+                .is_some_and(|rest| !rest.is_empty())
+            {
                 if !attach.is_empty() || superseding || classed {
                     return Err(anyhow!(
                         "team messages currently carry text only and do not support --supersede or --class"
@@ -1243,7 +1313,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .await
             }
             .await;
-            let note = fanout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            let note = fanout
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             if let Some(line) = note.and_then(fanout_warning_if_known) {
                 eprintln!("{line}");
             }
@@ -1314,9 +1387,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let client = connect(true).await?;
             let (method, params) = match args.command.unwrap_or(crate::cli::command::InboxCmd::List)
             {
-                crate::cli::command::InboxCmd::List => {
-                    (method::MUX_TEAM_INBOX, json!({"unreadOnly": false, "before": args.before}))
-                }
+                crate::cli::command::InboxCmd::List => (
+                    method::MUX_TEAM_INBOX,
+                    json!({"unreadOnly": false, "before": args.before}),
+                ),
                 crate::cli::command::InboxCmd::Read { id } => {
                     (method::MUX_TEAM_READ, json!({"id": id}))
                 }
@@ -1338,13 +1412,20 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 }
                 if let Some(next) = value.get("next").and_then(Value::as_u64) {
                     let program = crate::program_name::program();
-                    let verb = if program == "cmux agent" { "team-inbox" } else { "inbox" };
+                    let verb = if program == "cmux agent" {
+                        "team-inbox"
+                    } else {
+                        "inbox"
+                    };
                     println!("More: {program} {verb} --before {next}");
                 }
             } else if method == method::MUX_TEAM_READ {
                 println!(
                     "{}",
-                    value.pointer("/message/body").and_then(Value::as_str).unwrap_or("")
+                    value
+                        .pointer("/message/body")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
                 );
             } else {
                 println!("ok");
@@ -1402,7 +1483,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             Ok(())
         }
-        Command::Deliver { target, prompt, id, audience } => {
+        Command::Deliver {
+            target,
+            prompt,
+            id,
+            audience,
+        } => {
             if !target.starts_with("reports:") {
                 return Err(anyhow!("--target must start with reports:"));
             }
@@ -1439,8 +1525,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if json_out {
                 print_json(&value);
             } else {
-                let message_id =
-                    value.pointer("/message/id").and_then(Value::as_str).unwrap_or("?");
+                let message_id = value
+                    .pointer("/message/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
                 println!("delivered {message_id} to reports basket (woke=false)");
             }
             Ok(())
@@ -1470,10 +1558,19 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             crate::tui_entry::run(client, id).await
         }
-        Command::ResumeHere { session, print, stop_background: bg } => {
+        Command::ResumeHere {
+            session,
+            print,
+            stop_background: bg,
+        } => {
             crate::cli::resume_here::run(connect(true).await?, &session, print, json_out, bg).await
         }
-        Command::Tail { session, last, follow, since } => {
+        Command::Tail {
+            session,
+            last,
+            follow,
+            since,
+        } => {
             crate::session_tail::tail(
                 connect(true).await?,
                 &session,
@@ -1521,15 +1618,25 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             };
             println!("name:      {}", g("name"));
             println!("id:        {}", g("sessionId"));
-            println!("agent:     {}  (agent session {})", g("harness"), g("agentSessionId"));
-            println!("cwd:       {}{}", g("cwd"), crate::collate::session_cost_suffix(&v));
+            println!(
+                "agent:     {}  (agent session {})",
+                g("harness"),
+                g("agentSessionId")
+            );
+            println!(
+                "cwd:       {}{}",
+                g("cwd"),
+                crate::collate::session_cost_suffix(&v)
+            );
             // Its agent restarts on its profile's new launch when the turn ends.
             let respawn = v
                 .get("respawnPending")
                 .and_then(Value::as_str)
                 .map(|why| format!("  (respawn pending: {why})"))
                 .unwrap_or_default();
-            let moved = moved_note(&v).map(|n| format!("  ({n})")).unwrap_or_default();
+            let moved = moved_note(&v)
+                .map(|n| format!("  ({n})"))
+                .unwrap_or_default();
             println!("status:    {}{respawn}{moved}", g("status"));
             // Its CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
             if let Some(line) = cpu_class_line(&v) {
@@ -1566,7 +1673,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some(opts) = v.get("configOptions").and_then(Value::as_array) {
                 for o in opts {
                     let id = o.get("id").and_then(Value::as_str).unwrap_or("?");
-                    let cur = o.get("currentValue").map(|x| x.to_string()).unwrap_or_default();
+                    let cur = o
+                        .get("currentValue")
+                        .map(|x| x.to_string())
+                        .unwrap_or_default();
                     let choices: Vec<String> = o
                         .get("options")
                         .and_then(Value::as_array)
@@ -1588,7 +1698,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         perm.pointer("/request/toolCall/title")
                             .and_then(Value::as_str)
                             .unwrap_or("permission"),
-                        perm.get("permissionId").and_then(Value::as_str).unwrap_or("")
+                        perm.get("permissionId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
                     );
                 }
             }
@@ -1630,7 +1742,10 @@ fn asks_place_redirect(
 /// answer routes to. None for an answer of a daemon that placed nothing (any older one).
 fn placed_on(created: &Value) -> Option<String> {
     created.pointer("/_meta/acpmux/placedOn")?.as_str()?;
-    created.get("peer").and_then(Value::as_str).map(str::to_owned)
+    created
+        .get("peer")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// How many times a named `new --reuse` reconnects after the daemon closed its
@@ -1655,8 +1770,12 @@ async fn find_or_create(
         return Ok((info.clone(), Some(info), false));
     }
     let created = if parentless {
-        before_deadline(deadline, setup_name, client.request_parentless(method::SESSION_NEW, p))
-            .await
+        before_deadline(
+            deadline,
+            setup_name,
+            client.request_parentless(method::SESSION_NEW, p),
+        )
+        .await
     } else {
         before_deadline(deadline, setup_name, client.request(method::SESSION_NEW, p)).await
     };
@@ -1679,7 +1798,10 @@ async fn announce_machine_wake(client: &Arc<crate::client::Client>, session: &st
     if !machine_wake_enabled() {
         return;
     }
-    if let Ok(info) = client.request(method::MUX_INFO, json!({"sessionId": session})).await {
+    if let Ok(info) = client
+        .request(method::MUX_INFO, json!({"sessionId": session}))
+        .await
+    {
         announce_machine_wake_value(&info);
     }
 }
@@ -1693,7 +1815,9 @@ fn announce_machine_wake_value(info: &Value) {
 /// config.json's `machineWake` alone: a whole load cost each send 0.4-0.7 s (`file_section.rs`).
 fn machine_wake_enabled() -> bool {
     let wake = crate::config::Config::section::<Option<crate::config::MachineWakeConfig>>;
-    wake("machineWake").flatten().is_some_and(|config| config.enabled)
+    wake("machineWake")
+        .flatten()
+        .is_some_and(|config| config.enabled)
 }
 
 async fn dispatch(client: Arc<Client>, args: DispatchArgs, json_out: bool) -> Result<()> {
@@ -1721,7 +1845,9 @@ async fn dispatch(client: Arc<Client>, args: DispatchArgs, json_out: bool) -> Re
     if let Some(cwd) = args.cwd {
         obj.insert("cwd".into(), json!(cwd));
     }
-    let v = client.request(crate::rpc::method::MUX_DISPATCH, Value::Object(obj)).await?;
+    let v = client
+        .request(crate::rpc::method::MUX_DISPATCH, Value::Object(obj))
+        .await?;
     if json_out {
         print_json(&v);
     } else {
@@ -1747,7 +1873,10 @@ async fn briefs(client: Arc<Client>, cmd: BriefsCmd, json_out: bool) -> Result<(
         match cmd {
             BriefsCmd::Ls { status, limit } => {
                 client
-                    .request(crate::rpc::method::MUX_BRIEFS, json!({"status":status,"limit":limit}))
+                    .request(
+                        crate::rpc::method::MUX_BRIEFS,
+                        json!({"status":status,"limit":limit}),
+                    )
                     .await?
             }
             BriefsCmd::Steer { brief_id, text } => {
@@ -1758,7 +1887,11 @@ async fn briefs(client: Arc<Client>, cmd: BriefsCmd, json_out: bool) -> Result<(
                     )
                     .await?
             }
-            BriefsCmd::Report { brief_id, summary, status } => client
+            BriefsCmd::Report {
+                brief_id,
+                summary,
+                status,
+            } => client
                 .request(
                     crate::rpc::method::MUX_REPORT,
                     json!({"briefId":brief_id,"summary":arg_or_stdin(&summary)?,"status":status}),
@@ -1779,7 +1912,12 @@ async fn briefs(client: Arc<Client>, cmd: BriefsCmd, json_out: bool) -> Result<(
             );
         }
         // Peers whose briefs are missing from the list, and why (`server/requests/briefs.rs`).
-        for f in v.get("peersFailed").and_then(Value::as_array).into_iter().flatten() {
+        for f in v
+            .get("peersFailed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             eprintln!(
                 "left out {}: {}",
                 f.get("peer").and_then(Value::as_str).unwrap_or("?"),
@@ -1889,34 +2027,64 @@ pub(crate) async fn pending_output(
             // whole live view's rows cost the daemon as much as every chat on each call.
             let may_keep =
                 |s: &_| crate::cli::list_read::pending(s) || crate::cli::list_read::held(s);
-            source.rows(acpmux_client::wire::ListView::Live, &may_keep).await?
+            source
+                .rows(acpmux_client::wire::ListView::Live, &may_keep)
+                .await?
         }
         None => {
             let v = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
-            v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default()
+            v.get("sessions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
         }
     };
     let mut out = Vec::new();
     // Other sessions' messages a chat's Claude Code holds (`hub/native_messaging.rs`).
     let held = held_messages(&sessions);
     for s in sessions {
-        if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        if s.get("pendingPermissions")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0
+        {
             continue;
         }
-        let id = s.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned();
-        let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-        let d = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
-        for p in d.get("pending").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let id = s
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let name = s
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let d = client
+            .request(method::MUX_INFO, json!({"sessionId": id}))
+            .await?;
+        for p in d
+            .get("pending")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
             let req = p.get("request").cloned().unwrap_or(Value::Null);
             let title = req
                 .pointer("/toolCall/title")
                 .and_then(Value::as_str)
                 .unwrap_or("permission")
                 .to_owned();
-            let kind =
-                req.pointer("/toolCall/kind").and_then(Value::as_str).unwrap_or("").to_owned();
-            let options: Vec<Value> =
-                req.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+            let kind = req
+                .pointer("/toolCall/kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let options: Vec<Value> = req
+                .get("options")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             let hint = crate::question_answer::pending_hint(&req, &name);
             let is_question = crate::question_answer::question(&req).is_some();
             // The ask's Needs you link: an agent writes it in a reply instead of restating
@@ -1961,7 +2129,12 @@ fn held_messages(sessions: &[Value]) -> Vec<Value> {
     for s in sessions {
         let name = s.get("name").cloned().unwrap_or(Value::Null);
         let id = s.get("sessionId").cloned().unwrap_or(Value::Null);
-        for h in s.get("heldMessages").and_then(Value::as_array).into_iter().flatten() {
+        for h in s
+            .get("heldMessages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let mut row = h.clone();
             row.set("session", name.clone());
             row.set("sessionId", id.clone());
@@ -1978,10 +2151,20 @@ fn held_messages(sessions: &[Value]) -> Vec<Value> {
 /// One `pending` line for a held message.
 fn held_message_line(h: &Value) -> String {
     let g = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-    let from = Some(g("fromName")).filter(|n| !n.is_empty()).unwrap_or_else(|| g("from"));
-    let from = if from.is_empty() { "another session".to_owned() } else { from };
+    let from = Some(g("fromName"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| g("from"));
+    let from = if from.is_empty() {
+        "another session".to_owned()
+    } else {
+        from
+    };
     let cause = g("cause");
-    let cause = if cause.is_empty() { String::new() } else { format!(" ({cause})") };
+    let cause = if cause.is_empty() {
+        String::new()
+    } else {
+        format!(" ({cause})")
+    };
     format!(
         "{:<24} message from {from} held by Claude Code{cause}  answer: {}",
         g("session"),
@@ -2028,11 +2211,22 @@ fn fanout_warning_if_known(note: tokio::task::JoinHandle<Option<String>>) -> Opt
 
 /// Parse the compact durations accepted by `ls --since` (`30m`, `24h`, `7d`, or combinations).
 fn team_receipt_line(receipt: &Value) -> String {
-    let canonical =
-        receipt.pointer("/to/teamAddress").and_then(Value::as_str).unwrap_or("unresolved");
-    let decision = receipt.get("startWork").and_then(Value::as_str).unwrap_or("information");
-    let state = receipt.get("state").and_then(Value::as_str).unwrap_or("queued");
-    let id = receipt.get("messageId").and_then(Value::as_str).unwrap_or("?");
+    let canonical = receipt
+        .pointer("/to/teamAddress")
+        .and_then(Value::as_str)
+        .unwrap_or("unresolved");
+    let decision = receipt
+        .get("startWork")
+        .and_then(Value::as_str)
+        .unwrap_or("information");
+    let state = receipt
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("queued");
+    let id = receipt
+        .get("messageId")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
     format!(
         "{state} to {canonical}; startWork={decision} ({} send --status mesh:{id})",
         crate::program_name::program()
@@ -2045,8 +2239,12 @@ fn team_receipt_line(receipt: &Value) -> String {
 /// `acpmux_mcp_guest.rs`).
 fn first_prompt_id(args: &crate::cli::command::NewArgs) -> PromptId {
     let mut prompt = PromptId::new(args.prompt_id.clone()).naming_this_caller();
-    prompt.from_agent =
-        args.from.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned);
+    prompt.from_agent = args
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .map(str::to_owned);
     // A named first prompt proves its sender as `send --from` does (`sender_token.rs`).
     if prompt.from_agent.is_some() {
         prompt.sender_token = crate::sender_token::of_this_send(None).ok().flatten();
@@ -2071,31 +2269,48 @@ fn relay_fields(relay: crate::cli::command::SendRelay) -> Option<Value> {
 
 /// One team message as `acpmux inbox` lists it: id, from, to, state and its first line.
 fn print_team_message(message: &Value) {
-    let id = message.get("messageId").and_then(Value::as_str).unwrap_or("?");
+    let id = message
+        .get("messageId")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
     let from = message
         .pointer("/from/teamAddress")
         .and_then(Value::as_str)
         .or_else(|| message.pointer("/from/user").and_then(Value::as_str))
         .or_else(|| message.pointer("/from/name").and_then(Value::as_str))
         .unwrap_or("teammate");
-    let to = message.pointer("/to/teamAddress").and_then(Value::as_str).unwrap_or("?");
-    let state = message.get("state").and_then(Value::as_str).unwrap_or("queued");
+    let to = message
+        .pointer("/to/teamAddress")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
+    let state = message
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("queued");
     let subject = message
         .get("subject")
         .and_then(Value::as_str)
         .or_else(|| message.get("body").and_then(Value::as_str))
         .unwrap_or("");
-    println!("{id}\t{from}\t{to}\t{state}\t{}", subject.lines().next().unwrap_or(""));
+    println!(
+        "{id}\t{from}\t{to}\t{state}\t{}",
+        subject.lines().next().unwrap_or("")
+    );
 }
 
 /// One listen as `acpmux listen ls` lists it: id, address, listener and how long it stays open.
 fn print_listen(listen: &Value) {
     let field = |key: &str| listen.get(key).and_then(Value::as_str).unwrap_or("?");
-    let expires = listen
-        .get("expiresAt")
-        .and_then(Value::as_u64)
-        .map_or_else(|| "?".to_owned(), |at| crate::ls_table::ago(at, crate::store::now_ms()));
-    println!("{}\t{}\t{}\t{expires}", field("id"), field("teamAddress"), field("listener"));
+    let expires = listen.get("expiresAt").and_then(Value::as_u64).map_or_else(
+        || "?".to_owned(),
+        |at| crate::ls_table::ago(at, crate::store::now_ms()),
+    );
+    println!(
+        "{}\t{}\t{}\t{expires}",
+        field("id"),
+        field("teamAddress"),
+        field("listener")
+    );
 }
 
 /// `session info`'s CPU line from its `cpuClass`: the class asked for, the one it runs at now,
@@ -2129,7 +2344,10 @@ mod tests;
 /// 2026-12-10: a moved lane read `closed` while its prompt ran on its new machine.
 pub(crate) fn moved_note(row: &Value) -> Option<String> {
     let to = row.get("movedTo").filter(|m| m.is_object())?;
-    let host = to.get("host").and_then(Value::as_str).unwrap_or("another machine");
+    let host = to
+        .get("host")
+        .and_then(Value::as_str)
+        .unwrap_or("another machine");
     Some(format!(
         "moved to {host}: prompts sent to this name are delivered there; this copy stays closed"
     ))
