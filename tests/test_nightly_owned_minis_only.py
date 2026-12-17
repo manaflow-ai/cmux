@@ -328,6 +328,10 @@ OWNED_PICK = ("needs.find-nightly-next-recovery.outputs.attempt == github.run_at
 
 def sample(source: str, rng: random.Random) -> dict:
     context = never_blacksmith.sample(source, rng)
+    # `fromJSON(vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER)` expects a JSON-encoded
+    # runner label. The generic route sampler's "1" sentinel is not a label.
+    if context.get("vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER") == "1":
+        context["vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER"] = ""
     for ref in list(context):
         if ref == "needs.find-nightly-next-recovery.outputs.sign_owned":
             context[ref] = rng.choice((never_blacksmith.OWNED_LABEL, ""))
@@ -509,7 +513,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
         # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
         expected = {"publish-nightly-next-github", "keep-published-dsyms", "nightly-next-variant-from-r2",
-                    "admit-nightly-next-source", "release-unadopted-nightly-next-source"}
+                    "release-unadopted-nightly-next-source"}
         manual_jobs = set(MANUAL_HOSTED_LOOP_JOBS)
         expected_manual = manual_jobs if HAS_MANUAL_SOURCE_ADMISSION else set()
         self.assertEqual(manual_jobs & JOBS.keys(), expected_manual)
