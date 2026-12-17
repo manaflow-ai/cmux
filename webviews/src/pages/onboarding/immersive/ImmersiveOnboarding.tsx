@@ -261,7 +261,8 @@ const HANDOFF_WAIT_STEPS: Record<
     whereKey: "onboarding.imm.handoff.where.systemSettings",
     whereFallback: "System Settings",
     stepKey: "onboarding.imm.handoff.step.fullDiskAccess",
-    stepFallback: "Turn on cmux under Full Disk Access.",
+    stepFallback:
+      "Turn on the cmux helper under Full Disk Access. Only that small helper restarts, not cmux, and your import picks up here.",
   },
   folderAccess: {
     whereKey: "onboarding.imm.handoff.where.folder",

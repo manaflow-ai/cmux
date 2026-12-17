@@ -44,7 +44,7 @@ import PackageDescription
 //     Chromium framework load later from another thread; plans/cmux-next/browser-isolation.md)
 //   CmuxNextRemoteLayer -> QuartzCore only (ObjC header: CALayerHost, the remote layer a layer-hosted
 //     Chromium page draws through; plans/cmux-next/cef-layer-hosting-DESIGN.md)
-//   CmuxNextBrowserImport -> CCmuxAppFFI (imported cookies' sync), system frameworks (browser detection, parsers, importer; no UI)
+//   CmuxNextBrowserImport -> CCmuxAppFFI (imported cookies' sync), ComputerUse (the helper's Safari reads), system frameworks (browser detection, parsers, importer; no UI)
 //   CmuxNextBrowserHistory -> Browser, Daemon, Compat (a browser tab's saved history across relaunches; no UI)
 //   CmuxNextOnboarding -> Design, Icons, BrowserImport (first-run window; the App supplies OnboardingServices)
 //   CmuxNextHomeModel -> DesignTokens, Icons, CmuxHomeCore, CmuxHomeRender, CCmuxAppFFI (the Home models, tunables
@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 3dee5bd42278042d33cc46e51173df2dbe1bb6878251ebd6de0567193a2e9db5
+// app-ffi-pin-checksum: b4d511875aa9474ad5e2b721cee2321c38d36e24c903c8e4fb640cb72a3effb6
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -919,6 +919,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // CCmuxAppFFI: imported cookies' sync (cmux-cookie-sync; ImportCookieSync).
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
+                // CmuxNextComputerUse: the Screen Sharing helper that reads Safari's files under its own grant.
+                "CmuxNextComputerUse",
                 "CmuxNextWakeups",
             ],
             // browser-sources.json: the one browser source registry (decision
