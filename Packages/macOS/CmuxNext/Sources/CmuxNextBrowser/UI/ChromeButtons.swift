@@ -180,6 +180,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             ringTrack?.isHidden = true
             ringArc?.isHidden = true
             setFillGlyph(nil)
+            glyphView.alphaValue = 1
             return
         }
         let look = ProgressLook.current
