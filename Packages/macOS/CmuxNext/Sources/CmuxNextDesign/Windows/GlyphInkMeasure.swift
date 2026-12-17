@@ -52,9 +52,11 @@ extension GlyphInkMeasure {
     /// - Parameter images: Each button's image, in band order (nil: an empty glyph).
     /// - Parameter gap: The ink gap between consecutive glyphs.
     /// - Returns: The band's ``TopRowSpacing/Slots``.
-    public func slots(for images: [NSImage?], gap: CGFloat) -> TopRowSpacing.Slots {
+    /// - Parameter trailing: Anchor the band at its trailing edge (``TopRowSpacing/trailingSlots(side:gap:glyphs:)``).
+    public func slots(for images: [NSImage?], gap: CGFloat, trailing: Bool = false) -> TopRowSpacing.Slots {
         let glyphs = images.map { $0.map(glyph(of:)) ?? TopRowSpacing.Glyph(imageWidth: 0, ink: 0...0) }
-        return TopRowSpacing.slots(side: TopRowSpacing.buttonSide, gap: gap, glyphs: glyphs)
+        return trailing ? TopRowSpacing.trailingSlots(side: TopRowSpacing.buttonSide, gap: gap, glyphs: glyphs)
+            : TopRowSpacing.slots(side: TopRowSpacing.buttonSide, gap: gap, glyphs: glyphs)
     }
 }
 
@@ -66,9 +68,10 @@ extension GlyphInkMeasure {
     /// - Parameter buttons: The band's buttons, in band order.
     /// - Parameter gap: The ink gap between consecutive glyphs.
     /// - Returns: The band's ``TopRowSpacing/Slots``.
-    public func slots(for buttons: [TitlebarBandButton], gap: CGFloat) -> TopRowSpacing.Slots {
+    /// - Parameter trailing: Anchor the band at its trailing edge (``TopRowSpacing/trailingSlots(side:gap:glyphs:)``).
+    public func slots(for buttons: [TitlebarBandButton], gap: CGFloat, trailing: Bool = false) -> TopRowSpacing.Slots {
         for button in buttons { button.renderSymbol() }
-        return slots(for: buttons.map(\.image), gap: gap)
+        return slots(for: buttons.map(\.image), gap: gap, trailing: trailing)
     }
 }
 

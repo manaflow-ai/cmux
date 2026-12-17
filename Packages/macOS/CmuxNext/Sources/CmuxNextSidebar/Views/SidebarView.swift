@@ -28,12 +28,18 @@ public final class SidebarView: NSView {
     /// Where the titlebar row's accessory may start: after the window's
     /// toolbar band (R68).
     public var titlebarLeadingReserve: CGFloat = 0 { didSet { if oldValue != titlebarLeadingReserve { titlebarReserveChanged() } } }
+    /// How far in from this header's trailing edge the titlebar row must end: before the window's toolbar
+    /// band over a right sidebar, where the band sits at the window's right edge (R109). 0: the row's own inset.
+    public var titlebarTrailingReserve: CGFloat = 0 { didSet { if oldValue != titlebarTrailingReserve { titlebarReserveChanged() } } }
     /// False when the traffic lights are not over this header (a right
     /// sidebar, R109): the accessory then starts at the reserve alone.
     public var headerHasWindowControls = true { didSet { if oldValue != headerHasWindowControls { titlebarReserveChanged() } } }
     /// The window x the titlebar row's controls keep right of: the toolbar band's trailing edge on
     /// screen, which closes up with the sidebar's slide (`keepTitlebarControlsClearOfBand`).
     public var titlebarControlsFloor: CGFloat? { didSet { if oldValue != titlebarControlsFloor { keepTitlebarControlsClearOfBand() } } }
+    /// The window x the titlebar row's controls keep left of: a right sidebar's band's leading edge on screen,
+    /// which closes up toward the window's right edge with the sidebar's slide (`keepTitlebarControlsClearOfBand`).
+    public var titlebarControlsCeiling: CGFloat? { didSet { if oldValue != titlebarControlsCeiling { keepTitlebarControlsClearOfBand() } } }
     /// How far the floor moves the row's controls right of where `layout()` placed them.
     var titlebarRowShift: CGFloat = 0
     /// Where the titlebar row's own controls may start: past the traffic lights and the toolbar
@@ -49,7 +55,7 @@ public final class SidebarView: NSView {
         let button = SidebarStyle.toolbarButtonSize
         let accessory = titlebarAccessory == nil ? 0 : button + Metrics.space2
         let priority = priorityButton.isHidden ? 0 : button + Metrics.space1
-        return titlebarLeadingX + accessory + priority + button + SidebarStyle.titlebarPlusTrailingInset
+        return titlebarLeadingX + accessory + priority + button + max(SidebarStyle.titlebarPlusTrailingInset, titlebarTrailingReserve)
     }
 
     /// The reserve or the row's buttons changed: lay the row out again and give the model the
@@ -449,7 +455,8 @@ public final class SidebarView: NSView {
         // On the device pixel grid, not whole points: the top row's line can sit on a half point (#38054).
         let pixels = max(window?.backingScaleFactor ?? 2, 1)
         let buttonY = ((rowMidY - button / 2) * pixels).rounded() / pixels
-        let trailing = b.width - Metrics.space3
+        // A right sidebar's band sits over this row's trailing end: the row ends before it.
+        let trailing = b.width - max(Metrics.space3, titlebarTrailingReserve)
         // The + and its chooser chevron are one split button: the + first, the narrow chevron
         // segment right after it, touching. The chevron is the optional extra (the +'s right-click
         // menu holds the same chooser): on a sidebar too narrow for it and the Priority button
@@ -467,6 +474,7 @@ public final class SidebarView: NSView {
         // 2026-11-07: "the top of the sidebar with the subsequent elements below (workspaces and their notification
         // symbols, then the search icon)"); with its chooser segment the pair keeps the row's trailing inset.
         let plusX = showsChevron ? trailing - button - segment
+            : titlebarTrailingReserve > 0 ? trailing - button // a right sidebar's band holds the trailing column
             : SidebarStyle.trailingColumnFrame(sidebarWidth: b.width, centerY: rowMidY, side: button).minX
         newButton.frame = NSRect(x: plusX, y: buttonY, width: button, height: button)
         newWorkspaceOptionsButton.frame = NSRect(x: newButton.frame.maxX, y: buttonY, width: segment, height: button)

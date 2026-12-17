@@ -56,6 +56,9 @@ public struct TopRowSpacing {
             self.imageWidth = imageWidth
             self.ink = ink
         }
+
+        /// The same glyph flipped left to right in its image.
+        public var mirrored: Glyph { Glyph(imageWidth: imageWidth, ink: (imageWidth - ink.upperBound)...(imageWidth - ink.lowerBound)) }
     }
 
     /// The band's buttons at full width: each button's x and width (the first starts at 0), the
@@ -67,7 +70,8 @@ public struct TopRowSpacing {
         public var frames: [Frame]
         /// The band's full width: its last button's trailing edge.
         public var width: CGFloat
-        /// How far the first glyph's ink sits right of the band's origin.
+        /// How far the edge glyph's ink sits in from the band's anchored edge: the first glyph's from the
+        /// band's origin, or for ``TopRowSpacing/trailingSlots(side:gap:glyphs:)`` the last's from its trailing edge.
         public var leadingInk: CGFloat
     }
 
@@ -82,6 +86,20 @@ public struct TopRowSpacing {
         Metrics.memo.core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs), else: Slots(frames: [], width: 0, leadingInk: 0))
     }
     private nonisolated struct SlotsRequest: Encodable, Hashable, Sendable { let side, gap: CGFloat; let glyphs: [Glyph] }
+
+    /// As ``slots(side:gap:glyphs:)`` for a band anchored at its trailing edge (a right sidebar's band, the
+    /// toggle at the window's right edge): the left band's rule run on the mirror image, so the glyphs stand
+    /// the same `gap` apart ink to ink. The frames come back in `glyphs`' left-to-right order, and
+    /// ``Slots/leadingInk`` is the last glyph's ink inset from the band's trailing edge.
+    /// - Parameter side: The buttons' largest width (``buttonSide``).
+    /// - Parameter gap: The ink gap between consecutive glyphs (``glyphGap``).
+    /// - Parameter glyphs: Each button's glyph, left to right; the last sits at the anchored edge.
+    /// - Returns: The buttons' frames, the band's width and its edge glyph's ink inset.
+    public static func trailingSlots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
+        let mirror = slots(side: side, gap: gap, glyphs: glyphs.reversed().map(\.mirrored))
+        return Slots(frames: mirror.frames.reversed().map { Slots.Frame(x: mirror.width - $0.x - $0.width, width: $0.width) },
+                     width: mirror.width, leadingInk: mirror.leadingInk)
+    }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button

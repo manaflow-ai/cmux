@@ -222,40 +222,30 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         // shade's own autoresizing landed after the card's frame change.
         updateMainPaneShade()
         sidebar.updateResizeLine(cardMaxY: contentHost.frame.maxY)
-        // The band starts after the traffic lights (on the top row's line, `TrafficLightsLine`) and is
-        // as wide as the sidebar's on-screen share: 0 wide, with no gap
-        // after the lights, while the sidebar is hidden (cx-uxdr).
+        // The band sits over the sidebar, on its side (`ToolbarBandPlacement`): after the traffic lights (on the top
+        // row's line, `TrafficLightsLine`) or at the window's right edge, as wide as the sidebar's on-screen share (cx-uxdr).
         let rowHeight = titlebarStyle == .minimal ? Metrics.tabStripHeight : Metrics.titlebarHeight
-        var (lightsMaxX, lead, midY) = (CGFloat(0), Metrics.space3, bounds.maxY - rowHeight / 2)
-        if let window, let lights = WindowTitlebar.trafficLightsFrame(in: window) {
-            (window as? ShellWindow)?.noteTrafficLights(lights)
-            let local = convert(lights, from: nil)
-            // One ink gap before the toggle's glyph and between glyphs (`TopRowSpacing.glyphGap`).
-            (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
-        }
+        let windowLights = window.flatMap(WindowTitlebar.trafficLightsFrame(in:)), lights = windowLights.map { convert($0, from: nil) }
+        if let windowLights { (window as? ShellWindow)?.noteTrafficLights(windowLights) }
+        var midY = lights?.midY ?? bounds.maxY - rowHeight / 2
         if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
         let presence = toolbarBandPresence
-        let bandHeight = TopRowSpacing.buttonSide
-        let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,
-                              width: toolbarBand.slots().width, height: bandHeight)
+        toolbarBand.side = sidebarSide // the one side: the band's order and slots follow the root's
+        let slots = toolbarBand.slots()
+        let placement = ToolbarBandPlacement(side: sidebarSide, rowWidth: bounds.width, midY: midY, height: TopRowSpacing.buttonSide,
+                                             slots: slots, presence: presence, lights: lights, gap: TopRowSpacing.glyphGap)
         let presenceChanged = toolbarBand.presence != presence
         toolbarBand.presence = presence
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
-        toolbarBand.frame = WindowTitlebar.alignedFrame(CGRect(x: lightsMaxX + lead * presence, y: fullBand.minY,
-                                                              width: fullBand.width * presence, height: bandHeight),
-                                                       scale: targetScale)
-        // A right sidebar's header is clear of the traffic lights and the band.
-        // The reserve is the full band, so the header does not reflow while
-        // the sidebar slides out.
-        let alignedFullBand = WindowTitlebar.alignedFrame(fullBand, scale: targetScale), fullBandMaxX = alignedFullBand.maxX
+        toolbarBand.frame = WindowTitlebar.alignedFrame(placement.shown, scale: targetScale)
+        // The header keeps clear of the full band, so it does not reflow while the sidebar slides out.
+        let alignedFullBand = WindowTitlebar.alignedFrame(placement.full, scale: targetScale)
         toolbarBandReserve = convert(alignedFullBand, to: nil)
-        let (left, bandEdge) = (sidebarSide == .left, convert(toolbarBand.frame, to: nil).maxX + Metrics.space2) // the band's edge as it closes up
-        sidebar.sidebarView.followToolbarBand(windowControls: left, reserve: left ? fullBandMaxX + Metrics.space2 : Metrics.space3, edgeInWindow: left ? bandEdge : nil)
+        sidebar.sidebarView.followToolbarBand(side: sidebarSide, open: alignedFullBand, rowWidth: bounds.width, onScreen: convert(toolbarBand.frame, to: nil))
         if presenceChanged { onToolbarBandPresenceChange?() }
-        let slots = toolbarBand.slots(), toggle = slots.frames.first.map { $0.x + $0.width } ?? 0
-        layoutTitlebarReveal(rowHeight: rowHeight, openForwardMaxX: alignedFullBand.minX + slots.width, openToggleMaxX: alignedFullBand.minX + toggle)
+        layoutTitlebarReveal(rowHeight: rowHeight, placement: placement, openBand: alignedFullBand, slots: slots)
         sidebarFloat.layout(in: self, rowHeight: rowHeight, sidebarHidden: sidebarHidden, side: sidebarSide, cornerRadius: mainPaneCornerRadius)
-        layoutTitlebarAccessories(midY: midY)
+        layoutTitlebarAccessories(midY: midY, lightsMaxX: lights?.maxX ?? 0)
     }
 
     override func viewDidChangeBackingProperties() {

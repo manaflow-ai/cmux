@@ -3,8 +3,9 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHistory
 
-/// The toolbar band in the window's top row, right of the traffic lights
-/// (R68/R69, spec titlebar-area.md): the sidebar toggle first (it lives in
+/// The toolbar band in the window's top row over the sidebar: right of the traffic lights over a left
+/// sidebar, at the window's right edge over a right one (``side``; R68/R69, spec titlebar-area.md): the
+/// sidebar toggle at its outer edge (it lives in
 /// the window root, not in the sidebar that animates), then Back and
 /// Forward. A strip under it starts its tabs after it
 /// (`TitlebarAccessoryHosting`). With the sidebar hidden the band has 0
@@ -149,12 +150,21 @@ final class TitlebarToolbarBand: NSView {
         sidebarToggle.symbol = SidebarToggleIcon.slideSymbol(progress: glyphProgress)
     }
 
+    /// The sidebar's side, set from the window root's `sidebarSide` on every layout (R109).
+    var side: SidebarSide = .left { didSet { if side != oldValue { needsLayout = true } } }
+    /// The buttons left to right: the toggle at the outer edge, the apps' items innermost (Back before Forward).
+    var buttons: [TitlebarBandButton] {
+        side == .left ? [sidebarToggle, backButton, forwardButton] + appButtons()
+            : appButtons() + [backButton, forwardButton, sidebarToggle]
+    }
+
     private let ink = GlyphInkMeasure()
-    /// The buttons' slots: one ink gap between this density's glyphs (`TopRowSpacing`); each item and gap is `presence` of it.
-    func slots() -> TopRowSpacing.Slots { ink.slots(for: [sidebarToggle, backButton, forwardButton] + appButtons(), gap: TopRowSpacing.glyphGap) }
+    /// The buttons' slots, left to right: one ink gap between this density's glyphs (`TopRowSpacing`), laid out from
+    /// the band's outer edge; each item and gap is `presence` of it.
+    func slots() -> TopRowSpacing.Slots { ink.slots(for: buttons, gap: TopRowSpacing.glyphGap, trailing: side == .right) }
     override func layout() {
         super.layout()
-        for (button, frame) in zip([sidebarToggle, backButton, forwardButton] + appButtons(), slots().frames(presence: presence, height: bounds.height)) { button.frame = frame }
+        for (button, frame) in zip(buttons, slots().frames(presence: presence, height: bounds.height)) { button.frame = frame }
     }
 
     /// Names the toggle with its action title and bound key.
