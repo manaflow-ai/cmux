@@ -5,20 +5,35 @@ import CmuxNextUpdater
 /// network's), newest first, for the card's change line: skipped nightlies included.
 @MainActor
 final class UpdateSpanNotes {
+    private static let emptyRefreshInterval: Duration = .seconds(300)
+    private weak var whatsNew: WhatsNewCenter?
     private var key = ""
     private var task: Task<Void, Never>?
     private(set) var notes: [ReleaseNotes] = []
     /// The span's load finished (with notes or none): the card stops showing its loading line.
     private(set) var loaded = false
 
+    init(whatsNew: WhatsNewCenter? = nil) { self.whatsNew = whatsNew }
+
     /// Loads `changelog`'s builds once per span; `onLoad` runs when notes arrive.
     func load(_ changelog: UpdateHighlights.Changelog, from store: ReleaseNotesStore?, onLoad: @escaping @MainActor () -> Void) {
-        let key = "\(changelog.from)..\(changelog.to)"
-        guard key != self.key, let store else { return }
+        let span = "\(changelog.from)..\(changelog.to)"
+        guard let store else {
+            if key != span || !loaded { key = span; task?.cancel(); notes = []; loaded = true }
+            return
+        }
+        let key = "\(store.notesBase.absoluteString)\u{1}\(store.cache.path)\u{1}\(store.publicKey)\u{1}\(span)"
+        guard key != self.key else { return }
         self.key = key
-        notes = []
-        loaded = false
         task?.cancel()
+        let cached = whatsNew?.spanNotesCache[key]
+        if let cached {
+            notes = cached.notes; loaded = true
+            guard cached.notes.isEmpty, cached.loadedAt.duration(to: .now) >= Self.emptyRefreshInterval else { return }
+        } else {
+            notes = []; loaded = false
+        }
+        let silentIfEmpty = cached != nil
         // task-owner: this loader's; replaced by the next span, cancelled with its island.
         // main-hop-allow: once per update span; the reads await the notes store off the main actor, and the
         // main actor only keeps the list and redraws the card's lines once.
@@ -32,10 +47,10 @@ final class UpdateSpanNotes {
             for build in UpdatedCardText.spanBuilds(in: index, of: changelog) {
                 if let one = await store.notes(for: build) { notes.append(one) }
             }
-            guard let self, !Task.isCancelled, self.key == key else { return }
-            self.notes = notes
-            loaded = true
-            onLoad()
+            guard let self, !Task.isCancelled else { return }
+            whatsNew?.spanNotesCache[key] = (notes, .now)
+            guard self.key == key, !(silentIfEmpty && notes.isEmpty) else { return }
+            self.notes = notes; loaded = true; onLoad()
         }
     }
 

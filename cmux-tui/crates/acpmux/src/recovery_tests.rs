@@ -137,6 +137,7 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
     for (message, dead, want) in [
         ("Not logged in · Please run /login", false, Some(kind::AUTH_SIGNED_OUT)),
         ("Invalid API key · Fix external API key", false, Some(kind::AUTH_SIGNED_OUT)),
+        ("log in to Muse before opening a session", false, Some(kind::AUTH_SIGNED_OUT)),
         (
             "agent process closed (claude): Not logged in · Please run /login",
             true,
@@ -430,8 +431,33 @@ fn each_agents_signed_out_refusal_is_its_own_sign_in() {
              (code -32000)",
         ),
         ("muse", "log in to Muse before opening a session (code -32000)"),
+        (
+            "github-copilot",
+            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`.",
+        ),
+        (
+            "github-copilot-cli",
+            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`.",
+        ),
     ] {
         assert!(probe_needs_person(message), "{agent} is retried as Checking: {message}");
         assert!(probe_wants_sign_in(message), "{agent} offers no Sign In: {message}");
     }
+    assert!(probe_needs_person("Connect OpenRouter in Models"));
+    assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
+}
+
+#[test]
+fn gemini_no_browser_and_code_assist_refusals_stop_probe_retries() {
+    let manual = "Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured.";
+    assert_eq!(auth_kind(manual), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(manual));
+
+    let user_code = "Failed to authenticate with user code.";
+    assert_eq!(auth_kind(user_code), Some(kind::AUTH_SIGNED_OUT));
+    assert!(probe_needs_person(user_code));
+
+    let unsupported = "This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";
+    assert!(probe_needs_person(unsupported));
+    assert!(!probe_wants_sign_in(unsupported));
 }

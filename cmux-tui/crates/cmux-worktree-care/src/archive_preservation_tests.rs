@@ -34,6 +34,7 @@ fn trim_checks_each_output_before_deleting_it() {
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)

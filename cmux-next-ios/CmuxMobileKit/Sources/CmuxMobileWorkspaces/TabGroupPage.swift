@@ -90,7 +90,7 @@ struct TabGroupPage: View {
                             Label {
                                 Text(tab.title).foregroundStyle(theme.colors.label.color).lineLimit(1)
                             } icon: {
-                                Image(systemName: tab.systemImage).foregroundStyle(theme.colors.label2.color)
+                                Image(symbol: tab.systemImage).foregroundStyle(theme.colors.label2.color)
                             }
                         }
                         .accessibilityIdentifier("tabGroup.tab.\(tab.id)")

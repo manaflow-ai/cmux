@@ -61,7 +61,7 @@ struct HelpPage: View {
                         codeCopied = true
                         theme.haptics.copy()
                     } label: {
-                        SettingsLabel("Diagnostic code", symbol: "number", value: codeCopied ? String(localized: "Copied") : code)
+                        SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied") : code)
                     }
                     .accessibilityIdentifier("settings.diagnostics.code")
                 }
@@ -72,7 +72,7 @@ struct HelpPage: View {
                 VStack(alignment: .leading, spacing: 6) {
                     DiagnosticsSharingNotice()
                     if !code.isEmpty {
-                        Text("Give the diagnostic code to cmux support so they can find this iPhone's connection report.")
+                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.")
                     }
                     Text("Copy Logs puts this app's recent log on the clipboard for a bug report.")
                 }
@@ -92,11 +92,11 @@ struct DiagnosticsSharingRow: View {
         switch HelpPage.currentSharing {
         case .choice:
             Toggle(isOn: Binding(get: { shares }, set: { TelemetryPreference.setUserChoice($0) })) {
-                SettingsLabel(verbatim: title, symbol: "waveform.path.ecg")
+                SettingsLabel(verbatim: title)
             }
             .accessibilityIdentifier("settings.diagnostics.share")
         case .always:
-            SettingsLabel(verbatim: title, symbol: "waveform.path.ecg", value: String(localized: "On"))
+            SettingsLabel(verbatim: title, value: String(localized: "On"))
                 .accessibilityIdentifier("settings.diagnostics.share")
         case .none:
             EmptyView()
@@ -113,10 +113,21 @@ struct DiagnosticsSharingNotice: View {
                     Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
                 }
                 Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
-                if let url = URL(string: "https://cmux.com/privacy-policy") {
-                    Link(String(localized: "mobile.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
-                }
+                DiagnosticsSharingPolicyLink()
             }
+            .accessibilityIdentifier("settings.diagnostics.notice")
+        }
+    }
+}
+
+/// The compact disclosure shown under the top-level Settings toggle.
+/// The Help page keeps the fuller collection description below its Diagnostics section.
+struct DiagnosticsSharingPolicyLink: View {
+    var body: some View {
+        if let url = URL(string: "https://cmux.com/privacy-policy") {
+            Link(String(localized: "mobile.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
+                .tint(.blue)
+                .accessibilityIdentifier("settings.diagnostics.policy")
         }
     }
 }

@@ -176,8 +176,9 @@ fn run_watcher() {
     let mut probes = watcher.probes.lock_or_recover();
     loop {
         let mut i = 0;
-        while i < probes.len() {
-            match probe_once(&probes[i].file) {
+        while let Some(probe) = probes.get(i) {
+            let status = probe_once(&probe.file);
+            match status {
                 Watch::Waiting => i += 1,
                 end => finish(probes.swap_remove(i), end),
             }

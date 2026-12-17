@@ -60,10 +60,13 @@ import Testing
     @Test func theGlyphSideFollowsDensity() {
         let ratio = DensityTokens.toolbarGlyphInkRatio
         #expect(abs(DensityTokens(id: "level1", name: "Level 1", level: 1).toolbarGlyphSize * ratio - 13) < 0.001)
-        #expect(abs(DensityPreset.cozy.tokens.toolbarGlyphSize - (14 / 0.9 / 0.617 * 2).rounded() / 2) < 0.001) // Helium's 14 px reload at Compact
+        // Default's toolbar glyphs are Compact's (Helium's 14 px reload at Compact): cmux-design-core's
+        // `tokens/density/tokens.rs` is the source of truth; its `build_tokens` copies every `is_omnibar_token` key,
+        // `toolbarGlyphSize` among them, from Compact into Cozy, and `omnibar_scale_factor` is Compact's for Cozy.
+        #expect(DensityPreset.cozy.tokens.toolbarGlyphSize == DensityPreset.compact.tokens.toolbarGlyphSize)
         for preset in DensityPreset.allCases {
             let tokens = preset.tokens
-            #expect(abs(tokens.toolbarGlyphSize - (14 / 0.9 / 0.617 * CGFloat(preset.scaleFactor) * 2).rounded() / 2) < 0.001, "\(preset)")
+            #expect(abs(tokens.toolbarGlyphSize - (14 / 0.9 / 0.617 * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2) < 0.001, "\(preset)")
             #expect(tokens.toolbarGlyphSize <= tokens.toolbarButtonSize, "\(preset)")
         }
     }
