@@ -1,0 +1,9 @@
+{
+  "id": "feed-header-age-ax",
+  "title": "At accessibility text sizes a Feed row's second header line truncates the place, never the row's age",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileLiveTests/FeedHeaderAgeTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+  ]
+}
