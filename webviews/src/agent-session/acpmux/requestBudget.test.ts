@@ -155,11 +155,14 @@ test("uncounted methods go out at once, as the daemon does not count them", () =
   const budget = new RequestBudget(1);
   const sent: string[] = [];
   budget.admit(1, PROBE, () => sent.push("probe"));
-  for (const method of ["session/prompt", "_acpmux/attach", "_acpmux/wait", "session/new"]) {
+  const uncounted = ["session/prompt", "_acpmux/attach", "_acpmux/wait", "session/new", "chat.inference.new"];
+  for (const method of uncounted) {
     expect(countsAgainstBudget(method)).toBe(false);
-    budget.admit(2, method, () => sent.push(method));
+    expect(waitsForSlot(method)).toBe(false);
+    budget.admit(method, method, () => sent.push(method));
   }
-  expect(sent).toEqual(["probe", "session/prompt", "_acpmux/attach", "_acpmux/wait", "session/new"]);
+  expect(sent).toEqual(["probe", ...uncounted]);
+  expect(budget.inFlight).toBe(1);
 });
 
 test("a busy retry waits with jitter, and closing the connection cancels it", () => {

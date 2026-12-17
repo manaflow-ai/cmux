@@ -18,7 +18,15 @@ export type InferenceQuota = {
   resets_at: number | null;
 };
 /** The part of the backend's inference status the sheet reads. */
+export type ZdrTrial = { limit: number; used: number; remaining: number };
+type InferenceAccess = {
+  zdr_trial?: ZdrTrial | null;
+  hardware_verified?: boolean;
+  hardware_attestation_required?: boolean;
+};
 export type InferenceTiers = {
+  included?: (InferenceAccess & { plan?: string }) | null;
+  zdr_trial?: ZdrTrial | null;
   state: string;
   tier?: "zdr" | "retained";
   default?: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
@@ -32,26 +40,41 @@ export type InferenceTiers = {
     agent?: string;
     model?: string;
     preselect?: string;
+    credits_required?: boolean;
+    prepaid_zdr?: boolean;
+    inference_mode?: "free" | "free_zdr" | "zdr";
     /** The model's reasoning levels and the one it runs at with none picked (the picker's Reasoning column). */
     efforts?: string[];
     default_effort?: string;
   }[];
-  retention?: {
-    available: boolean;
-    providers: string[];
-    models: { id: string; name: string }[];
-    consented_at: number | null;
-    team_required: boolean;
-    team_enabled: boolean;
-    can_manage_team: boolean;
-    active: boolean;
-    quota: InferenceQuota[];
-    /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
-    free?: boolean;
-    retained_multiplier?: number | null;
-    estimated_prompts?: { zdr: number | null; retained: number | null };
-  } | null;
+  retention?:
+    | (InferenceAccess & {
+        available: boolean;
+        providers: string[];
+        models: { id: string; name: string }[];
+        consented_at: number | null;
+        team_required: boolean;
+        team_enabled: boolean;
+        can_manage_team: boolean;
+        active: boolean;
+        quota: InferenceQuota[];
+        /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
+        free?: boolean;
+        retained_multiplier?: number | null;
+        estimated_prompts?: { zdr: number | null; retained: number | null };
+      })
+    | null;
 };
+
+/** Only a free account's own counter can describe a trial. Shared-data mode can be free on paid plans too. */
+export function zdrTrialOf(tiers: InferenceTiers | undefined): ZdrTrial | undefined {
+  if (tiers?.included?.plan !== "free") return;
+  const trial = tiers.zdr_trial ?? tiers.included.zdr_trial ?? tiers.retention?.zdr_trial;
+  if (!trial || ![trial.limit, trial.used, trial.remaining].every(Number.isSafeInteger)) return;
+  return trial.limit > 0 && trial.used >= 0 && trial.remaining >= 0 && trial.used + trial.remaining === trial.limit
+    ? trial
+    : undefined;
+}
 
 export type ConsentView =
   /** Nothing to ask: the mode is not offered, or the person already agreed and it is on. */
@@ -64,6 +87,7 @@ export type ConsentView =
       multiplier: number | null;
       /** The backend says shared-data mode is free for everyone signed in, and cmux keeps the data to train models. */
       free: boolean;
+      trialEnded?: boolean;
       /** "About N agent prompts a month" in this mode, or null. */
       prompts: number | null;
       /** The same for zero data retention, so a sheet can say the two side by side; null when the backend says none. */
@@ -90,6 +114,7 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
     ),
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
     free: r.free === true,
+    ...(zdrTrialOf(tiers)?.remaining === 0 ? { trialEnded: true } : {}),
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,
     team,
@@ -125,7 +150,8 @@ export async function agreeToSharedData(
     const ticket = await asked;
     if (!ticket) return { ok: false, reason: "no_press" };
     const meta = await port.set(CLOUD_INFERENCE_OPTION, value, { ticket });
-    return { ok: true, tiers: meta?.inference };
+    if (!meta?.inference?.retention?.active) return { ok: false, reason: "failed" };
+    return { ok: true, tiers: meta.inference };
   } catch (e) {
     return { ok: false, reason: "failed", message: e instanceof Error ? e.message : undefined };
   }

@@ -50,6 +50,7 @@ use cmux::{CallKind, ChatTarget, ChatTargetRefusal};
 use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 
+use super::agents::chat_control::{check_inference_mode, set_inference_mode};
 use super::agents::turn::{self, Begin};
 use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -60,6 +61,8 @@ mod brief;
 pub(crate) mod cloud_token;
 mod cloud_vm;
 mod fallback;
+mod launch_args;
+use launch_args::new_words;
 mod local_repo;
 pub(super) mod topic;
 
@@ -71,6 +74,7 @@ const TAKES_VALUE: &[&str] = &[
     "--agent",
     "--harness",
     "--model",
+    "--inference-mode",
     "--effort",
     "--mode",
     "--cwd",
@@ -207,6 +211,7 @@ pub(super) struct Start {
     pub on: Option<String>,
     pub agent: Option<String>,
     pub model: Option<String>,
+    pub inference_mode: Option<acpmux::cli::command_new::InferenceMode>,
     /// `--effort`: the agent's thinking effort (the composer's effort picker), here and in Cloud.
     pub effort: Option<String>,
     /// `--mode`: the harness permission mode the chat starts in, here and in Cloud.
@@ -332,6 +337,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             // The cmux app's `chat …` verbs too (cli/app_action_help.rs).
             let usage = super::app_action_help::append("chat", USAGE);
             print!("{}", usage.as_deref().unwrap_or(USAGE));
+            println!("\n{}", crate::localization::catalog().chat_inference.usage);
             return Some(0);
         }
         Ok(Parsed::Run(start)) => start,
@@ -414,6 +420,7 @@ pub(super) fn parse_with(
         on: None,
         agent: None,
         model: None,
+        inference_mode: None,
         effort: None,
         mode: None,
         no_folder: false,
@@ -491,6 +498,7 @@ pub(super) fn parse_with(
             }
             "--agent" | "--harness" => start.agent = Some(value()?),
             "--model" => start.model = Some(value()?),
+            "--inference-mode" => set_inference_mode(&mut start.inference_mode, &value()?)?,
             "--effort" => {
                 start.effort = Some(cloud_start_chat::setting_word("--effort", &value()?)?);
             }
@@ -557,6 +565,7 @@ pub(super) fn parse_with(
         }
         index += 1;
     }
+    check_inference_mode(start.inference_mode, start.agent.as_deref())?;
     if start.no_folder
         && (start.cwd.is_some() || start.from_folder.is_some() || start.repo.is_some())
     {
@@ -1380,36 +1389,12 @@ pub(super) fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
     new_words(start, prompt)
 }
 
-/// [`new_args`] with `prompt` as the prompt's text.
-fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, UsageError> {
-    if start.force {
-        return Err(UsageError::new(
-            "--force is a Cloud chat's: a name another chat on its VM holds takes NAME-2 to NAME-9 \
-             there; a chat here is started with --name as it is",
-        ));
-    }
-    let mut words = Vec::new();
-    for (flag, value) in [
-        ("--harness", &start.agent),
-        ("--model", &start.model),
-        ("--effort", &start.effort),
-        ("--mode", &start.mode),
-        ("--cwd", &start.cwd),
-        ("--name", &start.name),
-    ] {
-        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
-    }
-    // Inline, so a path that starts with `-` stays a path.
-    words.extend(start.attach.iter().map(|file| format!("--attach={file}")));
-    topic::role_words(&mut words, start.topic.as_deref());
-    if let Some(prompt) = prompt {
-        words.extend(["--".to_owned(), prompt]);
-    }
-    Ok(words)
-}
-
 /// The `cloud start-chat` words for this start on `machine`.
 pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String>, UsageError> {
+    // A direct VM start uses a separate agent-session API. Never silently discard a route.
+    if start.inference_mode.is_some() {
+        return Err(UsageError::new(crate::localization::catalog().chat_inference.unsupported));
+    }
     if start.force && start.name.is_none() {
         return Err(UsageError::new(
             "--force takes a chat name another chat holds: give --name NAME",

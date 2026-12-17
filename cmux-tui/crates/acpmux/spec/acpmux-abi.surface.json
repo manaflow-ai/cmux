@@ -2038,6 +2038,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -2365,6 +2368,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -2699,6 +2705,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -3023,6 +3032,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -3354,6 +3366,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -3675,6 +3690,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -4024,6 +4042,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -4350,6 +4371,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -4671,6 +4695,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -5002,6 +5029,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -5331,6 +5361,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -5655,6 +5688,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -5995,6 +6031,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -6327,6 +6366,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -6657,6 +6699,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -6997,6 +7042,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -7321,6 +7369,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -7671,6 +7722,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -8071,6 +8125,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -8477,6 +8534,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -8798,6 +8858,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -9157,6 +9220,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -9534,6 +9600,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -10267,6 +10336,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -10644,6 +10716,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -10968,6 +11043,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -11532,6 +11610,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -11918,6 +11999,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -12239,6 +12323,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -12576,6 +12663,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -12900,6 +12990,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -13232,6 +13325,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -13579,6 +13675,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -13965,6 +14064,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -14291,6 +14393,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -14615,6 +14720,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -15115,6 +15223,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -15472,6 +15583,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -16085,6 +16199,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -16435,6 +16552,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -16776,6 +16896,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -17105,6 +17228,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -17429,6 +17555,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -17764,6 +17893,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -18170,6 +18302,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -18503,6 +18638,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -18847,6 +18985,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -19492,6 +19633,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -19861,6 +20005,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -20188,6 +20335,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -20537,6 +20687,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -20881,6 +21034,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -21204,6 +21360,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -21522,6 +21681,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -21849,6 +22011,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -22183,6 +22348,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -22515,6 +22683,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -22839,6 +23010,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -23179,6 +23353,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -23503,6 +23680,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -23903,6 +24083,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -24260,6 +24443,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -24657,6 +24843,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -25050,6 +25239,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -25591,6 +25783,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -25938,6 +26133,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -26262,6 +26460,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -26593,6 +26794,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -26917,6 +27121,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -27245,6 +27452,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -27566,6 +27776,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -27892,6 +28105,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -28232,6 +28448,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -28570,6 +28789,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -28894,6 +29116,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -29237,6 +29462,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -29573,6 +29801,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -30227,6 +30458,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -30560,6 +30794,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -30931,6 +31168,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -31379,6 +31619,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -31747,6 +31990,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -32204,6 +32450,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -32531,6 +32780,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -32952,6 +33204,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -33285,6 +33540,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -33640,6 +33898,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -33967,6 +34228,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {
@@ -34304,6 +34568,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -34633,6 +34900,9 @@
       "/_meta/acpmux/ifNameTaken": {
         "ty": "json"
       },
+      "/_meta/acpmux/inferenceMode": {
+        "ty": "json"
+      },
       "/_meta/acpmux/inlineParts": {
         "ty": "json"
       },
@@ -34957,6 +35227,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/ifNameTaken": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/inferenceMode": {
         "ty": "json"
       },
       "/_meta/acpmux/inlineParts": {

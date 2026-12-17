@@ -37,6 +37,11 @@ import Testing
             return Data("{}".utf8)
         }
 
+        func fork(throughSeq: Int?) async throws -> Data {
+            calls.withLock { $0.append("fork") }
+            return Data(#"{"sessionId":"forked"}"#.utf8)
+        }
+
         func setMode(_ modeId: String) async throws -> Data {
             calls.withLock { $0.append("mode \(modeId)") }
             return Data("{}".utf8)
@@ -85,6 +90,39 @@ import Testing
         #expect(options?.first?["currentValue"] as? String == "high")
         for id in 5...7 { #expect(Self.code(frames, id) == RemoteAcpmuxWire.unsupported) }
         #expect(client.calls.withLock { $0 } == ["attach", "model claude-opus-5-5", "mode acceptEdits", "config effort=high"])
+    }
+
+    @Test func remoteStartsNeverDiscardAnInferenceChoice() async throws {
+        let client = FakeClient(readOnly: false)
+        let frames = Frames()
+        let wire = RemoteAcpmuxWire(start: { _, harness, model in
+            client.calls.withLock { $0.append("start \(harness ?? "") \(model ?? "")") }
+            return (client, "sub", 1)
+        })
+        let route = AgentPaneRemoteRoute(machine: "host") { wire }
+        #expect(AgentPaneHandshake.acpmux(.remote(route), sessionId: nil).inferenceModeRelay == nil)
+        try await wire.open(onFrame: { frames.append($0) }, onClose: { _, _ in })
+        for (index, mode) in [#""free""#, #""free_zdr""#, #""zdr""#, "null"].enumerated() {
+            let id = index + 1
+            wire.send(#"{"id":\#(id),"method":"session/new","params":{"_meta":{"acpmux":{"harness":"cmux","model":"particle-ai/particle-1","inferenceMode":\#(mode)}}}}"#) { _ in }
+            try await Self.waitUntil { frames.reply(id) != nil }
+            #expect(Self.code(frames, id) == RemoteAcpmuxWire.unsupported)
+        }
+        // A refusal leaves this tab available for a normal remote start.
+        wire.send(#"{"id":5,"method":"session/new","params":{"_meta":{"acpmux":{"harness":"claude","model":"opus"}}}}"#) { _ in }
+        try await Self.waitUntil { frames.reply(5) != nil }
+        #expect((frames.reply(5)?["result"] as? [String: Any])?["sessionId"] as? String == "sub")
+        #expect(client.calls.withLock { $0 } == ["start claude opus"])
+    }
+
+    @Test func remoteModelChangesAndForksNeverDiscardAnInferenceChoice() async throws {
+        let client = FakeClient(readOnly: false)
+        let (wire, frames) = try await Self.attached(client)
+        wire.send(#"{"id":2,"method":"session/set_model","params":{"sessionId":"sub","modelId":"claude/particle-ai/particle-1","_meta":{"acpmux":{"inferenceMode":"free_zdr"}}}}"#) { _ in }
+        wire.send(#"{"id":3,"method":"acp.session.fork","params":{"sessionId":"sub","live":true,"harness":"cmux","_meta":{"acpmux":{"inferenceMode":"zdr"}}}}"#) { _ in }
+        try await Self.waitUntil { frames.reply(2) != nil && frames.reply(3) != nil }
+        for id in 2...3 { #expect(Self.code(frames, id) == RemoteAcpmuxWire.unsupported) }
+        #expect(client.calls.withLock { $0 } == ["attach"])
     }
 
     @Test func anOlderDaemonSaysToUpdateIt() async throws {

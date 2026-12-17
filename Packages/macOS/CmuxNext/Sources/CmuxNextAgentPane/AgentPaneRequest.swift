@@ -205,9 +205,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.plan.subscribe {plan}`: the pricing card's Subscribe (`pro` or `max`), on its click
     /// (``AgentPaneModel/subscribeToCloudPlan(_:)``).
     case cloudPlanSubscribe(plan: String)
-    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
-    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    /// `cloud.inference.consent` asks for shared-data consent in the app's own dialog (``AgentPaneInferenceConsent``).
     case cloudInferenceConsent(AgentPaneInferenceConsent)
+    case cloudInference(AgentPaneInferenceAction)
     /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit, asked in the app's own
     /// dialog with the ways to pay past it (``AgentPaneCloudLimitAsk``, ``AgentPaneModel/onCloudLimitAsk``).
     case cloudLimitAsk(AgentPaneCloudLimitAsk)

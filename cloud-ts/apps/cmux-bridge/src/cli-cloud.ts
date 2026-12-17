@@ -2,10 +2,11 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
+import { isInferenceMode, type AgentKind, newId, type MachineSize } from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
+import { CREDIT_KINDS, CREDIT_PACKS, MACHINE_MINUTE_PACKS } from "@cloud-ts/protocol/ext/pricing";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -104,6 +105,9 @@ async function putLogin(c: CloudContext, chat: string): Promise<void> {
   if (c.noModelLogin) return;
   try {
     const t = await c.ops.thread(chat);
+    // A pinned included route never uses a person's BYO credential, including when this
+    // CLI is a fresh process after the control plane restarted.
+    if (t.inferenceMode !== undefined) return;
     const login = await modelLogin(c)(t.agent, t.model ?? undefined);
     if (login) await c.client.call("PUT", `/v1/model-route/threads/${t.id}/credentials`, { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) });
   } catch {
@@ -147,6 +151,9 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     folderPath = realpathSync(p);
   }
   const machineSel = str(a, "machine");
+  const inferenceMode = a.inference_mode;
+  if (inferenceMode !== undefined && !isInferenceMode(inferenceMode))
+    throw new OpError("usage", "--inference-mode is one of free, free_zdr, zdr", EXIT.usage);
   // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
   const t = timing(c.env);
   t.mark("cli.start");
@@ -184,8 +191,11 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   // The model login rides with the start as it does from the composer: the chat answers where no team route does.
   const agent = (str(a, "agent") ?? c.opts.agent) as AgentKind;
   if (a.model_login === false) c.noModelLogin = true;
-  const login = a.model_login !== false ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
+  // An explicit route is served by cmux's included model router. Do not read or forward a
+  // person's BYO credential, which would select their own provider and bypass the route pin.
+  const login = a.model_login !== false && inferenceMode === undefined ? await t.span("cli.model_login", () => modelLogin(c)(agent, str(a, "model"))) : undefined;
   if (login) extra.credentials = { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
+  if (inferenceMode !== undefined) extra.inferenceMode = inferenceMode;
   // With no login of its own the chat runs on the plan's included models, which are called as the person.
   await handAccount(c);
   let folder: Awaited<ReturnType<typeof folderStart>> | undefined;
@@ -386,14 +396,16 @@ async function inferenceStatus(c: CloudContext): Promise<Json> {
   return {
     ok: true,
     state: st.state,
-    // The tier a call for a model only the retained provider serves would use now. Every other model: zero data retention.
     tier: st.tier,
+    ...(st.default ? { default: st.default } : {}),
+    offer: st.offer,
+    ...(st.zdr_trial ? { zdr_trial: st.zdr_trial } : {}),
     plan: "plan" in inc ? inc.plan : null,
     // Said only where the deployment's zero data retention route runs on another kind of key for now.
     ..."zdr_key" in inc && inc.zdr_key ? { zdr_key: inc.zdr_key } : {},
     zdr: "monthly_usd" in inc ? { used_usd: inc.used_usd, monthly_usd: inc.monthly_usd, used_today_usd: inc.used_today_usd, daily_usd: inc.daily_usd, resets_at: inc.resets_at } : null,
     retained: r
-      ? { available: r.available, providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
+      ? { available: r.available, ...(r.free ? { free: true } : {}), providers: r.providers, models: r.models.map((m) => m.id), agreed: r.consented_at !== null, agreed_at: r.consented_at, team_required: r.team_required, team_enabled: r.team_enabled, active: r.active, quota: r.quota }
       : null,
     overage: r?.overage ?? null,
     exit: EXIT.ok,
@@ -409,13 +421,13 @@ async function inferenceConsent(c: CloudContext, a: Json): Promise<Json> {
   if (revoke && a.yes === true) throw new OpError("usage", "--yes and --revoke do not go together", EXIT.usage);
   const st = await asAccount<InferenceStatus>(c, "GET", "/v1/model-route/inference");
   const r = st.state === "unavailable" ? null : st.retention;
-  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "no provider that retains data is offered to this account: every included model call is zero data retention", EXIT.unavailable);
+  if (!r?.available && !revoke) throw new OpError("inference.retention.unavailable", "Shared-data mode is unavailable for this account right now. Check your inference status and try again.", EXIT.unavailable);
   const providers = r?.providers.join(", ") || "the provider";
   if (!revoke && a.yes !== true)
     return {
       ok: false,
       code: "inference.consent.unconfirmed",
-      error: `${providers} may retain and use your prompts and outputs for models only it serves (${r?.models.map((m) => m.name).join(", ")}). Zero data retention stays the default for every other model. Agree with --yes; take it back with --revoke.`,
+      error: `In shared-data mode, cmux and ${providers} may retain your prompts and outputs and use them to train and improve models. This applies to ${r?.models.map((m) => m.name).join(", ")}.${r?.free ? " Shared-data usage is free within your account limits." : ""} Agree with --yes or withdraw consent with --revoke.`,
       providers: r?.providers ?? [],
       exit: EXIT.usage,
     };
@@ -467,6 +479,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
       model: s("The agent's model."),
       effort: s("Reasoning effort, as the agent names it."),
       mode: s("Permission mode (default bypassPermissions: nobody answers a permission card here; `default` is the agent's own)."),
+      inference_mode: s("Use free for shared data after consent, free_zdr for the private trial, or zdr for zero data retention with your plan or prepaid credits.", { enum: ["free", "free_zdr", "zdr"] }),
       machine: s("Start on this machine of yours instead of a new one: its id or name."),
       title: s("The chat's title.", { flags: ["chat-name"] }),
       github_login: b("Carry this computer's gh login to the machine (default true; --no-github-login leaves it here)."),
@@ -635,7 +648,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_consent",
     cli: [["inference", "consent"]],
-    summary: "Agree (--yes) that the named provider may retain and use your prompts and outputs for the models only it serves, or take that back (--revoke, from the next model call). Zero data retention stays the default for everything else.",
+    summary: "Agree (--yes) that cmux and the named provider may retain prompts and outputs to train and improve models in shared-data mode. Withdraw consent with --revoke from the next call.",
     props: { yes: b("Agree. Without it the command says what would be agreed to and changes nothing."), revoke: b("Take the agreement back.") },
     kind: "write",
     run: inferenceConsent,
@@ -666,7 +679,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_credits",
     cli: [["inference", "credits"]],
-    summary: "The team's prepaid credits: one balance, spent on model usage past the plan's allowance or on machine time past the plan's. One credit is one US cent paid.",
+    summary: "Show the team's separate prepaid balances for model usage and machine time.",
     props: {},
     kind: "read",
     run: async (c) => ({ ok: true, ...(await asAccount<Json>(c, "GET", "/v1/model-route/credits")), exit: EXIT.ok }),
@@ -674,33 +687,42 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_credits_grant",
     cli: [["inference", "credits", "grant"]],
-    summary: "Development only: grant your own team credits (--credits N). Refused on every other backend, where credits are bought.",
-    props: { credits: n("How many credits (1 credit = 1 US cent)."), key: s("Makes the grant happen once (default: a new one each run).") },
+    summary: "Grant credits to your team on a development backend. Defaults to model usage.",
+    props: {
+      credits: n("How many credits to grant."),
+      kind: s("Which balance to fund. Defaults to inference.", { enum: [...CREDIT_KINDS] }),
+      key: s("Makes the grant happen once (default: a new one each run)."),
+    },
     required: ["credits"],
     kind: "write",
-    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}` })), exit: EXIT.ok }),
+    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}`, ...(a.kind === undefined ? {} : { kind: a.kind }) })), exit: EXIT.ok }),
   },
   {
     tool: "cloud_inference_credits_buy",
     cli: [["inference", "credits", "buy"]],
-    summary: "The payment page for one pack of credits (--pack pack_10|pack_25|pack_100): answers its URL. Refused where no payment is taken.",
+    summary: "Get the payment page for a model usage pack or a machine time pack.",
     props: {
-      pack: s("The pack.", { enum: ["pack_10", "pack_25", "pack_100"] }),
+      pack: s("Use pack_10 for model usage or pack_minutes_10 for machine time. Both also come in $25 and $100 packs.", { enum: [...CREDIT_PACKS, ...MACHINE_MINUTE_PACKS].map((p) => p.id) }),
+      kind: s("Choose machine_minutes with a regular pack ID to buy machine time.", { enum: [...CREDIT_KINDS] }),
       "success-url": s("Where the payment page returns once paid (https)."),
       "cancel-url": s("Where it returns on cancel (https)."),
     },
     required: ["pack"],
     kind: "write",
-    run: async (c, a) => ({
-      ok: true,
-      ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", { pack: a.pack, success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" })),
-      exit: EXIT.ok,
-    }),
+    run: async (c, a) => {
+      // Name the machine pack even through an older control plane that drops the optional kind.
+      const offered = a.kind === "machine_minutes" ? MACHINE_MINUTE_PACKS : a.kind === "inference" ? CREDIT_PACKS : [...CREDIT_PACKS, ...MACHINE_MINUTE_PACKS];
+      const id = a.kind === "machine_minutes" && CREDIT_PACKS.some((p) => p.id === a.pack) ? String(a.pack).replace(/^pack_/, "pack_minutes_") : a.pack;
+      const pack = offered.find((p) => p.id === id);
+      if (!pack) throw new OpError("usage", "Choose a pack that matches the credit kind.", EXIT.usage);
+      const body = { pack: pack.id, ...(a.kind === undefined ? {} : { kind: a.kind }), success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" };
+      return { ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", body)), exit: EXIT.ok };
+    },
   },
   {
     tool: "cloud_inference_credits_redeem",
     cli: [["inference", "credits", "redeem"]],
-    summary: "Turn credits into machine time for this month (--credits N; 12 vCPU-minutes a credit): what the balance has, up to N.",
+    summary: "Redeem up to N machine credits for this month's machine time at 12 vCPU-minutes per credit.",
     props: { credits: n("How many credits to use.") },
     required: ["credits"],
     kind: "write",
@@ -829,6 +851,7 @@ export function parseArgs(op: CloudOp, words: string[]): ParsedCommand {
         if (no && !flags.has(name)) throw usage(`unknown flag --${name}`);
         value ??= words[++i];
         if (value === undefined) throw usage(`--${name} needs a value`);
+        if ((key === "inference_mode" || key === "kind" || key === "pack") && out.args[key] !== undefined) throw usage(`--${flagName(key)} may be given only once`);
         if (p.type === "integer") {
           if (!/^-?\d+$/.test(value)) throw usage(`--${name} is a whole number, not ${value}`);
           out.args[key] = Number(value);

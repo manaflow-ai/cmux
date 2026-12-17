@@ -153,6 +153,7 @@ export type PickerHarness = {
   topModels?: string[];
   id: string;
   endpoint?: true;
+  requiresInferenceMode?: boolean;
   name: string;
   /** acpmux family, when this profile was reported (for family-specific picker behavior). */
   family?: string;
@@ -980,6 +981,9 @@ function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
   return {
     id: entry.id,
     ...(entry.endpoint ? { endpoint: true as const } : {}),
+    ...(entry.requiresInferenceMode !== undefined && (entry.id === "cmux" || entry.id === "cmux-models")
+      ? { requiresInferenceMode: entry.requiresInferenceMode }
+      : {}),
     name: agentName(entry.id, entry.name),
     ...(entry.family ? { family: entry.family } : {}),
     brand: declaredBrand ?? agentBrand(entry.id) ?? null,

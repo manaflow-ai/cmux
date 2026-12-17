@@ -128,6 +128,7 @@ pub(super) async fn create(
         .await?;
     }
     let mut env = crate::session_env::parse(meta)?;
+    crate::session_env::inference::record(&mut env, pick("harness").as_deref(), meta)?;
     // A chat started from another Mac follows that Mac's answer (`cmux_tools_answer.rs`).
     if let Some(answer) = crate::hub::cmux_tools_answer::asked(conn.auth, &params) {
         env.insert(crate::hub::cmux_tools_answer::TOOLS_ANSWER_ENV.to_owned(), answer.to_owned());

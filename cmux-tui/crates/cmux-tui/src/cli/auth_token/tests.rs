@@ -87,6 +87,7 @@ fn usage_is_localized_and_names_the_export_form() {
         let messages = &crate::localization::catalog_for_locale(locale).auth_token;
         assert!(messages.usage.contains("export CMUX_TOKEN=$(cmux auth token)"), "{locale}");
         assert!(messages.usage.contains("--team"), "{locale}");
+        assert!(messages.usage.contains("--inference"), "{locale}");
         assert!(messages.usage.ends_with('\n'), "{locale}");
     }
 }
@@ -168,8 +169,31 @@ fn machine_routes_asks_for_the_machines_team_and_never_beside_a_team() {
         parsed(&["auth", "token", "--machine-routes"]).unwrap(),
         Invocation::MachineRoutesToken
     );
-    assert_eq!(Value::Object(machine_routes_request()), json!({ "purpose": "machine-routes" }));
+    assert_eq!(
+        parsed(&["auth", "token", "--machine-routes"]).unwrap().params(),
+        Some(json!({ "purpose": "machine-routes" }))
+    );
     let both =
         parsed(&["auth", "token", "--machine-routes", "--team", "team_aaaaaaaaaaaaaaaaaaaa"]);
     assert!(both.unwrap_err().0.contains("--team"));
+}
+
+#[test]
+fn inference_token_uses_only_the_active_account_and_never_changes_plain_requests() {
+    assert_eq!(
+        parsed(&["auth", "token", "--inference"]).unwrap().params(),
+        Some(json!({ "purpose": "inference" }))
+    );
+    assert_eq!(parsed(&["auth", "token"]).unwrap().params(), Some(json!({})));
+    for args in [
+        vec!["--inference", "--machine-routes"],
+        vec!["--machine-routes", "--inference"],
+        vec!["--team", "team_x", "--inference"],
+        vec!["--inference", "--team=team_x"],
+        vec!["--inference", "--team="],
+        vec!["--team", "--inference"],
+    ] {
+        let words = [&["auth", "token"][..], args.as_slice()].concat();
+        assert!(parsed(&words).is_err(), "{words:?}");
+    }
 }

@@ -1,7 +1,7 @@
 import { artifactRuntimeVite } from "./scripts/agent-pane/artifactRuntimePlugin.mjs";
 import { reactWithCompiler } from "./reactCompiler.mjs";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite-plus";
+import { defineConfig, type Plugin } from "vite-plus";
 import { cmuxCheckConfig } from "../config/vite-plus/check";
 import { fileURLToPath } from "node:url";
 import { cmuxDevServer, DEV_SERVER_PORT } from "./dev-server/plugins";
@@ -156,7 +156,7 @@ export default defineConfig({
           return { ...resolved, id: `${resolved.id}${PIERRE_FILETYPES_QUERY}` };
         },
       },
-    },
+    } satisfies Plugin,
     {
       // KaTeX's @font-face rules list woff2, woff and ttf; WebKit and Chromium read woff2, so the
       // fallbacks are dropped and never emitted (about 0.8 MB of the app; the agent pane's

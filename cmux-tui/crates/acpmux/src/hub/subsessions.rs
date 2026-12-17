@@ -612,6 +612,7 @@ impl Hub {
             inherit::inherited_subsession_model(pm, req.harness.as_deref(), req.model.as_deref());
         let route = self.inherited_subsession_route(pm, &harness).await;
         let request = NewRequest {
+            env: NewRequest::child_env(pm, Some(&harness)),
             harness: Some(harness),
             name: Some(name),
             cwd: Some(cwd.to_path_buf()),
@@ -629,8 +630,6 @@ impl Hub {
             subsession: Some(link),
             created_by: Some(super::created_by::agent(&parent.id, pm)),
             lineage: Some(lineage),
-            // The answer of the Mac that started a remote chain (`cmux_tools_answer.rs`).
-            env: super::cmux_tools_answer::inherited(Default::default(), &pm.session_env),
             ..Default::default()
         };
         let probe = admitted.run(self.new_session(request)).await?;

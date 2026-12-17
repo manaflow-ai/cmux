@@ -42,9 +42,19 @@
 }
 .acpmux-inference-consent-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ds-space-fixed-2);
   margin-block-start: var(--ds-space-fixed-4);
+}
+
+/* Long localized choices must remain readable even when a button takes its own row. */
+.acpmux-inference-consent-actions > .ui-dialog-button.ui-btn {
+  max-width: 100%;
+  min-height: var(--cmux-button-height-md, var(--ds-control-row));
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* A Cloud plan limit's card (CloudLimitActions.tsx), where the app does not draw it: the same sheet, with the
@@ -112,8 +122,4 @@
 }
 .acpmux-cloud-limit-sheet output[data-limit-error] {
   color: var(--agent-status-failure, var(--ds-color-danger));
-}
-/* A narrow pane: the paying buttons go one under another instead of running off the card. */
-.acpmux-cloud-limit-sheet .acpmux-inference-consent-actions {
-  flex-wrap: wrap;
 }

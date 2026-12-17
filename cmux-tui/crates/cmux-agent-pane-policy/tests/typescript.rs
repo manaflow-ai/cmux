@@ -141,6 +141,7 @@ fn the_allowlist_is_what_the_page_sends() {
     sent.insert(constant(&direct, "PREWARM_METHOD"));
     sent.insert(constant(&direct, "MCP_RECONNECT_METHOD"));
     sent.insert(constant(&direct, "PROJECT_NEW_METHOD"));
+    sent.insert(constant(&read(&dir, "pickRule.ts"), "PICK_NEXT_METHOD"));
     // Auto's Where (autoWhereModel.ts `PLACE_CHAT_METHOD`, sent through direct.ts `placeChat`).
     sent.insert(constant(&read(&dir, "autoWhereModel.ts"), "PLACE_CHAT_METHOD"));
     // A chat's typing (multiplayer/presenceClient.ts) and a failed subagent's, sub-session's or
@@ -368,13 +369,32 @@ fn the_page_sends_only_allowed_acpmux_meta() {
     let start = host
         .find("export function newSessionParams(")
         .expect("newSessionParams in direct/hostConfig.ts");
-    let body = &host[start..];
-    let body = &body[..body.find("\n}").unwrap()];
+    let builder = &host[start..];
+    let builder = &builder[..builder.find("\n}").unwrap()];
+    // The launcher resolves the actual local endpoint asynchronously. Include the metadata
+    // added after discovery, immediately before it sends the built session/new request.
+    let launch = direct
+        .split_once("private async newSession(")
+        .expect("newSession in direct.ts")
+        .1
+        .split_once("this.request(\"session/new\"")
+        .expect("session/new send in newSession")
+        .0;
     let mut new = BTreeSet::new();
-    for (at, _) in body.match_indices("acpmux: {") {
-        new.extend(literal_keys(&dir, &host, braced(body, at + "acpmux: ".len())));
+    for (source, body) in [(&host, builder), (&direct, launch)] {
+        for (at, _) in body.match_indices("acpmux: {") {
+            new.extend(literal_keys(&dir, source, braced(body, at + "acpmux: ".len())));
+        }
     }
+    assert!(launch.contains("this.request(\"chat.inference.new\""));
+    assert!(new.remove("inferenceMode"), "missing the pinned inference route");
     assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
+    // The dedicated start never borrows a billing choice for an adopted or peer chat.
+    for key in ["peer", "cloudRegistryId", "adopt"] {
+        assert!(new.remove(key));
+    }
+    new.insert("inferenceMode".into());
+    assert_eq!(new, policy().known_params["chat.inference.new"].acpmux);
 }
 
 /// The top-level params of every `this.request("method", { ... })` and

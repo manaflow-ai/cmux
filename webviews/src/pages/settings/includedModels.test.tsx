@@ -123,8 +123,11 @@ test("included models collapse to one provider row (Particle) with the cmux logo
   expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
+  const note = element.querySelector("[data-included-zdr-note]")!;
+  expect(note.id).not.toBe("");
+  expect(toggle(rendered).getAttribute("aria-describedby")).toBe(note.id);
   // What turning it off gives is the backend's number, whatever it is.
-  expect(element.querySelector("[data-included-zdr-note]")?.textContent).toContain("7.5× more included usage");
+  expect(note.textContent).toContain("7.5× more included usage");
   expect(element.querySelector("[data-included-team]")).toBeNull();
   page!.unmount();
   // No multiple from the backend: none is said.
@@ -151,7 +154,8 @@ test("turning it off warns first: only 'Turn off and share data' changes it, 'Ke
   expect(sheet("inference-consent-not-now")!.textContent).toContain("Keep zero data retention");
   const words = document.querySelector('[data-testid="inference-consent-points"]')!.textContent!;
   // With whom, what, what for: the provider and the multiple are the backend's, and the two quotas are side by side.
-  expect(document.body.textContent).toContain("Particle may retain and use your prompts and outputs.");
+  expect(document.body.textContent).toContain("cmux and Particle may keep and use this chat’s history");
+  expect(document.body.textContent).toContain("prompts, responses, files and tool results");
   expect(words).toContain("7.5× more included usage");
   expect(words).toContain("about 80 agent prompts a month with zero data retention, about 600 with data sharing");
   expect(sets(rendered)).toEqual([]);
@@ -165,7 +169,10 @@ test("turning it off warns first: only 'Turn off and share data' changes it, 'Ke
   expect(sets(rendered)).toEqual(["agree"]);
   expect(sheet("inference-consent-agree")).toBeNull();
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
-  expect(section(rendered)!.querySelector("[data-included-zdr-note]")?.textContent).toContain("Particle may retain");
+  const note = section(rendered)!.querySelector("[data-included-zdr-note]")?.textContent;
+  expect(note).toContain("cmux and Particle may retain");
+  expect(note).toContain("Start a new chat to change how your data is handled.");
+  expect(note).not.toContain("from your next message");
 });
 
 test("turning it back on is immediate, with no sheet", async () => {
@@ -263,4 +270,25 @@ test("switching the active team refetches Included models for the newly selected
   expect(
     rendered.provider.log.filter((call) => call.op === "cmux.settings.cloud.inference.get").length,
   ).toBeGreaterThanOrEqual(2);
+});
+
+test("an admin can agree for themselves and enable team sharing with one explicit action", async () => {
+  const rendered = await render(status({ team_required: true, team_enabled: false, can_manage_team: true }));
+  await click(toggle(rendered));
+  expect(sets(rendered)).toEqual([]);
+  await click(sheet("inference-consent-agree")!);
+  await settle();
+  expect(sets(rendered)).toEqual(["agree:team"]);
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
+});
+
+test("free ZDR remaining is server supplied and does not appear on a paid plan", async () => {
+  const trial = { limit: 11, used: 8, remaining: 3 };
+  const data = status({ free: true, retained_multiplier: null });
+  const free = section(await render({ ...data, included: { plan: "free" }, zdr_trial: trial }))!;
+  expect(free.textContent).toContain("3 of 11 free prompts");
+  expect(free.textContent).not.toContain("usage comes from your plan or credits");
+  page!.unmount();
+  const paid = section(await render({ ...data, included: { plan: "pro" }, zdr_trial: trial }))!;
+  expect(paid.textContent).not.toContain("3 of 11");
 });

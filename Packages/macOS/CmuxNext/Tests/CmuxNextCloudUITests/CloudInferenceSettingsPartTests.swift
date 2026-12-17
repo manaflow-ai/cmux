@@ -30,7 +30,7 @@ import Testing
         #expect(await calls.seen == ["GET v1/model-route/inference"])
     }
 
-    @Test(arguments: ["agree", "team:on"]) func wideningWithoutThePersonsGestureIsRefusedBeforeAnythingIsSent(change: String) async {
+    @Test(arguments: ["agree", "agree:team", "team:on"]) func wideningWithoutThePersonsGestureIsRefusedBeforeAnythingIsSent(change: String) async {
         let calls = Calls()
         await #expect(throws: Self.personOnly) {
             _ = try await part(calls: calls, person: false).call(CloudInferenceSettingsPart.setOp, params: ["change": .string(change)], context: Self.context)
@@ -52,41 +52,49 @@ import Testing
         #expect(await calls.seen == ["PUT v1/model-route/retention \(body)", "GET v1/model-route/inference"])
     }
 
-    /// A team admin's one press on the sheet sends `team:on` and then `agree`: the press covers both, once, and only
-    /// for a short while after the backend took the first.
-    @Test func oneAdminPressTurnsTheTeamOnAndAgreesOnce() async throws {
+    @Test func oneAdminPressSendsBothChoicesWithoutLeavingAnAgreementGesture() async throws {
         let calls = Calls()
         var person = true
-        var at = ContinuousClock.now
         let inference = CloudIncludedInference { method, path, body in
-            await calls.note("\(method) \(path)" + (body.map { " " + String(decoding: $0, as: UTF8.self) } ?? ""))
+            await calls.note("\(method) \(path)")
+            if method == "PUT" {
+                let choice = try JSONValue.parse(#require(body))
+                #expect(choice == ["team_enabled": true, "consent": true])
+            }
             return (200, Data(#"{"state":"included"}"#.utf8))
         }
-        let part = CloudInferenceSettingsPart(inference: inference, signedIn: { true }, requirePerson: { _ in if !person { throw Self.personOnly } }, now: { at })
-        func set(_ change: String) async throws { _ = try await part.call(CloudInferenceSettingsPart.setOp, params: ["change": .string(change)], context: Self.context) }
+        let part = CloudInferenceSettingsPart(inference: inference, signedIn: { true }) { _ in
+            guard person else { throw Self.personOnly }
+            person = false
+        }
+        _ = try await part.call(CloudInferenceSettingsPart.setOp, params: ["change": "agree:team"], context: Self.context)
+        await #expect(throws: Self.personOnly) {
+            _ = try await part.call(CloudInferenceSettingsPart.setOp, params: ["change": "agree"], context: Self.context)
+        }
+        #expect(await calls.seen == ["PUT v1/model-route/retention", "GET v1/model-route/inference"])
+    }
 
-        try await set("team:on")
-        person = false // the press is spent and its second is over
-        try await set("agree")
-        await #expect(throws: Self.personOnly) { try await set("agree") }
-
-        person = true
-        try await set("team:on")
-        person = false
-        at += CloudInferenceSettingsPart.samePress
-        await #expect(throws: Self.personOnly) { try await set("agree") }
-        // A team:on that was not the person's covers nothing, and neither does one the backend refused.
-        await #expect(throws: Self.personOnly) { try await set("team:on") }
-        await #expect(throws: Self.personOnly) { try await set("agree") }
-        #expect(await calls.seen.filter { $0.hasPrefix("PUT") } == [
-            #"PUT v1/model-route/retention {"team_enabled":true}"#, #"PUT v1/model-route/retention {"consent":true}"#,
-            #"PUT v1/model-route/retention {"team_enabled":true}"#,
-        ])
+    @Test func aTeamToggleDoesNotAuthorizePersonalConsent() async throws {
+        let calls = Calls()
+        var person = true
+        let inference = CloudIncludedInference { method, path, _ in
+            await calls.note("\(method) \(path)")
+            return (200, Data("{}".utf8))
+        }
+        let part = CloudInferenceSettingsPart(inference: inference, signedIn: { true }) { _ in
+            guard person else { throw Self.personOnly }
+            person = false
+        }
+        _ = try await part.call(CloudInferenceSettingsPart.setOp, params: ["change": "team:on"], context: Self.context)
+        await #expect(throws: Self.personOnly) {
+            _ = try await part.call(CloudInferenceSettingsPart.setOp, params: ["change": "agree"], context: Self.context)
+        }
+        #expect(await calls.seen == ["PUT v1/model-route/retention", "GET v1/model-route/inference"])
     }
 
     @Test func anUnknownChangeAndSignedOutSendNothing() async {
         let calls = Calls()
-        await #expect(throws: PageError.invalidParams("change is agree, revoke, team:on or team:off")) {
+        await #expect(throws: PageError.invalidParams("change is agree, agree:team, revoke, team:on or team:off")) {
             _ = try await part(calls: calls, person: true).call(CloudInferenceSettingsPart.setOp, params: ["change": "overage"], context: Self.context)
         }
         await #expect(throws: CloudInferenceSettingsPart.unavailable) {

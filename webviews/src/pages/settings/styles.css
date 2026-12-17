@@ -3352,6 +3352,7 @@ button.menu-disclosure {
 }
 
 .group-header .row-help,
+[data-card="cloudIncluded"] p.row-help,
 .models .row[data-models-row] .row-help,
 .models-form .row-help,
 .models-dialog .row-help {

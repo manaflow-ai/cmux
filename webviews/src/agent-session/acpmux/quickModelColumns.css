@@ -829,6 +829,32 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 }
 .acpmux-cols-detail { color: var(--agent-muted); font-size: var(--text-detail); }
 .acpmux-cols-tag { color: var(--agent-muted); font-size: var(--text-caption); }
+/* Fit all four offers above the optional credits action at the default menu height. Keep the
+   price and privacy note on its own line and let longer translations wrap. */
+.acpmux-cols-row[data-inference] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 0;
+  padding-block: 0.125em;
+  line-height: 1.2;
+}
+.acpmux-cols-row[data-inference] > .acpmux-cols-check { grid-area: 1 / 2; }
+.acpmux-cols-credits {
+  grid-area: 4 / 1 / 5 / -1;
+  min-width: 0;
+  margin: 0 var(--acpmux-cols-pad) var(--acpmux-cols-pad);
+  padding: var(--ds-space-1) var(--acpmux-cols-inline);
+  border: 0;
+  border-radius: var(--ui-row-radius, 4px);
+  background: var(--ds-surface-inset);
+  color: var(--agent-accent, var(--agent-text));
+  font: inherit;
+  font-size: var(--text-caption);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.acpmux-cols-credits:is(:hover, :focus-visible) { text-decoration: underline; }
 .acpmux-cols-check {
   display: grid;
   place-items: center;
@@ -1162,7 +1188,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-star-cover="check"] > :is(.acpmux-cols-name, .acpmux-cols-text) {
   margin-inline-end: var(--acpmux-cols-mark);
 }
-/* A row with a note beside its name (the plan's included models, "Included · ZDR"). The name keeps one line and
+/* A row with a short badge beside its name. The name keeps one line and
    its own width; the note takes what the row has left and ends in an ellipsis, so a narrow menu cuts the note
    first and only then the name (Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside
    a note that never shrank: "if the model picker isn't that wide it needs to ellipsis"). The check keeps the
@@ -1175,13 +1201,18 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-tag {
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged]:not([data-inference]) > .acpmux-cols-tag {
   contain: inline-size;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.acpmux-cols-row[data-inference] > .acpmux-cols-tag {
+  grid-area: 2 / 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-check {
   position: static;

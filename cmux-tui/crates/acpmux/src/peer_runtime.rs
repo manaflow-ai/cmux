@@ -356,11 +356,6 @@ impl Peer {
         )
     }
 
-    /// The link is up and past its handshake: a request goes out on it.
-    fn takes_requests(&self) -> bool {
-        self.connected.load(Ordering::SeqCst) && !self.admitting.load(Ordering::SeqCst)
-    }
-
     /// A link that is coming up or went down moments ago (a network blip, a path switch, the
     /// peer's daemon restarting) is usually back within seconds: a request waits that out
     /// (`LinkTimings::reconnect_wait`) instead of refusing the person at once. A link that has
@@ -373,7 +368,6 @@ impl Peer {
             return Err(self.unreachable_error());
         }
         let peer: &Self = self;
-        // retry-prompt-ok: the label of this automatic retry (Patience), not a prompt
         // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
         Patience::new(format!("{} to reconnect", self.name), wait)
             .quiet()
@@ -381,7 +375,7 @@ impl Peer {
             .run_async(
                 || (),
                 move || async move {
-                    if peer.takes_requests() {
+                    if peer.ready() {
                         Ok(())
                     } else if peer.link().coming_back(crate::store::now_ms()) {
                         Err(Attempt::Retry(()))
@@ -1213,21 +1207,25 @@ impl Peer {
         params: Value,
         epoch: Option<u64>,
     ) -> Result<Value, RpcError> {
-        // Read before the check: `run` moves the epoch on before it fails what
-        // waits, so a request that is registered after that sees the change.
-        // One of any link that is bound to its connection goes again on the next link when
-        // this one switches paths under it (`resend_switched`).
-        // So does a read that may run again when the peer's daemon restarts under it
-        // (`dual::rerun_on_restart`).
-        let retry = epoch.is_none() && (dual::bound(m) || dual::rerun_on_restart(m));
-        if epoch.is_none() && !self.takes_requests() {
+        use crate::session_env::inference;
+        let pinned = inference::requested(params.pointer("/_meta/acpmux"))?.is_some();
+        if !pinned && epoch.is_none() && !self.ready() {
             self.await_reconnect().await?;
         }
-        let epoch = epoch.unwrap_or_else(|| self.link_epoch());
-        if !self.takes_requests() {
+        // Bind a privacy choice to the handshake that advertised it. A concurrent reconnect
+        // invalidates this epoch in `send_request_with`, even if the new link is already ready.
+        let link = self.link_epoch();
+        if !self.ready() || epoch.is_some_and(|e| e != link) {
             return Err(self.unreachable_error());
         }
-        self.send_request_with(m, params, Some(epoch), ListKey::None, retry).await
+        if pinned && self.lists_on(inference::FIELD) != Some(link) {
+            let why = format!("Update {} to use the selected inference mode.", self.name);
+            return Err(RpcError::invalid_params(why).with_data(json!({
+                "reason": "peerFeature.unsupported", "peer": self.name, "features": [inference::FIELD]
+            })));
+        }
+        let retry = !pinned && epoch.is_none() && (dual::bound(m) || dual::rerun_on_restart(m));
+        self.send_request_with(m, params, Some(link), ListKey::None, retry).await
     }
 
     /// Sends `m` on the link of epoch `epoch` (any link when None), with no check that the

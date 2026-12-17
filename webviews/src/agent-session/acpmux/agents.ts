@@ -53,6 +53,10 @@ export function agentName(id: string, name?: string): string {
   // The bridge's profile name ("Cloud V2") is never said: the place is. A name a picker gave its entry (the agent
   // the chat runs, or cmux for the plan's included models) is that entry's.
   if (id === CLOUD_BRIDGE && (!name || name === id || /^cloud[ -]?v2$/i.test(name))) return agentDisplayName(id);
+  // cmux is a product name and intentionally stays lowercase in picker copy, even when the endpoint id and
+  // catalog name are both `cmux`. Generic unknown ids are title-cased below, but that would turn this brand into
+  // "Cmux" and make the local included-inference tab disagree with the Cloud picker.
+  if (id === "cmux" && name === id) return name;
   return name && name !== id ? name : agentDisplayName(id);
 }
 

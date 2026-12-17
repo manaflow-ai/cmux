@@ -95,6 +95,11 @@ export const PAGES = {
     out: "webviews/src/pages/onboarding/generated/strings.json",
     catalogs: [
       { file: "webviews/src/pages/onboarding/Localizable.xcstrings" },
+      // Onboarding and the Cloud upgrade sheet show the same machine specifications.
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: () => ["pricing.spec.compute", "pricing.spec.disk"],
+      },
       // The provider readiness rows' sign-in (logins done right): the shared sign-in card's keys.
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
     ],

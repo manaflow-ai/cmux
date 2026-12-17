@@ -43,8 +43,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use cmux_json::JsonSet as _;
 
-pub const TRANSFER_SCHEMA: &str = "acpmux.transfer.v1";
-pub const DURABLE_TRANSFER_SCHEMA: &str = "acpmux.transfer.v2";
 /// The largest page `transfer_read` answers, and `transfer_write` takes.
 pub(super) const MAX_PAGE: u64 = 4 << 20;
 
@@ -961,11 +959,9 @@ impl Hub {
         }
         let files: Vec<Value> =
             files.into_iter().map(|(path, size)| json!({"path": path, "size": size})).collect();
-        let schema = if session.read_meta(|m| m.harness.clone()) == "cmux-harness" {
-            DURABLE_TRANSFER_SCHEMA
-        } else {
-            TRANSFER_SCHEMA
-        };
+        let meta = session.meta();
+        let mode = crate::session_env::inference::stored(&meta.session_env);
+        let schema = crate::transfer_preflight::schema(&meta.harness, mode.is_some());
         let mut answer = json!({
             "schema": schema,
             "transferId": transfer_id,
@@ -983,7 +979,7 @@ impl Hub {
         let settings = crate::user_settings::text();
         let memory = crate::memory_follow::outgoing(
             settings.as_deref(),
-            &session.read_meta(|m| m.session_env.clone()),
+            &meta.session_env,
             self.memory_route_back(),
         );
         if let Some(memory) = memory {
@@ -991,7 +987,6 @@ impl Hub {
         }
         // The agent program its harness runs here: a receiver with no harness of that name
         // checks `--as` against it and names its own one for the same agent (`transfer_in.rs`).
-        let meta = session.meta();
         let cfg = self.config.read().await;
         let family = cfg.family(&meta.harness).or(meta.family);
         if let Some(family) = family {

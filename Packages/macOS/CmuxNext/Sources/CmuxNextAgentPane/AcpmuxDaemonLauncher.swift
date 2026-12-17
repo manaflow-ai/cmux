@@ -63,6 +63,7 @@ nonisolated enum AcpmuxDaemonLauncher {
         let computerUse = Set(AcpmuxEnvironment.computerUseKeys + [AcpmuxEnvironment.computerUseHostKey])
         let safeInherited = inherited.filter { key, _ in
             !computerUse.contains(key)
+                && !AcpmuxEnvironment.platformKeys.contains(key)
                 && (environment.passesPersonKeyAtSpawn
                     || signedInheritedKeys.contains(key)
                     || key.hasPrefix("LC_"))

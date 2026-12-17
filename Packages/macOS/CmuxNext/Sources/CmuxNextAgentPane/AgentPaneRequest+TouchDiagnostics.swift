@@ -74,6 +74,7 @@ extension AgentPaneRequest {
         case .cloudSignInCancel: return "cloudSignInCancel"
         case .cloudPlanSubscribe: return "cloudPlanSubscribe"
         case .cloudInferenceConsent: return "cloudInferenceConsent"
+        case .cloudInference(let action): return action.rawValue
         case .cloudLimitAsk: return "cloudLimitAsk"
         case .sandboxState: return "sandboxState"
         case .cloudMachine: return "cloudMachine"

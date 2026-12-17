@@ -31,6 +31,25 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         }
     }
 
+    /// `newTab.cloudPick`'s answer: Cloud's last folder (`cloudStarted`) and its own agent pick (`cloudAgent`:
+    /// harness, model, effort), each when there is one.
+    static func cloudPickReply(folder: String?, agent: Pick?, modes: [String: [String: String]]? = nil,
+                               addedRepos: [AddedRepo]? = nil) -> [String: Any] {
+        var reply: [String: Any] = [:]
+        if let folder { reply["cloudStarted"] = folder }
+        if let modes, !modes.isEmpty { reply["newChatModes"] = modes }
+        if let addedRepos, !addedRepos.isEmpty {
+            reply["addedRepos"] = addedRepos.map { ["fullName": $0.fullName, "private": $0.isPrivate, "at": $0.at] as [String: Any] }
+        }
+        if let agent {
+            var pick: [String: Any] = ["harness": agent.harness]
+            if agent.model != defaultModel { pick["model"] = agent.model }
+            if let effort = agent.effort { pick["effort"] = effort }
+            reply["cloudAgent"] = pick
+        }
+        return reply
+    }
+
     /// The folders kept; the oldest pick goes first.
     public static let maxFolders = 50
     /// The harnesses whose last model is kept (``harnesses``); the oldest pick goes first.

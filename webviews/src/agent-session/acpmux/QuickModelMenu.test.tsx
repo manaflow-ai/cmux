@@ -402,6 +402,53 @@ for (const searchField of ["always", "typed", "long"] as const) {
   });
 }
 
+test("a compact menu without a rail keeps the route and requires a separate press to use credits", async () => {
+  const container = installDom();
+  await loadQuickModelMenu();
+  const picks: string[] = [];
+  function HostedMenu() {
+    const trigger = useRef<HTMLButtonElement | null>(null);
+    const [open, setOpen] = useState(false);
+    return (
+      <QuickModelMenu
+        open={open}
+        onOpenChange={setOpen}
+        trigger={trigger}
+        chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+        onMore={() => {}}
+        menu={{
+          models: [
+            { id: "dual", name: "Particle-1", inferenceMode: "free", prepaidZdr: true },
+            { id: "paid", name: "Paid", inferenceMode: "zdr", creditsRequired: true },
+          ],
+          onModel: () => picks.push("unqualified"),
+          onInferencePick: (model, credits) =>
+            picks.push(model.id + (credits ? "-credits" : "-" + model.inferenceMode)),
+        }}
+      >
+        Model
+      </QuickModelMenu>
+    );
+  }
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<HostedMenu />);
+  });
+  const choose = async (selector: string, index: number) => {
+    await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+    await settle();
+    await act(async () => document.querySelectorAll<HTMLElement>(selector)[index]!.click());
+    await settle();
+  };
+  await choose('[role="menuitemradio"]', 0);
+  expect(picks).toEqual(["dual-free"]);
+  await choose('[role="menuitemradio"]', 1);
+  expect(picks).toEqual(["dual-free"]);
+  await choose(".acpmux-quick-credits", 0);
+  await choose(".acpmux-quick-credits", 1);
+  expect(picks).toEqual(["dual-free", "dual-credits", "paid-credits"]);
+});
+
 test("inline effort picks a different model and its level together; model names keep effort", async () => {
   const container = installDom();
   await loadQuickModelMenu();

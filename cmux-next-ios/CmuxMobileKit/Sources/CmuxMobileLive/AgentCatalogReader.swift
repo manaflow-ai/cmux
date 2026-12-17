@@ -9,9 +9,8 @@ extension AgentCatalog {
     ///
     /// As the Mac's New Agent Chat: terminal harnesses (they run in a terminal tab) are not chat agents;
     /// a launcher that can't run (`unavailable`) is Unavailable with its reason, a failed probe alone is
-    /// not. Every other agent, Codex and opencode included, and every option it reports are offered
-    /// as on the Mac: the phone hides none (T45, Aziz: "Everything should be allowed by
-    /// default"). The Mac decides each start and shows its refusal as it comes.
+    /// not. A local router that requires a billing and retention choice can't be started by the
+    /// phone yet. The Mac identifies it because only the Mac knows the destination of a profile.
     public init(harnesses reply: JSONValue, models: JSONValue? = nil) {
         guard case .object(let entries)? = reply["harnesses"] else {
             self.init(harnesses: [])
@@ -40,6 +39,8 @@ extension AgentCatalog {
             if entry["kind"]?.stringValue == "terminal" { continue }
             // acpmux `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
             if case .bool(true)? = entry["pickerHidden"] { continue }
+            // Neither a Particle model nor a profile named "cmux" implies a hosted endpoint.
+            if entry["requiresInferenceMode"] == .bool(true) { continue }
             let family = entry["family"]?.stringValue ?? id
             let reason = Self.launcherReason(entry["unavailable"])
             let start = entry["start"]?["model"]?.stringValue ?? entry["model"]?.stringValue
@@ -69,7 +70,8 @@ extension AgentCatalog {
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
-        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]))
+        let needsMode = defaultID.flatMap { entries[$0]?["requiresInferenceMode"] } == .bool(true)
+        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]), defaultRequiresInferenceMode: needsMode)
     }
 
     /// One reported config option (ACP `configOptions[]`: a `select` with its choices, flat or in

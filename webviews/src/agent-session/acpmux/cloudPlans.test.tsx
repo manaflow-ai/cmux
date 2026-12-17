@@ -274,6 +274,8 @@ test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by de
   expect(card("pro").dataset.featured).toBe("true");
   expect(planButton("pro").textContent).toContain("Get Pro");
   expect(dialog()!.textContent).toContain("$50");
+  expect(card("max").textContent).toContain("up to 5 machines at once");
+  expect(card("max").textContent).not.toContain("64 machines");
   expect(dialog()!.textContent).not.toContain("cmux NEXT");
   const next = cloudStartEnded(begun, "k", {
     ok: false,
@@ -298,11 +300,11 @@ test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by de
   expect(CLOUD_PLANS.next_plus).toEqual({
     name: "cmux NEXT Plus",
     shortName: "Plus",
-    price: "$10",
+    price: "$20",
     cpu: 4,
     memory: 16,
     disk: 64,
-    maxActive: 1,
+    maxActive: 8,
   });
   expect(CLOUD_RECOMMENDED_PLAN).toBe("next_pro");
   expect(primaryCloudPlan(CLOUD_PLAN_IDS)).toBe("next_pro");

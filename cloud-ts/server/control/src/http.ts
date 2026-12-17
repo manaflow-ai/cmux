@@ -86,7 +86,11 @@ export function coreRoutes(control: Control): Routes {
     },
     "POST /v1/threads": async (req, rc) => {
       const b = (await req.json().catch(() => ({}))) as CreateThreadRequest;
-      return json({ thread: control.createThread(b, rc.principal) });
+      try {
+        return json({ thread: control.createThread(b, rc.principal) });
+      } catch (e) {
+        return failed(e, 400);
+      }
     },
     "GET /v1/threads/:id": (req, rc) => {
       const t = control.getThread(req.params.id!);

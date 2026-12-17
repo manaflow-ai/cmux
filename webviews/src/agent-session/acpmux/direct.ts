@@ -269,8 +269,8 @@ import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks"
 import { BTW_INLINE_HERE } from "./btwCapability";
 import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
-import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
-import { cloudInference } from "./cloudV2Inference";
+import { CLOUD_V2_HARNESS, cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
+import { cloudInference, isLocalCmuxId } from "./cloudV2Inference";
 import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
@@ -419,7 +419,7 @@ import {
 import { OrderedRows } from "./direct/orderedRows";
 import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
 import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
-import { normalizeFolderProfiles } from "./direct/catalog";
+import { localInferenceEndpoint, normalizeFolderProfiles } from "./direct/catalog";
 import { modelSwitchNames } from "./modelSwitch";
 import {
   COMPACTION_REPEAT_WINDOW,
@@ -480,7 +480,7 @@ export {
   textFromContent,
   appendThought,
 } from "./direct/toolItems";
-import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { canRelayInference, hasInferenceMode, unknownParamRefused, withoutParam } from "./relaySkew";
 import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
@@ -6422,12 +6422,17 @@ export class AcpmuxDirectClient {
   }
 
   private request(
-    method: string,
+    intent: string,
     params: Record<string, unknown>,
     deadline?: number,
     maySend?: () => boolean,
   ): Promise<any> {
+    // Only the native relay needs a separate start. Raw sockets speak ACP to the daemon.
+    const method =
+      intent === "chat.inference.new" && this.host.transport === "acpmux-websocket" ? "session/new" : intent;
     if (!this.browserMaySend(method)) return Promise.reject(browserDeviceError());
+    if (hasInferenceMode(params) && !canRelayInference(this.host, this.features))
+      return Promise.reject(new Error(translate("error.versionMismatch")));
     if (this.socket?.readyState !== WebSocket.OPEN)
       return Promise.reject(
         Object.assign(new Error(translate("error.notOpen")), {
@@ -12565,6 +12570,11 @@ export class AcpmuxDirectClient {
           goal: taskGoal(summary.goal),
           approvedPlan: approvedPlanOf(summary.approvedPlan),
           harness: summary.harness,
+          ...(summary.inferenceMode === "free" ||
+          summary.inferenceMode === "free_zdr" ||
+          summary.inferenceMode === "zdr"
+            ? { inferenceMode: summary.inferenceMode }
+            : {}),
           family: typeof summary.family === "string" ? summary.family : undefined,
           agentInfo:
             summary.agentInfo && typeof summary.agentInfo === "object" && !Array.isArray(summary.agentInfo)
@@ -15703,7 +15713,7 @@ export class AcpmuxDirectClient {
   }
   /// `session/new` for every caller: a trust refusal goes to the route, then rejects.
   private async newSession(
-    params: Record<string, unknown>,
+    params: ReturnType<typeof newSessionParams>,
     again?: () => void,
     current: () => boolean = () => true,
     failed?: (error: unknown) => void,
@@ -15714,10 +15724,26 @@ export class AcpmuxDirectClient {
     const trustCancellation = this.trustCancellation;
     // The new chat's trace: the request carries its id, so acpmux's start lands beside it.
     const trace = actionTrace.begin("new_chat");
-    const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
-    const traced = trace ? { ...params, _meta: { ...meta, traceparent: traceparentOf(trace.traceId) } } : params;
+    const { peer, adopt, cloudRegistryId, ...start } = params._meta.acpmux;
+    const here = !peer && !adopt && !cloudRegistryId;
+    const local =
+      here &&
+      start.harness &&
+      isLocalCmuxId(start.harness) &&
+      (await this.localInferenceRoute(start.harness, params.cwd));
+    const place = local ? "local" : here && start.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+    // A restored local pick may reach Send before the initial status read. Only that endpoint waits.
+    if (local && !cloudInference.known()) await cloudInference.refresh(true);
+    const inferenceMode = place && cloudInference.modeFor(place, start.model);
+    const tracing = trace ? { traceparent: traceparentOf(trace.traceId) } : {};
     try {
-      const result = await this.request("session/new", traced);
+      // An older relay can refuse or silently strip new session/new metadata.
+      const result = inferenceMode
+        ? await this.request("chat.inference.new", {
+            ...params,
+            _meta: { acpmux: { ...start, inferenceMode }, ...tracing },
+          })
+        : await this.request("session/new", { ...params, _meta: { ...params._meta, ...tracing } });
       actionTrace.step(trace, "request_to_session", LOCAL_ROUND_TRIP_FLOOR_US);
       actionTrace.stepAtPaint(trace, "request_to_paint", FRAME_FLOOR_US);
       // A canceled start owns neither the next Trust question nor one-shot startup defaults. A start
@@ -15726,8 +15752,7 @@ export class AcpmuxDirectClient {
       if ((fenced && generation !== this.selectionGeneration) || trustCancellation !== this.trustCancellation) {
         // Only a start this request made fresh is ours to end. An adopt resumes the person's own
         // conversation, which acpmux may have bound to another pane: never killed here.
-        const adopting = Boolean((params._meta as { acpmux?: { adopt?: unknown } } | undefined)?.acpmux?.adopt);
-        if (result?.sessionId && !this.closed && !adopting) this.discard(String(result.sessionId));
+        if (result?.sessionId && !this.closed && !adopt) this.discard(String(result.sessionId));
         return undefined;
       }
       return result;
@@ -17360,11 +17385,16 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
+      const local =
+        isLocalCmuxId(target.harness) && (await this.localInferenceRoute(target.harness, this.summary?.cwd));
+      const place = local ? "local" : target.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+      const inferenceMode = place && cloudInference.modeFor(place, target.model);
       const result = await this.request(FORK_OP, {
         sessionId,
         live: true,
         harness: target.harness,
         ...(target.model ? { model: target.model } : {}),
+        ...(inferenceMode ? { _meta: { acpmux: { inferenceMode } } } : {}),
         ...this.forkRequestId(),
         cancelToken,
       });
@@ -17560,7 +17590,15 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/context_override", { sessionId, ...change });
   }
   async setModel(modelId: string): Promise<void> {
-    if (this.actingSessionId) await this.request("session/set_model", { sessionId: this.actingSessionId, modelId });
+    if (!this.actingSessionId) return;
+    // Cloud's model id names the agent as well. Local sessions bind the mode at launcher startup.
+    const inferenceMode =
+      this.summary?.harness === CLOUD_V2_HARNESS ? cloudInference.modeFor("cloud", modelId) : undefined;
+    await this.request("session/set_model", {
+      sessionId: this.actingSessionId,
+      modelId,
+      ...(inferenceMode ? { _meta: { acpmux: { inferenceMode } } } : {}),
+    });
   }
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
   /// as `_meta.cmuxGesture`, stripped by the host before acpmux.
@@ -17786,6 +17824,14 @@ export class AcpmuxDirectClient {
         models: models.get(profile.id) ?? profile.models,
       })),
     ];
+  }
+
+  // A restored pick can beat discovery, and a profile can change while the picker is open.
+  // Read only the launch profiles, without waiting on any model probes.
+  private async localInferenceRoute(id: string, cwd: unknown): Promise<boolean> {
+    const params = typeof cwd === "string" && cwd ? { cwd } : {};
+    const names = await this.request("_acpmux/harnesses", params).catch(() => undefined);
+    return localInferenceEndpoint(names, id);
   }
   /// The perf watch (`_acpmux/perf`, perf_watch.rs): the Inspector's Perf tab enables and reads it;
   /// perfReporter.ts reports the page's timings. A `read` with `waitMs` waits for the next event

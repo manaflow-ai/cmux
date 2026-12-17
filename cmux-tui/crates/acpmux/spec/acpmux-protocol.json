@@ -3657,6 +3657,13 @@
       "kind": "client_local",
       "name": "_acpmux/disconnected",
       "params": true
+    },
+    {
+      "kind": "client_local",
+      "name": "chat.inference.new",
+      "params": {
+        "$ref": "#/types/SessionNewParams"
+      }
     }
   ],
   "types": {
@@ -3751,6 +3758,7 @@
         "harnessFrom": true,
         "host": true,
         "ifNameTaken": true,
+        "inferenceMode": true,
         "inlineParts": true,
         "interrupt": true,
         "linkWaitMs": true,

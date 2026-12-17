@@ -1,0 +1,20 @@
+{
+  "id": "agent-inference-mode",
+  "title": "The paired phone skips new chats on a destination that requires an explicit inference mode and keeps custom endpoints available",
+  "source": ["regression:36"],
+  "kit": [
+    "CmuxMobileLiveTests/InferenceModeCatalogTests",
+    "CmuxMobileLiveTests/AgentCatalogRemoteTests",
+    "CmuxMobileLiveTests/AgentCatalogCacheTests"
+  ],
+  "ui": ["AgentPickerEmptyTabUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AgentCatalogReader.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AgentCatalog.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AgentNewChatChoices.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/InferenceModeCatalogTests.swift",
+    "cmux-next-ios/UITests/AgentPickerEmptyTabUITests.swift",
+    "cmux-tui/crates/acpmux/src/hub/harness_view.rs",
+    "cmux-tui/crates/acpmux/src/session_env_inference.rs"
+  ]
+}

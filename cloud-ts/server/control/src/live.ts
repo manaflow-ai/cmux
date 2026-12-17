@@ -33,7 +33,7 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       return control.permission(m.threadId, m.requestId, m.optionId);
     case "config":
       if (!mine(m.threadId)) return;
-      return void control.configure(m.threadId, m).catch((e) => sub.send({ op: "error", message: e.message }));
+      return void control.configure(m.threadId, m, sub.principal).catch((e) => sub.send({ op: "error", message: e.message }));
     case "answer":
       if (!mine(m.threadId)) return;
       return control.answer(m.threadId, m.requestId, m.action, m.content);

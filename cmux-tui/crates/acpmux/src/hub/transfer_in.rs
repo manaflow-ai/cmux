@@ -23,12 +23,12 @@
 //! answers `guarded: true`.
 
 use super::transfer_guard::{Guard, bundle_path_kind};
-use super::transfer_out::transfer_precopy::names_prefix;
+use super::transfer_out::transfer_precopy::{is_prefix, names_prefix};
 use super::transfer_out::{
-    DURABLE_TRANSFER_SCHEMA, MAX_FILES, MAX_PAGE, TRANSFER_SCHEMA, inside, parse_epoch,
-    reject_stale_epoch, require_epoch, transfers_dir,
+    MAX_FILES, MAX_PAGE, inside, parse_epoch, reject_stale_epoch, require_epoch, transfers_dir,
 };
 use super::*;
+use crate::transfer_preflight::TRANSFER_SCHEMA;
 use cmux_json::JsonSet as _;
 
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
@@ -37,6 +37,9 @@ mod env_ask;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_harness_family_tests.rs"]
 mod harness_family_tests;
+#[path = "transfer_inference.rs"]
+mod inference;
+pub(super) use inference::frozen_session;
 /// A chat new here stays marked until its receipt; a start removes one whose move was cut.
 #[path = "transfer_move_in.rs"]
 mod move_in;
@@ -427,12 +430,7 @@ impl Hub {
         let incoming_epoch = manifest_epoch(manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         let schema = manifest["schema"].as_str().unwrap_or("");
-        if schema != TRANSFER_SCHEMA && schema != DURABLE_TRANSFER_SCHEMA {
-            return Err(transfer_error(
-                "schema",
-                format!("this daemon takes {TRANSFER_SCHEMA} or {DURABLE_TRANSFER_SCHEMA}"),
-            ));
-        }
+        inference::manifest_mode(manifest)?;
         // Prompts the owner approved that still wait for their place (`transfer_out.rs`): taken
         // only by a daemon that runs them under the approved rules (`queue_approve.rs`).
         if let Some(ids) = manifest
@@ -469,10 +467,10 @@ impl Hub {
             return Err(transfer_error("exists", format!("chat {id} is here already")));
         }
         let harness = manifest["session"]["harness"].as_str().unwrap_or("");
-        if harness == "cmux-harness" && schema != DURABLE_TRANSFER_SCHEMA {
+        if harness == "cmux-harness" && schema == TRANSFER_SCHEMA {
             return Err(transfer_error(
                 "schema",
-                "cmux-harness durable transfers require acpmux.transfer.v2",
+                "cmux-harness durable transfers require acpmux.transfer.v2 or later",
             ));
         }
         // `--as`: the chat lands on this machine's own harness for the same agent.
@@ -609,8 +607,7 @@ impl Hub {
         let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
         // A resumed stage whose bytes the source's new prepare does not hold as they are is
         // written again from where they part (`transfer_live.rs`); a move's bundle never is.
-        let staging = manifest.get("schema").and_then(Value::as_str)
-            == Some(super::transfer_out::transfer_precopy::PREFIX_SCHEMA);
+        let staging = is_prefix(&manifest);
         if offset < have && (staging || super::transfer_out::transfer_live::seeded(&dir, path)) {
             super::transfer_out::transfer_live::truncate_stage_file(&dir, path, offset)?;
             have = offset;
@@ -732,11 +729,9 @@ impl Hub {
         // Back where it once moved from: its closed copy gives way (below). Bind the
         // bundle's outer identity, harness, and ACP identity before any source is killed.
         let id = manifest["sessionId"].as_str().unwrap_or("");
-        let bundle_meta: SessionMeta = serde_json::from_slice(
-            &std::fs::read(bundle.join("session.json"))
-                .map_err(|e| transfer_error("schema", format!("read session metadata: {e}")))?,
-        )
-        .map_err(|e| transfer_error("schema", format!("invalid session metadata: {e}")))?;
+        let raw = std::fs::read(bundle.join("session.json"))
+            .map_err(|e| transfer_error("schema", format!("read session metadata: {e}")))?;
+        let (bundle_meta, route) = inference::check_bundle(&manifest, &raw, guard.is_some())?;
         if bundle_meta.id != id
             || manifest["session"]["harness"].as_str() != Some(bundle_meta.harness.as_str())
             || (bundle_meta.harness == "cmux-harness"
@@ -837,9 +832,10 @@ impl Hub {
                         crate::session_manifest::rebind(&mut meta, &cwd);
                     }
                 }
-                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
-                // clears the env a bundle brings, the move's own answer says whether the chat
-                // had memory.
+                if let Some(env) = route {
+                    meta.set("sessionEnv", json!(env));
+                }
+                // Agent memory follows the chat after the guard clears the source's env.
                 crate::memory_follow::apply_to_meta(&mut meta, &manifest);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });

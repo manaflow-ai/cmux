@@ -926,6 +926,7 @@ await requireBrowserLane("chat-open-perf.test.ts", async () => {
       const run = await openEachTwice("loaded");
       // Load must be on during each measured open: a window is the draw plus SETTLE_MS, so half the settle's ticks is a floor no real window misses and a silent end of load fails. Min 1, so a large BUSY_TICK_MS cannot make it zero.
       const leastPerWindow = Math.max(1, Math.floor(SETTLE_MS / BUSY_TICK_MS / 2));
+      const expected = picked.map(() => "loaded" as const);
       // Per phase, in place, so the red names the quiet window rather than a bare number of six.
       expect(
         Object.fromEntries(
@@ -934,7 +935,7 @@ await requireBrowserLane("chat-open-perf.test.ts", async () => {
             windows.map((window) => (window.pushes >= leastPerWindow ? "loaded" : window.pushes)),
           ]),
         ),
-      ).toEqual({ cold: picked.map(() => "loaded"), cached: picked.map(() => "loaded") });
+      ).toEqual({ cold: expected, cached: expected });
       holdToTheBrief(run, DEV_RENDER_MS);
     } finally {
       busy = false;

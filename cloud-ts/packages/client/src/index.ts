@@ -124,7 +124,7 @@ export class CloudClient {
     return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${query}`).then((r) => r.harnesses);
   }
   /** Change a thread's model, effort, mode or another harness setting mid-thread. */
-  configure(id: string, patch: { model?: string; effort?: string; mode?: string; config?: Record<string, string> }) {
+  configure(id: string, patch: { model?: string; inferenceMode?: ThreadInfo["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> }) {
     return this.call("POST", `/v1/threads/${id}/config`, patch);
   }
   unqueue(id: string, promptId: string) {

@@ -27,12 +27,12 @@ export const harnesses: Feature = {
       return t && visibleTo(rc.principal, t.teamId) ? t : null;
     };
     const onThread =
-      <B>(f: (threadId: string, body: B) => unknown) =>
+      <B>(f: (threadId: string, body: B, rc: RequestCtx) => unknown) =>
       async (req: RouteRequest, rc: RequestCtx) => {
         const t = thread(req, rc);
         if (!t) return json({ error: "not found" }, 404);
         try {
-          const r = await f(t.id, (await req.json().catch(() => ({}))) as B);
+          const r = await f(t.id, (await req.json().catch(() => ({}))) as B, rc);
           return json({ ok: true, ...(r && typeof r === "object" ? r : {}) });
         } catch (e) {
           // A refusal (the chat's machine is gone) keeps its code and status.
@@ -46,7 +46,7 @@ export const harnesses: Feature = {
         control.probeHarness(req.params.id as AgentKind, b.machineId, rc.principal);
         return json({ ok: true });
       },
-      "POST /v1/threads/:id/config": onThread<ThreadConfig>((id, b) => control.configure(id, { model: b.model, effort: b.effort, mode: b.mode, config: b.config })),
+      "POST /v1/threads/:id/config": onThread<ThreadConfig>((id, b, rc) => control.configure(id, { model: b.model, inferenceMode: b.inferenceMode, effort: b.effort, mode: b.mode, config: b.config }, rc.principal)),
       "POST /v1/threads/:id/steer": onThread<{ text?: string; content?: PromptPart[] }>(async (id, b) => ({
         promptId: await control.prompt(id, b.text ?? "", { content: b.content, steer: true }),
       })),

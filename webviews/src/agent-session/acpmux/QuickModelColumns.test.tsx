@@ -35,6 +35,9 @@ function installDom(): HTMLElement {
     "navigator",
     "Node",
     "HTMLElement",
+    "HTMLButtonElement",
+    "HTMLInputElement",
+    "ShadowRoot",
     "Element",
     "KeyboardEvent",
     "MutationObserver",
@@ -50,6 +53,9 @@ function installDom(): HTMLElement {
     navigator: dom.window.navigator,
     Node: dom.window.Node,
     HTMLElement: dom.window.HTMLElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    ShadowRoot: dom.window.ShadowRoot,
     Element: dom.window.Element,
     KeyboardEvent: dom.window.KeyboardEvent,
     MutationObserver: dom.window.MutationObserver,
@@ -130,6 +136,7 @@ const gemini: QuickFamily = {
 
 type Calls = {
   picks: QuickModel[];
+  paidPicks: string[];
   efforts: string[];
   fast: boolean[];
   added: NewChatAccount[];
@@ -277,14 +284,16 @@ function Harness({
                 .map((row) => (named ? { ...row, effort: named } : row)),
             );
           },
-          pick(row) {
+          pick(row, useCredits) {
+            if (useCredits) calls.paidPicks.push(row.id);
             calls.picks.push(row);
           },
         },
         families: {
           list,
           current: own,
-          onPick(row) {
+          onPick(row, useCredits) {
+            if (useCredits) calls.paidPicks.push(row.id);
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
@@ -346,6 +355,7 @@ async function openMenu(
   QuickModelColumns ??= (await import("./QuickModelColumns")).QuickModelColumns;
   const calls: Calls = {
     picks: [],
+    paidPicks: [],
     efforts: [],
     fast: [],
     added: [],
@@ -1801,22 +1811,15 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   await openCard();
   // sr2 itself does not show claude's expired sign-in banner.
   expect(authRow()).toBeNull();
-  // Default Claude Code stays visible in the Harness section with its Signed out detail.
+  // Launch-only signed-out siblings stay hidden from the Harness section. The current SR2
+  // harness remains isolated from the default Claude auth verdict.
   const harnessRows = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]'),
   ].map((node) => ({
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     detail: node.querySelector(".acpmux-cols-detail")?.textContent,
   }));
-  expect(harnessRows).toEqual([
-    { name: "Claude Code (sr2 internal)", detail: undefined },
-    { name: "Claude Code", detail: "Signed out" },
-  ]);
-  // Clicking the signed-out Claude Code harness switches the inline view to offer its sign-in CTA.
-  await click(
-    [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
-  );
-  expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
+  expect(harnessRows).toEqual([]);
 });
 
 for (const refuseLaunch of [true, false])
@@ -1890,19 +1893,20 @@ test("a harness this Mac does not have leads its list with its note and Install 
 
 // Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
 test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
-  const antigravity: QuickFamily = {
-    id: "agy",
-    name: "Antigravity",
-    accountFamily: "antigravity",
-    models: [model("agy", "Hydrogen", { efforts: [] })],
+  const pi: QuickFamily = {
+    id: "pi",
+    name: "Pi",
+    accountFamily: "pi",
+    loginCommand: "pi-acp --terminal-login",
+    models: [model("pi", "Hydrogen", { efforts: [] })],
     more: [],
   };
-  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+  const calls = await openMenu([pi, claude], "medium", undefined, {
     family: "claude",
-    current: "agy-Hydrogen",
+    current: "pi-Hydrogen",
     terminalLogIn: true,
   });
-  await click(tab("Antigravity"));
+  await click(tab("Pi"));
   await click(profileFooter()!);
   const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
@@ -1912,7 +1916,7 @@ test("Add account on a one-login harness renders inline in the picker and runs t
   expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
-  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.terminalLogins).toEqual(["pi"]);
   expect(calls.added).toEqual([]);
 });
 
@@ -2136,6 +2140,73 @@ test("a row with a note is marked for the one-line layout and its note names its
   // A plain row is untouched.
   await click(tab("Claude"));
   expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+const creditsAction = () => popup().querySelector<HTMLButtonElement>(".acpmux-cols-credits");
+
+test("only the credits button can select prepaid ZDR, including on the current model", async () => {
+  const shared = model("particle", "Particle-1", { inferenceMode: "free", prepaidZdr: true, tag: "Free · Non-ZDR" });
+  const paid = model("particle", "Paid", { inferenceMode: "zdr", creditsRequired: true });
+  const calls = await openMenu([{ ...particle, models: [shared, paid] }, claude], "medium", undefined, {
+    family: "particle",
+    current: shared.id,
+  });
+  await click(row("Paid"));
+  expect(calls.picks).toHaveLength(0);
+  expect(creditsAction()?.textContent).toBe("Use credits · ZDR · Paid");
+  await click(row("Particle-1"));
+  expect(calls.picks).toMatchObject([{ id: shared.id, inferenceMode: "free" }]);
+  expect(calls.paidPicks).toEqual([]);
+  const button = creditsAction()!;
+  expect(button.closest("[role=listbox]")).toBeNull();
+  expect(button.textContent).toBe("Use credits · ZDR · Particle-1");
+  await click(button);
+  expect(calls.paidPicks).toEqual([shared.id]);
+  expect(calls.picks).toHaveLength(2);
+  expect(calls.open).toBe(false);
+});
+
+for (const key of ["Enter", "Space"]) {
+  test(`prepaid ZDR follows the highlighted model on Tab and picks it once with ${key}`, async () => {
+    const first = model("particle", "Particle-1", { inferenceMode: "free", prepaidZdr: true });
+    const second = model("particle", "DeepSeek", { inferenceMode: "free", prepaidZdr: true });
+    const calls = await openMenu([{ ...particle, models: [first, second] }, claude], "medium", undefined, {
+      family: "particle",
+      current: first.id,
+    });
+    const { syntheticKey } = await import("../../gallery/frame/playRunner");
+    const initial = creditsAction()!;
+    popup().querySelector<HTMLInputElement>("input[type=search]")!.focus();
+    await act(async () => syntheticKey("ArrowDown"));
+    expect(initial.isConnected).toBe(false);
+    await act(async () => syntheticKey("Tab"));
+    expect(document.activeElement).toBe(creditsAction()!);
+    expect(creditsAction()?.textContent).toBe("Use credits · ZDR · DeepSeek");
+    expect(calls.picks).toEqual([]);
+    await act(async () => syntheticKey(key));
+    expect(calls.paidPicks).toEqual([second.id]);
+    expect(calls.picks).toMatchObject([{ id: second.id }]);
+    expect(calls.open).toBe(false);
+  });
+}
+
+test("prepaid ZDR search drops stale actions and keeps the named reasoning level", async () => {
+  const first = model("particle", "Particle-1", { prepaidZdr: true });
+  const second = model("particle", "DeepSeek", { prepaidZdr: true, efforts: ["low", "high"] });
+  const off = model("particle", "Disabled", { disabled: true, creditsRequired: true });
+  const calls = await openMenu([{ ...particle, models: [first, second, off] }, claude], "medium", undefined, {
+    family: "particle",
+    current: first.id,
+  });
+  await search("no matches");
+  expect(creditsAction()).toBeNull();
+  await search("disabled");
+  expect(creditsAction()?.disabled).toBe(true);
+  await search("deepseek high");
+  expect(creditsAction()?.textContent).toBe("Use credits · ZDR · DeepSeek");
+  await click(creditsAction()!);
+  expect(calls.paidPicks).toEqual([second.id]);
+  expect(calls.picks).toMatchObject([{ id: second.id, effort: "high" }]);
 });
 
 test("an entry the plan includes names that in its profile footer, never CLI login", async () => {

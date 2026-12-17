@@ -1,5 +1,53 @@
 use super::*;
 
+#[test]
+fn mesh_inference_starts_require_v2_for_both_direct_and_placed_requests() {
+    let wire = |params: Value| {
+        let params = start_params(&params, "off").unwrap();
+        let request = ControlRequest::new(
+            Recipient::Host { host: "worker".into() },
+            Command::Start { params },
+            "start-key".into(),
+        )?;
+        let envelope = serde_json::to_value(request).unwrap();
+        Ok::<Value, crate::mesh_control::InvalidControl>(
+            serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap(),
+        )
+    };
+    let plain = wire(json!({"_meta": {"acpmux": {"harness": "claude"}}})).unwrap();
+    assert_eq!(plain["version"], 1);
+    assert!(crate::mesh_control::supports_version("start", &plain));
+    for mode in ["free", "free_zdr", "zdr"] {
+        let direct = json!({"_meta": {"acpmux": {"harness": "cmux", "inferenceMode": mode}}});
+        let mut placed = direct.clone();
+        placed["_meta"]["acpmux"]["peer"] = json!("worker");
+        placed["_meta"]["acpmux"]["autoPlace"] = json!(true);
+        crate::server::peer_forward::strip_new_meta(&mut placed);
+        for params in [direct, placed] {
+            let body = wire(params).unwrap();
+            assert_eq!(body["version"], 2);
+            assert_eq!(body["params"]["_meta"]["acpmux"]["inferenceMode"], mode);
+            assert!(body.pointer("/params/_meta/acpmux/peer").is_none());
+            assert!(crate::mesh_control::supports_version("start", &body));
+        }
+    }
+    for mode in [Value::Null, json!(false), json!("automatic")] {
+        assert!(wire(json!({"_meta": {"acpmux": {"inferenceMode": mode}}})).is_err());
+    }
+}
+
+#[test]
+fn mesh_inference_version_refusal_never_retries_or_marks_the_machine_down() {
+    let old = receipt("refused", Some("unsupported control body version"));
+    assert!(check_inference_support(&old, "lane-17", None).is_ok());
+    let meta = json!({"inferenceMode": "free_zdr"});
+    let error = check_inference_support(&old, "lane-17", Some(&meta)).unwrap_err();
+    assert_eq!(error.data.as_ref().unwrap()["reason"], "peerFeature.unsupported");
+    assert_eq!(crate::placement::reach::refused_start(&error), None);
+    let as_cli = anyhow::Error::from(crate::client::DaemonError(error));
+    assert!(!crate::place::try_next(true, Some("lane-17"), 1, &as_cli));
+}
+
 /// A start carries this Mac's answer over whatever its caller put there; its other fields stay.
 #[test]
 fn a_start_carries_this_macs_answer_not_the_callers() {

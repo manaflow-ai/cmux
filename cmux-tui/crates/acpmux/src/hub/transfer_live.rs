@@ -332,7 +332,7 @@ pub(in crate::hub) fn resumable_stage(chat: &str, base: &Value) -> Option<(Strin
             continue;
         }
         let Some(manifest) = read_json(&dir.join("manifest.json")) else { continue };
-        if *field(&manifest, "schema") != super::transfer_precopy::PREFIX_SCHEMA
+        if !super::transfer_precopy::is_prefix(&manifest)
             || *field(&manifest, "sessionId") != chat
             || field(&manifest, "base") != base
         {

@@ -1,3 +1,4 @@
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
 import Foundation
@@ -14,6 +15,15 @@ extension CloudService {
         let auth = auth
         let api = CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: configuration.ownerAPIBaseURL()), buildSpace: configuration.buildSpace,
                                   bearer: { try await auth.tokens().access }, team: { try await auth.accessTokenTeam(requested: nil) }, machineIO: auth.machineIO)
-        return CloudIncludedInference { method, path, body in try await api.send(method, path, body: body) }
+        return CloudIncludedInference(verify: { [weak self] in
+            _ = await self?.inference.prepare(verify: true)
+        }) { [weak self] method, path, body in
+            if method == "GET", path == CloudIncludedInference.statusPath {
+                // A new account can reach Settings or the picker before it has ever used a Cloud machine.
+                // Introduce this Mac first so the session-only control plane sees its free offers.
+                _ = await self?.inference.prepare(verify: false)
+            }
+            return try await api.send(method, path, body: body)
+        }
     }
 }

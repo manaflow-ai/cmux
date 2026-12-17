@@ -189,16 +189,20 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
 }
 
 /// The agents a Mac offers: the Mac's catalog (`_acpmux/harnesses`, `_acpmux/models`), as its own
-/// New Agent Chat lists them. The phone applies no rules of its own (T45); the Mac decides each start.
+/// New Agent Chat lists them. The Mac decides each start.
 public struct AgentCatalog: Hashable, Sendable, Codable {
     public var harnesses: [AgentHarnessChoice]
     /// The agent and model the Mac's New Tab page picked last (acpmux `lastPicks`), so the
     /// phone's New Agent Chat starts where the Mac's does; nil when the Mac didn't say.
     public var lastPicks: AgentLastPicks?
+    /// An unnamed start would go to an endpoint that requires a retention and billing choice.
+    /// Required on disk so the phone refreshes catalogs cached before this distinction existed.
+    public var defaultRequiresInferenceMode: Bool
 
-    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil) {
+    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil, defaultRequiresInferenceMode: Bool = false) {
         self.harnesses = harnesses
         self.lastPicks = lastPicks
+        self.defaultRequiresInferenceMode = defaultRequiresInferenceMode
     }
 
     public static let empty = AgentCatalog(harnesses: [])
@@ -220,6 +224,8 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
     /// anywhere, else the agent it picked last, else ``defaultChoice``, as the Mac's New Agent
     /// Chat (its `newTab.lastPicks`); a last pick the phone can't start is skipped.
     public func resolve(_ start: AgentChatStart, folder: String? = nil) -> (harness: AgentHarnessChoice, model: String?)? {
+        // Never send a model saved for the hidden default to an unrelated fallback agent.
+        if defaultRequiresInferenceMode, start.harness == nil, start.model != nil { return nil }
         if start.harness == nil, start.model == nil {
             for picked in lastPicks?.picks(in: folder) ?? [] {
                 guard let harness = harness(picked.harness), harness.canStart else { continue }

@@ -42,7 +42,7 @@
 //! note: the history is still on the source, whose copy of a moved chat keeps its log, and
 //! steps 4 to 6 can run again. A chat that awaits its history does not move on.
 
-use super::transfer_precopy::PREFIX_SCHEMA;
+use super::transfer_precopy::prefix_schema;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
 use crate::store::{LogFilter, LogMarks};
@@ -481,7 +481,7 @@ impl Hub {
             "prepackMs": prepack_ms,
         });
         Ok(json!({
-            "schema": PREFIX_SCHEMA,
+            "schema": prefix_schema(session),
             "prepareId": export_id,
             "sessionId": session.id,
             "afterSeq": through,

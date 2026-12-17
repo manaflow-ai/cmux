@@ -90,5 +90,17 @@ test("a start sent twice under one clientRef is one thread", async () => {
     ).thread.id;
   const first = await post("chat-1");
   expect(await post("chat-1")).toBe(first);
+  // A retry must never report success under a different billing or retention choice.
+  const changed = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", clientRef: "chat-1", inferenceMode: "free" }),
+  });
+  expect(changed.status).toBe(400);
+  expect(await changed.text()).toContain("Start a new chat");
+  const source = app.control.createThread({ agent: "echo", prompt: "source", inferenceMode: "free_zdr" });
+  app.control.createThread({ agent: "echo", clientRef: "fork-retry", inferenceMode: "free" });
+  expect(() => app.control.createThread({ agent: "echo", clientRef: "fork-retry", forkSourceThreadId: source.id })).toThrow("Start a new chat");
+  expect(await post("chat-1")).toBe(first);
   expect(await post("chat-2")).not.toBe(first);
 });

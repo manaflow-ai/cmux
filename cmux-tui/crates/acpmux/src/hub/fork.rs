@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 
 #[path = "fork_plan.rs"]
 mod fork_plan;
+mod route;
 
 /// Why a chat with no turn cannot fork: its agent holds no conversation to copy yet.
 const NOTHING_TO_FORK: &str =
@@ -396,18 +397,8 @@ impl Hub {
             }
             None => (None, None),
         };
-        // These forks do not carry the source's model connection. Refuse before copying
-        // history that the new agent would otherwise replay on the machine's default.
-        if !empty
-            && target.is_none()
-            && ((matches!(
-                parent_meta.family.as_deref().unwrap_or(&parent_meta.harness),
-                "gemini" | "grok"
-            ) && (parent_meta.credential_withdrawn || self.has_delivered_credential(session)))
-                || self.uses_local_chatgpt_plan(session).await)
-        {
-            return Err(super::credentials::credential_needed());
-        }
+        let session_env =
+            self.fork_route_env(session, &parent_meta, target.as_ref(), empty, session_env).await?;
         let keeps_claude_auth = target.is_none() && subsession.is_none();
         if is_claude
             && keeps_claude_auth

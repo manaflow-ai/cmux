@@ -23,7 +23,7 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
             byo_endpoint::cmux_models_settings(&helper)
         ]
     );
-    assert!(cmux.argv[2].contains("auth token"), "{:?}", cmux.argv);
+    assert_eq!(helper, "'/App/bin/cmux' auth token --inference");
     let base = byo_endpoint::cmux_models_base(Backend::Production.platform());
     assert!(byo_endpoint::is_cmux_models_url(&base));
     assert_eq!(cmux.env["ANTHROPIC_BASE_URL"], base);
@@ -32,7 +32,13 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
     // An endpoint harness: no family or global route rewrites it, and the picker reads it as cmux.
     assert_eq!(byo_endpoint::Kind::of_env(&cmux.env), Some(byo_endpoint::Kind::Anthropic));
     assert_eq!(cmux.model.as_deref(), Some("particle-ai/particle-1"));
-    assert_eq!(cmux.models, vec![DeclaredModel::Id("particle-ai/particle-1".into())]);
+    assert_eq!(
+        cmux.models,
+        CMUX_MODELS_MODELS
+            .iter()
+            .map(|model| DeclaredModel::Id((*model).to_owned()))
+            .collect::<Vec<_>>()
+    );
     // No key and no token anywhere in the profile.
     assert!(!cmux.env.contains_key(byo_endpoint::ANTHROPIC_KEY_ENV));
     assert!(!cmux.env.contains_key("ANTHROPIC_API_KEY"));
@@ -60,6 +66,7 @@ fn nothing_is_added_without_claude_or_a_known_cmux_platform() {
     let mut found = BTreeMap::new();
     add_cmux_models(&mut found, None, "cmux", prod());
     assert!(found.is_empty());
+    assert!(discoverable(CMUX_MODELS_PROFILE));
     // No platform named (an app that could not read its Cloud selection), a local stack, or any
     // other origin: no router to sign into, so nothing is offered.
     for platform in

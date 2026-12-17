@@ -25,12 +25,13 @@ import Testing
         }
     }
 
-    @Test func eachChangeIsOneFieldOfTheRetentionBody() {
+    @Test func eachChangeSendsOnlyTheChosenRetentionFields() {
         #expect(CloudIncludedInference.Change.agree.body == ["consent": true])
+        #expect(CloudIncludedInference.Change(rawValue: "agree:team")?.body == ["consent": true, "team_enabled": true])
         #expect(CloudIncludedInference.Change.revoke.body == ["consent": false])
         #expect(CloudIncludedInference.Change(rawValue: "team:on")?.body == ["team_enabled": true])
         #expect(CloudIncludedInference.Change(rawValue: "team:off")?.body == ["team_enabled": false])
-        #expect(CloudIncludedInference.Change.allCases.filter(\.widens) == [.agree, .teamOn])
+        #expect(CloudIncludedInference.Change.allCases.filter(\.widens) == [.agree, .agreeTeam, .teamOn])
         #expect(CloudIncludedInference.Change(rawValue: "overage") == nil)
     }
 
@@ -45,6 +46,23 @@ import Testing
         let answer = try await backend(["PUT v1/model-route/retention": (200, #"{"active":true}"#), "GET v1/model-route/inference": (200, Self.status)], calls: calls).set(.agree)
         #expect(await calls.seen == [#"PUT v1/model-route/retention {"consent":true}"#, "GET v1/model-route/inference"])
         #expect(answer["state"]?.stringValue == "included")
+    }
+
+    @Test func onlyAnActiveAgreementCanRequestDeviceVerificationBeforeStatusRefresh() async throws {
+        for change in CloudIncludedInference.Change.allCases {
+            let calls = Calls()
+            let api = CloudIncludedInference(verify: { await calls.note("verify", "device", nil) }) { method, path, _ in
+                await calls.note(method, path, nil)
+                return (200, Data(#"{"active":true,"hardware_attestation_required":true}"#.utf8))
+            }
+            _ = try await api.set(change)
+            let checks = (change == .agree || change == .agreeTeam) ? ["verify device"] : []
+            #expect(await calls.seen == ["PUT v1/model-route/retention"] + checks + ["GET v1/model-route/inference"])
+        }
+        for saved in [#"{"active":false,"hardware_attestation_required":true}"#, #"{"active":true}"#] {
+            let api = CloudIncludedInference(verify: { Issue.record("Device verification was not required") }) { _, _, _ in (200, Data(saved.utf8)) }
+            _ = try await api.set(.agree)
+        }
     }
 
     @Test func aRefusedChangeThrowsTheBackendsWordsAndReadsNothing() async {
@@ -74,8 +92,13 @@ import Testing
         let calls = Calls()
         let sold = backend(["POST v1/model-route/credits/checkout": (200, #"{"id":"cs_test_1","url":"https://checkout.stripe.com/c/pay/cs_test_1"}"#)], calls: calls)
         #expect(await sold.checkoutURL(pack: "pack_25", returnTo: portal)?.absoluteString == "https://checkout.stripe.com/c/pay/cs_test_1")
-        let sent = try #require(await calls.seen.first?.dropFirst("POST v1/model-route/credits/checkout ".count))
+        #expect(await sold.checkoutURL(pack: "pack_minutes_25", returnTo: portal)?.absoluteString == "https://checkout.stripe.com/c/pay/cs_test_1")
+        let bodies = await calls.seen.map { $0.dropFirst("POST v1/model-route/credits/checkout ".count) }
+        try #require(bodies.count == 2)
+        let sent = bodies[0]
         #expect(try JSONValue.parse(Data(sent.utf8)) == ["kind": "inference", "pack": "pack_25", "success_url": .string(portal.absoluteString), "cancel_url": .string(portal.absoluteString)])
+        let minutesSent = bodies[1]
+        #expect(try JSONValue.parse(Data(minutesSent.utf8)) == ["kind": "machine_minutes", "pack": "pack_minutes_25", "success_url": .string(portal.absoluteString), "cancel_url": .string(portal.absoluteString)])
 
         let notSold = backend(["POST v1/model-route/credits/checkout": (403, #"{"error":"purchases are not available here","code":"credits.purchases_unavailable"}"#)])
         #expect(await notSold.checkoutURL(pack: "pack_25", returnTo: portal) == nil)

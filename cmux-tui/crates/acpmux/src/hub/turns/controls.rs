@@ -371,7 +371,18 @@ impl Hub {
         session: &Arc<Session>,
         model_id: &str,
     ) -> Result<Value, RpcError> {
-        self.set_model_with_restart_policy(session, model_id, false).await
+        self.set_model_with_inference(session, model_id, None).await
+    }
+
+    /// `session/set_model` with a Cloud inference route. The route is carried in ACP metadata so
+    /// the Cloud bridge can select and retain the provider route without changing `modelId`.
+    pub async fn set_model_with_inference(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model_id: &str,
+        inference_mode: Option<&str>,
+    ) -> Result<Value, RpcError> {
+        self.set_model_with_restart_policy(session, model_id, false, inference_mode).await
     }
 
     /// Automatic capacity changes must preserve work below a turn. A harness that takes
@@ -381,7 +392,7 @@ impl Hub {
         session: &Arc<Session>,
         model_id: &str,
     ) -> Result<Value, RpcError> {
-        self.set_model_with_restart_policy(session, model_id, true).await
+        self.set_model_with_restart_policy(session, model_id, true, None).await
     }
 
     async fn set_model_with_restart_policy(
@@ -389,6 +400,7 @@ impl Hub {
         session: &Arc<Session>,
         model_id: &str,
         automatic: bool,
+        inference_mode: Option<&str>,
     ) -> Result<Value, RpcError> {
         // Every switch (ACP `session/set_model`, `acpmux session set model=`, a fork's or a
         // start's model) as the catalog names it: `fable-5.2` runs as `claude-fable-5-2`.
@@ -447,7 +459,7 @@ impl Hub {
             let meta = session.meta();
             model_config_option(meta.config_options.as_deref()).cloned()
         };
-        if let Some(option) = model_option.as_ref() {
+        if let Some(option) = model_option.as_ref().filter(|_| inference_mode.is_none()) {
             let value = Value::String(
                 crate::model_catalog::resolve(option, model_id)
                     .map_err(RpcError::invalid_params)?,
@@ -456,8 +468,13 @@ impl Hub {
             super::start_defaults::model_applied(session, model_id);
             return Ok(r);
         }
-        let r =
-            self.forward(session, method::SESSION_SET_MODEL, json!({"modelId": model_id})).await?;
+        let params = match inference_mode {
+            Some(mode) => {
+                json!({"modelId": model_id, "_meta": {"acpmux": {"inferenceMode": mode}}})
+            }
+            None => json!({"modelId": model_id}),
+        };
+        let r = self.forward(session, method::SESSION_SET_MODEL, params).await?;
         self.append(session, "mux", "model", json!({"modelId": model_id}));
         super::start_defaults::model_applied(session, model_id);
         // The harness runs this model now, also when its reply lists no models.

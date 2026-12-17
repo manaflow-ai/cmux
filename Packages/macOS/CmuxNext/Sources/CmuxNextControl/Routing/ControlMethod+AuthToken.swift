@@ -44,15 +44,19 @@ public struct AuthTokenRefusal: Error, Sendable, Equatable {
     }
 }
 
-/// What `auth.token` mints for: the asked `team` (nil: the app's own), or with `machineRoutes` the team the app makes
-/// and lists this Mac's Cloud machines in (`CloudAccessToken.machineRoutesTeam`; `team` is then nil).
+/// A purpose fixes the team. Machine routes use the install's own team and inference uses the active team.
 public struct AuthTokenAsk: Sendable, Equatable {
-    public var team: String?
-    public var machineRoutes: Bool
+    public enum Purpose: String, Sendable {
+        case machineRoutes = "machine-routes"
+        case inference
+    }
 
-    public init(team: String?, machineRoutes: Bool = false) {
+    public var team: String?
+    public var purpose: Purpose?
+
+    public init(team: String?, purpose: Purpose? = nil) {
         self.team = team
-        self.machineRoutes = machineRoutes
+        self.purpose = purpose
     }
 }
 
@@ -76,22 +80,22 @@ extension ControlMethod {
             if let refusal = ControlError.policyRefusal("auth.token", disabled: disabled) { throw refusal }
             guard signedIn else { throw authTokenError(AuthTokenRefusal(code: "not_signed_in"), team: nil) }
             let team = try authTokenTeam(call.params)
-            let forMachineRoutes = try authTokenForMachineRoutes(call.params, team: team)
+            let purpose = try authTokenPurpose(call.params, team: team)
             do {
-                return authTokenReply(try await mint(AuthTokenAsk(team: team, machineRoutes: forMachineRoutes)), now: Date())
+                return authTokenReply(try await mint(AuthTokenAsk(team: team, purpose: purpose)), now: Date())
             } catch let refusal as AuthTokenRefusal {
                 throw authTokenError(refusal, team: team)
             }
         }.withDeadline(.fixed(.seconds(25)))
     }
 
-    /// Whether the ask is `purpose: "machine-routes"`. Any other purpose, or one beside a `team`, is `invalid_params`.
-    static func authTokenForMachineRoutes(_ params: [String: JSONValue], team: String?) throws -> Bool {
-        guard let raw = params["purpose"], !raw.isNull else { return false }
-        guard raw.stringValue == "machine-routes", team == nil else {
+    /// Only known purposes are accepted and none may override the selected team.
+    static func authTokenPurpose(_ params: [String: JSONValue], team: String?) throws -> AuthTokenAsk.Purpose? {
+        guard let raw = params["purpose"], !raw.isNull else { return nil }
+        guard team == nil, let name = raw.stringValue, let purpose = AuthTokenAsk.Purpose(rawValue: name) else {
             throw authTokenError(AuthTokenRefusal(code: "invalid_params"), team: team)
         }
-        return true
+        return purpose
     }
 
     /// The asked team (`team`), or nil for the app's own team. Empty reads as not given.

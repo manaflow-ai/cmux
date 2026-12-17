@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AgentKind, Ext, MachineInfo, Principal, ThreadInfo } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { NEW_INFERENCE_CHAT, newId } from "@cloud-ts/protocol";
 import type {
   AccountTokenResult,
   AccountTokenUpdate,
@@ -25,6 +25,7 @@ import {
   MODEL_ROUTE_ACCOUNT_TOKEN,
   MODEL_ROUTE_NS,
   MODEL_ROUTE_EFFORT_HEADER,
+  MODEL_ROUTE_INFERENCE_HEADER,
   MODEL_ROUTE_THREAD_HEADER,
   MODEL_LOGIN_EVENT,
   MODEL_LOGIN_NEEDED_CODE,
@@ -33,55 +34,12 @@ import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, CreditPack, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
-import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_KINDS, CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
 import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
 
-/** Who people read a catalog model as coming from: its vendor part, named (`particle-ai/particle-1` is Particle). */
-const PROVIDER_NAMES: Readonly<Record<string, string>> = { "particle-ai": "Particle", anthropic: "Anthropic", deepseek: "DeepSeek", moonshotai: "Moonshot AI", openai: "OpenAI" };
-const providerOf = (model: string) => {
-  const vendor = model.split("/")[0] ?? "";
-  return Object.hasOwn(PROVIDER_NAMES, vendor) ? PROVIDER_NAMES[vendor]! : vendor;
-};
-
-/**
- * What a Cloud picker lists as included with the plan (InferenceStatus `offer`): `first` (the model a chat with no
- * model login starts on, `firstKept`: only shared-data mode serves it) leads, then the read's other models in its
- * order that a named provider serves (`via`; a router that names none lists the default alone). All run on the
- * machine's Claude Code agent. `provider` is who serves the model (`via`), else its maker.
- */
-export function includedOffers(
-  included: Exclude<IncludedModels, { state: "unavailable" }>,
-  retention: InferenceRetention | null,
-  first: string,
-  firstKept: boolean,
-  /** The free tier: a model shared-data mode serves is offered as that, even where a (paid) zero data retention route serves it too. */
-  sharedFirst = false,
-): Exclude<InferenceStatus, { state: "unavailable" }>["offer"] {
-  const shared = new Set(retention?.available ? retention.models.map((m) => m.id) : []);
-  const listed = new Map(included.models.map((m) => [m.id, m]));
-  const rows: { model: string; tier: "zdr" | "retained" }[] = [{ model: first, tier: firstKept ? "retained" : "zdr" }];
-  for (const m of included.models) {
-    // Only what one named provider serves (`via`: Particle's models) is listed beside the default.
-    if (m.id === first || !m.via) continue;
-    if (sharedFirst && shared.has(m.id)) rows.push({ model: m.id, tier: "retained" });
-    else if (m.zdr === true) rows.push({ model: m.id, tier: "zdr" });
-    else if (shared.has(m.id)) rows.push({ model: m.id, tier: "retained" });
-  }
-  return rows.map(({ model, tier }, rank) => ({
-    id: `included:${model}`,
-    agent: "claude",
-    model,
-    name: listed.get(model)?.name ?? model,
-    provider: listed.get(model)?.via ?? providerOf(model),
-    tier,
-    rank,
-    ...(rank === 0 ? { preselect: "no_login" as const } : {}),
-    // The model's reasoning levels, as the router lists them: the picker's, since the agent offers none for it.
-    ...(listed.get(model)?.efforts?.length ? { efforts: [...listed.get(model)!.efforts!], default_effort: listed.get(model)!.default_effort ?? listed.get(model)!.efforts![0]! } : {}),
-  }));
-}
+import { includedOffers, routerDefault } from "./model-route/offers.ts";
 
 /** The cmux model router's `GET /v1/inference/credits`. */
 type RouterCredits = {
@@ -94,12 +52,15 @@ type RouterCredits = {
   /** The packs the router sells, of either kind; absent on a router with one balance. */
   packs?: { id?: unknown; kind?: unknown; price_usd?: unknown; credits?: unknown; minutes?: unknown }[];
 };
+
+const isCreditKind = (value: unknown) => CREDIT_KINDS.some((kind) => kind === value);
+
 /** The packs a billing page offers: the router's own list where it says one (two kinds), else the one balance's. */
 export function packsOffered(credits: RouterCredits | null | undefined): CreditPack[] {
   if (!credits?.enabled) return [];
   if (!Array.isArray(credits.packs)) return CREDIT_PACKS.map((p) => ({ ...p, grants: packCredits(p), inference_credits: packCredits(p) }));
   return credits.packs.flatMap((p) => {
-    if (typeof p.id !== "string" || typeof p.price_usd !== "number" || typeof p.credits !== "number") return [];
+    if (typeof p.id !== "string" || typeof p.price_usd !== "number" || typeof p.credits !== "number" || (p.kind !== undefined && !isCreditKind(p.kind))) return [];
     const minutes = p.kind === "machine_minutes";
     if (minutes && typeof p.minutes !== "number") return [];
     // `credits` is the cents paid, as the one balance's packs say it; what the pack grants is `grants`.
@@ -390,7 +351,10 @@ export function modelRoute(): ModelRouteFeature {
 
   // ---------- credentials ----------
 
+  const credentialConflict = "Start a new chat to use a personal login instead of a cmux inference mode.";
   const setCredentials = (threadId: string, c: ModelCredentials) => {
+    // All paths, including live credential refreshes, must stop before storing or forwarding the secret.
+    if (ctx.control.getThread(threadId)?.inferenceMode) throw new Error(credentialConflict);
     const creds = ownCredentials(c?.env);
     const families = Object.keys(creds) as ModelFamily[];
     if (!families.length) throw new Error("no usable credential in credentials.env");
@@ -432,6 +396,8 @@ export function modelRoute(): ModelRouteFeature {
     family: ModelFamily,
     thread: ThreadInfo | null,
   ): { cred: Credential; source: Source } | { error: string; need?: ModelLoginNeeded["reason"] } => {
+    if (thread?.inferenceMode && (family !== "anthropic" || !included() || pinned.has(`${thread.id}:${family}`)))
+      return { error: "This chat needs its selected cmux model route. Open a new chat to use your own login." };
     if (thread && pinned.has(`${thread.id}:${family}`)) {
       const o = own.get(thread.id);
       const cred = o?.creds[family];
@@ -447,7 +413,7 @@ export function modelRoute(): ModelRouteFeature {
       // No token held (this plane restarted, or the person's cmux is closed): the host's word for the machine's
       // owner serves the call, asked for in the proxy (the secret is filled there).
       if (includedVouches()) return { cred: { family, kind: "included", secret: "" }, source: "included" };
-      if (!platform[family]) return { error: "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue." };
+      if (thread?.inferenceMode || !platform[family]) return { error: "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue." };
     }
     const cred = platform[family];
     return cred ? { cred, source: "platform" } : { error: "No model credential is set up for this chat." };
@@ -507,22 +473,6 @@ export function modelRoute(): ModelRouteFeature {
    * One call to the cmux model router as the person: with the token their bridge handed on, or the one this
    * request carries (MODEL_ROUTE_ACCOUNT_HEADER, kept like `account.token`). The router's answer is passed on.
    */
-  /**
-   * The model the router said a person's chat with no model login starts on (its `/included` read's `default_model`:
-   * Particle-1 where its zero data retention key is set), kept five minutes; nothing where it said none.
-   */
-  const defaults = new Map<string, { model: string | undefined; offered?: ReadonlySet<string>; at: number }>();
-  /** The same read's default model and the models it listed for the person (`offered`; unknown until it answered). */
-  const includedOf = async (userId: string | null | undefined): Promise<{ model?: string; offered?: ReadonlySet<string> }> => {
-    if (!userId) return {};
-    const known = defaults.get(userId);
-    if (known && Date.now() - known.at < 300_000) return known;
-    // One read at most per five minutes, whatever it answers: a router that is down must not slow every call.
-    defaults.set(userId, { model: known?.model, offered: known?.offered, at: Date.now() });
-    await router(null, userId, "/included");
-    return defaults.get(userId) ?? {};
-  };
-
   const router = async (
     req: Request | null,
     userId: string | null | undefined,
@@ -544,17 +494,78 @@ export function modelRoute(): ModelRouteFeature {
         signal: AbortSignal.timeout(10_000),
       });
       const body = (await res.json().catch(() => null)) as unknown;
+      if (path === "/retention" && res.status === 404) return { status: res.status, body };
       if (res.status >= 500 || body === null) return { reason: "upstream" };
-      if (path === "/included" && res.status === 200 && userId) {
-        const said = (body as { default_model?: unknown }).default_model;
-        const listed = (body as { models?: unknown }).models;
-        const offered = Array.isArray(listed) ? new Set(listed.map((m) => String((m as { id?: unknown } | null)?.id ?? ""))) : undefined;
-        defaults.set(userId, { model: typeof said === "string" ? said : undefined, offered, at: Date.now() });
-      }
       return { status: res.status, body };
     } catch {
       return { reason: "upstream" };
     }
+  };
+
+  // Only a complete catalog and retention read can name a legacy chat's default. A balance does not
+  // authorize a prepaid call, even when every model can run on credits and no free route is available.
+  type Catalog = { model?: string; offered?: ReadonlySet<string>; freeMode?: "free" | "free_zdr"; paidPlan?: boolean };
+  const defaults = new Map<string, Catalog & { at: number }>();
+  const reading = new Map<string, Promise<InferenceStatus>>();
+  const readInference = async (req: Request | null, userId: string | null | undefined): Promise<InferenceStatus> => {
+    const [inc, ret] = await Promise.all([router(req, userId, "/included"), router(req, userId, "/retention")]);
+    if ("reason" in inc) return { state: "unavailable", reason: inc.reason };
+    const unavailable = { state: "unavailable", reason: "upstream" } as const;
+    if (inc.status !== 200) return unavailable;
+    const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
+    const paidPlan = typeof included.plan === "string" && Object.hasOwn(PLAN_PRICING, included.plan);
+    if (included.state !== "off" && included.state !== "none" && included.state !== "included") return unavailable;
+    if (included.state === "included" && included.plan !== "free" && !paidPlan) return unavailable;
+    if (!Array.isArray(included.models) || !included.models.every((m) => typeof m?.id === "string" && m.id.trim())) return unavailable;
+    // A legacy deployment may have no retention endpoint. An outage must never be mistaken for ZDR.
+    if ("reason" in ret || (ret.status !== 200 && ret.status !== 404)) return unavailable;
+    const data = ret.status === 200 ? (ret.body as InferenceRetention) : null;
+    if (data !== null && typeof data.available !== "boolean") return unavailable;
+    if (data?.available && (!Array.isArray(data.models) || !data.models.every((m) => typeof m?.id === "string"))) return unavailable;
+    const retention = data?.free ? { ...data, retained_multiplier: null } : data;
+    const offered = new Set(included.models.map((m) => m.id));
+    const model = routerDefault(included);
+    const offer = includedOffers(included, retention, includedModel(ctx.env, "", model, offered));
+    const first = offer.find((m) => m.preselect === "no_login" && !m.credits_required);
+    if (userId && included.state === "included") {
+      if (included.plan === "free" && (first?.inference_mode === "free" || first?.inference_mode === "free_zdr")) {
+        // Agent aliases and background calls stay on the same free route as the picker's default.
+        const sameMode = new Set(offer.filter((m) => m.inference_mode === first.inference_mode && !m.credits_required).map((m) => m.model));
+        defaults.set(userId, { model: first.model, offered: sameMode, freeMode: first.inference_mode, at: Date.now() });
+      } else if (offered.size && paidPlan) {
+        defaults.set(userId, { model, offered, paidPlan: true, at: Date.now() });
+      }
+    }
+    const trial = included.zdr_trial ?? retention?.zdr_trial;
+    return {
+      state: included.state === "included" && !offer.length ? "none" : included.state,
+      tier: retention?.active ? "retained" : "zdr",
+      ...(first ? { default: { agent: first.agent, model: first.model, tier: first.tier, consent_needed: first.tier === "retained" && !retention?.active } } : {}),
+      offer,
+      included,
+      retention,
+      ...(trial ? { zdr_trial: trial } : {}),
+    };
+  };
+
+  /** The picker and a concurrent first turn share the answer. Never renew an expired plan on a failed read. */
+  const refreshInference = (req: Request | null, userId: string | null | undefined): Promise<InferenceStatus> => {
+    if (!userId) return readInference(req, userId);
+    const pending = reading.get(userId);
+    if (pending) return pending;
+    defaults.delete(userId);
+    const read = readInference(req, userId).finally(() => reading.delete(userId));
+    reading.set(userId, read);
+    return read;
+  };
+  const includedOf = async (userId: string | null | undefined): Promise<Catalog> => {
+    if (!userId) return {};
+    const known = defaults.get(userId);
+    // A cached free choice can only restrict the call. Reconfirm an unscoped paid choice each
+    // time so a downgrade cannot turn it into implicit credit spend on a Free account.
+    if (known?.freeMode && Date.now() - known.at < 300_000) return known;
+    await refreshInference(null, userId);
+    return defaults.get(userId) ?? {};
   };
 
   /** What the router says of the person now, for a refusal's `limit` and the account area: null where it says nothing. */
@@ -579,7 +590,7 @@ export function modelRoute(): ModelRouteFeature {
     const amount = typeof d.limit_usd === "number" ? d.limit_usd : typeof d.included_usd === "number" ? d.included_usd : typeof d.cap_usd === "number" ? d.cap_usd : undefined;
     const balance = credits?.balance?.balance ?? 0;
     // Shared-data mode is offered from the zero-data-retention limit where it is there and not already on.
-    const more = kind === "inference_zdr" && ret?.available && !ret.active && ret.retained_multiplier ? ret.retained_multiplier : null;
+    const canShare = kind === "inference_zdr" && ret?.available && !ret.active && (ret.free || ret.retained_multiplier);
     return {
       kind,
       // A person's own quota, or the team's allowance above it; a spend cap is the person's.
@@ -591,8 +602,9 @@ export function modelRoute(): ModelRouteFeature {
       ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
-      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { balance, can_buy: credits.can_buy === true } } : {}),
-      ...(more ? { switch_to: "retained" as const, retained_multiplier: more } : {}),
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: credits.can_buy === true } } : {}),
+      ...(canShare ? { switch_to: "retained" as const } : {}),
+      ...(canShare && !ret?.free && ret?.retained_multiplier ? { retained_multiplier: ret.retained_multiplier } : {}),
     };
   };
 
@@ -635,16 +647,23 @@ export function modelRoute(): ModelRouteFeature {
     );
   };
 
-  /** The thread a request is for: named by header, else the one that prompted last on the machine. */
-  const attribute = (req: Request, machineId: string): ThreadInfo | null => {
+  /** A stale id or an ambiguous legacy request must never borrow another chat's retention or billing route. */
+  const attribute = (req: Request, machineId: string): ThreadInfo | null | undefined => {
     const named = req.headers.get(MODEL_ROUTE_THREAD_HEADER);
-    const t = named ? ctx.control.getThread(named) : undefined;
-    if (t?.machineId === machineId) return t;
+    if (named !== null) {
+      const t = ctx.control.getThread(named);
+      return t?.machineId === machineId ? t : undefined;
+    }
     const a = active.get(machineId);
     const at = a ? ctx.control.getThread(a) : undefined;
-    if (at?.machineId === machineId) return at;
-    const latest = ctx.control.listThreads().find((x) => x.machineId === machineId) ?? null; // newest first
-    if (latest) active.set(machineId, latest.id);
+    // Current harnesses name the thread. Older ones can safely use the last active chat only where
+    // the same account and inference restriction apply to all chats on this machine.
+    if (!included() && at?.machineId === machineId) return at;
+    const chats = ctx.control.listThreads().filter((x) => x.machineId === machineId);
+    const latest = at?.machineId === machineId ? at : chats[0];
+    if (!latest) return null;
+    if (chats.some((t) => t.inferenceMode !== latest.inferenceMode || t.createdBy !== latest.createdBy)) return undefined;
+    active.set(machineId, latest.id);
     return latest;
   };
 
@@ -691,8 +710,10 @@ export function modelRoute(): ModelRouteFeature {
    * does not know, so the level picked for the chat (the thread's `effort`) cannot arrive in its request. With none
    * picked the model runs at its own default. Whatever the machine sent in this header is replaced.
    */
-  const includedHeaders = (h: Headers, thread: ThreadInfo | null): Headers => {
+  const includedHeaders = (h: Headers, thread: ThreadInfo | null, mode?: ThreadInfo["inferenceMode"] | "plan_zdr"): Headers => {
     h.set(MODEL_ROUTE_EFFORT_HEADER, thread?.effort || "default");
+    // A machine cannot override the route, including by supplying its own header.
+    if (mode) h.set(MODEL_ROUTE_INFERENCE_HEADER, mode);
     return h;
   };
 
@@ -705,6 +726,7 @@ export function modelRoute(): ModelRouteFeature {
       if (typeof machine === "string")
         return routeError(family, 401, "authentication_error", machine === "expired" ? "The model route token has expired." : "A valid model route token is required.");
       const thread = attribute(req, machine.id);
+      if (thread === undefined) return routeError(family, 400, "invalid_request_error", "This model call needs a valid chat ID for this machine.");
       let r = resolve(family, thread);
       // The person's own login is not here (this plane restarted, or it ran out): a client that holds it is asked
       // on the thread, and the call waits for it rather than failing the agent's turn.
@@ -737,8 +759,24 @@ export function modelRoute(): ModelRouteFeature {
       const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
       if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
       // The router names models `vendor/model`: a Claude harness's model is named its way.
-      const inc = r.source === "included" ? await includedOf(thread?.createdBy) : undefined;
-      const body = inc ? includedBody(ctx.env, read, inc.model, inc.offered) : read;
+      const pinnedModel = thread?.inferenceMode && thread.model?.includes("/") ? thread.model : undefined;
+      const inc = source === "included" && !pinnedModel ? await includedOf(thread?.createdBy) : undefined;
+      // Today's preference cannot tell us whether an older chat contains ZDR turns.
+      // Never send its history on a shared route. A free trial can only narrow its use.
+      if (source === "included" && api.method === "POST" && !thread?.inferenceMode) {
+        if (inc?.freeMode === "free") return routeError(family, 400, "invalid_request_error", NEW_INFERENCE_CHAT);
+        if (!inc?.freeMode && !inc?.paidPlan)
+          return routeError(family, 503, "api_error", "The included model route could not be confirmed. Try again.");
+        if (thread && api.metered && inc?.freeMode === "free_zdr") ctx.control.updateThread(thread.id, { inferenceMode: inc.freeMode });
+      }
+      const inferenceMode = thread?.inferenceMode ?? (inc?.freeMode === "free_zdr" ? "free_zdr" : undefined);
+      // The platform rechecks the plan at admission. A concurrent downgrade must not
+      // turn an unmarked chat into a prepaid request, even if the wallet has funds.
+      const requestMode = inferenceMode ?? (inc?.paidPlan ? "plan_zdr" : undefined);
+      // A scoped selection applies to the harness's alias and background calls too. The machine cannot
+      // redirect an explicitly selected Particle chat to a paid default or a different provider.
+      const selected = inferenceMode && thread?.model?.includes("/") ? thread.model : undefined;
+      const body = source === "included" ? includedBody(ctx.env, read, inc?.model, inc?.offered, selected) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);
@@ -751,7 +789,7 @@ export function modelRoute(): ModelRouteFeature {
       try {
         up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
-          headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread) : upstreamHeaders(req.headers, cred),
+          headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread, requestMode) : upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",
@@ -881,6 +919,11 @@ export function modelRoute(): ModelRouteFeature {
     revoke,
     setCredentials,
     clearCredentials,
+
+    validateInferenceMode(threadId, start) {
+      if ((start as CreateThreadModelFields | undefined)?.credentials || FAMILIES.some((family) => pinned.has(`${threadId}:${family}`)))
+        throw new Error(credentialConflict);
+    },
 
     init(c) {
       ctx = c;
@@ -1070,17 +1113,21 @@ export function modelRoute(): ModelRouteFeature {
         "POST /v1/model-route/credits/grant": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; credits?: unknown; key?: unknown; pack?: unknown } | null;
           if (!b || typeof b.credits !== "number" || typeof b.key !== "string") return json({ error: "name credits and key" }, 400);
-          const grant = { credits: b.credits, key: b.key, ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
+          if (b.kind !== undefined && !isCreditKind(b.kind)) return json({ error: "kind must be inference or machine_minutes" }, 400);
+          const grant = { credits: b.credits, key: b.key, ...(b.kind === undefined ? {} : { kind: b.kind }), ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
           const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
         // The payment page of one pack (the router's `credits/checkout`): its URL, or the router's refusal as it is
         // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
-        // The pack's id says what it is of (`pack_25` model usage, `pack_minutes_25` machine minutes).
+        // A generic pack plus an explicit machine wallet buys minutes. Never drop an unrecognized kind and
+        // accidentally turn it into the default model-usage checkout.
         "POST /v1/model-route/credits/checkout": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
           if (!b || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string") return json({ error: "name pack, success_url and cancel_url" }, 400);
-          const r = await router(req, rc.principal?.userId, "/credits/checkout", { pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
+          if (b.kind !== undefined && !isCreditKind(b.kind)) return json({ error: "kind must be inference or machine_minutes" }, 400);
+          if (b.kind === "inference" && b.pack.startsWith("pack_minutes_")) return json({ error: "the pack and credit kind disagree" }, 400);
+          const r = await router(req, rc.principal?.userId, "/credits/checkout", { pack: b.pack, ...(b.kind === undefined ? {} : { kind: b.kind }), success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
           if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
           if (r.status === 200) return json(r.body);
           // The router's refusal in this API's shape: its words as `error`, its code beside them.
@@ -1131,8 +1178,8 @@ export function modelRoute(): ModelRouteFeature {
           // per team only has the team's month and day instead.
           if (ret?.zdr_quota?.length) windows("inference_zdr", ret.zdr_quota);
           else if (inc && "monthly_usd" in inc) {
-            bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_usd, limit: inc.monthly_usd, resets_at: inc.resets_at });
-            bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_today_usd, limit: inc.daily_usd, window_hours: 24, resets_at: null });
+            if (inc.monthly_usd > 0) bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_usd, limit: inc.monthly_usd, resets_at: inc.resets_at });
+            if (inc.daily_usd > 0) bars.push({ kind: "inference_zdr", scope: "team", unit: "usd", used: inc.used_today_usd, limit: inc.daily_usd, window_hours: 24, resets_at: null });
           }
           if (ret?.available) windows("inference_retained", ret.quota);
           // Machines: only a number the plan says is a bar. A plan with no cap on something has no bar for it.
@@ -1146,7 +1193,7 @@ export function modelRoute(): ModelRouteFeature {
           const o = ret?.overage;
           return json({
             version: PRICING_VERSION,
-            plan: { id: planId, label: priced?.label ?? (inc && "plan_label" in inc ? inc.plan_label : null), price_usd: priced?.price_usd ?? null, upgrade_to: upgradeOf(planId) },
+            plan: { id: planId, label: priced?.label ?? (inc && "plan_label" in inc ? inc.plan_label : null), price_usd: priced?.price_usd ?? (planId === "free" ? 0 : null), upgrade_to: upgradeOf(planId) },
             bars,
             credits: { balance: credits?.balance?.balance ?? 0, can_buy: credits?.can_buy === true, expires_at: credits?.balance?.expires_at ?? null },
             ...(credits?.machine_minutes && typeof credits.machine_minutes.minutes === "number"
@@ -1154,6 +1201,7 @@ export function modelRoute(): ModelRouteFeature {
               : {}),
             retained: {
               available: !!ret?.available,
+              ...(ret?.free ? { free: true } : {}),
               providers: ret?.providers ?? [],
               agreed_at: ret?.consented_at ?? null,
               team_required: !!ret?.team_required,
@@ -1161,7 +1209,7 @@ export function modelRoute(): ModelRouteFeature {
               can_manage_team: !!ret?.can_manage_team,
               active: !!ret?.active,
             },
-            retained_multiplier: ret?.retained_multiplier ?? null,
+            retained_multiplier: ret?.free ? null : ret?.retained_multiplier ?? null,
             estimated_prompts: ret?.estimated_prompts ?? { zdr: null, retained: null },
             // Not built: nothing tops a balance up by itself, so it is never offered (the caps are the plan's, kept for
             // the day it is).
@@ -1172,37 +1220,7 @@ export function modelRoute(): ModelRouteFeature {
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);
         },
-        "GET /v1/model-route/inference": async (req, rc) => {
-          const [inc, ret] = await Promise.all([router(req, rc.principal?.userId, "/included"), router(req, rc.principal?.userId, "/retention")]);
-          if ("reason" in inc) return json({ state: "unavailable", reason: inc.reason } satisfies InferenceStatus);
-          if (inc.status !== 200) return json({ state: "unavailable", reason: "upstream" } satisfies InferenceStatus);
-          const included = inc.body as Exclude<IncludedModels, { state: "unavailable" }>;
-          // A router without the tiers answers no retention: everything is zero data retention there.
-          const retention = !("reason" in ret) && ret.status === 200 ? (ret.body as InferenceRetention) : null;
-          // A chat with no model login of its own: Claude Code on this model (CLOUD_TS_INCLUDED_MODEL, else the router's
-          // default). When only the retained provider serves it, the person agrees once before the first chat.
-          const model = includedModel(ctx.env, "", included.default_model);
-          // The retention read lists every model shared-data mode serves, and a provider can serve one model both
-          // ways. The router names a default only where a zero data retention route serves it, so that model needs
-          // no agreement: a person on zero data retention is never asked to agree before their first chat.
-          // On the free tier (`plan: "free"`, everyone signed in with no plan that includes models: cmux issue
-          // https://github.com/manaflow-ai/cmux/issues/74496) zero data retention is paid, so a model shared-data mode
-          // serves runs there by default: free once the person agrees.
-          const free = included.plan === "free" || retention?.free === true;
-          const zdrServed = !free && model === included.default_model;
-          const kept = !zdrServed && !!retention?.available && retention.models.some((m) => m.id === model);
-          return json({
-            state: included.state,
-            tier: retention?.active ? "retained" : "zdr",
-            default: { agent: "claude", model, tier: kept ? "retained" : "zdr", consent_needed: kept && !retention?.active },
-            // The default model first, then every other model the plan includes, each with its own tier: zero data
-            // retention only where the router says a zero data retention route serves it; a model only shared-data
-            // mode serves is offered as that (the person agrees first); one neither serves is not offered.
-            offer: included.state === "included" ? includedOffers(included, retention, model, kept, free) : [],
-            included,
-            retention,
-          } satisfies InferenceStatus);
-        },
+        "GET /v1/model-route/inference": async (req, rc) => json(await refreshInference(req, rc.principal?.userId)),
         "GET /v1/model-route/usage": (_req, rc) => json(usageQuery(rc.url, rc.principal)),
         "POST /v1/model-route/machines/:id/rotate": async (req, rc) => {
           const m = ctx.control.getMachine(req.params.id!);

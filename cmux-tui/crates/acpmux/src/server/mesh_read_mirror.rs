@@ -58,10 +58,13 @@ impl Key {
     /// The key of `m` with `params` for `HOST/SESSION`; None for a read never kept (any but an
     /// `_acpmux/events` page).
     pub(crate) fn of(host: &str, session: &str, m: &str, params: &Value) -> Option<Self> {
-        (m == crate::rpc::method::MUX_EVENTS).then(|| Self {
+        if m != crate::rpc::method::MUX_EVENTS {
+            return None;
+        }
+        Some(Self {
             host: host.to_owned(),
             session: session.to_owned(),
-            body: super::body(m, params),
+            body: super::body_checked(m, params).ok()?,
         })
     }
 }

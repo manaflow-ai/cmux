@@ -184,6 +184,17 @@ impl Hub {
         model: &str,
         pick: bool,
     ) -> Result<Value, RpcError> {
+        self.client_set_model_with_inference(session, model, pick, None).await
+    }
+
+    /// `session/set_model` with the optional cmux inference route selected by the pane.
+    pub async fn client_set_model_with_inference(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        model: &str,
+        pick: bool,
+        inference_mode: Option<&str>,
+    ) -> Result<Value, RpcError> {
         // As the catalog names it (`model_alias.rs`); the reply's `modelRewrite` says so, for
         // the CLI's `model X -> Y` line.
         let given = model;
@@ -196,13 +207,29 @@ impl Hub {
             }
             r
         };
-        let runs = super::model_options::current_model(&session.meta()).or_else(|| {
+        let meta = session.meta();
+        let wire_mode = crate::session_env::inference::model_change(
+            &meta.session_env,
+            &meta.harness,
+            inference_mode,
+        )?;
+        let activate_cloud = wire_mode
+            .filter(|_| crate::session_env::inference::stored(&meta.session_env).is_none());
+        let runs = super::model_options::current_model(&meta).or_else(|| {
             session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).model.clone()
         });
-        if runs.as_deref() == Some(model) {
+        if runs.as_deref() == Some(model) && activate_cloud.is_none() {
             return Ok(with_rewrite(json!({})));
         }
-        let r = self.set_model(session, model).await?;
+        let r = self.set_model_with_inference(session, model, wire_mode).await?;
+        if let Some(mode) = activate_cloud {
+            session
+                .meta
+                .lock_or_recover()
+                .session_env
+                .insert(crate::session_env::inference::KEY.to_owned(), mode.to_owned());
+            self.save_meta_answered(session)?;
+        }
         if pick {
             self.note_pick(session, Some(model), None).await;
         }

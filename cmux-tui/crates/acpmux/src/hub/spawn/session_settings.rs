@@ -1,0 +1,99 @@
+//! A chat's private routing choices travel as ACP metadata or launch settings.
+//! Never expose the route or its history as a child process variable.
+
+use super::{HarnessProfile, SessionMeta};
+use crate::session_env::inference;
+use serde_json::{Value, json};
+
+/// An explicit Cloud inference route is only safe when the child bridge has
+/// advertised the matching ACP metadata feature in its own initialize reply.
+/// Older bridges do not understand the field and would otherwise silently use
+/// their default route.
+pub(in crate::hub) fn require_cloud_mode_feature(
+    meta: &SessionMeta,
+    init: &Value,
+) -> Result<(), crate::rpc::RpcError> {
+    require_cloud_mode_feature_for(
+        &meta.harness,
+        meta.session_env.get(inference::KEY).map(String::as_str),
+        init,
+    )
+}
+
+fn require_cloud_mode_feature_for(
+    harness: &str,
+    mode: Option<&str>,
+    init: &Value,
+) -> Result<(), crate::rpc::RpcError> {
+    if harness != crate::config::CLOUD_V2_PROFILE || mode.is_none() {
+        return Ok(());
+    }
+    let supported = init
+        .pointer("/_meta/acpmux/features")
+        .and_then(Value::as_array)
+        .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(inference::FIELD)));
+    if supported {
+        return Ok(());
+    }
+    Err(crate::rpc::RpcError::invalid_params(
+        "The selected inference route is unavailable in this Cloud ACP bridge.",
+    )
+    .with_data(json!({
+        "reason": "peerFeature.unsupported",
+        "features": [inference::FIELD],
+    })))
+}
+
+pub(super) fn send_cloud_mode(meta: &SessionMeta, params: &mut Value) {
+    if meta.harness == crate::config::CLOUD_V2_PROFILE
+        && let Some(mode) = meta.session_env.get(inference::KEY)
+    {
+        crate::hub::merge_mux_meta(params, json!({(inference::FIELD): mode}));
+    }
+}
+
+/// The session's own env last, over the preset, never expanded: its
+/// values were checked as given (session_env.rs).
+pub(super) fn apply_env(
+    meta: &SessionMeta,
+    requested_claude_team: bool,
+    profile: &mut HarnessProfile,
+) {
+    for (k, v) in &meta.session_env {
+        if k == inference::KEY
+            || k == inference::HISTORY
+            || (requested_claude_team && k == "CMUX_CLAUDE_AUTH")
+        {
+            continue;
+        }
+        profile.env.insert(k.clone(), v.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn explicit_cloud_mode_requires_the_child_feature() {
+        let old = json!({"protocolVersion": 1});
+        let err =
+            require_cloud_mode_feature_for(crate::config::CLOUD_V2_PROFILE, Some("free"), &old)
+                .unwrap_err();
+        let data = err.data.unwrap();
+        assert_eq!(data["reason"], "peerFeature.unsupported");
+        assert_eq!(data["features"], json!([inference::FIELD]));
+
+        let current = json!({"_meta": {"acpmux": {"features": [inference::FIELD]}}});
+        require_cloud_mode_feature_for(crate::config::CLOUD_V2_PROFILE, Some("free_zdr"), &current)
+            .unwrap();
+    }
+
+    #[test]
+    fn ordinary_and_non_cloud_starts_keep_working_without_the_feature() {
+        let old = json!({"protocolVersion": 1});
+        require_cloud_mode_feature_for(crate::config::CLOUD_V2_PROFILE, None, &old).unwrap();
+        require_cloud_mode_feature_for("claude", Some("free"), &old).unwrap();
+    }
+}

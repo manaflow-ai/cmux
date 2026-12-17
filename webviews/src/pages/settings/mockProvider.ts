@@ -1125,9 +1125,9 @@ export class MockSettingsProvider {
         if (this.inferenceRefuses) throw new ProtocolError("cmux.settings.failed", "the backend refused");
         const { change } = params as { change: string };
         const next = { ...r };
-        if (change === "agree") next.consented_at = 1;
+        if (change === "agree" || change === "agree:team") next.consented_at = 1;
         if (change === "revoke") next.consented_at = null;
-        if (change === "team:on") next.team_enabled = true;
+        if (change === "team:on" || change === "agree:team") next.team_enabled = true;
         if (change === "team:off") next.team_enabled = false;
         next.active = next.consented_at !== null && (!next.team_required || next.team_enabled);
         this.inference = { ...this.inference, tier: next.active ? "retained" : "zdr", retention: next };

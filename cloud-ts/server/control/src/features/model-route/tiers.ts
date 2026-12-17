@@ -30,12 +30,17 @@ export function tierRefusal(status: number, text: string): TierRefusal | null {
   const message = typeof error.message === "string" && error.message ? error.message : "The included model usage refused this call.";
   const d = (error.details && typeof error.details === "object" ? error.details : {}) as Record<string, unknown>;
   const at = { ...num(d, "resets_at"), ...num(d, "limit_usd") };
+  const trial: TierRefusal["details"] = d.zdr_trial_exhausted === true
+    ? { zdr_trial_exhausted: true, ...num(d, "zdr_trial_used"), ...num(d, "zdr_trial_limit") }
+    : {};
   if (status === 503) return code === "inference.included.unavailable" ? { code: INFERENCE_UNAVAILABLE_CODE, message: INFERENCE_UNAVAILABLE_MESSAGE, details: { retryable: true } } : null;
   switch (code) {
     case "inference.retention.consent_needed":
-      return { code: INFERENCE_CONSENT_CODE, message, details: { reason: "consent" } };
+      return { code: INFERENCE_CONSENT_CODE, message, details: { reason: "consent", ...trial } };
     case "inference.retention.team_off":
-      return { code: INFERENCE_CONSENT_CODE, message, details: { reason: "team" } };
+      return { code: INFERENCE_CONSENT_CODE, message, details: { reason: "team", ...trial } };
+    case "inference.free.daily_total":
+      return { code: INFERENCE_UNAVAILABLE_CODE, message, details: { retryable: true } };
     case "inference.retained.window":
       return { code: INFERENCE_LIMIT_CODE, message, details: { tier: "retained", ...num(d, "window_hours"), ...at } };
     case "inference.retained.reached":

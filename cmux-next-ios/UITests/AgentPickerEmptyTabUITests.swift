@@ -79,6 +79,31 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyTheEndpointThatNeedsAnInferenceChoiceIsHidden() {
+        let catalog = """
+        {"harnesses":{"defaultHarness":"cmux","harnesses":{
+          "claude":{"family":"claude","start":{"model":"opus"}},
+          "cmux":{"displayName":"Hosted models","particle":true,"endpoint":true,"requiresInferenceMode":true},
+          "cmux-models":{"displayName":"Custom endpoint","particle":true,"endpoint":true}}},
+         "models":{"harnesses":[
+          {"harness":"claude","models":[{"id":"opus","name":"Opus"}]},
+          {"harness":"cmux","models":[{"id":"particle-ai/particle-1","name":"Particle-1"}]},
+          {"harness":"cmux-models","models":[{"id":"particle-ai/particle-1","name":"Particle-1"}]}]}}
+        """
+        let app = launch(tab: "t-claude", dark: false, catalog: catalog)
+        defer { app.terminate() }
+        openComposer(app)
+        let picker = app.buttons["agentChat.composer.model"].firstMatch
+        XCTAssertTrue(wait(picker, predicate: NSPredicate(format: "value BEGINSWITH 'Opus'"), timeout: 20))
+        picker.tap()
+        XCTAssertTrue(row(app, "Custom endpoint").waitForExistence(timeout: 5))
+        attach(app, "new-chat-custom-endpoint")
+        XCTAssertFalse(row(app, "Hosted models").exists)
+        row(app, "Custom endpoint").tap()
+        XCTAssertTrue(app.buttons["Particle-1"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     private func claude(dark: Bool) throws {
         try run(tab: "t-claude", harness: "Claude", mac: try Self.reported("claude"), pickModel: "Sonnet 5.5",
                 pickEffort: "high", message: "Fix the failing build", dark: dark)
@@ -166,14 +191,14 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(tab: String, dark: Bool) -> XCUIApplication {
+    private func launch(tab: String, dark: Bool, catalog: String = MacCatalogFixture.json) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_START_SCRIPT"] = "bound"
         app.launchEnvironment["CMUX_MOBILE_START_PAUSE"] = "3"
         app.launchEnvironment["CMUX_MOBILE_START_TAB"] = tab
-        app.launchEnvironment["CMUX_MOBILE_DEMO_MAC_CATALOG"] = MacCatalogFixture.json
+        app.launchEnvironment["CMUX_MOBILE_DEMO_MAC_CATALOG"] = catalog
         // Long enough to see and picture the loading picker.
         app.launchEnvironment["CMUX_MOBILE_DEMO_CATALOG_DELAY"] = "6"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "start-on-send",

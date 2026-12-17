@@ -440,10 +440,10 @@ impl Hub {
                 super::remote_start_bound::REMOTE_START_BOUND,
             );
         }
-        // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
-        let init = match super::acp_version::initialize(&child, self.start_params(session)).await {
+        let params = self.start_params(session);
+        let init = match super::acp_version::initialize(&child, params, &meta).await {
             Ok(v) => v,
             Err(e) => {
                 // An agent CLI that refuses to start signed out exits before it answers

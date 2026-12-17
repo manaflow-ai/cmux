@@ -74,7 +74,7 @@ struct CmuxFeatureFlagsTests {
         #expect(paths == ["evaluate"])
     }
 
-    @Test func releaseGatesAreClosedOnReleaseChannelsUntilTheServerOpensThem() async {
+    @Test func releaseChannelsUseEachGatesDefaultWhenAbsent() async {
         let cloudKey = CmuxFeatureFlag.cloudEnvironments.key
         let transport = CmuxFeatureFlagsTransport { req in
             let json = """
@@ -86,24 +86,63 @@ struct CmuxFeatureFlagsTests {
         for channel in ["stable", "nightly", "rc"] {
             let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") }, channel: channel,
                                               defaults: freshDefaults(), environment: [:], transport: transport)
-            // Nothing fetched or cached: every gate closed, and every gate is sent explicitly.
-            #expect(store.releaseGateValues() == ["cloudRelease": false, "particleInferenceRelease": false, "pricingRelease": false])
+            // Nothing fetched or cached: Particle uses its public fallback, and every gate is sent explicitly.
+            #expect(store.releaseGateValues() == ["cloudRelease": false, "particleInferenceRelease": true, "pricingRelease": false])
             #expect(await store.refresh())
             #expect(store.released(.cloudEnvironments))
-            #expect(!store.released(.particleInference))
+            #expect(store.released(.particleInference))
             #expect(!store.released(.pricing))
         }
     }
 
-    /// cmux NEXT ships as the cmux app (`com.cmuxterm.app`, the 2.0.0 track), as cmux NEXT, and on nightly: every one
-    /// is a release channel whose gates start closed. Only a DEV build (`.debug`) opens them without the server.
+    @Test(arguments: ["stable", "nightly", "rc", "dev"])
+    func particleUsesItsPublicFallbackOnlyWhenTheFlagIsMissing(channel: String) async {
+        let particle = CmuxFeatureFlag.particleInference.key
+        let cloud = CmuxFeatureFlag.cloudEnvironments.key
+        let pricing = CmuxFeatureFlag.pricing.key
+        let decisions = [("not_found", "false", true), ("rule_match", "false", false), ("override", "false", false),
+                         ("fallthrough", "false", false), ("rule_match", "true", true), ("rule_match", "null", false)]
+        for (reason, value, expected) in decisions {
+            let defaults = freshDefaults()
+            let token = reason == "override" ? "test-account" : nil
+            let transport = CmuxFeatureFlagsTransport { request in
+                #expect(request.credential == (token ?? ""))
+                let json = """
+                {"env":"production","etag":"fixture","evaluatedAt":"2026-12-15T00:00:00Z","ttlSeconds":300,
+                 "flags":{
+                    "\(particle)":{"key":"\(particle)","value":\(value),"reason":"\(reason)","revision":\(reason == "not_found" ? 0 : 4)},
+                    "\(cloud)":{"key":"\(cloud)","value":false,"reason":"rule_match","revision":1},
+                    "\(pricing)":{"key":"\(pricing)","value":false,"reason":"rule_match","revision":1}},
+                 "featureFlags":{"\(particle)":\(value)}}
+                """
+                return (200, Data(json.utf8))
+            }
+            let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+                                              accessToken: { token }, channel: channel, defaults: defaults,
+                                              environment: [:], transport: transport)
+            #expect(await store.refresh())
+            #expect(store.released(.particleInference) == expected)
+            #expect(store.bool(.particleInference) == expected)
+            #expect(store.released(.cloudEnvironments) == (channel == "dev"))
+            #expect(store.released(.pricing) == (channel == "dev"))
+            let cached = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: defaults, environment: [:])
+            #expect(cached.releaseGateValues()["particleInferenceRelease"] == expected)
+            let disabled = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: defaults,
+                                                 environment: ["CMUX_FEATURE_FLAGS": "\(particle)=false"])
+            #expect(!disabled.released(.particleInference))
+        }
+    }
+
+    /// Every shipped bundle uses release defaults. Only a DEV build opens Cloud and pricing without the server.
     @Test func everyShippedBundleIsAReleaseChannel() {
         for id in ["com.cmuxterm.app", "com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.nightly.cmux-next",
                    "com.cmuxterm.app.nightly.cmux-next-stable", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"] {
             let channel = CmuxFeatureFlagsStore.detectChannel(bundleID: id)
             #expect(channel != "dev", "\(id)")
             let store = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: freshDefaults(), environment: [:])
-            #expect(store.releaseGateValues().values.allSatisfy { !$0 }, "\(id)")
+            #expect(!store.released(.cloudEnvironments), "\(id) cloud")
+            #expect(store.released(.particleInference), "\(id) particle fallback")
+            #expect(!store.released(.pricing), "\(id) pricing")
         }
         #expect(CmuxFeatureFlagsStore.detectChannel(bundleID: "com.cmuxterm.app.debug.my-tag") == "dev")
     }
@@ -335,14 +374,16 @@ struct CmuxFeatureFlagsTests {
     /// Each flags request goes to the daemon's `cloud.owner.flags`: the route, the body as the app's JSON text, the
     /// app's version on the evaluation, no team, and an empty credential signed out (Rust then sends no
     /// Authorization); a refusal is an answer, never a snapshot.
-    @Test func flagsRequestsGoThroughTheDaemonsOwnerFlagsCall() async throws {
+    @Test(.timeLimit(.minutes(1))) func flagsRequestsGoThroughTheDaemonsOwnerFlagsCall() async throws {
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
         let snapshot = #"{"env":"production","etag":"e1","evaluatedAt":"2026-12-10T00:00:00Z","ttlSeconds":300,"flags":{"\#(pricingKey)":{"key":"\#(pricingKey)","value":true,"reason":"rule_match","revision":3}}}"#
-        let sent = Mutex<[Data]>([])
+        let (requests, received) = AsyncStream<Data>.makeStream()
+        defer { received.finish() }
+        var sent = requests.makeAsyncIterator()
         let status = Mutex(200)
         let run: CloudAccountAPI.Run = { input, _ in
             let request = try #require(try JSONSerialization.jsonObject(with: input) as? [String: Any])
-            sent.withLock { $0.append(input) }
+            received.yield(input)
             let body = request["args"].flatMap { ($0 as? [String: Any])?["route"] as? String } == "evaluate" ? snapshot : "{}"
             let answer: [String: Any] = ["ok": true, "body": ["status": status.withLock { $0 }, "body": body]]
             return try JSONSerialization.data(withJSONObject: answer)
@@ -360,9 +401,10 @@ struct CmuxFeatureFlagsTests {
         )
 
         #expect(await store.refresh())
-        #expect(store.bool(.onboardingPricingWall) == true)
+        // Inspect the snapshot without queuing an exposure ahead of the explicit signed-in event.
+        #expect(store.peekBool(.onboardingPricingWall) == true)
         let decode = { (data: Data) throws -> [String: Any] in try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any]) }
-        let evaluate = try decode(try #require(sent.withLock { $0.first }))
+        let evaluate = try decode(try #require(await sent.next()))
         #expect(evaluate["call"] as? String == "owner.flags")
         #expect(evaluate["auth"] as? String == "owner")
         #expect(evaluate["api"] as? String == "https://cloud-api.cmux.dev")
@@ -380,8 +422,7 @@ struct CmuxFeatureFlagsTests {
         // Signed in, the event carries the session; Rust sends it as the bearer.
         token.withLock { $0 = "tok_session" }
         store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStarted.rawValue)
-        for _ in 0..<200 where sent.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        let event = try decode(try #require(sent.withLock { $0.count > 1 ? $0[1] : nil }))
+        let event = try decode(try #require(await sent.next()))
         #expect(event["call"] as? String == "owner.flags")
         #expect(event["credential"] as? String == "tok_session")
         let eventArgs = try #require(event["args"] as? [String: Any])
@@ -391,6 +432,6 @@ struct CmuxFeatureFlagsTests {
         // A refusal keeps the last snapshot.
         status.withLock { $0 = 503 }
         #expect(await store.refresh() == false)
-        #expect(store.bool(.onboardingPricingWall) == true)
+        #expect(store.peekBool(.onboardingPricingWall) == true)
     }
 }

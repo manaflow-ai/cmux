@@ -1,7 +1,17 @@
 import { loginTerminal } from "../loginTerminal";
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
-import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
+import {
+  cloudInference,
+  expiredZdrChat,
+  INCLUDED_MARK,
+  includedOffer,
+  includedOffers,
+  includedNeedsConsent,
+  isLocalCmuxId,
+  useCloudInference,
+  useCloudInferenceKnown,
+} from "../cloudV2Inference";
 import { IncludedZdrHint } from "../IncludedZdrHint";
 import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
@@ -712,7 +722,26 @@ export function drawPaneComposer({
     !readOnlySubagent &&
     (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
   // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
-  const includedProvider = includedOffer(useCloudInference())?.provider;
+  const inference = useCloudInference();
+  const includedProvider = includedOffer(inference)?.provider;
+  const inferenceKnown = useCloudInferenceKnown();
+  const trialEnded = inferenceKnown && expiredZdrChat(inference, snapshot.summary);
+  // A remembered model can be restored without going through the picker. Keep its draft if consent
+  // has been revoked, and ask again only on Send. A protected chat can never take that path.
+  const activeModel = composerSnapshot.summary;
+  const localConsent = () =>
+    inferenceKnown &&
+    !onOtherMachine &&
+    isLocalCmuxId(activeModel?.harness) &&
+    snapshot.catalog.some(
+      (entry) => entry.id === activeModel?.harness && entry.endpoint && entry.requiresInferenceMode !== false,
+    ) &&
+    // A draft can switch from free to paid ZDR without changing its model id. Read the pin at Send.
+    (activeModel?.inferenceMode ?? cloudInference.modeFor("local", activeModel?.model) ?? "free") === "free" &&
+    includedNeedsConsent(
+      inference,
+      includedOffers(inference).find((offer) => offer.model === activeModel?.model),
+    );
   const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
   const shownComputerUseAsk = computerUseAsked === computerUsePlace ? computerUseAsk : undefined;
   return (
@@ -971,6 +1000,15 @@ export function drawPaneComposer({
             </Notice>
             {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
               is what it needs (Settings > Cloud) and Dismiss. */}
+            <Notice
+              id="inference-trial-ended"
+              tier="error"
+              when={trialEnded && !snapshot.isWorking && !cloudV2TurnNotice}
+            >
+              <output className="acpmux-switch-notice acpmux-folder-choice" data-inference-trial-ended="">
+                {t("inferenceConsent.trialEndedTitle")} {t("cloudIncluded.newChat")}
+              </output>
+            </Notice>
             <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
               <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
                 {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
@@ -980,17 +1018,22 @@ export function drawPaneComposer({
                     {t("cloudSetup.title")}
                   </a>
                 )}{" "}
-                {cloudV2TurnNotice?.consent && (
-                  <Button
-                    bare
-                    type="button"
-                    className="acpmux-folder-choice-button"
-                    data-action="review-consent"
-                    // Agreed: the line goes; the person sends the message again.
-                    onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
-                  >
-                    {t("cloudIncluded.review")}
-                  </Button>
+                {cloudV2TurnNotice?.consent &&
+                (snapshot.summary?.inferenceMode === "free_zdr" || snapshot.summary?.inferenceMode === "zdr") ? (
+                  <span>{t("cloudIncluded.newChat")}</span>
+                ) : (
+                  cloudV2TurnNotice?.consent && (
+                    <Button
+                      bare
+                      type="button"
+                      className="acpmux-folder-choice-button"
+                      data-action="review-consent"
+                      // Agreed: the line goes; the person sends the message again.
+                      onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
+                    >
+                      {t("cloudIncluded.review")}
+                    </Button>
+                  )
                 )}{" "}
                 {/* A plan limit: one line here, and its dialog with the ways to pay past it (Upgrade, Buy usage
                   credits). */}
@@ -1205,6 +1248,12 @@ export function drawPaneComposer({
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
               if (authBlock || cloningGitHub) return false;
+              // The typed prompt stays here. Its thread's protected history must never become a shared request.
+              if ((trialEnded || localConsent()) && !heldFork(snapshot.sessionId) && !cloudPicked && !sandboxing) {
+                if (trialEnded) void cloudInference.refresh(true);
+                else void cloudInference.askConsent();
+                return false;
+              }
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,

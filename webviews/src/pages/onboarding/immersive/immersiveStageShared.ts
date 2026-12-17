@@ -23,6 +23,7 @@ export function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ st
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
+  if (state.featureFlags.pricingWall) stages.push({ stageIndex: 8, label: "Plans" });
   stages.push({ stageIndex: 4, label: "Import" });
   stages.push({ stageIndex: 5, label: "Make Yours" });
   stages.push({ stageIndex: 6, label: "Card" });

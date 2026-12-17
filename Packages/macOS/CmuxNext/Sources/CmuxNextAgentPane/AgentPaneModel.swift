@@ -427,25 +427,6 @@ public final class AgentPaneModel {
     /// runs it and runs where a session has no pasteboard server (the fleet's: every write failed there).
     @ObservationIgnored let writeClipboard: @MainActor (String) -> Bool
 
-    /// `newTab.cloudPick`'s answer: Cloud's last folder (`cloudStarted`) and its own agent pick (`cloudAgent`:
-    /// harness, model, effort), each when there is one.
-    nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?, modes: [String: [String: String]]? = nil,
-                                           addedRepos: [AgentPaneLastPicks.AddedRepo]? = nil) -> [String: Any] {
-        var reply: [String: Any] = [:]
-        if let folder { reply["cloudStarted"] = folder }
-        if let modes, !modes.isEmpty { reply["newChatModes"] = modes }
-        if let addedRepos, !addedRepos.isEmpty {
-            reply["addedRepos"] = addedRepos.map { ["fullName": $0.fullName, "private": $0.isPrivate, "at": $0.at] as [String: Any] }
-        }
-        if let agent {
-            var pick: [String: Any] = ["harness": agent.harness]
-            if agent.model != AgentPaneLastPicks.defaultModel { pick["model"] = agent.model }
-            if let effort = agent.effort { pick["effort"] = effort }
-            reply["cloudAgent"] = pick
-        }
-        return reply
-    }
-
     /// The app's clipboard write: replaces the general pasteboard's contents with `text`.
     public static func writeGeneralClipboard(_ text: String) -> Bool {
         NSPasteboard.general.clearContents()
@@ -509,6 +490,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var cloudMachines: AgentPaneCloudMachines? { didSet { cloudMachines?.follow(self) } }
     /// Runs when the account's active team changes (``AgentPaneCloudMachines/publishTeamChange()``): the view tells its page.
     @ObservationIgnored var onCloudTeamChange: (() -> Void)?
+    @ObservationIgnored public var onCloudInference: (@MainActor (AgentPaneInferenceAction) async -> [String: Any])?
     @ObservationIgnored public var onCloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
     @ObservationIgnored public var onIMessage: (@MainActor (AgentPaneIMessageAction) async -> [String: Any])?
     /// Asks the user to confirm a config option that is not free (the view's native sheet).
@@ -598,7 +580,7 @@ public final class AgentPaneModel {
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
         case .cloudEnvironment(let request) where request.action != "update": break
-        case .cloudFolderEnv: break
+        case .cloudFolderEnv, .cloudInference: break
         case .imessage(let action) where action.isPassive: break
         default:
             if let updated = AgentPaneRequest.appendTouchCase(request.touchCaseName, to: touchedBy) {
@@ -702,7 +684,7 @@ public final class AgentPaneModel {
             guard sessionId == nil, let newTab = newTabForPage, let object = newTabReply(newTab, always: true) else { return AgentPaneReply.success() }
             return AgentPaneReply.success(["newTab": object])
         // Cloud's last pick names a folder of this Mac or a repository: a chat on another machine gets none.
-        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes(), addedRepos: addedRepos()))
+        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : AgentPaneLastPicks.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes(), addedRepos: addedRepos()))
         // Another machine's chats are not this Mac's: only a local page's list warms the next page.
         case .newTabWarm(let warm): if !remoteChat { AgentPaneNewTab.warmed = warm }; return AgentPaneReply.success()
         case .newTabInputReady(let token): guard newTab?.inputToken == token else { return Self.unsupported("newTab.inputReady") }; onNewTabInputReady?(token); return AgentPaneReply.success()
@@ -808,6 +790,9 @@ public final class AgentPaneModel {
         case .cloudSignInCancel(let expired): return cancelCloudSignIn(expired: expired)
         // Opens the plan's checkout in the browser on the person's click (one gesture).
         case .cloudPlanSubscribe(let plan): return subscribeToCloudPlan(plan)
+        case .cloudInference(let action):
+            guard let onCloudInference else { return Self.unsupported(action.rawValue) }
+            return await onCloudInference(action)
         // The shared-data consent in the app's own dialog: the view asks and answers (a ticket only on the
         // person's own click of Agree). No view (a pane not on screen): the page draws its own sheet.
         case .cloudInferenceConsent(let ask):

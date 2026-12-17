@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { ChatEvent } from "@cloud-ts/protocol";
@@ -32,7 +33,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-function bridge(app: App, state: string) {
+function bridge(app: App, state: string, debug?: string) {
   const proc = Bun.spawn(["bun", BRIDGE], {
     stdin: "pipe",
     stdout: "pipe",
@@ -43,6 +44,7 @@ function bridge(app: App, state: string) {
       CMUX_CLOUD_V2_URL: app.url,
       CMUX_CLOUD_V2_TOKEN: "tok-test",
       CMUX_CLOUD_V2_AGENT: "echo",
+      ...(debug ? { CMUX_CLOUD_V2_DEBUG: debug } : {}),
       CMUX_CLOUD_V2_STATE: `${dir}/${state}/state`,
       CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
       CMUX_CLOUD_V2_HOST: "off",
@@ -138,6 +140,9 @@ test("a fork of a Cloud chat stays on its parent's machine, in its folder, and i
 
   const fork = await b.peer.request<{ sessionId: string; _meta: Json }>("session/fork", { sessionId: draft.sessionId, cwd: "/tmp", mcpServers: [] });
   expect(fork.sessionId).not.toBe(draft.sessionId);
+  // Neither the old unmarked chat nor its as-yet-unsent fork may relabel the history as shared.
+  for (const sessionId of [draft.sessionId, fork.sessionId])
+    await expect(b.peer.request("session/set_model", { sessionId, modelId: "echo/model-b", _meta: { acpmux: { inferenceMode: "free" } } })).rejects.toThrow("Start a new chat");
   const ran = await b.peer.request<Ran>("session/prompt", { sessionId: fork.sessionId, prompt: [{ type: "text", text: "and then?" }] });
   expect(ran.stopReason).toBe("end_turn");
   expect(machineOf(ran)).toBe(machine);
@@ -171,6 +176,37 @@ test("a fork of a Cloud chat stays on its parent's machine, in its folder, and i
   expect(machineOf(fresh.ran)).not.toBe(machine);
   expect(live(cold).length).toBe(before + 1);
   b2.stop();
+});
+
+test("a protected Cloud fork and a resumed draft cannot share their parent’s context", async () => {
+  const state = "protected-fork";
+  const debug = resolve(dir, "protected-fork.log");
+  let b = bridge(cold, state, debug);
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const parent = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [], _meta: { acpmux: { inferenceMode: "free_zdr" } } });
+    const ran = await b.peer.request<Ran>("session/prompt", { sessionId: parent.sessionId, prompt: [{ type: "text", text: "private context" }] });
+    const source = cold.control.getThread(String(cloud(ran).threadId))!;
+    expect(source.inferenceMode).toBe("free_zdr");
+    const logs = readFileSync(debug, "utf8");
+    expect(logs).toContain("session/prompt");
+    expect(logs).not.toContain("private context");
+    const fork = await b.peer.request<{ sessionId: string }>("session/fork", { sessionId: parent.sessionId, cwd: "/tmp", mcpServers: [] });
+    const share = (sessionId: string) => b.peer.request("session/set_model", { sessionId, modelId: "echo/model-b", _meta: { acpmux: { inferenceMode: "free" } } });
+    await expect(share(fork.sessionId)).rejects.toThrow("Start a new chat");
+    b.stop();
+    b = bridge(cold, state);
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    await b.peer.request("session/load", { sessionId: fork.sessionId, cwd: "/tmp", mcpServers: [] });
+    await expect(share(fork.sessionId)).rejects.toThrow("Start a new chat");
+    await b.peer.request("session/set_model", { sessionId: fork.sessionId, modelId: "echo/model-b" });
+    const child = await b.peer.request<Ran>("session/prompt", { sessionId: fork.sessionId, prompt: [{ type: "text", text: "continue" }] });
+    expect(cold.control.getThread(String(cloud(child).threadId))?.inferenceMode).toBe("free_zdr");
+    await b.peer.request("session/resume", { sessionId: parent.sessionId, cwd: "/tmp", mcpServers: [] });
+    await expect(share(parent.sessionId)).rejects.toThrow("Start a new chat");
+  } finally {
+    b.stop();
+  }
 });
 
 test("the fork's conversation names who said what, keeps the newest when long, and is nothing for an empty chat", () => {

@@ -13,6 +13,7 @@ import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpda
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
+import { Button } from "../../ui/Button";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
@@ -1306,7 +1307,7 @@ function Columns({
   const fastNamed = (row: QuickModel, on: boolean) =>
     on ? true : (runs(row) ? !!fast : !!row.canFast) ? false : undefined;
   const land = (row: QuickModel, next: Shown, byHand = false) => {
-    if (row.disabled) return;
+    if (row.disabled || row.creditsRequired) return;
     const target = next.model;
     // A pick lands a level inline (`inlineEffort`); a settings click on the running model, through the session
     // (or via `onModelEffort` when the session has not reported its live effort option yet).
@@ -1344,7 +1345,7 @@ function Columns({
       } else hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
       return;
     }
-    if (same && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
+    if (same && !row.prepaidZdr && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
     if (next.fast && fastOffFor === keyOf(row)) setFastOffFor(undefined);
     hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
     // Fast switched off on this row before its pick: the chat's own Fast goes off too (a pick never turns it off).
@@ -2322,9 +2323,11 @@ function Columns({
         aria-selected={running}
         aria-disabled={model.disabled ? true : undefined}
         className="acpmux-cols-row"
-        // A row with a note beside its name (the plan's included models): the name keeps one line and the note
-        // takes what is left, cut with an ellipsis (quickModelColumns.css).
+        // Short badges stay beside the name. Privacy and billing notes need a whole line even on a narrow menu.
         data-tagged={model.tag ? "" : undefined}
+        data-inference={
+          model.inferenceMode || model.prepaidZdr || model.creditsRequired || model.tagTitle ? "" : undefined
+        }
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -2644,6 +2647,25 @@ function Columns({
                     }}
                   />
                 </div>
+                {/* Tab from search reaches only the highlighted model's action. Keep it outside the
+                    listbox and remount it if a catalog update changes the target under focus. */}
+                {!locked && hl >= 0 && focus && setting && (focus.prepaidZdr || focus.creditsRequired) && (
+                  <Button
+                    key={focusKey}
+                    bare
+                    type="button"
+                    className="acpmux-cols-credits"
+                    disabled={focusOff}
+                    onClick={() => {
+                      // Payment is a single explicit pick, never part of the pending row or effort.
+                      const model = { ...focus, effort: setting.effort, fast: fastNamed(focus, setting.fast) };
+                      const setup = query && menu.search ? menu.search.pick(model, true) : families.onPick(model, true);
+                      if (!setup) close();
+                    }}
+                  >
+                    {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")} · {focus.name}
+                  </Button>
+                )}
                 <div className="acpmux-cols-strips">
                   <hr className="acpmux-cols-sep" />
                 </div>
@@ -2814,7 +2836,10 @@ function Columns({
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
                           {shown.setUp
-                            ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+                            ? t("harnesses.notInstalledNamed", {
+                                agent:
+                                  shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                              })
                             : shownAwaitsSignIn
                               ? t("picker.signInToUse", { harness: shownTab?.name ?? shown.name })
                               : (shownNote ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
@@ -2824,7 +2849,9 @@ function Columns({
                     {!query && shown?.note && rows.length > 0 && shown.setUp && (
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
-                          {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+                          {t("harnesses.notInstalledNamed", {
+                            agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                          })}
                         </span>
                       </div>
                     )}
