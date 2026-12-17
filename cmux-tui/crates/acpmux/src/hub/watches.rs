@@ -65,6 +65,23 @@ impl Watch {
 struct Saved {
     watches: BTreeMap<String, Watch>,
     pending: BTreeMap<String, Delivery>,
+    /// Peers a watcher session has been told are offline: watcher session -> peer -> when the
+    /// peer was first seen online again (None while it is offline or flapping). One notice per
+    /// watcher per peer per offline episode, not one per watch per flap.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    peer_notes: BTreeMap<String, BTreeMap<String, Option<u64>>>,
+}
+/// A peer must stay online this long before an offline notice counts as over: a flap shorter
+/// than this is the same episode, so it makes no second notice.
+const PEER_STABLE_MS: u64 = 60_000;
+impl Saved {
+    /// A watcher with no active watch left owes no episode state: a later watch for it starts
+    /// a fresh episode and is told.
+    fn prune_peer_notes(&mut self) {
+        let live: BTreeSet<&String> =
+            self.watches.values().filter(|w| w.active).map(|w| &w.to).collect();
+        self.peer_notes.retain(|to, _| live.contains(to));
+    }
 }
 #[derive(Default)]
 struct Inner {
@@ -235,6 +252,7 @@ impl Watches {
     pub fn remove(&self, id: &str) -> Result<Option<usize>, RpcError> {
         let removed = self.change(|s| {
             s.watches.remove(id)?;
+            s.prune_peer_notes();
             Some(s.pending.values().filter(|d| watch_of(d) == Some(id)).count())
         })?;
         self.timers.notify_one();
@@ -391,9 +409,14 @@ fn commit(
     next: &Watch,
     key: &str,
     lines: Vec<String>,
+    offline_notice: Option<String>,
     resolved: bool,
 ) -> Result<(), RpcError> {
-    if old.cursors == next.cursors && old.offline == next.offline && lines.is_empty() {
+    if old.cursors == next.cursors
+        && old.offline == next.offline
+        && lines.is_empty()
+        && offline_notice.is_none()
+    {
         return Ok(());
     }
     hub.watches.change(|saved| {
@@ -421,10 +444,38 @@ fn commit(
         if resolved {
             w.active = false;
         }
+        let mut lines = lines;
+        if let (Some(notice), Some((peer, _))) = (&offline_notice, key.split_once('/')) {
+            let now = crate::store::now_ms();
+            let notes = saved.peer_notes.entry(w.to.clone()).or_default();
+            let new_episode = match notes.get(peer) {
+                None => true,
+                Some(None) => false,
+                Some(Some(back)) => now.saturating_sub(*back) >= PEER_STABLE_MS,
+            };
+            notes.insert(peer.into(), None);
+            if new_episode {
+                lines.push(notice.clone());
+            }
+        }
         if !lines.is_empty() {
             let id = uuid::Uuid::now_v7().to_string();
             let text = format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"));
             saved.pending.insert(id.clone(), timers::delivery(w, id, text, resolved));
+        }
+        saved.prune_peer_notes();
+    })
+}
+/// The peer answered for one of watch `id`'s sources: stamp when it was first seen back, so the
+/// next drop at least `PEER_STABLE_MS` later is a new episode (`commit`) and a flap inside the
+/// window is the same one. No message: a quiet peer never pages again, so any "back online" line
+/// would depend on a read that may not come. One change under one lock, so no race with a drop.
+fn note_online(hub: &Hub, id: &str, peer: &str) -> Result<(), RpcError> {
+    let now = crate::store::now_ms();
+    hub.watches.change(|saved| {
+        let Some(w) = saved.watches.get(id).filter(|w| w.active) else { return };
+        if let Some(back) = saved.peer_notes.get_mut(&w.to).and_then(|n| n.get_mut(peer)) {
+            back.get_or_insert(now);
         }
     })
 }
@@ -455,9 +506,10 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
                 &old,
                 &next,
                 key,
-                vec![format!(
+                Vec::new(),
+                Some(format!(
                     "Peer {peer} is offline; this does not resolve the watch. Run acpmux machine doctor {peer} --json."
-                )],
+                )),
                 false,
             )?;
         }
@@ -465,10 +517,11 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     }
     if let Some((peer, _)) = key.split_once('/') {
         next.offline.remove(peer);
+        note_online(hub, id, peer)?;
     }
     let (rows, more) = watch_events::collect(hub, &mut next, key).await?;
     let resolved = !rows.is_empty();
-    commit(hub, &old, &next, key, rows, resolved)?;
+    commit(hub, &old, &next, key, rows, None, resolved)?;
     Ok(more && !resolved)
 }
 // Called before local deletion too: no peer I/O can delay saving an owed wake.
