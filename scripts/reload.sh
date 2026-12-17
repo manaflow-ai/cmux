@@ -1850,6 +1850,8 @@ exec >>"$RELOAD_LOG" 2>&1
 RELOAD_LOG_CAP_BYTES=$(( ${CMUX_RELOAD_LOG_CAP_MB:-1024} * 1048576 ))
 RELOAD_LOG_WATCHER_PID=
 (
+  # A sleep can outlive this shell and keep callers waiting for pipe EOF.
+  exec 3>&- 4>&-
   while kill -0 "$$" 2>/dev/null; do
     sleep 5
     size=$(stat -f %z "$RELOAD_LOG" 2>/dev/null || stat -c %s "$RELOAD_LOG" 2>/dev/null || echo 0)
