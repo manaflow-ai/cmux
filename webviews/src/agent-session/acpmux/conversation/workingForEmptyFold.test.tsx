@@ -63,7 +63,7 @@ test("a running header without a fold has no disclosure control", () => {
 });
 
 test("a completed fold with work still shows the chevron and toggles", () => {
-  const doc = draw({ ...running, foldOpen: false }, () => {});
+  const doc = draw({ ...running, foldOpen: false });
   const toggle = doc.querySelector<HTMLButtonElement>(".cv-worked__toggle")!;
   expect(toggle.disabled).toBe(false);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");

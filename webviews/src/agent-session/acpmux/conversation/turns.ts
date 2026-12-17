@@ -2683,13 +2683,7 @@ function shapeTurn(
       ? shapedLiveTurn(
           user,
           turn,
-          [
-            clockOffset,
-            trayAgents,
-            turnStartedAtMs,
-            turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user),
-            expanded.has(`${WORKED}-${user.id}`),
-          ],
+          [clockOffset, trayAgents, turnStartedAtMs, turnFoldStyle(agentFamily).conclusion && isAgentPrompt(user)],
           drawnTurn(expanded, live),
         )
       : last
@@ -4506,12 +4500,7 @@ function steeredLiveTurn(
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
-    ...shapedLiveTurn(
-      steer,
-      rows.slice(resumes),
-      [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
-      drawnTurn(expanded, true),
-    ),
+    ...shapedLiveTurn(steer, rows.slice(resumes), [clockOffset, trayAgents, sentAt, false], drawnTurn(expanded, true)),
   ];
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.
