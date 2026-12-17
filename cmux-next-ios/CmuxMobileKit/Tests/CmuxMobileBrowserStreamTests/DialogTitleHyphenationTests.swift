@@ -11,18 +11,19 @@ import UIKit
 
     @Test func keepsTheTitleAndJoinsOnlyLetters() {
         let joined = StreamedDialogTitle.unhyphenated(Self.origin)
-        #expect(joined.replacingOccurrences(of: "\u{2060}", with: "") == Self.origin)
+        #expect(joined.replacingOccurrences(of: "\u{2060}", with: "").replacingOccurrences(of: "\u{200B}", with: "") == Self.origin)
         #expect(joined.contains("e\u{2060}x\u{2060}a\u{2060}m\u{2060}p\u{2060}l\u{2060}e"))
         #expect(!joined.contains("\u{2060}."))
+        #expect(joined.contains(".\u{200B}t\u{2060}e\u{2060}s\u{2060}t"))
         #expect(!joined.contains("/\u{2060}"))
         #expect(StreamedDialogTitle.unhyphenated("") == "")
     }
 
     /// The title laid out in German with hyphenation on, at the alert's title size for the largest standard
-    /// text size, at every width from 160 to 300 pt (a word that fits a line): the plain origin ends a line inside a word at some
+    /// text size, at every width from 160 to 420 pt (a word that fits a line): the plain origin ends a line inside a word at some
     /// width (the bug), the joined one at none.
     @Test func germanLayoutBreaksTheOriginOnlyAtItsOwnMarks() {
-        let widths = stride(from: CGFloat(160), through: 300, by: 4)
+        let widths = stride(from: CGFloat(160), through: 420, by: 4)
         let plain = widths.flatMap { Self.lineEnds(Self.origin, width: $0) }
         #expect(plain.contains { !StreamedDialogTitle.breaks.contains($0) }, "the control lost its mid-word break: \(plain)")
         let joined = StreamedDialogTitle.unhyphenated(Self.origin)
@@ -53,7 +54,7 @@ import UIKit
             let range = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
             guard NSMaxRange(range) < characters.count else { return }
             var index = NSMaxRange(range) - 1
-            while index > range.location, characters[index] == 0x20 || characters[index] == 0x2060 { index -= 1 }
+            while index > range.location, characters[index] == 0x20 || characters[index] == 0x2060 || characters[index] == 0x200B { index -= 1 }
             ends.append(Character(UnicodeScalar(characters[index])!))
         }
         return ends
