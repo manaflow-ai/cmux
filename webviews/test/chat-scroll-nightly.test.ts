@@ -16,7 +16,7 @@
 //   (support/upwardAnchorTrace.ts), no frame shows a blank band, no row on screen is drawn faded or
 //   animating in, the scrollbar's thumb never moves down while the reader goes up, and the wheel's
 //   whole distance is applied. (A row's hover controls fading as rows pass under the resting pointer
-//   are counted apart, not failed: whether they hold still while the wheel moves is a design-propose call.)
+//   are counted apart, not failed: whether they hold still while the wheel moves is Leo's call.)
 // - Jump to latest (2026-10-28 "when I scroll up, I don't want to see that like, jump to
 //   bottom button be jumping around jittering and flickering like that"): once it shows it shows
 //   for good, its box never moves and its opacity never falls.
@@ -216,7 +216,7 @@ await requireBrowserLane("chat-scroll-nightly.test.ts", async () => {
             const liveRow = rowSeq(id) > runningPrompt;
             // A row's hover controls (a prompt's actions, a turn's time and actions) fade with the
             // pointer, which rests over the chat as the rows pass under it: reported apart (`hover`),
-            // pending a design-propose call on holding them still while the wheel moves.
+            // pending Leo's call on holding them still while the wheel moves.
             const HOVER =
               ".cv-user__actions, .cv-received-actions, .cv-received__hover, .cv-reply-actions, .cv-turn-actions, .cv-turn-time, .cv-command__ok, .cv-command__time";
             const named = (animation: Animation) => {

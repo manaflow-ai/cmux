@@ -70,8 +70,8 @@ export const AGENT_TOOLS_PROFILE = "/etc/profile.d/cmux-agent-tools.sh";
 /**
  * First on the computer-use driver's PATH: `sudo`, `apt`, `apt-get`, `ffmpeg` and `ffprobe` that
  * refuse. cmux-cua's install_ffmpeg tool runs `sudo -n apt-get install -y ffmpeg` from the driver;
- * role cua-video (screen recording by the driver) stays off on every machine until a PR records the legal
- * decision (coordinator legal rule, 2026-10-07). The image itself carries ffmpeg for people's own media
+ * role cua-video (screen recording by the driver) stays off on every machine until Lawrence decides
+ * (coordinator legal rule, 2026-10-07). The image itself carries ffmpeg for people's own media
  * (images/cmux-vm/graduated.json, Leo 2026-11-25), so the driver finds refusing ffmpeg and ffprobe
  * first instead. The unit also sets NoNewPrivileges, so no setuid program works there.
  */

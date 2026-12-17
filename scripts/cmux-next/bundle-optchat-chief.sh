@@ -64,7 +64,7 @@ echo "bundled optchat-chief from $src"
 # it never shadows the user's `codex` on a PATH that holds Resources/bin.
 # DEV builds only for now: a Release (nightly) build needs the helper signing
 # to reach bin/chief-codex/ first, and shipping the private fork in a public
-# release is an open licensing decision, its own pull request. A missing copy is a warning: the Chief then
+# release is Lawrence's decision. A missing copy is a warning: the Chief then
 # runs the PATH codex.
 if [[ "${CONFIGURATION:-Debug}" != Release* ]]; then
   if codex_dir="$("$repo_root/scripts/cmux-next/fetch-chief-codex.sh" 2>&1)" && [[ -d "$codex_dir" ]]; then

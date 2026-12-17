@@ -146,7 +146,7 @@ Plan (failing test first where a test is possible):
 5. WebKit: hybrid comes with build plan step 5 (authorization) and the D1 measurement; nothing hybrid-specific to build before that.
 6. Agents never complete a hybrid ceremony: the agent lease `refuse` mode (3.5, fork `cmux_tab_set_webauthn_mode`) rides cmux.18 with the other fork changes, never cmux.17.
 
-Manual steps (when the cmux.17 build is ready; needs a person at cmux-lawrence-2 or on Screen Sharing, with an iPhone that has Bluetooth on):
+Manual steps for Lawrence (when the cmux.17 build is ready; needs him at cmux-lawrence-2 or on Screen Sharing, with an iPhone that has Bluetooth on):
 1. Open the tagged build the agent names (a CEF tab).
 2. Go to https://webauthn.io, type a new username, open Advanced Settings, set Authenticator Type to "Cross-platform", click Register.
 3. Expect Chromium's sheet with a QR code. If macOS asks "cmux would like to use Bluetooth", click Allow.
@@ -179,7 +179,7 @@ Checked 2026-10-02 from the installed apps (no secrets read):
 7. **Settings, `browser.passkeys.status`, page-info line, refusal prototypes.**
 8. **Signing guards (K3, K5).** Certificate-in-profile check and a notarized launch smoke in the release pipeline.
 
-## 6. Open decisions (recommendations are the defaults)
+## 6. Decisions for Lawrence
 
 - **D1. WebKit path.** (a) WebKit's own WebAuthn with entitlement + authorization, measured first; bridge only for what fails. (b) Port a full native bridge now. **Recommended: (a).** The legacy bridge caused K7-K10 and K15 by reimplementing what WebKit and AuthenticationServices do; the measurement takes one signed nightly.
 - **D2. Chromium's WebAuthn dialog in CEF panes.** (a) Keep Chromium's dialog as is (blue, Google strings, full feature set at no cost). (b) Restyle it in the fork (colors, strings, no Google branding). (c) A fork hook that hands dialog state to a native cmux sheet. **Recommended: (a) now, prototype (b) behind a Debug switch.** (c) re-implements Chromium's ~20 dialog states (PIN, reset, QR, BLE off, too many attempts) and repeats K8-class bugs.
@@ -192,7 +192,7 @@ Checked 2026-10-02 from the installed apps (no secrets read):
 
 `tests/passkeys/rp/index.html` (run with `node tests/passkeys/run.mjs`; `--serve` for a person in a cmux pane, `--cdp` for an existing Chromium) runs these in order and reports one JSON object per scenario: `create-platform`, `get-discoverable`, `get-allow-list`, `get-large-challenge` (K12), `get-no-user-handle` (K11), `abort-conditional-then-modal` (K15), `abort-modal` (K15), `prf-create-get`, `large-blob`, `cred-props`, `client-capabilities`, `cross-origin-iframe-denied`, `cross-origin-iframe-allowed`, `transports-hybrid-only` and `transports-internal-hybrid` (K8, reported for the manual check), `user-id-too-long` (expect `TypeError`), `insecure-rp-id` (expect `SecurityError`), `opaque-origin-iframe-uvpa` and `sandboxed-iframe-create` (R122: a sandboxed frame without `allow-same-origin` gets a rejection and the browser stays up). The page checks what a browser must produce (clientDataJSON type, origin, challenge echo, crossOrigin, flags, extension outputs); it does not verify signatures, which no browser bug in section 1 involved.
 
-## 8. Manual checks (UNVERIFIED until done; signed cmux-next nightly)
+## 8. Manual checks for Lawrence (UNVERIFIED until done; signed cmux-next nightly)
 
 Each in a CEF tab and in a WebKit tab (New WebKit Tab from the palette):
 

@@ -135,20 +135,20 @@ Phase A (team-vm-spike.md): every capability passes through the JuiceFS mount, a
 
 Requirement for lane 10 (app supervisor): `CMUX_APP_HOST` on the team VM is the per-instance metadata instance id, never a value that a cloned image shares (Tasks lead, epoch fence).
 
-## 6. What the account owners must create (cancelled for the zero-loss tier: the DO journal needs no new database or bucket; R2 segments go to the existing backend bucket binding chosen by the backend lead) (exact commands go to main, not run by this lane)
+## 6. What Lawrence must create (cancelled for the zero-loss tier: the DO journal needs no new database or bucket; R2 segments go to the existing backend bucket binding chosen by the backend lead) (exact commands go to main, not run by this lane)
 
 1. PlanetScale database `cmux-teamfs` (D35), org `cmux`, region `us-west` (same as `cmux-next`): production branch `main` highly available (`PS-5-AWS-ARM`, 2 replicas, about $15 per month by `pscale size cluster list`), branches `staging` and `development` at the default development size. One admin role per branch for the control plane, written to `~/.secrets/cmux-teamfs-planetscale-<branch>.env` without printing. Commands: `.cmux-scratch/nx-worker/team-vm/lawrence-create-teamfs.md`.
 2. R2 buckets `cmux-teamfs-development`, `cmux-teamfs-staging`, `cmux-teamfs-production` (location hint `wnam`) and the audit bucket lock rule, plus an API token that can mint temporary credentials for those buckets. Same file.
 3. Later (S12, not needed now): Fly.io app for the gate in region `sjc` with a dedicated IPv4 and IPv6 and the DNS name `ssh.cmux.dev`. Commands come with S12.
 
-## 7. Open items and decisions (through main)
+## 7. Open items and decisions for Lawrence (through main)
 
 - O1 ANSWERED YES (2026-10-03) and verified in the spike: prefix-scoped R2 temporary credentials minted by `TeamVmDO` plus one Postgres role per team schema, because a shared environment key lets one team VM read every team's files. Alternative: one R2 bucket per team (simple isolation, but bucket count limits per account and more provisioning).
 - O2 moot: `cmux-teamfs` is not needed after the D36 decision and the DO journal choice.
 - O3 for the server lane, not Lawrence yet: team app Postgres on local disk is not zero-loss. Tasks avoids it (op log). Other team apps that need zero loss must write their durable state through the app data directory or `cmux app data commit` (server.md 7). To be stated in the app platform docs.
 - O4: R2 object versioning. The spec names it as the second line. The spike checks what the bucket supports; if versioning is not available, the second line is bucket lock rules on the audit prefix plus Freestyle snapshots.
 - DO migration tag for `TeamVmDO`: v13 (assigned by the worker, recorded by the backend lead).
-- O5 DECISION (through main): the zero-loss promise under D36. Files written through cmux ops and the Tasks log are zero-loss; plain-tool edits have a recovery point of seconds.
+- O5 DECISION (to Lawrence through main): the zero-loss promise under D36. Files written through cmux ops and the Tasks log are zero-loss; plain-tool edits have a recovery point of seconds.
 
 ## 8. Risks
 

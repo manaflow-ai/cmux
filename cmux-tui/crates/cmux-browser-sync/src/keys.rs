@@ -5,9 +5,8 @@
 //! (salt: both public keys; info: the label, profile id and key version), and ChaCha20-Poly1305 over the profile key
 //! with the same fields as associated data. So a wrap made for one profile or version never opens as another.
 //!
-//! Server escrow is an open irreversible decision (RFD item [irreversible] 2) and is a switch here:
-//! [`EscrowPolicy::None`] (the default) refuses to wrap to an escrow key at all; [`EscrowPolicy::Server`]
-//! adds one more wrap to the server's public key.
+//! Server escrow is Leo's decision ([irreversible] 2) and is a switch here: [`EscrowPolicy::None`] (the default)
+//! refuses to wrap to an escrow key at all; [`EscrowPolicy::Server`] adds one more wrap to the server's public key.
 
 use anyhow::{Context as _, anyhow, bail, ensure};
 use base64::Engine as _;
@@ -28,8 +27,8 @@ pub(crate) fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(bytes)
 }
 
-/// Whether the server may hold an escrowed copy of each profile key. An open irreversible decision
-/// (RFD 0125 [irreversible] 2); until a PR records it, it is `None`.
+/// Whether the server may hold an escrowed copy of each profile key. Leo rules on it (RFD 0125 [irreversible] 2);
+/// until then it is `None`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum EscrowPolicy {
     /// No escrow: losing every device and the recovery key loses the synced data.

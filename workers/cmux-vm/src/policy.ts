@@ -12,7 +12,7 @@
  * The manaflow-team flag (cx-b4h.16): production tenants listed in
  * MANAFLOW_TEAM_TENANT_IDS may create without billing during the internal phase.
  * They stay product tenants (no dev/test idle cap). Who pays after the internal
- * phase is an open billing decision, changed here in its own PR.
+ * phase is Lawrence's decision.
  *
  * Entitled services (CMUX_VM_ENTITLED_SERVICE_IDS): a request made with one of
  * these service keys (CMUX_VM_SERVICE_KEYS ids) is entitled for the team it

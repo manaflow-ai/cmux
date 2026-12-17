@@ -126,7 +126,7 @@ palette linear grouping (Aziz 59564e6e), WebKit title coalesce (Aziz ff167aa9).
 | F13 | Codebase health: god target CmuxNextApp 141,651 lines, 152 singletons, 162 broadcast observers, 290 assumeIsolated, Debug-only perf counters | text search counts | PL-arch (architecture-refactor-DESIGN.md), PL-guardrails (pre-push ratchet, OWNERS.md, perf-hot markers, codebase-health.md) | now |
 | F9 | Lag regressions land unseen: timings only warn, fleet minis have no lit display (frame checks skipped) | perf-gate.py header | Lawrence: no CI gate on push or nightly; a scheduled cron perf run (perf budgets + STRESS) opens one regression issue (PL-perf-cron) | landed: `cmux-next-perf-budgets.yml` is now the perf cron (`scripts/cmux-next/perf-cron.py`), one part per 20-min tick on idle cmux20-bench time, issue "cmux-next perf regression" |
 
-User data: Lawrence 2026-10-23: opt-in hang reports from nightly users, private data removed (PL-telemetry, hang-reports-DESIGN.md; privacy policy text needs legal review).
+User data: Lawrence 2026-10-23: opt-in hang reports from nightly users, private data removed (PL-telemetry, hang-reports-DESIGN.md; privacy policy text needs Lawrence).
 
 Process (Lawrence 2026-10-23): every agent session's landed code is reviewed twice by independent review agents, with fixes landed after each review; at the end one agent tests everything on live Macs on every supported macOS (14, 15, 26, 27). The remaining basic problems run as workflow cmux-next-basic-problems (pages cost, idle wakeups, O(all) per event incl. Cmd-Tab, hidden memory, launch, create on the key, scrolling, shell integration, then a completeness critic and a second round).
 

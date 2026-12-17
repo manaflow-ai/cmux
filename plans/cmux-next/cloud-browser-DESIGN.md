@@ -309,7 +309,7 @@ until a second region exists.
 
 Changes to these four points must keep a VM subagent able to start, drive and hand off the browser.
 
-## 5. Open questions (the lane answers them; defaults below stand)
+## 5. Open questions for Lawrence
 
 1. Freestyle account: this prototype used the HQ key (`freestyle-beta.env`). Tenant cloud browsers
    must go through the tenant VM API (prod key on the server). Confirm that is the product path.

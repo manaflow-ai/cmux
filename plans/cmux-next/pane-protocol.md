@@ -1,6 +1,6 @@
 # Pane protocol: one typed, engine-neutral, forkable protocol (draft v0)
 
-Status: draft. Local until the first code lands with it.
+Status: draft for Leo and the coordinator. Local until the first code lands with it.
 Owner: lawrence/cmuxterm-hq-48. Decisions recorded 2026-10-04 by Lawrence: schemars is the
 schema source, one catalog for panes and apps, the first slice proves the whole path.
 

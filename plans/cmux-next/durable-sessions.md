@@ -250,7 +250,7 @@ PTY hosts already negotiate versions. Add:
 | UP | app restarts stale daemon and acpmux after an update (section 3) | Swift | tagged build, debug socket + `debug.window_snapshot` on a fleet host |
 | P2 | previous-build PTY adoption test in hosted verify | cmux-tui + workflow | hosted run |
 
-Wire and session-format changes for the acpmux lane (section 2): new optional `_acpmux/shutdown`
+Wire and session-format changes for Leo's coordinator (section 2): new optional `_acpmux/shutdown`
 param `endAgents`; new event kinds `host_adopted`, `host_detached`, `host_unadoptable`, `dequeued`;
 `permission_request.agentRequestId`; session summary field `host`; status no longer forced to `idle`
 on restart. All additive; no record removed or renamed.

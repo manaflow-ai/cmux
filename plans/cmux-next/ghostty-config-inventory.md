@@ -12,7 +12,7 @@ them). **Mac app**: respected, overridden (a cmux.json value replaces it), parti
 n/a-mirror (the session host owns it), n/a-embedder. **Session host**: the cmux-tui daemon that owns
 the PTY and the canonical libghostty-vt terminal. **Plan**: ok, fix (applies to an embedder and is
 not honored), precedence (cmux.json overlaps; the design moves it into the `ghostty` layer),
-decide (cmux has its own concept; the Ghostty config lane picks apply or supersede), n/a (GTK, Linux desktop,
+decide (cmux has its own concept; Lawrence picks apply or supersede), n/a (GTK, Linux desktop,
 Ghostty.app identity or updater).
 
 Totals: 210 keys. ok 89, fix 56 (+4 Linux cgroup keys on a Linux host), precedence 5, decide 22, n/a 34.

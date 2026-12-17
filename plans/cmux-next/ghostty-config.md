@@ -82,7 +82,7 @@ Ghostty default keybinds. This extends K-T1 to every chord.
 Every Ghostty apprt action routes to the cmux action catalog (fill the 22 undecoded and 7 nil
 routes); `global:` keybinds register a system hotkey.
 
-## Open decisions (the Ghostty config lane decides; recommendations are the defaults)
+## Decisions for Lawrence (via the coordinator)
 
 1. The 22 `decide` keys where cmux has its own concept (titlebar style, window buttons, window
    decoration, quick terminal, new-tab position, ...): apply them, or report them as superseded

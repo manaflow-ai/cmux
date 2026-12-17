@@ -367,7 +367,7 @@ Per stream: `confirmed {state, seq}`, loaded rows, `pending` intents (ordered), 
   itself has no network, because ConversationDO dedupes by `client_msg_id` and a message is an
   append (no invariant can be broken by sending it later). The bubble shows "Waiting for network",
   and the intent TTL (24 h) still applies. This matches what people expect from Messages and what
-  cnx's Chief outbox already does, but it relaxes U5, so it is an open decision (the default in section 16 stands).
+  cnx's Chief outbox already does, but it relaxes U5, so Lawrence decides.
 - Taken exception, the Mac Chief mailbox (user request 2026-10-21, "handle the case if my macbook
   is offline"; cmux-prompts logs/iphone-chief-DESIGN.md): `conversation.message.send` on a host's
   `host:<h>/chief` stream with the host offline is kept by HostDO (one entry per idempotency key,
@@ -761,10 +761,10 @@ Mac, one terminal T running `top`), the phone build signed in as U, Chief C with
 
 Pass = every step holds on 3 consecutive runs; the stream heads match; no duplicate messages.
 
-## 16. Open decisions
+## 16. Decisions for Lawrence
 
 Status 2026-10-19 (coordinator): every item below uses its recommendation as the default.
-Default; a PR can override it. The coordinator reports an override to this lane.
+Default, Lawrence can override. The coordinator reports an override to this lane.
 
 | Item | Default in force |
 | --- | --- |

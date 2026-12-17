@@ -108,8 +108,8 @@ for the current classic release and one older release; one Intel classic run sho
    else changes. The file is frozen (`FREEZE: cmux.xcodeproj/project.pbxproj token=none` in the
    coordinator's WINDOW, `~/fun/cmuxterm-hq/.cmux-scratch/nx-coordinator/WINDOW`; `prepush-gate.py`
    enforces it). Only Chief (the coordinator) grants a slot: it writes a token on that line, the commit
-   carries `Freeze-Token: <token>`, and the line goes back to `none` after the push. (On 2026-10-20 a slot
-   was ordered directly.)
+   carries `Freeze-Token: <token>`, and the line goes back to `none` after the push. Lawrence can order a
+   slot directly (as on 2026-10-20).
 2. Pin the final classic item (only if the cmux-next floor rises above 14.0):
    `skills/cmux-release/references/cmux-next-update-floor.md`.
 3. Decide the release tag (`v1.0.0`) and changelog (`/release` flow on feat-cmux-next).

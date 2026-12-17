@@ -242,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"::warning title=No real capture::This changes native app UI ({', '.join(tours)}) and the description "
           "has no real capture. Paste what `cmux-ci capture` prints (a fleet build on a capture mini, light "
           "and dark, text-checked), add the media-tour label, or write `No capture: <why>`. This does not "
-          "block the land: the pull request's dev build lets anyone try it.")
+          "block the land: Leo tries the build himself.")
     print("Native UI paths:\n" + "\n".join("  " + p for p in paths if path_map.tours_for_path(p)
                                            and not TEST_PATH.search(p))[:4000])
     print("Capture with (cmux-ci capture --list-states lists scenes and tours):\n" + commands)

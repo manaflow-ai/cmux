@@ -15,7 +15,7 @@
     },
     {
       "name": "floating",
-      "for": "anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, the pending popup-corner call, a design-propose run; flip `row.radius` to `control.radius` here)",
+      "for": "anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, Leo's pending popup-corner call; flip `row.radius` to `control.radius` here)",
       "inset": "space.1",
       "minHeight": "row.height + 2 * self.inset",
       "radius": "min(row.radius + self.inset, floor4(self.minHeight / 3))"

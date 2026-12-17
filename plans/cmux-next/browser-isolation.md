@@ -2,7 +2,7 @@
 
 Written 2026-09-30 by the crash-isolation agent. User request: a crashed browser tab must not crash the rest of the app, and reload must recover it. Goal: no single failure in a page, a Chromium process, an extension, the daemon connection or a UI component takes the app down, and every failure has a working recovery.
 
-## Decisions (recommendations are the defaults)
+## Decisions for Lawrence
 
 1. **Out-of-process CEF browser process: not now.** The spike (below) shows the pixel path works (a `CALayerHost` of a helper's `CAContext` renders in our window, clipped by our rounded corners, with no extra frame), but Chrome style keeps every Views window (extension popups, permission bubbles, DevTools, file pickers, drag sources) and the page's text input and accessibility in the browser process. Moving that process out needs Chromium's remote_cocoa "app shim" split in the fork, weeks of fork work, and it regresses IME, VoiceOver and focus until each is bridged. Recommendation: keep CEF in process, harden it (done here), and revisit when the fork has a remote_cocoa host mode. Say if you want the fork project started.
 2. **SIGPIPE is ignored process-wide** at launch (`CmuxNextApp.main`), as Chromium does. Children get the default back (Foundation `Process` and Chromium reset it; the one `forkpty` site resets it). Say if you prefer per-socket protection only (it is also in place).

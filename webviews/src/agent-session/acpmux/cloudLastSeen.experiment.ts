@@ -4,7 +4,7 @@ import { defineExperiment } from "../../experiments/experiment";
 /// How the machine list draws the account's Cloud machines while they are the list kept from the last
 /// launch (cloudMachines.ts `lastSeenAt`: the app's cold start, before its first fresh read lands).
 /// EnvironmentPicker `lastSeenLook`; compare the arms in the gallery's
-/// `agent-pane.new-tab-machine-menu-last-seen`. Picking one is a design proposal (design-propose) in its own PR.
+/// `agent-pane.new-tab-machine-menu-last-seen`. Leo picks one (taste call).
 export const cloudLastSeenLook = defineExperiment({
   id: "cloud-last-seen-look",
   title: "Cloud machines last seen",

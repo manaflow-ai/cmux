@@ -74,7 +74,7 @@ App: `PaidPlanUpgrade` (CmuxNextApp/Billing): `start(plan:source:fallback:)` ret
 3. App `PaidPlanUpgrade` and its wiring into the four paywalls; `billing.checkout` sends `cmux_scheme`.
 4. App `PaidPlanOnboarding` and its sidebar card; refresh on activation while an upgrade is pending.
 
-## 5. Needs the Stripe account owner
+## 5. Needs Lawrence
 
 - Final prices and included amounts (catalog 5/20/100/20 vs proposal 3/25/100/25).
 - Live Stripe keys and real charges (code refuses live keys).

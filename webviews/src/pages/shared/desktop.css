@@ -267,7 +267,7 @@ body {
   /* row: a menu or list row's highlight, inside a floating surface's inset */
   --role-row-height: var(--ds-control-row); /* 28px */
   --role-row-radius: var(--ds-radius-sm); /* 4px */
-  /* floating: anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, the pending popup-corner call, a design-propose run; flip `row.radius` to `control.radius` here) */
+  /* floating: anything that floats over the page: one corner, one inset (the brief's control corner + inset is 12, Leo's pending popup-corner call; flip `row.radius` to `control.radius` here) */
   --role-floating-inset: var(--ds-space-1); /* 4px */
   --role-floating-min-height: calc(var(--role-row-height) + (2 * var(--role-floating-inset))); /* 36px */
   --role-floating-radius: min(var(--role-row-radius) + var(--role-floating-inset), round(down, var(--role-floating-min-height) / 3, 4px)); /* 8px */

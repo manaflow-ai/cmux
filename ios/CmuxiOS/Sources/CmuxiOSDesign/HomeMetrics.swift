@@ -14,7 +14,7 @@ public enum HomeMetrics {
     public static let composerMinHeight: CGFloat = 36
 }
 
-/// List density prototypes (DEV switch). A design-propose run picks one.
+/// List density prototypes (DEV switch). Lawrence picks one.
 public enum HomeListDensity: String, CaseIterable, Sendable {
     /// Two-line preview, 52 pt avatar (the familiar chat list).
     case comfortable

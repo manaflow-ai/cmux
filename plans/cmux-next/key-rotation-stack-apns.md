@@ -36,7 +36,7 @@ Revoking an APNs key stops every consumer that still uses that key id, in every 
 
 S0 (read-only, Lawrence or an agent with dashboard access): in the Stack dashboard for the production project, list the key sets with their descriptions and creation dates. Record which set holds the current server key and which holds the shipped publishable key `pck_kzj80…`. If they are one set (expected: the exposed "prod" set), the revoke in S6 waits for S7.
 
-S1 (needs the Stack Auth account owner: create): create a new key set with a secret server key and a publishable client key (web needs one while `main` web still requires it). Store both values only in `~/.secrets/stack-prod-<date>.env` (mode 0600).
+S1 (needs Lawrence: create): create a new key set with a secret server key and a publishable client key (web needs one while `main` web still requires it). Store both values only in `~/.secrets/stack-prod-<date>.env` (mode 0600).
 
 S2: update the consumers in this order, each from the secrets file through stdin, never argv:
 1. Vercel Production `STACK_SECRET_SERVER_KEY` and `NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY` (type Sensitive for the server key). Redeploy the current production deployment (`vercel redeploy` of the live deployment, not a new build from a branch).
@@ -61,7 +61,7 @@ S7 (prerequisite for revoking the "prod" set): `main` stops sending the publisha
 
 A0 (read-only): compare `CMUX_APNS_KEY_ID` (Vercel), `APNS_KEY_ID` (`cmux-api`) and the chatmux backend's `APNS_KEY_ID`. In the Apple Developer account (Certificates, Identifiers & Profiles > Keys), confirm the team has a free key slot (Apple limits APNs keys per team).
 
-A1 (needs the Apple Developer account holder: create): create a new key with Apple Push Notifications service enabled; download the `.p8` once into `~/.secrets/apns-<keyid>.p8` (mode 0600); record the key id.
+A1 (needs Lawrence: create): create a new key with Apple Push Notifications service enabled; download the `.p8` once into `~/.secrets/apns-<keyid>.p8` (mode 0600); record the key id.
 
 A2: update each consumer that used the old key id, one at a time: Vercel Production (`CMUX_APNS_KEY_P8` with literal `\n` escapes is accepted, `CMUX_APNS_KEY_ID`) + redeploy; `cmux-api` secrets + deploy; chatmux backend secrets + deploy.
 

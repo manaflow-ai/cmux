@@ -181,5 +181,4 @@ recognition (0–2) and coverage are separate.
 the setting stays hidden and resolves to the default family. What we learned: at 16 px a cat cue on
 a 1.5-unit line either vanishes or reads as a defect. A next round would need a different approach:
 for example one dedicated cat mark (a mascot spot, like Idlesse's footer cat) in place of cues on
-every action, or 2x-only art. That is a taste call for design-propose (cmuxterm-hq
-docs/design/design-propose.md), not more hill climbing on these cues.
+every action, or 2x-only art. That is a taste call for Leo, not more hill climbing on these cues.

@@ -333,7 +333,7 @@ Order: 1 and 3 can run in parallel; 2 after 1; 4 after 3; 5 after 2 and 3; 6 aft
 
 ## 6. Questions
 
-### Open questions: daemon and product
+### For Lawrence
 
 L1. One daemon process for session host, cmux-acp, Home and chief?
 1. Rec: one process, actors as crates, standalone `cmux acp daemon run` kept for tests and non-cmux users.
@@ -363,7 +363,7 @@ L6. Rename scope for acpmux -> cmux-acp?
 1. Rec: everything (crate, binary, bundle, env, home dir, socket, `_acpmux/*` methods, Swift and TS names), with one release of aliases.
 2. Crate, binary and bundle only; env, wire methods and TS names stay.
 
-### For the agent pane and acpmux lanes
+### For Leo's team (agent pane, acpmux)
 
 1. Do you run acpmux outside cmux (standalone users, other hosts)? If yes, the standalone mode stays supported.
 2. Can the hub run as an actor inside the cmux daemon (blocking calls, fixed sleeps, global state, its own tokio runtime)? What breaks?

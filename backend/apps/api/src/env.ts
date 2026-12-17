@@ -610,7 +610,7 @@ export interface WorkerBindings {
   readonly INFERENCE_CF_GATEWAY_ID?: string
   /**
    * Hard cap per team per UTC month for automations (USD, decision A18). Staging and development: "25"
-   * until the value is set on the Worker (Stripe TEST only). Missing = 0 = no metered run may start.
+   * until Lawrence sets the value (Stripe TEST only). Missing = 0 = no metered run may start.
    */
   readonly AUTOMATION_CAP_CEILING_USD?: string
   /** Worker Loader (Dynamic Workers): Tier 1 code automations (code-run.ts). Absent = code runs fail with body.unsupported. */

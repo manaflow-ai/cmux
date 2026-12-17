@@ -1458,7 +1458,7 @@ Enforced (Oct 23, Lawrence: "ensure this will always be true, and future agents 
   `perf-budgets-baseline/`). Run it before and after any sidebar change.
 
 1. Read this note first. A change that alters how the sidebar looks must match the target below, or
-   change this note in the same commit and name who asked for it (a message or ask id).
+   change this note in the same commit and name who asked for it (a Lawrence message id).
 2. Do not take back a look another commit chose in the last week without naming that commit here.
 3. Failing test first, then the fix. Real-app captures from the Mac-mini fleet, before and after.
 4. Land on `feat-cmux-next` (rebase, plain push). Add the commit to the log at the end of this note.
@@ -1629,7 +1629,7 @@ A workspace close removes only the workspace. The daemon close path and remote-c
 
 - Leo 2026-10-24: "why would you fade in opening up a menu? Just open the menu... Every single instance." The group editor opens at final opacity and size without entrance motion; its placement, contents, colors and closing fade/shrink stay unchanged. This intentionally takes back #26400's opening animation. Native motion coverage: `PopupGrowMotionTests`, `PagePopupMotionTests`. Real light/dark app captures remain pending the coordinator's Swift HOLD #26809.
 
-## Target look (the recorded asks win)
+## Target look (Lawrence's words win)
 
 | Part | Target | Source |
 | --- | --- | --- |
@@ -2747,8 +2747,8 @@ Vertical-tabs commits `fa51dcbb9d6` and `7a076d729ac` were reviewed as Sidebar-L
 - 2026-11-09 (a1027, for a590): the Updated card's changes popover gets four Debug looks beside the shipped
   `sections` (Debug Settings `sidebar.updatedCard.notesLook`, `UpdatedNotesLook`, theme slot `updated-notes-look`):
   `digest` (one line per area, opens in place), `chips` (area filter chips), `headline` (top three at full size, then
-  See all changes) and `ledger` (one line per change, area label once). `sections` stays the default until
-  a `design-propose` run (HQ docs/design/design-propose.md) picks. Tests: updated-notes-looks. Sidebar-Look: Lawrence 2026-11-09, "make and show me more versions of this ui".
+  See all changes) and `ledger` (one line per change, area label once). `sections` stays the default until Lawrence
+  picks. Tests: updated-notes-looks. Sidebar-Look: Lawrence 2026-11-09, "make and show me more versions of this ui".
 - 2026-11-10 (cloud-multiplayer): a Cloud machine's workspaces lose their machine header and machine name in the one
   list; each row draws a cloud mark after its name. Sidebar-Look: Cloud rows are top-level rows with a cloud mark
   after the name; no Cloud machine header.
@@ -2763,7 +2763,7 @@ Vertical-tabs commits `fa51dcbb9d6` and `7a076d729ac` were reviewed as Sidebar-L
   toggles; the Codex fills, inks, rows and headings stay. The sidebar's ground is a chrome-layer color: a change to it
   needs Leo's words (`Chrome-Look-OK:`), see the chrome pixel check.
 - 2026-11-11 (#40826, nightly one-click restart): 65a6531739d adds `sidebar.updateCard.layout` (`card`, `compact`,
-  `button`) for the Update Ready card; `card` stays the default, so the shipped look does not change until a `design-propose` run (HQ docs/design/design-propose.md) picks.
+  `button`) for the Update Ready card; `card` stays the default, so the shipped look does not change until Leo picks.
   Gallery: `AARestartToUpdateGalleryTests` (each layout, ready and installing, dark and light). 09f49ddeb6f keeps
   `height(for:)` a one-argument function for its callers: no visual change. Sidebar-Look: Leo 2026-11-10, "the
   nightly automatically downloads and installs/unpacks and you simply click and it restarts with the new version".

@@ -319,7 +319,7 @@ addition) moves the formatter options to `ghostty_formatter_set/get`
 and renames 28 symbols that `cmux-tui/crates/ghostty-vt` calls. The draft of the full merge is fork commit
 `17b8ed38b` (branch `release/cmux-gi-pin-sync-1`, its 11 conflicts resolved, not compiled). When the rename
 compiles, the pin moves to the full merge, F13, F31, F48 and F50 fold away there, and later syncs are merges, not
-picks. Sending a patch to upstream Ghostty is decided patch by patch in its own PR to upstream.
+picks. Sending a patch to upstream Ghostty is Lawrence's call, patch by patch.
 
 ## 4. Resize sync inside Ghostty's renderer
 

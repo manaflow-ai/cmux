@@ -49,7 +49,7 @@ A connection bound to a conversation agent (`conversation-bind`) is refused ever
 with `cloud conversations are refused on a connection bound to a conversation agent`: the lease is
 the human's cloud authority and a bound agent acts only as itself.
 
-DECISION (open; the lane decides and records it here): unbound trusted local connections (any same-uid process, including
+DECISION (open, for Lawrence): unbound trusted local connections (any same-uid process, including
 an agent in a cmux terminal that never called `conversation-bind`) can still use the human's lease,
 set or clear it, and send `origin:"user"`. Options: an app-only capability token issued with the
 lease, a peer-credential check of the app's pid or code signature, or restricting

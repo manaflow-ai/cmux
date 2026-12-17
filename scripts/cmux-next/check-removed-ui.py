@@ -8,8 +8,8 @@ string key) with the `paths` to search. This walks the tracked files under each 
 snapshots and string catalogs are not read: a test may name the element to assert it is gone) and names every
 line where a marker is back.
 
-Bringing one back on purpose: give its row `"restored": "<who>, YYYY-MM-DD: \"...\""` (the ask or the
-design-propose verdict that brings it back) in the same change; that row is then skipped. Adding a row: the pattern must match nothing at the base
+Bringing one back on purpose: give its row `"restored": "Leo, YYYY-MM-DD: \"...\""` (his words asking for it
+back) in the same change; that row is then skipped. Adding a row: the pattern must match nothing at the base
 (`--check-row ID` prints its hits).
 
   python3 -I scripts/cmux-next/check-removed-ui.py [--root DIR] [--list FILE] [--json]
@@ -100,7 +100,7 @@ def main(argv=None):
             print(
                 f"::error file={rel},line={n},title=Removed UI is back: {row['id']}::"
                 f"{row['what']} was removed on Leo's ask ({row['ask']}, {row['date']}: {row['leo']}) by "
-                f"{row['removed_by']}. Remove it again, or add \"restored\": \"<who>, DATE: ...\" (the ask or design-propose verdict) to its row in {LIST}."
+                f"{row['removed_by']}. Remove it again, or add \"restored\": \"Leo, DATE: ...\" to its row in {LIST}."
             )
     if a.json:
         print(json.dumps({"checked": checked, "back": back}))

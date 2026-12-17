@@ -6,7 +6,7 @@ Status: ready for the first signed nightly-next build that contains 1eeaa5bb269 
 helper fixes, Stop Serving). Lane 10. Run on the Mac that will be the server (the Mac mini), never on
 a developer laptop: the fixes change `pmset` power settings.
 
-## Preconditions (check before the server Mac steps)
+## Preconditions (check before you ask Lawrence)
 
 The signed build must contain all three. Without them the steps below stop early:
 - the server stack (cmux-server, cmux-host, process roles; in the window queue): without it the
@@ -33,7 +33,7 @@ Check: `ls "<app>/Contents/Library/LaunchAgents" "<app>/Contents/Library/LaunchD
 `plutil -extract Label raw "<app>/Contents/Library/LaunchAgents/com.cmux.server.plist"` (use that
 label in B.1).
 
-## A. Steps for the server Mac's owner (one time, on the server Mac)
+## A. Steps for Lawrence (one time, on the server Mac)
 
 1. Open the signed cmux next build. Open the command palette and run **Make This Mac a Server**.
    - You see: a server icon (a rack) in the menu bar. If macOS asks, it shows

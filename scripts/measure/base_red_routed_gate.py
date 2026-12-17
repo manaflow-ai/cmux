@@ -17,7 +17,7 @@ Cost: per suite, the median runner-minutes one batch run spent on its jobs (non-
 `actions/runs/RUN/jobs` dumps in --batch-jobs); per landing, the sum over its routed suites; per tier, the mean over a
 sample of landings of that tier x landings/day x the tier's share of the sample.
 
-Measurement only: it changes no routing (a routing change is its own pull request).
+Measurement only: it changes no routing (Leo decides CI-minutes routing).
 
     tools/now json > now.json
     for r in $(gh run list -w cmux-next-post-merge.yml -b feat-cmux-next -L 30 --json databaseId --jq '.[].databaseId'); do

@@ -3743,7 +3743,7 @@ def sidebar_owner_by_commit(repo: Path, base: str, head: str, ack_rev: str | Non
             if not row_kind_named(kind, SIDEBAR_TRAILER.findall(message)):
                 found.append((sha, f"{sha[:11]} {subject[:70]}: adds a new kind of sidebar row (`{kind}`) with no "
                                    "`Sidebar-Look:` quote that names it. A new row ships only when someone asked for "
-                                   "that row: quote their words naming it (`Sidebar-Look: <who> <date> \"<their words>\"`), "
+                                   "that row: quote their words naming it (`Sidebar-Look: Leo <date> \"<his words>\"`), "
                                    f"or leave {', '.join(sorted(SIDEBAR_ROW_KINDS.values()))} as they are."))
     return found
 

@@ -16,7 +16,7 @@
 //
 // Since #53268 a turn's quiet background lines ("Scheduled check", "N background tasks finished") fold into that
 // turn's "Worked for" and draw no line of their own, so they are swept as hidden (HIDDEN), not lit; a line that sits
-// inside a closed "Worked for" is read with it opened. Default picked by Chief, 2026-12-03; a design-propose PR may change it.
+// inside a closed "Worked for" is read with it opened. Default picked by Chief, 2026-12-03, Leo may override.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";

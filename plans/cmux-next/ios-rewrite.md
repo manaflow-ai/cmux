@@ -180,7 +180,7 @@ per conversation; events are coalesced to one UI update per frame.
    API call; a credential-free relaunch must report `session_source: restored`), selected by the
    Info.plist key `CMUXDogfoodReadiness`; the old app keeps the Mac pairing gate.
 3. Delete the old app code listed in section 2 once step 2 passes the auth gate on the phone.
-4. Prototypes for a `design-propose` run (HQ docs/design/design-propose.md) to pick: Home list density (comfortable, compact, stacked) and the
+4. Prototypes for Lawrence to pick: Home list density (comfortable, compact, stacked) and the
    compose/invite flow (inline To: field, invite sheet, contact picker first), behind a DEV switch.
 5. Real backend: a `CloudHomeSource` over `cmux.wire/1` when lane 15 publishes the ops.
 6. Terminals: `TerminalSessionSource` on the lane 12 transport, rendering through ghostty-next.

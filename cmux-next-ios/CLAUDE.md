@@ -254,5 +254,4 @@ land-judge still asks a PR that changes iOS UI code for its case, one of these l
 - `iOS-hold: proven` with a test that fails without the change, the flow working in a simulator or on a
   device, a `## Implications` section, and a review SHIP at the head that confirms them.
 
-A change that flips a default ships behind a flag and flips in its own PR with `iPhone-tested:` evidence
-([cmux-ios skill](../skills/cmux-ios/SKILL.md#lessons-from-reverts-2026-11-27)). Docs (`*.md`) and `cmux-next-ios/verify/` need no case.
+A change that flips a default stays with Leo. Docs (`*.md`) and `cmux-next-ios/verify/` need no case.

@@ -163,7 +163,7 @@ and markdown chunks.
 | `drillKeyAction`, `DRILL_WIDGET_CHORDS` | ours | the drill-down key table, also the app palette picker's reference |
 
 Three widgets are ours, inside the wrapper, because Base UI 1.8 has no primitive for them (flagged
-in the open decisions below): `DrillList` needs a caller-controlled highlight (going up highlights the folder
+for Lawrence below): `DrillList` needs a caller-controlled highlight (going up highlights the folder
 it came from; Base UI Autocomplete highlights only from its own keyboard state and exposes no setter);
 `Listbox` and `ChoiceGroup` because Base UI has no standalone listbox and the native radios are
 already right. Each is the one implementation, with jsdom and real-engine tests.
@@ -249,11 +249,11 @@ Eager JS on open (static import closure), against the bundle committed on feat-c
 Base UI itself (popover, autocomplete, dialog, tooltip, Floating UI) is in lazy chunks; the
 committed `webviews-app` bundle grows by about 190 KB on disk.
 
-### VoiceOver pass (required for the waiver): NOT RUN, needs a person at a GUI Mac
+### VoiceOver pass (required for the waiver): NOT RUN, needs Lawrence
 
 cmux-lawrence-2 is reachable over SSH, but VoiceOver's speech cannot be read without AppleScript
 (banned), and `cua-driver permissions status` there reports Accessibility and Screen Recording
-`unknown` (no verified grant). Steps for whoever runs it at the GUI Mac (cmux-lawrence-2 or a leased cloud Mac):
+`unknown` (no verified grant). Steps for Lawrence, on cmux-lawrence-2:
 
 1. In a checkout of feat-cmux-next: `cd webviews && bun install && bunx vp dev --port 4870`.
 2. Save the host below as `/tmp/wkhost.swift` (it type-checks there with `swiftc -typecheck`) and run
@@ -331,7 +331,7 @@ plus an axe scan, and lands as its own change.
 | 12 | Markdown hover card, link popover, toolbar | AnchoredCard, Popover + Combobox, Toolbar | markdown page owner | done |
 | 13 | Composer pickers, model picker, FileSearch, ProjectChooser, NewTab omnibox, menus, SearchChats | Menu, Combobox, DrillList, Dialog | ACP UI lead (their plan, this file's rules) | |
 
-## Open decisions (the recommended default stands; the lane decides and records the pick here)
+## Decisions for Lawrence
 
 - The axe waiver for Base UI's focus guards (27 WebKit nodes and 12 Chromium nodes per test run).
   It stands only after the VoiceOver pass above; RAC is the fallback if VoiceOver fails.

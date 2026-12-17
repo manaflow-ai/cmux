@@ -10,7 +10,8 @@ can hand to agents without more editing.
 
 ## How reports come in
 
-1. **Home chat (main path).** The tester sends the report to the Chief in Home (text plus images, or a video). The Chief runs the `cmux-bug-triage` skill.
+1. **Home chat (main path).** The tester sends the report to Lawrence; Lawrence forwards it to
+   the Chief in Home (text plus images, or a video). The Chief runs the `cmux-bug-triage` skill.
 2. **CLI.** `skills/cmux-bug-triage/scripts/cmux-bug-triage add --text - --image shot.png --from NAME`.
 3. **Folder.** Drop `report.md` and images in a new subfolder of `~/fun/cmux-bug-inbox`.
 

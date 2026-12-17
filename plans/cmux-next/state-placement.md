@@ -147,7 +147,7 @@ punctuation, keyset) must pass on MySQL.
    now come from MySQL; Postgres still receives writes for 3 more days.
 6. Rollback: switch the bindings back (one deploy); Postgres is current because dual write
    continued. After 3 clean days, stop the Postgres writes.
-7. After all three environments are done and verified, confirm with the coordinator once
+7. After all three environments are done and verified, ask the coordinator (and Lawrence) once
    more, then delete the Postgres `cmux-next` database and its 6 Hyperdrive configs.
 
 Production holds no projection rows today, so main is the lowest-risk step; staging is the real
@@ -281,14 +281,15 @@ per wave.
 1. Wave export (operator, read-only): for the users in the wave, export
    `{stack_user_id, billing_team_id, provider_vm_id, slug, display_name, size, status, created_at,
    snapshots}` as JSONL, encrypted, to a private R2 bucket `cmux-next-migration` (dev/staging/prod
-   prefixes). Who runs it and with which read credential is an open decision, recorded here before it runs. The export never contains secrets.
+   prefixes). Who runs it and with which read credential is Lawrence's call (the coordinator is
+   asking). The export never contains secrets.
 2. Import (backend admin op `cloud.migration.import {object}`, admin key only): for each user,
    map the Stack user id to the cmux-next user and personal team (same Stack project, so ids map
    1:1), write classic machines into that team's CloudDO as `classic: true` with the provider id
    allowlisted, and record the wave in MySQL `cloud_migrations`.
 3. User move (`cloud.migration.start`): one way per user. The classic side gets the fence: a small
    classic main PR adds a read-only `moved_to_next` flag that makes classic show those machines
-   as moved and refuse mutations; merged through its classic main PR review. Until the fence is live for
+   as moved and refuse mutations; merged only with Lawrence's verdict. Until the fence is live for
    a user, the new backend shows imported machines read-only.
 4. Upgrade (`cloud.machine.upgrade`): CloudDO installs the cmux-next daemon through Freestyle exec,
    binds it to the overlay and drops the classic badge; failure leaves a working classic machine.

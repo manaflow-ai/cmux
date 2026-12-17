@@ -280,7 +280,7 @@ Red first, behavior only (no source-shape tests).
   5. "Make it yours": each control applies live (screenshot before and after), config diff shows
      only its keys, Undo all restores.
 
-## 12. Open decisions (defaults stand until recorded here)
+## 12. Open decisions (Lawrence only)
 
 1. Telemetry for TTFP and drop-off (privacy/legal). Default: local only. Nothing is sent until a
    consent setting exists, which is a separate decision.

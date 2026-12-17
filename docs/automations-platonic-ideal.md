@@ -340,7 +340,7 @@ noisy automation never floods Home. A "Digest" option collects reports into one 
 | 5 | Failover between targets (HostDO offers, wait_for_preferred), uploads of local runs, heartbeat alerts | two-machine fleet test with one asleep |
 | 6 | Event triggers on the local runner, classic import, wake-for-automations helper | |
 
-## 11. Open product choices (defaults picked; a pull request changes one)
+## 11. Open product choices (defaults picked, Lawrence may override)
 
 1. UI home: one Automations row + page (A), not a sidebar group (B) or Home-only (C).
 2. Missed runs: fail over to another machine first; else one catch-up for the latest miss within 24 h

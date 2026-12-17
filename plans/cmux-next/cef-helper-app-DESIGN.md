@@ -256,7 +256,7 @@ What limits the dates: the fork release (one packaged CEF with items 1-3, 6, 7, 
 build is about 1.6 h, packaging and the pin about a day); the fleet measure queue for the proof tests (steps waited
 4 h and more on 2026-10-24); the size of the shim move (132 calls); reviews of each landing.
 
-## 8. Open decisions (the recommendation is the default; the lane records the pick here)
+## 8. Decisions for Lawrence
 
 1. One host for every profile (a crash reloads every Chromium page; least memory), or one host per profile (a crash
    stays in one profile; about 60-90 MB more per extra profile).

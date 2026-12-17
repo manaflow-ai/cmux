@@ -1077,8 +1077,8 @@ mode only keeps cmux's own tunnel off.
 | Mutates or destroys objects the session does not own? | No. The listener serves one admitted session and closes. |
 | Reads local state the remote should not see? | No. The hub sees a random token and `ip:port` tailnet addresses, which reveal no more than `wg-init` endpoints do. |
 
-Open decision: whether a link may rely on Tailscale's encryption instead of cmux's own,
-recorded here in the PR that settles it. Recommendation: yes, as an opt-in mode the
+Decision for the person (Leo, `tbd-leo`): whether a link may rely on Tailscale's
+encryption instead of cmux's own. Recommendation: yes, as an opt-in mode the
 person picks, since Tailscale's WireGuard gives the same guarantees between the
 two nodes and pairing still authenticates the phone.
 

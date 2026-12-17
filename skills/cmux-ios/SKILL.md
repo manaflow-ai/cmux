@@ -76,7 +76,7 @@ when no slot can return a result. See [proof for a PR](../../docs/ios-iterate.md
 - Every past rejection keeps a detector in `rejection-history.json`. When Apple rejects a build, add the rejection with the check that catches it.
 - `.github/workflows/ios-screenshots.yml` shoots the classic `ios/` app's listing, not the cmux-next app's.
 - An iPhone dev build to hand over is always the tagged hand-off, `cmux-next-ios/scripts/review.sh --tag <task-slug>` from the task's worktree ([hand-off](../../cmux-next-ios/CLAUDE.md#hand-off-command)); never a shared untagged app.
-- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, a task's dev build, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). A PR preview for a person's iPhone: `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
+- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, a task's dev build, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). Send Leo or Aziz a PR preview with `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
 - TestFlight (`cmux INTERNAL`, `dev.cmux.app.internal`) builds come from `ios-internal-nightly.yml`. `cmux-next-ios/scripts/testflight-build.sh` uploads nothing without `--upload`.
 - A marketing version must be at least every version already uploaded: TestFlight orders by marketing version first, so a lower build processes but is never offered as an update.
 - Submit for App Review only when a person asks. Releasing an approved build live is a separate ask.
@@ -89,7 +89,7 @@ when no slot can return a result. See [proof for a PR](../../docs/ios-iterate.md
   - `iOS-hold: strict fix` with a one-paragraph `## ELI5` section (at most 120 words).
   - `iOS-hold: proven` with a test that fails without the change, the flow shown in a simulator or on a device, an `## Implications` section, and a SHIP review at the head confirming them.
   - A screen-sharing PR touching no screen-sharing path: `iPhone-tested: <device> at <head sha> <capture url>`.
-- A change that flips a default follows the default-flip rule below: behind a flag first, then its own PR with `iPhone-tested:` evidence.
+- A change that flips a default stays with Leo.
 
 ## Lessons from reverts (2026-11-27)
 

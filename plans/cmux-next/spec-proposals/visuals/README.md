@@ -39,7 +39,7 @@ Stale images: the code changed after the image build. The sidebar now paints a t
 
 None in the documented components. A few surfaces outside them still call `Glass.makePanel` without the Reduce Transparency fallback (notifications panel, tab drag ghost, update sheet, appearance studio, tab strip overflow panel, onboarding); `materials.rawGlassPanels` in the JSON lists them.
 
-## Open questions (via the coordinator)
+## Open questions for Lawrence (via the coordinator)
 
 Decided (coordinator, 2026-10-02):
 

@@ -198,7 +198,7 @@ says what to do.
 | s8 CLI page verbs on the Rust host for Chromium tabs | 3, 4, 6, 10 | design in browser-host.md, then build |
 | s9 readiness model + self-test | 9, onboarding | after D1 |
 
-## 8. Decisions (defaults picked; a PR can override)
+## 8. Decisions (defaults picked; Lawrence can override)
 
 - D1 One desktop engine: upstream `trycua/cua` `cua-driver-rs` (already Rust, macOS and Linux
   backends, used by helper v2), with cmux's activity store, lease and policy as a Rust layer on top;

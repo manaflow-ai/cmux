@@ -243,7 +243,7 @@ Workspace {
   workspace row), keep `home.show` with the new meaning, keep `SidebarNumbering` until the sections
   lead generalizes it.
 
-## 8. Proposal: move the brain host into `cmux`
+## 8. Proposal: move the brain host into `cmux` (for the coordinator to ask Lawrence)
 
 Phase A runs the brain host as a Bun-compiled executable named by `CMUX_NEXT_MUX_HOST` (DEV only,
 outside the bundle). The target is one `cmux` binary (U7) where the brain host is a supervised role

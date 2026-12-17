@@ -12,8 +12,8 @@ import { hmacHex, timingSafeEqual } from "./ingress/verify.ts"
  * payment service, so a top-up lands even where no webhook is configured). Either path may run
  * first; the second counts nothing.
  *
- * Test mode only in this phase: a live key is refused before any call (going live, with its live products,
- * prices and charges, is its own reviewed PR that lifts this refusal). Key: STRIPE_CREDITS_KEY, else STRIPE_USAGE_KEY.
+ * Test mode only in this phase: a live key is refused before any call (live products, prices and
+ * charges are Lawrence's decision). Key: STRIPE_CREDITS_KEY, else STRIPE_USAGE_KEY.
  */
 export const CREDITS_KIND = "cmux_credits"
 /** The product line on the payment page (no vendor names). */

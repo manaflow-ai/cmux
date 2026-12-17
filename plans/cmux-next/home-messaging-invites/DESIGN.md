@@ -135,7 +135,7 @@ What was not true, and its state on 2026-10-19:
    production serves 675e043722ea since 09:49Z (hosted-chief-REPORT.md step 2).
 2. A production Chief created by `chief.create` starts with its brain disabled, and the four
    allowed owner teams have $0 Cloud credits, so a Chief reply in the cloud can be a credits
-   refusal. Open money decision: grant credits or keep refusals (refusals stay until it is recorded).
+   refusal. Decision for Lawrence (money): grant credits or keep refusals.
 3. No health check alerts when cloud Home is down.
 
 Plan:

@@ -7,9 +7,9 @@
 //! 200 Codex chats at work under `approve-reads`, and they raised 154 cards for `ls`, `cat` and
 //! `git log` in five minutes. The probe checks the command against the env the agent was started
 //! with, which the daemon keeps in memory only (`Session::launch_env`) and no record holds, so an
-//! adopted agent has none. Whether the next daemon may judge it (and from what) is an open trust
-//! decision: this test changes only in the PR that records that decision and must not be edited to
-//! pass without it.
+//! adopted agent has none. Whether the next daemon may judge it (and from what) is a trust
+//! decision, on Leo's list: this test changes with that decision and must not be edited to pass
+//! without it.
 
 use super::*;
 

@@ -9,8 +9,8 @@
 //!   `browser.sync.profiles` setting is on ([`settings`]; off by default).
 //! - [`keys`] and [`envelope`]: open tabs sync end to end encrypted. A profile key seals each record
 //!   ([`envelope::Envelope`]); the key is wrapped to each device's X25519 key and to a recovery key shown once.
-//!   Whether the server may also hold an escrowed copy is an open irreversible decision (RFD item
-//!   [irreversible] 2), so it is a switch, [`keys::EscrowPolicy`], whose default is [`keys::EscrowPolicy::None`]. Nothing here stores tabs on a
+//!   Whether the server may also hold an escrowed copy is Leo's call (RFD item [irreversible] 2), so it is a
+//!   switch, [`keys::EscrowPolicy`], whose default is [`keys::EscrowPolicy::None`]. Nothing here stores tabs on a
 //!   server yet.
 
 pub mod envelope;

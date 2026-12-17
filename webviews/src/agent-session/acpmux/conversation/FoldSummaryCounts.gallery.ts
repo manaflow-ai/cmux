@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts, commands and replies), not shipped UI.
 // A finished turn's closed "Worked for" says what it hides once Settings > Advanced > Experiments >
 // Fold Summary Counts is on (think-tank finding 2026-11-22, transcript sweep 1: "Fold summary:
-// duration only / with counts" for a design-propose pick, default stays today's until chosen): "Worked for 36s
+// duration only / with counts" for Leo's pick, default stays today's until chosen): "Worked for 36s
 // · ran 4 commands, edited 2 files" in the line's quiet tone, the runs' "(1 failed)" in the failure
 // tone, one line cut from the right, the chevron and the click target as they were.
 // Test: foldSummaryCounts.test.tsx.

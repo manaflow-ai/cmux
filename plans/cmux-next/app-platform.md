@@ -44,7 +44,7 @@ CLI verbs go to the Rust CLI owner (#16174 session) as a request; the Swift CLI 
 
 The Rust app host needs the testbox for every build and a daemon supervisor, so phase 2 starts with `AppEngine` in Swift: one `JSContext` per app on a private serial executor (never the main thread), the same `dist/cmux-app-runtime.js`, the same `__cmuxAppNative` ABI implemented in Swift (calls go through `ActionRegistry` and the daemon client with origin `script`), the old lane's 250 ms watchdog. It is a stand-in: in-process, Apple only, no OS sandbox, so it loads only first-party and `local/` apps and is labeled "Prototype engine" in the App Store window. Debug Settings `apps.engine` = `javascriptcore` (default until the host lands) | `quickjsHost`.
 
-## 5. Prototypes (Debug Settings > Apps)
+## 5. Prototypes for Lawrence (Debug Settings > Apps)
 
 Picked (Lawrence, 2026-10-02): cards. `apps.store.layout` defaults to `grid` and `apps.section.look` to `card`; the other variants stay as Debug Settings variants.
 

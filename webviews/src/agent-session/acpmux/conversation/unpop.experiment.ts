@@ -6,7 +6,7 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// proper animations too, i think. an "un-pop"?"). The send's state-machine spec names this morph
 /// `unpop` (unpopMorph.ts). A send into the queue lands in one frame on the product's scale
 /// (`--cmux-motion-send` is 0 ms: the composer's text is the queued row at once), so the arm closest to
-/// its reverse, `instant`, ships until a design-propose PR picks another; compare them in the gallery's
+/// its reverse, `instant`, ships until Leo picks; compare them in the gallery's
 /// `agent-pane.composer-unpop`.
 export const composerUnpop = defineExperiment({
   id: "composer-unpop",

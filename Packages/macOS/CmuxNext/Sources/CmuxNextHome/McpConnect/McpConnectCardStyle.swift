@@ -1,7 +1,7 @@
 import Foundation
 
 /// The card's look (design section 8). DEV builds switch it in Debug > MCP Connect Card Playground;
-/// A design-propose PR picks one after dogfood. ``factsTable`` is the default.
+/// Lawrence picks one after dogfood. ``factsTable`` is the default.
 public enum McpConnectCardStyle: Int, CaseIterable, Sendable {
     /// One line and Connect; the facts behind Details.
     case compactRow = 1

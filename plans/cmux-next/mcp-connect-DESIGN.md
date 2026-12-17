@@ -254,7 +254,7 @@ unverified-custom / local command:
 5. Inline bubble: the card is the agent's message bubble with buttons.
 6. Danger-forward: unverified and local servers lead with the risk line in the accent color.
 
-Recommendation: 2 for verified, 6's risk line on top for unverified or local. A `design-propose` run (HQ docs/design/design-propose.md) picks.
+Recommendation: 2 for verified, 6's risk line on top for unverified or local. Lawrence picks.
 
 ## 9. Tests (failing first)
 

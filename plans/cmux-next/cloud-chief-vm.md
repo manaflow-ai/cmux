@@ -196,7 +196,7 @@ Internal phase (coordinator, 2026-10-07):
   option).
 - Daily cap: $20 per user per day under the manaflow-team flag; an alert at
   80%, and at 100% no new turns start and the Chief posts a visible notice.
-- Who pays after the flag: open decision (no flag flips until it is recorded).
+- Who pays after the flag: Lawrence's open decision.
 - Backend work (one-VM record, MuxDO wake alarm, cloud import op, admin cost
   line, the flag): routed to hq-ff (Cloud/CloudDO and cmux VM owner).
 

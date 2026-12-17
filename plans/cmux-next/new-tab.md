@@ -7,7 +7,7 @@ dropdown shows claude/codex/opencode; otherwise it does a Google-like search." I
 mark, one large rounded field "Search or type a URL" with a "Tab to switch" hint and a Search | Ask
 toggle at its right; below it "Chats | Routines" with "All Chats >" and three recent chat cards (age,
 title, last message, or an error card); a "Show suggested tasks" pill at the bottom. Dark, quiet, no
-blue. Suggested-task sources: open; section 9 takes them.
+blue. Leo's ideas: pending (asked through the coordinator); section 9 takes them.
 
 Binding: OWNERSHIP-PRINCIPLES.md, skills/cmux-next-feature, spec app-screens.md section 3 (primary
 input), keybindings-and-palette.md (R59 dispatcher), decisions UI-STACK, REACT-PAGES (Q3, Q7),
@@ -137,13 +137,13 @@ must work with no page.
   subscription (acpmux is the daemon of agent sessions; no polling).
 - Routines: the automations list from the automations lead's ops when they exist; the tab is hidden
   until then (no empty placeholder tab).
-- "Show suggested tasks" pill: collapsed by default; source to be decided (Q5).
+- "Show suggested tasks" pill: collapsed by default; source to be decided with Leo's ideas (Q5).
   Hidden until a source exists.
 - Visual: the shared backdrop (page background is the surface token from `WebTheme`, transparent
   over a see-through window; one fill, R48), Ghostty-derived colors, no blue, `appearance.borders =
   none` gives no lines, Reduce Motion and Reduce Transparency respected, English and Japanese.
 - Prototypes: the current Terminal | Browser | Agent page stays as variant A; the new design is
-  variant B; Debug Settings `newTab.layout = a|b` (DEV/NIGHTLY). A `design-propose` run (HQ docs/design/design-propose.md) picks after dogfood;
+  variant B; Debug Settings `newTab.layout = a|b` (DEV/NIGHTLY). Lawrence picks after dogfood;
   the loser is deleted.
 
 ## 5. One action path
@@ -196,7 +196,7 @@ N1 and N2 start now (webviews only). N4 needs a fleet build for every measuremen
 - Q4 yes: a scheme-less single token whose last label is a common file extension (`node.js`,
   `readme.md`, `main.rs`) is text, unless a scheme, `www.`, a port or a path follows. The browser
   omnibox keeps its own rule (BrowserURLResolver); the new tab classifier applies this filter on top.
-- Q5: suggested tasks stay hidden until a source exists; the lane picks one.
+- Q5: wait for Leo's ideas; suggested tasks stay hidden until a source exists.
 - Q6: keep variant A behind the debug flag only until variant B passes dogfood, then delete A in
   this lane.
 - Pool size: measure the spare memory in N4 before the pool size is final.

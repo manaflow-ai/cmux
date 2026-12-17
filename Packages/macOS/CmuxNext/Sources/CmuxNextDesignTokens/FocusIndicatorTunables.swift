@@ -16,7 +16,7 @@ public nonisolated enum FocusIndicatorTunables {
         default: 0.4, range: 0...1, step: 0.05, unit: .fraction, code: "FocusIndicatorTunables.inactiveTabStrength")
 
     /// Leo 2026-10-21: a link opened beside his chat moved focus and nothing showed where. Off by
-    /// default; turning it on is a design proposal (design-propose) in its own PR (`PaneOverlayView.flashesFocus`).
+    /// default until Leo judges it live (`PaneOverlayView.flashesFocus`).
     public static let flashOnMove = Tunable<Bool>.toggle(
         "focus.flashOnMove", .focus, "Flash the ring when focus moves",
         help: "Show the focus ring briefly on the pane focus moved to without a click (a link open, the pane after a close, an agent handoff), then fade it.",
