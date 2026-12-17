@@ -1,6 +1,6 @@
 {
   "workflow": "nightly.yml",
   "job": "find-nightly-next-recovery",
-  "step": "Take a CI pool token over the routing App (recovery-read-token)",
+  "step": "Routing read token (decide-spare-token)",
   "plumbing": true
 }
