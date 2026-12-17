@@ -9,7 +9,7 @@
 // click outside of it"). Return and a digit land the highlighted row and close it, as does a control
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
-import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdatesSection, HarnessUpdateDismissButton } from "./HarnessUpdates";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
@@ -46,6 +46,7 @@ import {
   useChatAccounts,
   type ChatAccount,
   mergePickerAccounts,
+  storedAccountEmail,
   type MergedPickerAccountGroup,
 } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
@@ -1745,7 +1746,7 @@ function Columns({
   };
   const activeGroupInfo = activeGroup ? describeGroup(activeGroup) : undefined;
   const fallbackRouteEmail = activeAccount
-    ? activeAccount.email?.trim() || accountEmails[activeAccount.id]?.trim() || undefined
+    ? activeAccount.email?.trim() || storedAccountEmail(activeAccount, accountEmails)
     : undefined;
   const fallbackActiveLabel = activeAccount
     ? accountLabels[activeAccount.id]?.trim() ||
