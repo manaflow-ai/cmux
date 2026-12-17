@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.remote.fastRefreshWhileSharing" : {
+      "comment" : "Settings > cmux Remote toggle: while a device views this Mac, its display runs at its fastest refresh rate",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fastest Refresh While Sharing"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

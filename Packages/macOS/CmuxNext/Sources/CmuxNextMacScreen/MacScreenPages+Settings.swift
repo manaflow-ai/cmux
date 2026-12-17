@@ -41,6 +41,13 @@ extension MacScreenPages {
         Task { [weak self] in
             for await on in laterOnlyPerson { self?.onlyPersonStartsViewing = on }
         }
+        // Fastest Refresh While Sharing: read now, so a viewer that connects before the first change gets it.
+        let (fastRefresh, laterFastRefresh) = ObservationStream.current({ settings.snapshot.remote.fastRefreshWhileSharing })
+        hubHost.raiseRefresh = fastRefresh
+        // task-owner: app-lifetime settings observation, made once at launch (AppDelegate); event-driven, holds the pages weakly
+        Task { [weak self] in
+            for await on in laterFastRefresh { self?.hubHost.raiseRefresh = on }
+        }
         // task-owner: app-lifetime settings observation, made once at launch (AppDelegate); event-driven, holds the pages weakly
         Task { [weak self] in
             for await profile in ObservationStream({ settings.snapshot.remote.screenSharingProfile }) {
