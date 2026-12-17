@@ -119,7 +119,7 @@ extension RemoteLayerPanes {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
         let read = RemoteLayerCode.file(path)
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
+        if case .success(let code) = read, ownCode.owns(code, launched: true) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
         return Self.check(read, approvals: approvals)
     }
 
@@ -132,7 +132,8 @@ extension RemoteLayerPanes {
         defer { Darwin.close(fd) }
         let read = RemoteLayerHelperLauncher.listenerCode(fd)
         // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
-        // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing.
+        // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing. Without the hardened runtime
+        // a running cmux is code like any other, as there.
         if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
         return Self.check(read, approvals: approvals)
     }
