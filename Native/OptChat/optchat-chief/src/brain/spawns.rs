@@ -1728,8 +1728,9 @@ impl Brain {
         self.save();
         self.trace
             .emit("tell.undelivered", json!({"id": id, "error": error}));
+        let label = self.sub_display_label(id);
         self.queue(
-            format!("[{id}] did not get your last message yet ({error}); it is kept and goes with its next prompt."),
+            format!("{label} did not get your last message yet ({error}); it is kept and goes with its next prompt."),
             Source::Note,
         );
         ended
@@ -2858,8 +2859,9 @@ impl Brain {
             Ok(_) => {
                 self.trace
                     .emit("tell.delivered", json!({"id": id, "count": messages.len()}));
+                let label = self.sub_display_label(id);
                 self.queue(
-                    format!("[{id}] got {} queued message(s) from you.", messages.len()),
+                    format!("{label} got {} queued message(s) from you.", messages.len()),
                     Source::Note,
                 );
             }
@@ -3478,8 +3480,9 @@ impl Brain {
             sub.inbox.clear();
         }
         if delivered > 0 {
+            let label = self.sub_display_label(&id);
             self.queue(
-                format!("[{id}] got {delivered} queued message(s) from you with its task."),
+                format!("{label} got {delivered} queued message(s) from you with its task."),
                 Source::Note,
             );
         }
