@@ -168,7 +168,7 @@ Rules of the runtime:
   the bindings that read it.
 - Views: `VStack` `HStack` `ZStack` `LazyVStack` `Group` `Text` `Image`
   `Button` `Spacer` `Divider` `Circle` `Capsule` `Rectangle`
-  `RoundedRectangle` `ProgressView` `ForEach` `Reorderable`. Containers take
+  `RoundedRectangle` `ProgressView` `ForEach` `Reorderable` `Canvas`. Containers take
   `(props, children)` or just `(children)`.
 - Chainable props: `.font(name|size)` `.weight` `.bold()` `.italic()`
   `.monospaced()` `.color` `.secondary()` `.lineLimit` `.truncation`
@@ -227,6 +227,35 @@ Rules of the runtime:
     onMove: (id, index) => cmux("workspace.reorder", { workspace_id: id, index }),
   }, w => Text(() => w().title)
     .background(() => drag()?.id === w().id ? "accent" : "clear"))
+  ```
+- `Canvas({ content, onTap })` draws many shapes in one view. Every view a
+  sidebar shows is hit-tested several times per scroll-wheel and mouse event,
+  so a sidebar built from hundreds of small views (a timeline, a chart) makes
+  scrolling lag; a `Canvas` costs one view however much it draws. `content`
+  (an object, or a function for a live binding) holds `items`, drawn in order:
+  `{ x, y, w, h }` with `fill`, `stroke`, `lineWidth` and corner radius `r`,
+  and when `text` is set one line of text in that box (`size`, `weight`,
+  `color`, `mono`, `align`: `leading`, `center` or `trailing`), cut to fit with
+  an ellipsis. `targets` are boxes `{ key, x, y, w, h }` that react to the
+  pointer; the last one listed under it wins. A target with `tip` (lines of
+  `{ text, size, weight, color, lines, top }`) shows that card above itself
+  while hovered, in `tipFill` with `tipBorder`; `cursor: "pointer"` shows a
+  pointing hand; `menu: [{ action, title }]` is its right-click menu. A click
+  calls `onTap({ key })` and a menu choice `onTap({ key, action })`, both as
+  user gestures (`clipboard.write` works). Coordinates are the canvas's own;
+  size it with `.frame`. The first 20,000 items and 5,000 targets are used:
+
+  ```js
+  Canvas({
+    content: () => ({
+      items: [{ x: 0, y: 0, w: 120, h: 14, r: 3, fill: "#4C8BF566" },
+              { x: 4, y: 0, w: 112, h: 14, text: "build 42", size: 10 }],
+      targets: [{ key: "42", x: 0, y: 0, w: 120, h: 14, cursor: "pointer",
+                  tip: [{ text: "Build 42", weight: "semibold" }, { text: "12 min left" }],
+                  menu: [{ action: "copy", title: "Copy id" }] }],
+    }),
+    onTap: (e) => e.action === "copy" ? clipboard.write(e.key) : cmux("workspace.select", { workspace_id: e.key }),
+  }).frame({ width: 260, height: 14 })
   ```
 - Right-click menus: `.contextMenu([Button("Pin", fn), Divider(),
   Menu("Move", [...]), Button("Close", fn).destructive()])` on any view. Menu
