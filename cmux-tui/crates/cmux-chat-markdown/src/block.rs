@@ -24,21 +24,39 @@ pub(crate) fn split_lines(text: &str) -> Vec<Line> {
     let lf = text.bytes().filter(|&b| b == b'\n').count();
     let mut out = Vec::with_capacity(lf.saturating_add(1));
     let mut rest = text;
-    while let Some(pos) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
-        let Some((line, tail)) = rest.split_at_checked(pos) else {
-            break;
-        };
+    while let Some((line, tail)) = next_line(rest) {
         out.push(line_of(line));
-        rest = tail
-            .strip_prefix("\r\n")
-            .or_else(|| tail.strip_prefix('\n'))
-            .or_else(|| tail.strip_prefix('\r'))
-            .unwrap_or_default();
-    }
-    if !rest.is_empty() {
-        out.push(line_of(rest));
+        rest = tail;
     }
     out
+}
+
+/// A borrowed line and the remaining text, using the parser's line endings.
+fn next_line(text: &str) -> Option<(&str, &str)> {
+    if text.is_empty() {
+        return None;
+    }
+    let Some(pos) = text.bytes().position(|b| b == b'\n' || b == b'\r') else {
+        return Some((text, ""));
+    };
+    let (line, tail) = text.split_at_checked(pos)?;
+    let rest = tail
+        .strip_prefix("\r\n")
+        .or_else(|| tail.strip_prefix('\n'))
+        .or_else(|| tail.strip_prefix('\r'))
+        .unwrap_or_default();
+    Some((line, rest))
+}
+
+/// Skip complete source lines without allocating their Unicode scalars.
+pub(crate) fn line_suffix(mut text: &str, from: usize) -> &str {
+    for _ in 0..from {
+        let Some((_, rest)) = next_line(text) else {
+            return "";
+        };
+        text = rest;
+    }
+    text
 }
 
 fn line_of(s: &str) -> Line {
@@ -460,6 +478,19 @@ pub(crate) fn paragraph_is_rich(t: &Text, source: &str) -> bool {
     if t.spans.iter().any(|s| s.style != style::LINK) {
         return true;
     }
+    // Most paragraphs retain their exact text. Avoid building two squeezed strings.
+    if t.string == source {
+        return false;
+    }
+    // Removing ASCII whitespace from UTF-8 bytes preserves scalar boundaries.
+    let keep = |b: &u8| !matches!(*b, b' ' | b'\t' | b'\n');
+    if t.string.bytes().filter(keep).eq(source.bytes().filter(keep)) {
+        return false;
+    }
+    if t.string.is_ascii() && source.is_ascii() {
+        return true;
+    }
+    // Keep canonical equivalence for the remaining Unicode comparisons.
     let squeeze =
         |s: &str| s.chars().filter(|&c| c != ' ' && c != '\t' && c != '\n').collect::<String>();
     !chars::canon_eq(&squeeze(&t.string), &squeeze(source))
@@ -884,4 +915,28 @@ fn definitions(text: &str, refs: &mut Refs) -> String {
         r = if k >= end { end } else { k.saturating_add(1) };
     }
     join(r, end)
+}
+
+#[cfg(test)]
+mod plain_paragraph_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_and_canonical_equivalence_keep_paragraphs_plain() {
+        for (display, source, rich) in [
+            ("hello world", "hello world", false),
+            ("a b", "a\t\nb", false),
+            ("é", "e\u{301}", false),
+            ("e\u{301}", "é", false),
+            ("K", "\u{212a}", false),
+            ("a\u{a0}b", "a b", true),
+            ("😀", "😀\t", false),
+            ("abc", "abd", true),
+            ("a\rb", "ab", true),
+            ("", " \t\n", false),
+        ] {
+            let text = Text { string: display.to_owned(), spans: Vec::new() };
+            assert_eq!(paragraph_is_rich(&text, source), rich, "{display:?} / {source:?}");
+        }
+    }
 }

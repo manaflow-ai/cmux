@@ -54,7 +54,7 @@ export function PlaceControl({
   onMode(mode: PlaceMode): void;
 }) {
   const t = useT();
-  // No Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+  // Keep the app's offered list as the source of truth. The legacy Labs argument is ignored by gatedPlaceModes.
   const modes = gatedPlaceModes(place.modes?.length ? place.modes : MODES, useAutoCloudLab());
   const moving = place.move?.state === "moving";
   const rule = t("placeAuto.rule");

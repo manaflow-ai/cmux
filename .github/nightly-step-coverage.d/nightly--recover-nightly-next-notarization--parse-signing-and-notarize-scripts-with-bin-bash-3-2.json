@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "recover-nightly-next-notarization",
+  "step": "Parse signing and notarize scripts with /bin/bash 3.2",
+  "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+}

@@ -154,3 +154,97 @@ async fn a_second_host_leaves_a_live_one_and_replaces_a_stale_socket() {
     assert!(socket.exists());
     assert!(bind(&socket).unwrap().is_some(), "a stale socket kept a new host out");
 }
+
+/// The broker host's acpmux updating, again and again, under load: `CALLS` broker calls in
+/// flight at once, each a 1 MiB request and a 2 MiB answer through the broker socket, while the
+/// daemon hop each call rides is ended `UPDATES` times (each end is an update's exit: the hop's
+/// stream breaks mid-call). Every call ends with every byte both ways, and the broker saw one
+/// connection per call: no call was cut and none was sent twice.
+#[tokio::test]
+async fn held_broker_calls_live_through_repeated_updates_under_load() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const CALLS: usize = 8;
+    const UPDATES: u64 = 20;
+    let dir = tempfile::tempdir().unwrap();
+    // The broker: per connection, read the request to its end, then answer its own pattern.
+    let broker_socket = dir.path().join("broker.sock");
+    let broker = tokio::net::UnixListener::bind(&broker_socket).unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let broker_task = {
+        let connections = connections.clone();
+        tokio::spawn(async move {
+            let mut got = Vec::new();
+            let mut tasks = Vec::new();
+            for _ in 0..CALLS {
+                let (conn, _) = broker.accept().await.unwrap();
+                connections.fetch_add(1, Ordering::SeqCst);
+                tasks.push(tokio::spawn(async move {
+                    let (mut read, mut write) = conn.into_split();
+                    let mut request = Vec::new();
+                    read.read_to_end(&mut request).await.unwrap();
+                    let line = request.split(|b| *b == b'\n').next().unwrap().to_vec();
+                    let v: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                    let n = v["n"].as_u64().unwrap();
+                    for piece in pattern(1000 + n, 2 << 20).chunks(7_001) {
+                        write.write_all(piece).await.unwrap();
+                    }
+                    write.shutdown().await.unwrap();
+                    request
+                }));
+            }
+            for task in tasks {
+                got.push(task.await.unwrap());
+            }
+            got
+        })
+    };
+    let (_host_dir, socket, serving) = host(IDLE_EXIT);
+    let mut calls = Vec::new();
+    let mut all_daemons = Vec::new();
+    for n in 0..CALLS as u64 {
+        let daemons = Arc::new(Daemons {
+            socket: socket.clone(),
+            header: broker_header("held-broker-under-load", &broker_socket),
+            hops: StdMutex::new(Vec::new()),
+        });
+        all_daemons.push(daemons.clone());
+        let mut request =
+            format!("{{\"op\":\"call\",\"tool\":\"get\",\"lane\":\"l{n}\",\"n\":{n}}}\n")
+                .into_bytes();
+        request.extend(pattern(n, 1 << 20));
+        let (app, local) = tokio::io::duplex(8 * 1024);
+        let answer = tokio::spawn(exchange(app, request.clone()));
+        let held =
+            tokio::spawn(async move { hold(local, || daemons.connect(), RESUME_GRACE).await });
+        calls.push((n, request, answer, held));
+    }
+    let updates = {
+        let all_daemons = all_daemons.clone();
+        tokio::spawn(async move {
+            for i in 0..UPDATES {
+                tokio::time::sleep(Duration::from_millis(3 + (i % 5) * 4)).await;
+                for daemons in &all_daemons {
+                    daemons.restart();
+                }
+            }
+        })
+    };
+    let mut requests = Vec::new();
+    for (n, request, answer, held) in calls {
+        let held = tokio::time::timeout(BOUND * 2, held).await.expect("a held call hung").unwrap();
+        assert_eq!(held, Held::Finished, "call {n} was cut");
+        let answer = answer.await.unwrap();
+        assert_eq!(answer, pattern(1000 + n, 2 << 20), "call {n}'s answer lost or doubled bytes");
+        requests.push(request);
+    }
+    updates.await.unwrap();
+    let mut got = broker_task.await.unwrap();
+    got.sort();
+    requests.sort();
+    assert_eq!(got, requests, "the broker lost or doubled request bytes");
+    assert_eq!(connections.load(Ordering::SeqCst), CALLS, "a call reached the broker twice");
+    let hops: usize = all_daemons.iter().map(|d| d.hops.lock().unwrap().len()).sum();
+    eprintln!("{CALLS} calls rode {hops} daemon hops through {UPDATES} updates");
+    assert!(hops > CALLS, "no update landed inside a call");
+    serving.abort();
+}

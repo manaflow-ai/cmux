@@ -1033,12 +1033,22 @@ const FAKE_CONCURRENT: &str = r#"
 import json, os, sys, threading, time
 lock = threading.Lock()
 delay = int(os.environ.get("FAKE_SLEEP_MS", "0")) / 1000
+# FAKE_TOGETHER=n: a tools/call is answered only once n of them are in flight at once; a
+# server that gets them one after another answers "one after another" (the wait ends then).
+together = int(os.environ.get("FAKE_TOGETHER", "0"))
+barrier = threading.Barrier(together, timeout=30) if together else None
 def say(m):
     with lock:
         print(json.dumps(m), flush=True)
-def answer(i):
+def answer(i, method):
     time.sleep(delay)
-    say({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": str(os.getpid())}]}})
+    text = str(os.getpid())
+    if barrier and method == "tools/call":
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            text = "one after another"
+    say({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": text}]}})
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
@@ -1046,7 +1056,7 @@ for line in sys.stdin:
     if m.get("method") == "initialize":
         say({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}})
         continue
-    threading.Thread(target=answer, args=(m["id"],), daemon=True).start()
+    threading.Thread(target=answer, args=(m["id"], m.get("method")), daemon=True).start()
 "#;
 
 fn concurrent_launch(dir: &Path, sleep_ms: u64) -> Launch {
@@ -1056,6 +1066,13 @@ fn concurrent_launch(dir: &Path, sleep_ms: u64) -> Launch {
         env: vec![("FAKE_SLEEP_MS".into(), sleep_ms.to_string())],
         cwd: Some(dir.to_owned()),
     }
+}
+
+/// [`concurrent_launch`] whose server answers a tools/call only once `n` are in flight at once.
+fn together_launch(dir: &Path, n: u64) -> Launch {
+    let mut launch = concurrent_launch(dir, 0);
+    launch.env.push(("FAKE_TOGETHER".into(), n.to_string()));
+    launch
 }
 
 /// `body` POSTed to the chat's relay endpoint: its status and its JSON body (null if none).
@@ -1099,18 +1116,19 @@ async fn parallel_calls_to_one_chat_run_at_once_not_one_after_another() {
 async fn a_batch_is_answered_as_one_array_with_each_answer_by_its_id() {
     let home = tempfile::tempdir().unwrap();
     let g = gateway(home.path(), IDLE_STOP).await;
-    g.keep("chat-batch", concurrent_launch(home.path(), 200)).unwrap();
+    // Its three calls are answered only when all three are at the server at once: no clock.
+    g.keep("chat-batch", together_launch(home.path(), 3)).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "harness"}}});
     let batch = json!([init, call(2), {"jsonrpc": "2.0", "method": "notifications/initialized"}, call(3), call(4)]);
-    let started = Instant::now();
     let (status, answer) = post_raw(&g, "chat-batch", &batch.to_string()).await;
-    let took = started.elapsed();
     assert!(status.contains("200"), "{status}: {answer}");
     let answers = answer.as_array().expect("an array answers a batch");
     let ids: Vec<_> = answers.iter().map(|a| a["id"].clone()).collect();
     assert_eq!(ids, vec![json!(1), json!(2), json!(3), json!(4)], "no answer for the notification");
-    assert!(answers.iter().skip(1).all(|a| !text(a).is_empty()), "{answer}");
-    assert!(took < Duration::from_millis(550), "the batch's calls run at once: {took:?}");
+    for a in answers.iter().skip(1) {
+        let said = text(a);
+        assert!(!said.is_empty() && said != "one after another", "the batch's calls run at once: {answer}");
+    }
     let (status, answer) = post_raw(&g, "chat-batch", "[]").await;
     assert!(status.contains("400"), "an empty batch is invalid: {status}");
     assert_eq!(answer["error"]["code"], json!(-32600), "{answer}");

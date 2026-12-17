@@ -1392,11 +1392,15 @@ class Workflow(unittest.TestCase):
             self.assertEqual(len(re.findall(r"backend: r2\n\s+path: \.webviews-test-history-cache\n", text)),
                              len(re.findall(r"path: \.webviews-test-history-cache\n\s+key:", text)))
         # Optional upkeep: every step keeps going, so a stalled download or save never reddens a push. Only the last
-        # step, which names reds stuck on the base, may turn the job red, and it runs after the history is saved.
+        # two, after the history is saved, may turn the job red: a run that recorded nothing (no verdict is no green,
+        # NoDataIsNoGreen) and the last, which names reds stuck on the base.
         steps = upkeep.split("\n      - name: ")[1:]
         self.assertTrue(steps)
         self.assertTrue(steps[-1].startswith("Name webview reds stuck on the base"), steps[-1])
-        for step in steps[:-1]:
+        self.assertTrue(steps[-2].startswith("A run that recorded nothing is red"), steps[-2])
+        self.assertNotIn("continue-on-error", steps[-2])
+        self.assertIn("if: ${{ steps.history-record.outcome != 'success' }}", steps[-2])
+        for step in steps[:-2]:
             self.assertIn("continue-on-error: true", step, step)
         self.assertNotIn("continue-on-error", steps[-1])
         self.assertIn("if: ${{ steps.history-record.outcome == 'success' }}", steps[-1])
@@ -1858,6 +1862,61 @@ class Workflow(unittest.TestCase):
             self.assertNotEqual(record("k1", "k2")[0], 0)
         self.assertNotEqual(subprocess.run([sys.executable, str(SCRIPT), "record", "/nonexistent", "/tmp/x", "--sha", "a",
                                             "--time", "1", "--inputs", "", "/nonexistent"]).returncode, 0)
+
+
+class NoDataIsNoGreen(unittest.TestCase):
+    """Batch run 49089071564's webviews-test-history job went green with no data: its record step printed "no shard
+    recorded results" and exited 1, but every step before the stuck-reds one is continue-on-error, and the stuck-reds
+    step runs only after a record. A job that recorded nothing must be red, never a green that reads as no stuck reds."""
+
+    def outcome_of_job(self, record_outcome: str) -> tuple[bool, list[str]]:
+        """Whether the job ends red when the record step's outcome is `record_outcome` (the steps before it read
+        success), and the names of the steps that ran and failed it. A step with continue-on-error never fails it."""
+        import yaml
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        ids = [s.get("id") for s in steps]
+        record = ids.index("history-record")
+        outcomes = {i: "success" for i in ids[:record] if i}
+        outcomes["history-record"] = record_outcome
+
+        def holds(condition) -> bool:
+            body = str(condition or "success()").strip().removeprefix("${{").removesuffix("}}")
+            body = re.sub(r"\bsteps\.([\w-]+)\.outcome\b", lambda m: repr(outcomes.get(m.group(1), "skipped")), body)
+            body = re.sub(r"\bsteps\.[\w-]+\.outputs\.\w+", "''", body)
+            body = re.sub(r"\bgithub\.ref\b", repr("refs/heads/feat-cmux-next"), body)
+            body = body.replace("success()", "True").replace("failure()", "False").replace("always()", "True")
+            return bool(eval(body.replace("&&", " and ").replace("||", " or ").replace("!", " not ").replace(" not =", "!="),  # noqa: S307
+                             {"__builtins__": {}}, {"True": True, "False": False}))
+
+        failed = []
+        for step in steps[record + 1:]:
+            if not holds(step.get("if")):
+                continue
+            if step.get("continue-on-error") or "run" not in step:
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                done = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp, capture_output=True,
+                                      text=True, env=git_fixture_env.fixture_env({"RUNNER_TEMP": tmp,
+                                                                                  "PATH": "/usr/bin:/bin"}))
+            if done.returncode != 0:
+                failed.append(step["name"])
+        return bool(failed), failed
+
+    def test_the_record_step_says_no_results_and_fails_when_no_shard_recorded(self):
+        import yaml
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        record = next(s for s in steps if s.get("id") == "history-record")
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run(["bash", "-e", "-c", record["run"]], cwd=tmp, capture_output=True, text=True,
+                                  env=git_fixture_env.fixture_env({"RUNNER_TEMP": tmp, "PATH": "/usr/bin:/bin"}))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("no shard recorded results", done.stdout)
+
+    def test_a_job_that_recorded_nothing_is_red(self):
+        for outcome in ("failure", "skipped"):
+            with self.subTest(record=outcome):
+                red, _ = self.outcome_of_job(outcome)
+                self.assertTrue(red, f"record {outcome}: the job ends green with no data")
 
 
 if __name__ == "__main__":

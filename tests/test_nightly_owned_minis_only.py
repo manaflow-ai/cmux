@@ -151,6 +151,8 @@ NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
                    "check-nightly-webviews", "early-nightly-webviews",
+                   # The signer's webview checks, off the signer (no secret).
+                   "nightly-next-one-presign",
                    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
                    "nightly-next-hedge-verdict",
                    # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.

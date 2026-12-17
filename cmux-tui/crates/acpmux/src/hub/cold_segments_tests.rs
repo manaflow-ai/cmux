@@ -248,3 +248,98 @@ fn a_chat_past_its_store_budget_is_told_and_compressed_losslessly() {
     let again = hub.session_store_pass_of(vec!["w".into()], budget, true);
     assert!(!again.iter().any(|(_, a)| matches!(a, crate::session_store::Action::Warn { .. })));
 }
+
+/// A prompt-heavy record: most of a coordinator chat's bytes are kinds the log load indexes
+/// (`store/kind_index.rs` `INDEXED_KINDS`), so their copies in `events-index` are about as large
+/// as the log. Words drawn from a small vocabulary compress about as well as real prompts.
+fn prompt(seq: u64) -> EventRecord {
+    const WORDS: &[&str] = &[
+        "store", "chat", "segment", "compress", "review", "merge", "budget", "index", "copy",
+        "daemon", "flat", "growth", "disk", "lane", "host", "test", "harness", "bytes", "read",
+        "cold", "pack", "history", "seal", "chunk", "frame", "check", "pass", "round", "bound",
+    ];
+    let mut state = seq.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let words: Vec<&str> = (0..120)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            WORDS[(state % WORDS.len() as u64) as usize]
+        })
+        .collect();
+    let kind = if seq.is_multiple_of(10) { "agent_message_chunk" } else { "user_message" };
+    EventRecord {
+        seq,
+        at: seq,
+        dir: "mux".into(),
+        kind: kind.into(),
+        msg: json!({"text": format!("{seq} {}", words.join(" "))}),
+        host_seq: None,
+    }
+}
+
+/// The raw bytes of chat `id`'s log: its records as one line each.
+fn log_bytes(store: &dyn Store, id: &str) -> u64 {
+    all(store, id).iter().map(|r| serde_json::to_vec(r).unwrap().len() as u64 + 1).sum()
+}
+
+/// A growing chat whose log is mostly indexed kinds: each round appends, a log load's kinds
+/// scan reads the copies, and the store pass compresses what sealed. Its whole store (cold
+/// segments, kind copies, open segment) stays under 0.75x its raw log: the copies of its cold
+/// segments are kept compressed (`store/kind_index_sealed.rs`). With them plain the store was
+/// about 1.2x the log, the copies alone about as large as the log, and grew with it. Every
+/// record reads back the same, by scan and by kinds.
+#[test]
+fn a_growing_chats_store_stays_under_its_bound_with_its_cold_copies_compressed() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), SEGMENT).unwrap()));
+    // Its own id: the store watch (`session_store::shared`) is one per process.
+    hub.store.save(&meta("grows")).unwrap();
+    let dir = hub.store.session_path("grows").unwrap();
+    let mut seq = 0;
+    let mut readings = Vec::new();
+    for round in 1..=6 {
+        for _ in 0..400 {
+            seq += 1;
+            hub.store.append("grows", &prompt(seq)).unwrap();
+        }
+        hub.store.flush().unwrap();
+        let mut prompts = 0u64;
+        hub.store
+            .scan_kinds("grows", &["user_message"], &mut |_| {
+                prompts += 1;
+                true
+            })
+            .unwrap();
+        assert_eq!(prompts, seq - seq / 10, "round {round}");
+        hub.session_store_pass_of(vec!["grows".into()], 1, true);
+        let (store, _) = crate::session_store::measure(Some(&dir), &root.path().join("no-bg"));
+        let raw = log_bytes(hub.store.as_ref(), "grows");
+        readings.push((round, store, raw));
+    }
+    for (round, store, raw) in &readings {
+        eprintln!(
+            "round {round}: store {store} bytes, raw log {raw} bytes, {:.2}x",
+            *store as f64 / *raw as f64
+        );
+    }
+    assert!(cold(&sessions, "grows") > 10, "{} cold segments", cold(&sessions, "grows"));
+    for (round, store, raw) in readings.iter().skip(1) {
+        assert!(
+            (*store as f64) < 0.75 * *raw as f64,
+            "round {round}: store {store} bytes past 0.75x its raw log of {raw}"
+        );
+    }
+    assert_eq!(all(hub.store.as_ref(), "grows"), (1..=seq).map(prompt).collect::<Vec<_>>());
+    let mut prompts = Vec::new();
+    hub.store
+        .scan_kinds("grows", &["user_message"], &mut |r| {
+            prompts.push(r);
+            true
+        })
+        .unwrap();
+    let want: Vec<EventRecord> =
+        (1..=seq).map(prompt).filter(|r| r.kind == "user_message").collect();
+    assert_eq!(prompts, want, "a kinds scan reads every prompt from the compressed copies");
+}

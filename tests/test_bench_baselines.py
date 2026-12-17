@@ -439,5 +439,89 @@ class MacFleetDetached(unittest.TestCase):
             self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
 
 
+class BaseWorktreeTests(unittest.TestCase):
+    """cmux#79375: JS/TS benches run `cd webviews && bun ...` in a sparse HEAD^1 worktree that lacked node_modules."""
+
+    def _load_cli(self):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+
+        loader = SourceFileLoader("cmux_bench_cli", str(CLI))
+        mod = module_from_spec(spec_from_loader("cmux_bench_cli", loader))
+        loader.exec_module(mod)
+        return mod
+
+    def test_base_dirs_includes_cd_target_and_base_worktree_links_node_modules(self):
+        cli = self._load_cli()
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            (repo / "webviews" / "bench").mkdir(parents=True)
+            (repo / "scripts").mkdir()
+            (repo / "docs").mkdir()
+            (repo / "webviews" / "bench" / "a.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (repo / "scripts" / "s.txt").write_text("s\n", encoding="utf-8")
+            (repo / "docs" / "d.txt").write_text("d\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+            # Untracked node_modules in main checkout (not committed).
+            nm = repo / "webviews" / "node_modules" / "pkg"
+            nm.mkdir(parents=True)
+            sentinel = nm / "index.js"
+            sentinel.write_text("module.exports = 42;\n", encoding="utf-8")
+
+            plan = {"areas": [{"paths": ["Packages/Foo.swift"], "run": ["cd webviews && bun bench/a.ts"]}]}
+            with unittest.mock.patch.object(rel, "ROOT", repo):
+                dirs = cli._base_dirs(plan)
+                self.assertIn("webviews", dirs)
+                tmp, why = cli._base_worktree("HEAD", dirs)
+                self.assertIsNotNone(tmp, why)
+                try:
+                    linked = Path(tmp) / "webviews" / "node_modules"
+                    self.assertTrue(linked.is_symlink())
+                    self.assertEqual((linked / "pkg" / "index.js").read_text(encoding="utf-8"), "module.exports = 42;\n")
+                finally:
+                    subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo, check=True)
+                # Removing the sparse worktree must leave the main checkout's node_modules intact.
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "module.exports = 42;\n")
+
+    def test_report_runs_surfaces_base_detail_when_base_run_failed(self):
+        import contextlib
+        import io
+
+        cli = self._load_cli()
+        out, err = io.StringIO(), io.StringIO()
+        results = [{
+            "cmd": "cd webviews && bun bench/x.ts",
+            "areas": ["New Tab (web)"],
+            "status": rel.REGRESSED,
+            "seconds": 47.0,
+            "budget_s": None,
+            "baseline_s": 39.9,
+            "baseline_area": "New Tab (web)",
+            "verdict": bl.REGRESSED,
+            "repeats_s": [50.0, 46.0, 47.0],
+            "detail": "",
+            "base_detail": "base run error missing module",
+        }]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli._report_runs(results, markdown=True, as_json=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("base run error missing module", out.getvalue())
+        self.assertIn("base run error missing module", err.getvalue())
+
+    def test_error_tail_skips_bun_version_footer(self):
+        stderr = (
+            "error: Cannot find module '../reactCompiler.mjs' from '/tmp/bench/run.ts'\n"
+            "\n"
+            "Bun v1.4.4 (Linux x64)\n"
+        )
+        got = rel._error_tail(stderr)
+        self.assertIn("Cannot find module", got)
+        self.assertNotIn("Bun v1.4.4", got)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

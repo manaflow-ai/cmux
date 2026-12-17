@@ -422,12 +422,21 @@ pub(crate) async fn list(
     Ok(())
 }
 
+/// What `--status` says for a delivery the receiver took into its inbox without starting or
+/// joining a turn: plain `delivered` read as "acted on" while the idle receiver had not seen it
+/// (a result-class send from a session that is not the receiver's parent stayed unread 25+ min).
+pub(crate) const INBOX_LABEL: &str = "inbox (receiver idle, not woken)";
+
 /// A delivery's state as `--status` prints it: `failed: no_session` for one whose target's
-/// machine has no such session, else its state.
+/// machine has no such session, [`INBOX_LABEL`] for one held in an idle receiver's inbox, else
+/// its state.
 fn state_label(d: &Value) -> String {
     let state = d.get("status").and_then(Value::as_str).unwrap_or_default();
+    let held = d.pointer(&format!("/accepted/{}", super::super::output::HELD_IN_INBOX))
+        == Some(&json!(true));
     match d.get("reason").and_then(Value::as_str) {
         Some(reason) if state == "failed" => format!("failed: {reason}"),
+        _ if state == "delivered" && held => INBOX_LABEL.to_owned(),
         _ => state.to_owned(),
     }
 }

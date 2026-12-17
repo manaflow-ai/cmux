@@ -1064,6 +1064,10 @@ name = "github:mobile-worker-prod-deploy"
 paths = [".github/mobile-worker-prod-deploy/**"]
 
 [[unit]]
+name = "github:nightly-step-coverage.d"
+paths = [".github/nightly-step-coverage.d/**"]
+
+[[unit]]
 name = "github:rail-opus-gutter-gallery"
 paths = [".github/rail-opus-gutter-gallery/**"]
 
@@ -3238,6 +3242,10 @@ tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMob
 name = "swift:CmuxMobileWorkspaces"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/**"]
 tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileWorkspacesTests"]
+
+[[unit]]
+name = "swift:SQLite3Linux"
+paths = ["cmux-next-ios/CmuxMobileKit/Sources/SQLite3Linux/**"]
 
 [[unit]]
 name = "swift:CmuxMobileAgentChatTests"

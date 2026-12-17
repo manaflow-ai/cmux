@@ -64,7 +64,7 @@ fixtures = "conversation-history-database"
 test = "conversationHistoryFixturesLoad"
 floor = 1
 downgrade = "reads"
-downgrade_note = "an older build sees user_version at or past its own and skips migrate, leaving it as it is; it names every column it reads and writes (an added column or table is ignored), so the newer rows stay"
+downgrade_note = "an older build sees user_version at or past its own and skips migrate, leaving it as it is; it names every column it reads and writes (an added column or table is ignored), so the newer rows stay; v2's scroll_knob table is a cache of measured row heights that a v1 build never touches"
 
 [[format]]
 file = "Packages/iOS/CmuxMobilePairedMac/Sources/CmuxMobilePairedMac/MobilePairedMacStore.swift"
@@ -226,6 +226,10 @@ key = "cmux.acpmux.composer-draft."
 
 [[storage_key]]
 key = "cmux.acpmux.harnessCatalog.v1"
+retired = "A cache of acpmux's harness list that could not tell a sign-in refusal from a probe timeout. The picker fetches the list from acpmux on its first pane after launch and writes cmux.acpmux.harnessCatalog.v2. No settings or work were stored here."
+
+[[storage_key]]
+key = "cmux.acpmux.harnessCatalog.v2"
 
 [[storage_key]]
 key = "cmux.acpmux.harnessProfiles.v1"

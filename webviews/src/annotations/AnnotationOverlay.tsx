@@ -5,16 +5,20 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
+import { Tooltip } from "../ui/Tooltip";
 import { Surface } from "../ui/surface/Surface";
 import { focusRoute } from "../ui/focusRoute";
-import { Icon } from "../agent-session/acpmux/icons/Icon";
+import { ViewerIcon as Icon } from "../agent-session/acpmux/icons/ViewerIcon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
+import { MAX_ANNOTATION_ATTACHMENTS } from "./attachmentLimits";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
+import { coversText, markerSpot, textNear } from "./markerClearance";
 import "./annotations.css";
+import "../theme/annotationEditor.css";
 
 const EDITOR_WIDTH = 294;
 const FIELD_INSET = 16;
@@ -24,6 +28,8 @@ const EDITOR_COLLAPSED = 44;
 const EDITOR_MAX_LINES = 4;
 /** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
 const EDITOR_FOOTER = 36;
+/** The comment's files: a 28 px row of chips, 8 under it (36), between the text and the buttons. */
+const EDITOR_FILES = 36;
 const GAP = 8;
 /** The toolbar's height and ring with room to spare: less room than this above the words puts it under them. */
 const TOOLBAR_ROOM = 36;
@@ -32,7 +38,15 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 
 /** What the overlay needs of an annotation. */
 /** `number`: its marker's number, when the store numbers them (else its place in the list). */
-export type OverlayAnnotation = { id: string; annotation?: string; number?: number };
+export type OverlayAnnotation = {
+  id: string;
+  annotation?: string;
+  number?: number;
+  /** Files on the comment (a store with `attach`). */
+  attachments?: readonly OverlayAttachment[];
+};
+/** A file on a comment: an image's bytes for its thumbnail. */
+export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
 export type OverlayDraft<A extends OverlayAnnotation> = {
@@ -78,6 +92,10 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
+  /** Reads `files` onto annotation `id`'s comment; the note to show when some were refused. */
+  attach?(id: string, files: File[]): Promise<string | undefined>;
+  /** Takes file `attachmentId` off annotation `id`'s comment. */
+  detach?(id: string, attachmentId: string): void;
 };
 
 export type AnnotationLabels = {
@@ -91,6 +109,14 @@ export type AnnotationLabels = {
   delete: string;
   cancel: string;
   save: string;
+  /** The editor's attach button (a store with `attach`). */
+  attach?: string;
+  /** A file chip's ×. */
+  removeAttachment?(name: string): string;
+  /** A chip standing for a file still being read. */
+  reading?: string;
+  /** The Send button's title while a file is still being read. */
+  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
@@ -106,20 +132,53 @@ type Placed = {
   range: Range;
   shown: boolean;
   scroller?: Element;
+  /** The text lines in the row of its words and the one before (measured with the marker, never walked in render). */
+  near: DOMRect[];
   /** Anchored: the viewport place of the scroller's content origin when measured (its layer's 0, 0). */
   origin?: { x: number; y: number };
 };
 
-/** A scroller that holds a marker layer drawn inside it: one its absolute children are placed in
- *  (positioned, contained or transformed), so the layer moves with its content. */
-function anchorable(scroller: Element | null | undefined): Element | undefined {
-  if (!scroller) return undefined;
-  const style = scroller.ownerDocument.defaultView?.getComputedStyle?.(scroller);
-  if (!style) return undefined;
-  if (style.position !== "static") return scroller;
-  if (/strict|content|layout|paint/.test(style.contain ?? "")) return scroller;
-  if (style.transform && style.transform !== "none") return scroller;
-  return undefined;
+/** Whether a scroller lays its children out in flow (block): its layer is then a zero-size positioned float at
+ *  its content's top left. A flex or grid scroller would take that as an item (a gap), so it is made the
+ *  layer's containing block instead (`ANCHOR_ATTR`). */
+function isInFlow(style: CSSStyleDeclaration): boolean {
+  return !/flex|grid/.test(style.display);
+}
+
+/** The viewport place of a scroller's layer origin: its content's top left (the padding edge when it is
+ *  its containing block), scrolled with it. */
+function layerOrigin(doc: Document, scroller: Element): { x: number; y: number } {
+  const box = scroller.getBoundingClientRect();
+  const style = doc.defaultView?.getComputedStyle?.(scroller);
+  const inFlow = style ? isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR) : false;
+  return {
+    x: box.left + scroller.clientLeft - scroller.scrollLeft + (inFlow ? Number.parseFloat(style!.paddingLeft) || 0 : 0),
+    y: box.top + scroller.clientTop - scroller.scrollTop + (inFlow ? Number.parseFloat(style!.paddingTop) || 0 : 0),
+  };
+}
+
+/** Marks a scroller made the containing block of its marker layer (annotations.css: position: relative). */
+export const ANCHOR_ATTR = "data-cv-annotation-anchor";
+
+/** The element markers, the toolbar and the open editor are drawn in, so the browser moves them with
+ *  their words and no script runs per scrolled frame (Leo, 2026-12-12: "bro why is the design a
+ *  listener? dont do taht"): the words' scroller, or the page's body when the surface names none. One
+ *  that is static, uncontained and untransformed is made its absolute children's containing block
+ *  (`ANCHOR_ATTR`): position: relative with no offsets moves nothing itself. There is no fixed fallback
+ *  placed again on scroll. */
+function anchorable(doc: Document, scroller: Element | null | undefined): Element | undefined {
+  const box = scroller ?? doc.body;
+  if (!box) return undefined;
+  const style = doc.defaultView?.getComputedStyle?.(box);
+  if (!style || box.hasAttribute(ANCHOR_ATTR)) return box;
+  // A block scroller is not touched: its layer is a zero-size float of its own, positioned in itself (`inFlow`),
+  // so no descendant of the page's changes its containing block.
+  if (isInFlow(style)) return box;
+  if (style.position !== "static") return box;
+  if (/strict|content|layout|paint/.test(style.contain ?? "")) return box;
+  if (style.transform && style.transform !== "none") return box;
+  box.setAttribute(ANCHOR_ATTR, "");
+  return box;
 }
 
 function placeMarkers<A extends OverlayAnnotation>(
@@ -131,13 +190,14 @@ function placeMarkers<A extends OverlayAnnotation>(
   const width = view?.innerWidth ?? 0;
   const out: Placed[] & { fixed?: boolean } = [];
   const scrollers = new Map<Element, DOMRect>();
+  const rows = surface.watched(doc).rows;
   annotations.forEach((annotation, index) => {
     const range = surface.range(doc, annotation);
     if (!range) return;
     const rects = visibleRects(range);
     if (!rects.length) return;
     const clip = surface.clip(doc, range.startContainer);
-    const scroller = anchorable(surface.scroller?.(doc, range.startContainer));
+    const scroller = anchorable(doc, surface.scroller?.(doc, range.startContainer));
     const inBand = rects.some((rect) => rect.bottom > clip.top && rect.top < clip.bottom);
     const top = Math.min(...rects.map((rect) => rect.top)) - HALF;
     // An anchored marker is kept out of view too: the scroller brings it in with its words, unmeasured.
@@ -145,40 +205,26 @@ function placeMarkers<A extends OverlayAnnotation>(
       let box = scrollers.get(scroller);
       if (!box) scrollers.set(scroller, (box = scroller.getBoundingClientRect()));
       const right = Math.min(width, box.left + scroller.clientLeft + scroller.clientWidth);
-      const x = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
+      const end = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
+      const near = textNear(range, scroller, rows);
+      const spot = markerSpot(near, rects, end, right - HALF);
+      const x = spot.x;
       const shown = inBand && top >= clip.top && top <= clip.bottom;
-      const origin = {
-        x: box.left + scroller.clientLeft - scroller.scrollLeft,
-        y: box.top + scroller.clientTop - scroller.scrollTop,
-      };
+      const origin = layerOrigin(doc, scroller);
       out.push({
         id: annotation.id,
         number: annotation.number ?? index + 1,
         x,
-        y: top,
+        y: spot.y,
         selection: unionOf(rects),
         range,
         shown,
         scroller,
+        near,
         origin,
       });
       return;
     }
-    // A fixed marker is placed again on scroll (its words may scroll into the band).
-    out.fixed = true;
-    if (!inBand) return;
-    const x = Math.min(width - HALF, Math.max(...rects.map((rect) => rect.right)));
-    const y = Math.max(HALF, top);
-    if (y < clip.top || y > clip.bottom) return;
-    out.push({
-      id: annotation.id,
-      number: annotation.number ?? index + 1,
-      x,
-      y,
-      selection: unionOf(rects),
-      range,
-      shown: true,
-    });
   });
   spreadMarkers(out, width);
   return out;
@@ -200,7 +246,11 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
         layer?.remove();
         layer = doc.createElement("div");
         layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
-        scroller.appendChild(layer);
+        const style = doc.defaultView?.getComputedStyle?.(scroller);
+        if (style && isInFlow(style) && !scroller.hasAttribute(ANCHOR_ATTR)) {
+          layer.dataset.flow = "";
+          scroller.insertBefore(layer, scroller.firstChild);
+        } else scroller.appendChild(layer);
       }
       made.set(scroller, layer);
     }
@@ -219,25 +269,23 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
 }
 
 /** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
-function useScrollerSet(placed: readonly Placed[], toolbar?: Element): Element[] {
+function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: Element): Element[] {
   const last = useRef<Element[]>([]);
   const next = Array.from(
-    new Set([...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])), ...(toolbar ? [toolbar] : [])]),
+    new Set([
+      ...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])),
+      ...(toolbar ? [toolbar] : []),
+      ...(editor ? [editor] : []),
+    ]),
   );
   if (next.length !== last.current.length || next.some((scroller, index) => scroller !== last.current[index]))
     last.current = next;
   return last.current;
 }
 
-/** Calls `measure` (once a frame at most) when the page scrolls, resizes or mounts watched rows. */
-function useSurfaceChanges(
-  doc: Document,
-  active: boolean,
-  watched: () => Watched,
-  measure: () => void,
-  /** Placed again on scroll too: a marker drawn fixed, or the open editor, follows its words. */
-  onScroll: boolean,
-) {
+/** Calls `measure` (once a frame at most) when the page resizes or mounts or resizes watched rows. Never
+ *  on scroll: what it places rides its scroller (`anchorable`). */
+function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watched, measure: () => void) {
   const latest = useRef({ measure, watched });
   useLayoutEffect(() => {
     latest.current = { measure, watched };
@@ -254,7 +302,6 @@ function useSurfaceChanges(
         latest.current.measure();
       });
     };
-    if (onScroll) view.addEventListener("scroll", schedule, true);
     view.addEventListener("resize", schedule);
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
@@ -305,12 +352,11 @@ function useSurfaceChanges(
     schedule();
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
-      view.removeEventListener("scroll", schedule, true);
       view.removeEventListener("resize", schedule);
       waiting?.disconnect();
       unwatch?.();
     };
-  }, [doc, active, onScroll]);
+  }, [doc, active]);
 }
 
 /** The selection toolbar's candidate, with the scroller it rides when it can (as markers do). */
@@ -332,10 +378,6 @@ function useSelectionCandidate<C extends OverlayCandidate>(
 ): [ToolbarPlace<C> | undefined, () => void] {
   const [shown, setShown] = useState<ToolbarPlace<C>>();
   const latest = useRef({ read, scrollerOf });
-  // Scrolling moves a shown fixed toolbar; an anchored one rides its scroller, so with none shown
-  // fixed it reads nothing per scrolled frame.
-  const following = useRef(false);
-  following.current = shown !== undefined && !shown.scroller;
   useLayoutEffect(() => {
     latest.current = { read, scrollerOf };
   });
@@ -354,7 +396,8 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       const candidate = latest.current.read(doc);
       if (!candidate) return setShown(undefined);
       const node = doc.getSelection()?.anchorNode;
-      const scroller = node ? anchorable(latest.current.scrollerOf?.(doc, node)) : undefined;
+      // Drawn in the words' scroller (or the body): it rides the scroll, nothing reads it per frame.
+      const scroller = anchorable(doc, node ? latest.current.scrollerOf?.(doc, node) : undefined);
       if (!scroller) return setShown({ candidate });
       const box = scroller.getBoundingClientRect();
       const left = box.left + scroller.clientLeft;
@@ -363,7 +406,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
         candidate,
         scroller,
         box: { left, top, right: left + scroller.clientWidth },
-        origin: { x: left - scroller.scrollLeft, y: top - scroller.scrollTop },
+        origin: layerOrigin(doc, scroller),
       });
     };
     const schedule = () => {
@@ -385,11 +428,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
-    const scrolled = () => {
-      if (following.current) schedule();
-    };
     view.addEventListener("resize", schedule);
-    view.addEventListener("scroll", scrolled, true);
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);
@@ -398,7 +437,6 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       doc.removeEventListener("dblclick", schedule);
       doc.removeEventListener("selectionchange", schedule);
       view.removeEventListener("resize", schedule);
-      view.removeEventListener("scroll", scrolled, true);
     };
   }, [doc, enabled]);
   return [shown, () => setShown(undefined)];
@@ -474,24 +512,45 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const annotations = draft.annotations;
   const place = () => placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>);
   const editing = draft.editing;
-  // Anchored markers ride their scroller: no script runs per scrolled frame unless the editor is open
-  // (it keeps inside the band) or a marker is drawn fixed.
+  // The open editor rides its words' scroller as their marker does (Leo, 2026-12-12: "please fix the
+  // annotation text box so that it ALSO has the fix for following the scroll like the annotation
+  // number does"): drawn in the marker's layer, so the compositor moves it and no script runs per
+  // scrolled frame. Every surface has a layer (`anchorable`: the body when it names no scroller). Its scroller's
+  // layer is kept while it is open, also while its row is out of the list (a long chat's rows are
+  // virtual): the editor stays in the same parent, so it is never mounted again and keeps its words.
+  const editingMarker = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
+  const editorScrollerKept = useRef<{ id: string; scroller: Element } | undefined>(undefined);
+  const editorScroller =
+    editingMarker?.scroller ??
+    (editing && editorScrollerKept.current?.id === editing.id ? editorScrollerKept.current.scroller : undefined);
+  useLayoutEffect(() => {
+    editorScrollerKept.current = editing && editorScroller ? { id: editing.id, scroller: editorScroller } : undefined;
+  }, [editing, editorScroller]);
+  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller, editorScroller));
+  // The scrollers made containing blocks (`anchorable`) are given back as the overlay goes.
+  useEffect(
+    () => () => {
+      for (const box of Array.from(doc.querySelectorAll(`[${ANCHOR_ATTR}]`))) box.removeAttribute(ANCHOR_ATTR);
+    },
+    [doc],
+  );
+  const editorLayer = editorScroller ? layers.get(editorScroller) : undefined;
+  // Markers, toolbar and editor ride their scroller: no script runs per scrolled frame.
   useSurfaceChanges(
     doc,
     annotations.length > 0,
     () => surface.watched(doc),
     () => setPlaced(place()),
-    Boolean(editing) || !surface.scroller || Boolean(placed.fixed),
   );
-  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
   useLayoutEffect(() => {
     setPlaced(
       annotations.length ? placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>) : [],
     );
   }, [doc, annotations, surface]);
   // The editor stays mounted (its words kept) while its text scrolls out of view: hidden at its last
-  // place until the text shows again.
-  const shownPlace = editing ? placed.find((marker) => marker.id === editing.id && marker.shown) : undefined;
+  // place until the text shows again. An anchored one is placed while its words are drawn, shown or
+  // not: the scroller clips it, and no scroll measures it again.
+  const shownPlace = editingMarker && (editingMarker.shown || editingMarker.scroller) ? editingMarker : undefined;
   useLayoutEffect(() => {
     if (shownPlace) setLastPlace(shownPlace);
   }, [shownPlace]);
@@ -601,20 +660,26 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
       <div className="cv-annotation-markers">
         {fixed.flatMap((marker) => [markerButton(marker), previewOf(marker)])}
       </div>
-      {editing && editingAnnotation && editingPlaced ? (
-        <AnnotationEditor
-          key={editing.id}
-          store={store}
-          surface={surface}
-          focusTick={draft.focusTick}
-          annotation={editingAnnotation}
-          mode={editing.mode}
-          marker={editingPlaced}
-          hidden={!shownPlace}
-          doc={doc}
-          labels={labels}
-        />
-      ) : null}
+      {editing && editingAnnotation && editingPlaced
+        ? (() => {
+            const editor = (
+              <AnnotationEditor
+                key={editing.id}
+                store={store}
+                surface={surface}
+                focusTick={draft.focusTick}
+                annotation={editingAnnotation}
+                mode={editing.mode}
+                marker={editingPlaced}
+                hidden={!shownPlace}
+                origin={editorLayer ? editingPlaced.origin : undefined}
+                doc={doc}
+                labels={labels}
+              />
+            );
+            return editorLayer && editingPlaced.origin ? createPortal(editor, editorLayer, editing.id) : editor;
+          })()
+        : null}
       {toolbarLayer ? createPortal(toolbar, toolbarLayer) : toolbar}
     </div>,
     doc.body,
@@ -629,6 +694,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   mode,
   marker,
   hidden,
+  origin,
   doc,
   labels,
 }: {
@@ -639,6 +705,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   mode: "create" | "edit";
   marker: Placed;
   hidden: boolean;
+  /** Drawn in its words' scroller layer: the layer's viewport origin when measured. */
+  origin?: { x: number; y: number };
   doc: Document;
   labels: AnnotationLabels;
 }) {
@@ -652,11 +720,67 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const valueRef = useRef(value);
   useHighlight(hidden ? undefined : marker.range);
 
-  const footer = mode === "edit" ? EDITOR_FOOTER : 0;
+  const attaches = Boolean(store.attach);
+  const files = annotation.attachments ?? [];
+  const [reading, setReading] = useState(0);
+  const [note, setNote] = useState<string>();
+  const chooser = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
+  const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
   const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
+  const attach = (list: File[]) => {
+    if (!store.attach || !list.length) return;
+    setNote(undefined);
+    setReading((count) => count + list.length);
+    void store
+      .attach(annotation.id, list)
+      .catch(() => undefined)
+      .then((refused) => {
+        if (!mounted.current) return;
+        setReading((count) => Math.max(0, count - list.length));
+        setNote(refused);
+      });
+  };
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
+  // sees it, so a drop here never lands in the prompt too.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node || !attaches) return;
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const own = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      own(event);
+      attachRef.current(Array.from(event.dataTransfer?.files ?? []));
+    };
+    node.addEventListener("dragenter", own);
+    node.addEventListener("dragover", own);
+    node.addEventListener("dragleave", own);
+    node.addEventListener("drop", drop);
+    return () => {
+      node.removeEventListener("dragenter", own);
+      node.removeEventListener("dragover", own);
+      node.removeEventListener("dragleave", own);
+      node.removeEventListener("drop", drop);
+    };
+  }, [attaches]);
 
-  // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
-  // below when one line has no room, inside the surface's band. The side comes from the one-line
+  // Place: 8 px above the selection (and above its marker when the editor would cover it); below it
+  // when that slot would cover text or leave the surface's band. The side comes from the one-line
   // height, so a line typed grows the editor away from the selection and never flips it (Lucas,
   // 2026-12-06: "adding a single line completely layout shifts").
   const bounds = surface.bounds(doc, marker.range.startContainer);
@@ -670,15 +794,42 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const spanTop = coversMarker ? Math.min(marker.selection.top, marker.y - HALF) : marker.selection.top;
   const spanBottom = marker.selection.bottom;
   const oneLine = EDITOR_COLLAPSED + footer;
-  const below = spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP;
-  let top = below ? spanBottom + GAP : spanTop - GAP - height;
-  top = Math.max(clip.top + GAP, Math.min(top, clip.bottom - GAP - height));
+  // Anchored, its side and its nudge into the band are taken once, as it opens: a later measure (a
+  // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
+  // never back into the band.
+  const placedOnce = useRef<{ below: boolean; nudge: number; height: number } | undefined>(undefined);
+  const settled = placedOnce.current;
+  // Its own size changing (a file row, a line typed) is the one thing that re-takes the nudge: a taller
+  // editor must not be left running off the band it was nudged into at its old height.
+  const resized = settled !== undefined && settled.height !== height;
+  const below =
+    settled?.below ??
+    (spanBottom + GAP + oneLine <= clip.bottom - GAP &&
+      (spanTop - GAP - oneLine < clip.top + GAP ||
+        coversText(marker.near, {
+          left,
+          right: left + EDITOR_WIDTH,
+          top: spanTop - GAP - oneLine,
+          bottom: spanTop - GAP,
+        })));
+  const free = below ? spanBottom + GAP : spanTop - GAP - height;
+  const nudge =
+    (!resized ? settled?.nudge : undefined) ??
+    Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
+  // Kept after the draw (no write while rendering): the next render reads it.
+  useLayoutEffect(() => {
+    if (!origin) placedOnce.current = undefined;
+    else if (!placedOnce.current || resized) placedOnce.current = { below, nudge, height };
+  });
+  const top = free + nudge;
 
   const close = () => {
     store.open(undefined);
     store.closed?.();
   };
-  const focusField = () => focusRoute(field.current, "person", "annotation editor: open or refocused by the person");
+  // No scroll: drawn in the transcript's scroller, a focus must not move the chat to it.
+  const focusField = () =>
+    focusRoute(field.current, "person", "annotation editor: open or refocused by the person", { preventScroll: true });
   const save = () => {
     store.setComment(annotation.id, valueRef.current);
     close();
@@ -771,9 +922,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     <Surface
       role="card"
       ref={frame}
-      className="cv-annotation-editor"
+      className={`cv-annotation-editor${origin ? " cv-annotation-editor--anchored" : ""}`}
       data-mode={mode}
-      style={{ left, top, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
+      data-attaches={attaches ? "" : undefined}
+      style={{
+        left: left - (origin?.x ?? 0),
+        top: top - (origin?.y ?? 0),
+        width: EDITOR_WIDTH,
+        height,
+        visibility: hidden ? "hidden" : undefined,
+      }}
       // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {
         if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
@@ -781,6 +939,22 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       }}
     >
       <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
+        {attaches ? (
+          <input
+            ref={chooser}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              const picked = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              attach(picked);
+              focusField();
+            }}
+          />
+        ) : null}
         <textarea
           ref={field}
           className="cv-annotation-editor__field"
@@ -795,6 +969,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             setValue(event.target.value);
           }}
           onBlur={() => setCommandHeld(false)}
+          onPaste={(event) => {
+            // A pasted file or picture goes on the comment; pasted words stay the field's.
+            const pasted = Array.from(event.clipboardData?.files ?? []);
+            if (!attaches || !pasted.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            attach(pasted);
+          }}
           onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
           onKeyDown={(event) => {
             setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
@@ -806,10 +988,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             }
           }}
         />
+        {mode === "create" && attaches ? (
+          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
+        ) : null}
         {mode === "create" ? (
           <Button
             bare
             className="cv-annotation-editor__submit"
+            data-ready={value.trim() || files.length ? "" : undefined}
             aria-label={sending ? labels.send : labels.comment}
             title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
             onMouseDown={(event) => event.preventDefault()}
@@ -819,6 +1005,15 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           </Button>
         ) : null}
       </div>
+      {filesRow ? (
+        <AttachmentRow
+          files={files}
+          reading={reading}
+          note={note}
+          remove={(id) => store.detach?.(annotation.id, id)}
+          removeLabel={labels.removeAttachment}
+        />
+      ) : null}
       {mode === "edit" ? (
         <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
           <Button
@@ -831,6 +1026,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           >
             <Icon name="action.delete" size={16} />
           </Button>
+          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
           <span className="cv-annotation-editor__spacer" />
           <Button
             bare
@@ -862,5 +1058,89 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         </div>
       ) : null}
     </Surface>
+  );
+}
+
+/** The editor's attach button: the composer's attach glyph, a quiet 28 px disc. */
+function AttachButton({ label, onPick }: { label?: string; onPick: () => void }) {
+  return (
+    <Button
+      bare
+      className="cv-annotation-editor__attach"
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onPick}
+    >
+      <Icon name="composer.attach" size={16} />
+    </Button>
+  );
+}
+
+/** The comment's files: one row that scrolls sideways (any number keeps the editor's height), each a
+ *  chip with its thumbnail or file glyph, its name and an ×; a quiet chip per file still being read;
+ *  the note of what was refused. Drawn again only when its files change (not per key typed). */
+const AttachmentRow = memo(function AttachmentRow({
+  files,
+  reading,
+  note,
+  remove,
+  removeLabel,
+}: {
+  files: readonly OverlayAttachment[];
+  reading: number;
+  note?: string;
+  remove: (id: string) => void;
+  removeLabel?: (name: string) => string;
+}) {
+  const removeRef = useRef(remove);
+  removeRef.current = remove;
+  return (
+    <div className="cv-annotation-editor__files">
+      {files.slice(0, MAX_ANNOTATION_ATTACHMENTS).map((file) => (
+        <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
+      ))}
+      {Array.from({ length: Math.min(reading, MAX_ANNOTATION_ATTACHMENTS) }, (_, index) => (
+        <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
+      ))}
+      {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}
+    </div>
+  );
+});
+
+function AttachmentChip({
+  file,
+  remove,
+  removeLabel,
+}: {
+  file: OverlayAttachment;
+  remove: () => void;
+  removeLabel?: (name: string) => string;
+}) {
+  // The thumbnail's URL is made once per file, not per draw.
+  const thumb = useMemo(
+    () => (file.kind === "image" && file.data ? `data:${file.mimeType};base64,${file.data}` : undefined),
+    [file.kind, file.mimeType, file.data],
+  );
+  return (
+    <span className="cv-annotation-editor__file">
+      {thumb ? (
+        <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
+      ) : (
+        <Icon name="composer.attach" size={14} />
+      )}
+      <Tooltip label={file.name}>
+        <span className="cv-annotation-editor__file-name">{file.name}</span>
+      </Tooltip>
+      <Button
+        bare
+        className="cv-annotation-editor__file-remove"
+        aria-label={removeLabel?.(file.name)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={remove}
+      >
+        <Icon name="action.close" size={12} />
+      </Button>
+    </span>
   );
 }

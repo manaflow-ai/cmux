@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Hand this job's build, helper and license trees to the prepare and sign steps",
+  "plumbing": true
+}

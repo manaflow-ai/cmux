@@ -2241,7 +2241,7 @@ fn starve_only_this_process() -> usize {
     // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
-        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+        if libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) == 0 {
             let allowed: Vec<usize> =
                 (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
             if allowed.len() > 2 {
@@ -2249,7 +2249,7 @@ fn starve_only_this_process() -> usize {
                 for &cpu in &allowed[..2] {
                     libc::CPU_SET(cpu, &mut two);
                 }
-                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &two) == 0 {
                     return 2;
                 }
             }

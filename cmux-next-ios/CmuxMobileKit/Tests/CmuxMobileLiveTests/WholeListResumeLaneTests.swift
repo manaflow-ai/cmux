@@ -80,7 +80,7 @@ import Testing
         #expect(WholeListSnapshotTests.ids(reply) == Array(0..<40))
         let asked = Array(daemon.requests[before...])
         // Two pages of the same snapshot and the catch-up: no first page, no new snapshot.
-        #expect(asked.count == 3)
+        try #require(asked.count == 3)
         #expect(asked[0]["after"] as? Int == 20 && asked[0]["snapshot"] as? String == "s1")
         #expect(asked[1]["after"] as? Int == 30 && asked[1]["snapshot"] as? String == "s1")
         #expect(asked[2]["since"] != nil)
@@ -103,7 +103,7 @@ import Testing
                                                       resume: resume, macID: "mac", saved: { kept.save($0) }) { daemon.answer($0) }
         #expect(WholeListSnapshotTests.ids(reply) == Array(0..<40))
         let asked = Array(daemon.requests[before...])
-        #expect(asked[0]["snapshot"] as? String == "s1")
+        #expect(asked.first?["snapshot"] as? String == "s1")
         #expect(asked.filter { $0["snapshot"] as? Bool == true }.count == 1)
         #expect(daemon.made == 2)
         #expect(kept.resume == nil)
@@ -328,8 +328,16 @@ import Testing
         let lane: Channel?
         private let lock = NSLock()
         private var inputOpens: [String] = []
-        init(lane: Channel?) { self.lane = lane }
+        private var listLaneOpens: [String] = []
+        /// Whether the link has a list lane: without one a list-lane open is the input lane's,
+        /// as the real link's is.
+        let hasListLane: Bool
+        init(lane: Channel?, hasListLane: Bool = true) {
+            self.lane = lane
+            self.hasListLane = hasListLane
+        }
         var opens: [String] { lock.withLock { inputOpens } }
+        var listOpens: [String] { lock.withLock { listLaneOpens } }
         var transport: CmuxMobileTransport.TransportKind { inner.transport }
         var states: AsyncStream<LinkState> { inner.states }
         var connectedPath: LinkPathKind? { inner.connectedPath }
@@ -342,8 +350,59 @@ import Testing
             guard let lane else { throw LinkError(code: "forbidden", message: "no channel") }
             return lane
         }
+        func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+            guard hasListLane else { return try await openInputChannel(service: service, args: args) }
+            lock.withLock { listLaneOpens.append(service + (args == DeflatedMessage.channelArgs ? "+deflate" : "")) }
+            guard let lane else { throw LinkError(code: "forbidden", message: "no channel") }
+            return lane
+        }
         func ping() async throws -> UInt32 { 1 }
         func close() async {}
+    }
+
+    /// A whole list read through `lane`: the ids it returned.
+    static func readWholeList(_ daemon: Daemon, lane: WorkspaceListLane) async throws -> [Int] {
+        let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json(["known": [String: Any]()]),
+                                                      pages: true, snapshots: true, first: livePage(daemon),
+                                                      macID: "mac") {
+            try await lane.request($0)
+        }
+        await lane.close()
+        return WholeListSnapshotTests.ids(reply)
+    }
+
+    /// With lane routing on, the list's pages are read on the list's own lane, not the input
+    /// lane: a keystroke then never waits behind a page.
+    @Test func withLaneRoutingOnThePagesAreReadOnTheListLane() async throws {
+        let daemon = Daemon(count: 40, perPage: 10)
+        let laneChannel = Channel(id: 3, daemon: daemon)
+        let link = Link(lane: laneChannel)
+        let bound = DaemonClient(channel: Channel(id: 1, daemon: daemon), orderedEvents: true, compressed: true)
+        let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone",
+                                     liveness: nil, ownLane: true)
+        #expect(try await Self.readWholeList(daemon, lane: lane) == Array(0..<40))
+        #expect(link.listOpens == ["daemon+deflate"])
+        #expect(link.opens.isEmpty)
+        #expect(Self.listCommands(laneChannel).count == 4)
+        await bound.close()
+    }
+
+    /// A link with no list lane (an older Mac, a carrier without one) reads the pages on the
+    /// input lane, as before the lane; and with routing off they stay there on any link.
+    @Test func withoutAListLaneOrWithRoutingOffThePagesAreReadOnTheInputLane() async throws {
+        for (hasListLane, ownLane) in [(false, true), (true, false)] {
+            let daemon = Daemon(count: 40, perPage: 10)
+            let laneChannel = Channel(id: 3, daemon: daemon)
+            let link = Link(lane: laneChannel, hasListLane: hasListLane)
+            let bound = DaemonClient(channel: Channel(id: 1, daemon: daemon), orderedEvents: true, compressed: true)
+            let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone",
+                                         liveness: nil, ownLane: ownLane)
+            #expect(try await Self.readWholeList(daemon, lane: lane) == Array(0..<40))
+            #expect(link.opens == ["daemon+deflate"], "list lane \(hasListLane), routing \(ownLane)")
+            #expect(link.listOpens.isEmpty)
+            #expect(Self.listCommands(laneChannel).count == 4)
+            await bound.close()
+        }
     }
 
     static func listCommands(_ channel: Channel) -> [[String: Any]] {

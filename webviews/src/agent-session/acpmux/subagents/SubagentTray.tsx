@@ -1551,11 +1551,6 @@ export const SubagentTray = memo(function SubagentTray({
         </Button>
         {crownStateGlyph(headStatus, undefined)}
         {renderCrownTools()}
-        {opensPanel !== "header" && (
-          <span className="acpmux-crown__chev" data-open={open || undefined} aria-hidden="true">
-            <Icon name="disclosure.expanded" size={12} />
-          </span>
-        )}
       </div>,
       undefined,
     );

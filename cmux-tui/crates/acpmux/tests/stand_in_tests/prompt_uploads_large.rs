@@ -87,9 +87,7 @@ impl Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_two_gigabyte_file_of_any_type_reaches_a_busy_chat_by_path() {
-    let home = std::env::temp_dir().join(format!("acpmux-uploads-2g-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    acpmux::config::set_home_override(home.clone());
+    let home = crate::daemon_env::process_home();
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE], "family": "codex"}},
         "defaultHarness": "fake",
@@ -189,5 +187,4 @@ async fn a_two_gigabyte_file_of_any_type_reaches_a_busy_chat_by_path() {
         peak >> 20
     );
     assert!(peak < 512 << 20, "peak RSS {} MiB: something held the file", peak >> 20);
-    let _ = std::fs::remove_dir_all(&home);
 }

@@ -61,6 +61,7 @@ import { CMUX_LINK_ICONS, knownCmuxLink, subscribeCmuxLinks } from "./chips/cmux
 import { agentMaskUrl } from "../shared/agentBrandMask";
 import { iconMaskUrl } from "./icons/iconMask";
 import { toolOfHref, TOOL_MENTIONS } from "./toolMentions";
+import { loadToolMentionTiles } from "./toolMentionTileStore";
 import { subscribeLanguage, translate } from "./i18n";
 import { subscribeIconFamily } from "./icons/iconPack";
 import { cmuxLinkLook } from "./chips/cmuxLinkLook.experiment";
@@ -137,7 +138,12 @@ function draftLinkTitles(): DeeplinkTitles {
           ? undefined
           : ((info.kind === "chat" ? agentMaskUrl(info.harness) : undefined) ??
             iconMaskUrl(CMUX_LINK_ICONS[info.kind])),
-    image: (info) => (info.tool ? TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image : undefined),
+    image: (info) => {
+      if (!info.tool) return undefined;
+      const tile = TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image;
+      if (!tile) void loadToolMentionTiles().catch(() => undefined);
+      return tile;
+    },
   };
 }
 

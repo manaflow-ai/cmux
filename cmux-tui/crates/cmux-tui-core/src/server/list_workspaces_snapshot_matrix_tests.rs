@@ -567,7 +567,7 @@ fn list_bench_serves_a_mac_on_a_socket() {
     }
     let path = serve(Arc::clone(&mac.mux), Some(socket.into())).unwrap();
     println!("LIST-BENCH serving {count} workspaces at {}", path.display());
-    while !std::path::Path::new(&stop).exists() {
-        std::thread::sleep(std::time::Duration::from_millis(200));
+    while !Path::new(&stop).exists() {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }

@@ -150,6 +150,7 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef,
   intrinsicHeight,
   top,
+  compositedTop,
   rowWidth,
   expanded,
   observer,
@@ -227,6 +228,10 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef: React.MutableRefObject<string>;
   intrinsicHeight: number | undefined;
   top: number;
+  /// Position this row with `top: 0; transform: translateY(...)` instead of `top` so downward travel
+  /// beneath growing streaming lines produces zero Chromium layout-shift (CLS) while keeping the row
+  /// attached directly beneath the row above it.
+  compositedTop?: boolean;
   rowWidth: number;
   expanded: boolean;
   observer: ResizeObserver | undefined;
@@ -496,7 +501,9 @@ export const RowFrame = React.memo(function RowFrame({
             } as React.CSSProperties)
           : shelved > 0
             ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
-            : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
+            : compositedTop
+              ? { top: 0, transform: `translateY(${placedTop}px)` }
+              : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
       }
       onFocus={() => onFocus(row.id)}
     >

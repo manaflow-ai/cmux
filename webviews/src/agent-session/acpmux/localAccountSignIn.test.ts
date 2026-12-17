@@ -101,6 +101,30 @@ test("the login for a harness or its family comes from acpmux's health rows, els
 test("Copilot can start before health loads and respects a configured login", () => {
   expect(loginFor([], [], "copilot")).toBe("cmux harness login copilot");
   expect(loginFor([], [], "github-copilot-cli")).toBe("cmux harness login github-copilot-cli");
-  expect(loginFor([], [], "github-copilot")).toBeUndefined();
+  expect(loginFor([], [], "github-copilot")).toBe("opencode auth login --provider github-copilot");
   expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
+});
+
+test("single-login harnesses can sign in before health loads without overriding configured routes", () => {
+  for (const [id, command] of [
+    ["antigravity", "agy acp --login"],
+    ["grok", "grok login --device-auth"],
+    ["gemini", "gemini"],
+    ["pi", "pi-acp --terminal-login"],
+    ["opencode", "opencode auth login"],
+    ["opencode-v2", "opencode2 auth login"],
+    ["cursor", "cursor-agent login"],
+    ["kiro", "kiro-cli login"],
+    ["openclaw", "openclaw onboard"],
+    ["hermes", "hermes model"],
+    ["omp", "omp login"],
+    ["muse", "muse login"],
+  ] as const) {
+    expect(loginFor([], [{ id }], id)).toBe(command);
+    expect(loginFor([], [{ id, auth: { login: "profile login" } }], id)).toBe("profile login");
+    expect(loginFor([{ id, login: "account login" }], [{ id }], id)).toBe("account login");
+    expect(loginFor([], [{ id, family: "unrelated" }], id)).toBeUndefined();
+  }
+  expect(loginFor([], [], "pi")).toBe("pi-acp --terminal-login");
+  expect(loginFor([], [{ id: "custom" }], "custom")).toBeUndefined();
 });

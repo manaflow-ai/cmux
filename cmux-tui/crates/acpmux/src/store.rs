@@ -939,7 +939,7 @@ mod journal_store;
 #[cfg(test)]
 pub(crate) use journal_store::open_with_journal;
 #[cfg(test)]
-pub(crate) use journal_store::{DISK_RESERVE, set_test_free};
+pub(crate) use journal_store::{CHECKPOINT_BYTES, DISK_RESERVE, set_test_free};
 mod log_sync;
 mod segment_writer;
 pub use segment_writer::GROWN_EVERY;
@@ -976,7 +976,7 @@ fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {
 pub struct LocalStore {
     root: PathBuf,
     segment_bytes: u64,
-    writers: Mutex<Writers>,
+    writers: std::sync::RwLock<Writers>,
     /// The most logs held open ([`open_logs`]).
     open_logs: usize,
     /// Read-held by every write, true once `seal` ran: a write either lands before the seal
@@ -1029,8 +1029,9 @@ pub struct LocalStore {
 #[derive(Default)]
 struct Writers {
     open: HashMap<String, SegmentWriter>,
-    /// Counts appends; a writer's `used` is the count at its last one.
-    clock: u64,
+    /// Counts appends; a writer's `used` is the count at its last one. Atomic, so an append to
+    /// an open segment counts under the map's read lock (`LocalStore::segment_for`).
+    clock: std::sync::atomic::AtomicU64,
     /// Each chat's count of changes to lines already written, once read (`store/log_bytes.rs`):
     /// read and bumped only under this lock.
     stamps: HashMap<String, u64>,
@@ -1042,13 +1043,20 @@ const PARKED: &str = "parked.json";
 const HELD: &str = "held";
 
 impl LocalStore {
+    /// The writers' map to change it (open, evict, rotate, close, cut, stamp) or to hold every
+    /// append off: all but an append to an open segment with room, which reads it
+    /// (`LocalStore::segment_for`).
+    fn lock_writers(&self) -> std::sync::RwLockWriteGuard<'_, Writers> {
+        self.writers.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn new(root: PathBuf, segment_bytes: u64) -> Result<Self> {
         crate::config::private_state_dir(&root)
             .with_context(|| format!("create private store {}", root.display()))?;
         Ok(Self {
             root,
             segment_bytes: segment_bytes.max(64 * 1024),
-            writers: Mutex::new(Writers::default()),
+            writers: std::sync::RwLock::new(Writers::default()),
             open_logs: open_logs::now(),
             sealed: Default::default(),
             sync_failed: Default::default(),
@@ -1375,7 +1383,7 @@ impl Store for LocalStore {
     }
 
     fn flush_session(&self, id: &str) -> Result<()> {
-        let writers = self.writers.lock_or_recover();
+        let writers = self.lock_writers();
         if let Some(writer) = writers.open.get(id) {
             log_sync::sync_segment(writer.file(), true).map_err(SyncFailed)?;
         }
@@ -1572,7 +1580,8 @@ impl Store for LocalStore {
     /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
     /// first line is the digest of the compaction marker it was saved under.
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
-        let mut bytes = held_file_bytes(&self.dir(id).join(ADOPTION_CHECKPOINT))?;
+        let path = self.dir(id).join(ADOPTION_CHECKPOINT);
+        let mut bytes = write_if_changed::read_noted(&path, held_file_bytes)?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
         if bytes[..nl] != *self.compaction_digest(id).as_bytes() {
             return None;
@@ -1739,7 +1748,7 @@ impl Store for LocalStore {
     }
 
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(RESTORE_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(RESTORE_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
@@ -1748,7 +1757,7 @@ impl Store for LocalStore {
     }
 
     fn inbox_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(INBOX_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(INBOX_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
@@ -1869,7 +1878,7 @@ impl Store for LocalStore {
     }
 
     fn flush(&self) -> Result<()> {
-        for w in self.writers.lock_or_recover().open.values() {
+        for w in self.lock_writers().open.values() {
             log_sync::sync_segment(w.file(), false)?;
         }
         Ok(())
@@ -1885,7 +1894,7 @@ impl Store for LocalStore {
     }
 
     fn close_log(&self, id: &str) {
-        let mut writers = self.writers.lock_or_recover();
+        let mut writers = self.lock_writers();
         self.close_writer_locked(id, &mut writers);
     }
 
@@ -2071,7 +2080,7 @@ impl Store for LocalStore {
 
     fn delete(&self, id: &str) -> Result<()> {
         let _open = self.writable()?;
-        if let Some(w) = self.writers.lock_or_recover().open.remove(id) {
+        if let Some(w) = self.lock_writers().open.remove(id) {
             w.retire();
         }
         self.kind_heads.forget(id);

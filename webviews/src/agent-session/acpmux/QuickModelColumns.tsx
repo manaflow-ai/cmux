@@ -21,7 +21,7 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { AddAccountPanel } from "./AddAccountDialog";
+import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
@@ -2771,7 +2771,7 @@ function Columns({
                           shown.setUp?.();
                         }}
                       >
-                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                        <span className="acpmux-cols-name">{shown.setUpLabel ?? t("harnesses.install")}</span>
                       </DrivenRow>
                     )}
                     <ModelRowWindow

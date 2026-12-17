@@ -31,6 +31,16 @@ fn only_codexs_exact_busy_turn_error_enters_reconciliation() {
 }
 
 #[test]
+fn a_prompt_refused_while_the_agents_own_turn_runs_is_retried_never_final() {
+    // The Codex app-server's words (2026-12-13).
+    let m = "a turn is already running in this session";
+    assert!(is_turn_already_running(m));
+    assert_eq!(transient_cause(m), Some("transport"));
+    assert_eq!(resume_cause(m, m), Some("transport"));
+    assert!(!is_turn_already_running("the turn ended"));
+}
+
+#[test]
 fn a_refused_connection_is_told_from_other_dropped_connections() {
     for m in [
         "API Error: Connection refused (ECONNREFUSED)",

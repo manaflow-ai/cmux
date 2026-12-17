@@ -21,12 +21,18 @@ public nonisolated enum BrowserNewTabPage {
     /// nothing, the title falls back to "New Tab", history skips it.
     public static func isNewTabPage(_ url: URL?) -> Bool {
         guard let url else { return false }
+        if let scheme = url.scheme, scheme == "https" || scheme == "http" || scheme == "file" { return false }
         return isNewTabPage(url.absoluteString)
     }
 
     /// The rule is Rust's (cmux-browser-rules `link_routes.rs`, over BrowserLinkRulesFFI).
+    /// Ordinary web/file URLs, empty strings, and canonical New Tab addresses fast-path without JSON FFI.
     public static func isNewTabPage(_ text: String) -> Bool {
-        isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
+        if text.isEmpty || text.hasPrefix("https://") || text.hasPrefix("http://") || text.hasPrefix("file://") {
+            return false
+        }
+        if addresses.contains(text) { return true }
+        return isNewTabPage(text, answer: BrowserLinkRulesFFI.call("is_new_tab_page", ["text": text]))
     }
 
     /// `answer` is the library's reply. With none (an app FFI release pinned

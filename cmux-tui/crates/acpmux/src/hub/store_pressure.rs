@@ -260,7 +260,9 @@ impl PressureClock {
     pub(super) fn save(&self, path: &std::path::Path) {
         let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
         let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        if let Err(e) =
+            crate::home_fs::write(&tmp, text).and_then(|()| crate::home_fs::rename(&tmp, path))
+        {
             tracing::warn!("store pressure: keep the pass clock: {e}");
         }
     }
@@ -461,6 +463,22 @@ impl Hub {
                 }
             }
         }
+        // 3. Still under pressure: the logs of open chats nothing is using this instant (an open
+        // chat is never closed, so steps 1 and 2 never see it). Its long tool output and raw
+        // harness lines go as for a closed chat; every message stays.
+        let mut live_compacted = json!({"skipped": "relieved"});
+        if !now.relieved() && !self.shutting_down() {
+            live_compacted = if self.retention_running.swap(true, Ordering::SeqCst) {
+                json!({"skipped": "a log retention pass is already running"})
+            } else {
+                let _running = PressureRelease(self.retention_running.clone());
+                match self.retain_logs_live_idle() {
+                    Ok(report) => report,
+                    Err(e) => json!({"error": e.message}),
+                }
+            };
+            now = self.store_pressure(store).unwrap_or(now);
+        }
         let after = self.store_pressure(store).unwrap_or(now);
         archive.observe(after, archive_due);
         tracing::warn!(
@@ -479,6 +497,7 @@ impl Hub {
             "before": before.json(),
             "after": after.json(),
             "compacted": compacted,
+            "liveCompacted": live_compacted,
             "coldArchiveRan": archive_due,
             "coldArchived": archived,
             "coldArchivedFreedBytes": archived_freed,

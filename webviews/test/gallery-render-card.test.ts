@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
 import { gunzipSync } from "node:zlib";
 import {
   AUTO_COMPRESS_THRESHOLD_BYTES,
@@ -7,6 +8,7 @@ import {
   buildGalleryCard,
   detectGalleryHost,
   parseRenderCardArgs,
+  resolveHostModulePath,
 } from "../scripts/gallery/render-card";
 
 describe("gallery render-card CLI and HTML assembler", () => {
@@ -114,4 +116,27 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(result.html).not.toMatch(/<script[^>]+src=/i);
     expect(result.html).not.toMatch(/<link[^>]+href=/i);
   }, 30_000);
+
+  test("resolveHostModulePath resolves every non-component host module inside webviews/src", () => {
+    expect(resolveHostModulePath("component")).toBeNull();
+    const hosts = [
+      "agent-pane",
+      "settings-page",
+      "passwords-page",
+      "history-page",
+      "keybindings-page",
+      "icon-picker-page",
+      "markdown-page",
+      "diff-page",
+      "apps-page",
+      "cloud-page",
+      "editor-page",
+      "changelog-page",
+    ] as const;
+    for (const host of hosts) {
+      const resolved = resolveHostModulePath(host);
+      expect(resolved).toBeTruthy();
+      expect(fs.existsSync(`${resolved}.ts`) || fs.existsSync(`${resolved}.tsx`)).toBe(true);
+    }
+  });
 });

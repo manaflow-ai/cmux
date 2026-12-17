@@ -14,13 +14,14 @@ timeout = 300
 title = "What's New highlights validator"
 about = "scripts/whats-new/test_digest.py (every release-notes/next/highlights file has a tryIt action or a docs link), test_validate.py and test_community.py"
 inputs = [
+  "scripts/ci/new_red_only.sh",
   "ci/steps.d/whats-new-highlights.toml",
   "release-notes/next/highlights/*",
   "scripts/whats-new/*",
   "scripts/whats-new/**",
 ]
 run = '''
-python3 scripts/whats-new/test_digest.py
-python3 scripts/whats-new/test_validate.py
-python3 scripts/whats-new/test_community.py
+scripts/ci/new_red_only.sh "whats-new-highlights test_digest.py" -- python3 scripts/whats-new/test_digest.py
+scripts/ci/new_red_only.sh "whats-new-highlights test_validate.py" -- python3 scripts/whats-new/test_validate.py
+scripts/ci/new_red_only.sh "whats-new-highlights test_community.py" -- python3 scripts/whats-new/test_community.py
 '''

@@ -11,6 +11,12 @@
 //! - #16: a restart of an agent in a live wait does not kill the wait, and a
 //!   forced one tells it which fleet runs to wait on again.
 //! - #20: an acknowledgement of a Chief message starts no Chief turn.
+//! - a85, a100, a101 (2026-12-13): a session made whose task was never sent
+//!   did nothing for 81-277 minutes and no watch saw it; the Chief hears of
+//!   it after `TASK_UNSENT_AFTER`.
+//! - a89-a101 (2026-12-13): a spawn asked for a folder that did not exist,
+//!   or an empty one, and its agents ran in the scratch folder instead; it
+//!   now starts nothing and says why.
 
 mod common;
 
@@ -554,4 +560,77 @@ fn a_stopped_report_stays_quiet_in_home() {
             }),
         "a stopped report stays quiet in Home"
     );
+}
+
+#[test]
+fn a_session_whose_task_never_went_is_reported_after_twenty_minutes() {
+    // a100, a101 (2026-12-13): their session was made, their brief was not
+    // sent, and for 81 minutes nothing read them: sub_tick skips a subagent
+    // that awaits its task, and its tells wait behind that task.
+    let t0 = now_ms();
+    let mut s = setup(vec![
+        prompt("optchat-sub:a1", t0),
+        say("Working.", t0 + 1000),
+    ]);
+    // Its session exists again and its first prompt never goes out.
+    s.h.brain
+        .step(optchat_chief::brain::Input::SubagentStarted {
+            id: "a1".into(),
+            session_id: s.session.clone(),
+            policy: None,
+            harness: None,
+            made: None,
+            goal: false,
+        });
+    settle(&mut s.h);
+    assert!(s.sub().awaiting_task);
+    s.at(t0 + 10 * MIN);
+    s.tick();
+    assert!(s.trace("subagent.stuck").is_empty(), "not yet");
+    s.at(t0 + 21 * MIN);
+    s.tick();
+    let stuck = s.trace("subagent.stuck");
+    assert_eq!(stuck.len(), 1, "{stuck:?}");
+    assert!(
+        stuck[0]["task_unsent_ms"].as_u64().unwrap() >= 20 * MIN,
+        "{stuck:?}"
+    );
+    assert_eq!(stuck[0]["id"], json!("a1"));
+    // Once only.
+    s.at(t0 + 40 * MIN);
+    s.tick();
+    assert_eq!(s.trace("subagent.stuck").len(), 1);
+}
+
+#[test]
+fn a_spawn_into_a_missing_or_empty_folder_starts_nothing_and_says_why() {
+    // a92, a98, a99 asked for ~/Projects/cmux-infra (missing) and a93-a97,
+    // a100, a101 for ~/Projects/checkouts/cmux-infra (an empty folder): all
+    // started in the scratch folder, and found no repository there.
+    for empty in [false, true] {
+        let sub = Arc::new(Mutex::new(vec![]));
+        let mut h = Harness::new(script(sub));
+        let dir = h.dir.path().join("checkouts/cmux-infra");
+        if empty {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let sp = spawner(&h);
+        let asked = dir.display().to_string();
+        let answer = run(&mut h, move || sp.spawn(vec![TASK.into()], Some(asked)));
+        let text = match answer {
+            Ok(t) | Err(t) => t,
+        };
+        let why = if empty { "is empty" } else { "does not exist" };
+        assert!(text.contains(why), "{text}");
+        assert!(text.contains("wt new"), "{text}");
+        assert!(!text.contains("so they run in"), "{text}");
+        settle(&mut h);
+        let inner = h.agents.inner.lock().unwrap();
+        assert!(
+            !inner.prompts.iter().any(|b| serde_json::to_string(b)
+                .unwrap()
+                .contains("Do the watched work")),
+            "its task went to an agent"
+        );
+    }
 }

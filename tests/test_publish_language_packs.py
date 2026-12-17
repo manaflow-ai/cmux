@@ -37,7 +37,7 @@ class PublishLanguagePacksTest(unittest.TestCase):
                 patch.dict(publisher.os.environ, {"CMUX_LANGUAGE_PACKS_BUCKET": "bucket", "R2_ENDPOINT": "endpoint"}),
                 patch.object(publisher, "read_pin", side_effect=[[language], [tool]]),
                 patch.object(publisher, "upload", side_effect=lambda item, *_: events.append(("upload", item))),
-                patch.object(publisher, "verify", side_effect=lambda item: events.append(("verify", item))),
+                patch.object(publisher, "verify", side_effect=lambda item, *, deadline: events.append(("verify", item))),
             ):
                 self.assertEqual(publisher.main(), 0)
 
@@ -68,7 +68,7 @@ class PublishLanguagePacksTest(unittest.TestCase):
                 active -= 1
                 uploaded.add(item)
 
-        def verify(_item):
+        def verify(_item, *, deadline):
             self.assertEqual(uploaded, set(packs))
 
         with patch.object(publisher, "upload", side_effect=upload), patch.object(publisher, "verify", side_effect=verify) as readbacks:
@@ -101,13 +101,85 @@ class PublishLanguagePacksTest(unittest.TestCase):
     def test_public_readback_rejects_other_bytes_of_the_same_size(self):
         item = pack(Path("en.tar.zst"), b"correct")
 
-        def download(command):
+        def download(command, *, timeout):
             Path(command[command.index("-o") + 1]).write_bytes(b"changed")
             return subprocess.CompletedProcess(command, 0)
 
         with patch.object(publisher.subprocess, "run", side_effect=download):
             with self.assertRaisesRegex(ValueError, "has sha256"):
                 publisher.verify(item)
+
+    def test_public_readback_waits_out_a_cached_404(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        reads = []
+
+        def download(command, *, timeout):
+            reads.append(command)
+            if len(reads) < 3:
+                return subprocess.CompletedProcess(command, 56)
+            Path(command[command.index("-o") + 1]).write_bytes(b"correct")
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(publisher.subprocess, "run", side_effect=download), \
+                patch.object(publisher.time, "sleep") as pause, \
+                patch.object(publisher, "READBACK_SECONDS", 300.0):
+            publisher.verify(item)
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(pause.call_count, 2)
+
+    def test_slow_reads_spend_the_same_deadline_as_the_retry_pause(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def download(command, **kwargs):
+            clock[0] += 9.0
+            return subprocess.CompletedProcess(command, 56)
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run", side_effect=download) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 40.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed"):
+                publisher.verify(item)
+        self.assertEqual([attempt.kwargs.get("timeout") for attempt in run.call_args_list], [40.0, 16.0])
+        for attempt in run.call_args_list:
+            self.assertNotIn("--retry", attempt.args[0])
+
+    def test_public_readback_gives_up_after_its_window(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run",
+                          side_effect=lambda command, *, timeout: subprocess.CompletedProcess(command, 56)) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 60.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed .* within the 60 s budget"):
+                publisher.verify(item)
+        self.assertEqual(run.call_count, 4)  # reads at 0, 15, 30 and 45 s
+
+    def test_a_timed_out_readback_fails_without_retrying(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        with patch.object(publisher.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired("curl", 2)) as run:
+            with self.assertRaisesRegex(RuntimeError, "exceeded the remaining readback time"):
+                publisher.verify(item)
+        run.assert_called_once()
+
+    def test_parallel_readbacks_share_the_phase_deadline(self):
+        items = [pack(Path("en.tar.zst"), b"one"), pack(Path("ja.tar.zst"), b"two")]
+        with patch.object(publisher, "upload"), patch.object(publisher, "verify") as verify, \
+                patch.object(publisher.time, "monotonic", return_value=20.0), \
+                patch.object(publisher, "READBACK_SECONDS", 40.0):
+            publisher.publish(items, "bucket", "https://r2.invalid")
+        self.assertEqual({attempt.args[0] for attempt in verify.call_args_list}, set(items))
+        self.assertEqual([attempt.kwargs["deadline"] for attempt in verify.call_args_list], [60.0, 60.0])
 
     def test_upload_uses_the_pinned_key_and_requires_write_once(self):
         with tempfile.TemporaryDirectory() as directory:

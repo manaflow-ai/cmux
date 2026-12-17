@@ -144,7 +144,7 @@ impl Hub {
             name_kept_message(&mut answer, session, &prompt_id);
             answer
         };
-        let seen = begin_outcome(session, &prompt_id);
+        let seen = begin_outcome(session, &prompt_id, opts.retry_new_attempt);
         let outcome = match seen {
             Err((token, mut first)) => {
                 // A copy never reaches the queue: it lets the chat's prompt admission go

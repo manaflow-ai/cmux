@@ -450,6 +450,42 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
     }
 }
 
+/// A digest of the fields of `workspace` (a whole `list-workspaces` row) that its slim row keeps
+/// ([`slim_fields`]), read in place: two rows with the same digest are the same slim row. The
+/// workspace delta ring keeps it beside the whole row's (workspace_delta.rs), so a row that
+/// changed only in a field the slim row leaves out is not sent again to a phone.
+pub(crate) fn slim_digest(workspace: &Value) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash as _, Hasher as _};
+    /// Hashes the `fields` of `object` it holds, but not `children` (an array hashed by the
+    /// caller, item by item); returns that array's items.
+    fn kept<'a>(
+        hasher: &mut DefaultHasher,
+        object: &'a Value,
+        fields: &[&str],
+        children: &str,
+    ) -> &'a [Value] {
+        for field in fields.iter().filter(|field| **field != children) {
+            if let Some(value) = object.get(*field) {
+                field.hash(hasher);
+                value.to_string().hash(hasher);
+            }
+        }
+        let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        items.len().hash(hasher);
+        items
+    }
+    let mut hasher = DefaultHasher::new();
+    for screen in kept(&mut hasher, workspace, SLIM_WORKSPACE, "screens") {
+        for pane in kept(&mut hasher, screen, SLIM_SCREEN, "panes") {
+            for tab in kept(&mut hasher, pane, SLIM_PANE, "tabs") {
+                kept(&mut hasher, tab, SLIM_TAB, "");
+            }
+        }
+    }
+    hasher.finish()
+}
+
 /// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).
 fn row_children<'a>(
     object: &'a mut serde_json::Map<String, Value>,

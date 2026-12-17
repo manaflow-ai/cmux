@@ -621,6 +621,327 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * The acpmux channel of a link, split by what is on screen.
+ */
+public protocol AcpmuxSplitHandleProtocol: AnyObject, Sendable {
+    
+    func bodyOnBodyLane()  -> Bool
+    
+    /**
+     * Waits until the chats-on-screen connection is open (or will not be), then names the
+     * chats that are on the wrong connection (each once): open but attached on the shared
+     * one, or closed and detached from the other. The caller attaches each again from its
+     * last record, which moves it. Call it after each `_cmux/open_chats` it sent. Empty when
+     * nothing moved, or without that connection.
+     */
+    func chatsToMove() async  -> [String]
+    
+    func close(code: String, reason: String) async 
+    
+    /**
+     * Whether large answers (a prompt's image) have a connection of their own now, and
+     * whether it rides the `body` lane's own stream.
+     */
+    func hasBodyConnection()  -> Bool
+    
+    /**
+     * Whether the chats on screen have a connection of their own now.
+     */
+    func hasSecondConnection()  -> Bool
+    
+    func id()  -> UInt32
+    
+    /**
+     * The next whole message of any of the connections. Calls are serialized; after `Closed`
+     * every call returns the same `Closed`.
+     */
+    func recv() async  -> ChannelMessage
+    
+    /**
+     * Whether that connection rides the `chat` lane's own stream.
+     */
+    func secondOnChatLane()  -> Bool
+    
+    /**
+     * One whole client message.
+     */
+    func send(data: Data) async throws 
+    
+    /**
+     * The acpmux session ids of the chats on screen now (empty: none), for a caller that
+     * sends no `_cmux/open_chats` (the split reads that hint by itself). A chat that came on
+     * or left must be attached again by the caller, from the last record it applied: that
+     * attach is what moves it (`cmux_mobile_link::chat_split`, "Handover").
+     */
+    func setOnScreen(sessions: [String]) async 
+    
+}
+/**
+ * The acpmux channel of a link, split by what is on screen.
+ */
+open class AcpmuxSplitHandle: AcpmuxSplitHandleProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_acpmuxsplithandle(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_acpmuxsplithandle(handle, $0) }
+    }
+
+    
+
+    
+open func bodyOnBodyLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_body_on_body_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Waits until the chats-on-screen connection is open (or will not be), then names the
+     * chats that are on the wrong connection (each once): open but attached on the shared
+     * one, or closed and detached from the other. The caller attaches each again from its
+     * last record, which moves it. Call it after each `_cmux/open_chats` it sent. Empty when
+     * nothing moved, or without that connection.
+     */
+open func chatsToMove()async  -> [String]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_chats_to_move(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func close(code: String, reason: String)async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_close(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(code),FfiConverterString.lower(reason)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Whether large answers (a prompt's image) have a connection of their own now, and
+     * whether it rides the `body` lane's own stream.
+     */
+open func hasBodyConnection() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_has_body_connection(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the chats on screen have a connection of their own now.
+     */
+open func hasSecondConnection() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_has_second_connection(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+open func id() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_id(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The next whole message of any of the connections. Calls are serialized; after `Closed`
+     * every call returns the same `Closed`.
+     */
+open func recv()async  -> ChannelMessage  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_recv(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeChannelMessage_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
+     * Whether that connection rides the `chat` lane's own stream.
+     */
+open func secondOnChatLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_second_on_chat_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * One whole client message.
+     */
+open func send(data: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_send(
+                    self.uniffiCloneHandle(),
+                    FfiConverterData.lower(data)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
+     * The acpmux session ids of the chats on screen now (empty: none), for a caller that
+     * sends no `_cmux/open_chats` (the split reads that hint by itself). A chat that came on
+     * or left must be attached again by the caller, from the last record it applied: that
+     * attach is what moves it (`cmux_mobile_link::chat_split`, "Handover").
+     */
+open func setOnScreen(sessions: [String])async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_acpmuxsplithandle_set_on_screen(
+                    self.uniffiCloneHandle(),
+                    FfiConverterSequenceString.lower(sessions)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_void,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_void,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAcpmuxSplitHandle: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = AcpmuxSplitHandle
+
+    public static func lift(_ handle: UInt64) throws -> AcpmuxSplitHandle {
+        return AcpmuxSplitHandle(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: AcpmuxSplitHandle) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AcpmuxSplitHandle {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AcpmuxSplitHandle, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAcpmuxSplitHandle_lift(_ handle: UInt64) throws -> AcpmuxSplitHandle {
+    return try FfiConverterTypeAcpmuxSplitHandle.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAcpmuxSplitHandle_lower(_ value: AcpmuxSplitHandle) -> UInt64 {
+    return FfiConverterTypeAcpmuxSplitHandle.lower(value)
+}
+
+
+
+
+
+
+/**
  * Receives a browser stream's frames and messages on a library thread.
  * Implementations should hand off quickly (a decode queue).
  */
@@ -1329,6 +1650,203 @@ public func FfiConverterTypeChannelHandle_lower(_ value: ChannelHandle) -> UInt6
 
 
 /**
+ * One conversation's event order over its two channels. `cursor` is always the phone's own: the
+ * `rev` of the last change it applied or read.
+ */
+public protocol ChiefOrderProtocol: AnyObject, Sendable {
+    
+    /**
+     * How many events are held (the phone's glue drops the bodies of the others).
+     */
+    func held()  -> UInt32
+    
+    /**
+     * The held event that is next after `cursor`, if it is held: apply it, move the cursor to it
+     * and ask again. Call after every move of the cursor.
+     */
+    func next(cursor: UInt64, nowMs: UInt64)  -> UInt64?
+    
+    /**
+     * A change event `rev` arrived on the shown channel (`shown`) or the kept one.
+     */
+    func offer(cursor: UInt64, shown: Bool, rev: UInt64, nowMs: UInt64)  -> Step
+    
+    /**
+     * Whether held events have waited [`HOLD_LIMIT_MS`] for the kept channel: read the
+     * conversation again, as for [`Step::Resync`].
+     */
+    func overdue(cursor: UInt64, nowMs: UInt64)  -> Bool
+    
+}
+/**
+ * One conversation's event order over its two channels. `cursor` is always the phone's own: the
+ * `rev` of the last change it applied or read.
+ */
+open class ChiefOrder: ChiefOrderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_chieforder(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_chieforder_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_chieforder(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * How many events are held (the phone's glue drops the bodies of the others).
+     */
+open func held() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_held(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The held event that is next after `cursor`, if it is held: apply it, move the cursor to it
+     * and ask again. Call after every move of the cursor.
+     */
+open func next(cursor: UInt64, nowMs: UInt64) -> UInt64?  {
+    return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_next(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * A change event `rev` arrived on the shown channel (`shown`) or the kept one.
+     */
+open func offer(cursor: UInt64, shown: Bool, rev: UInt64, nowMs: UInt64) -> Step  {
+    return try!  FfiConverterTypeStep_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_offer(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterBool.lower(shown),
+        FfiConverterUInt64.lower(rev),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Whether held events have waited [`HOLD_LIMIT_MS`] for the kept channel: read the
+     * conversation again, as for [`Step::Resync`].
+     */
+open func overdue(cursor: UInt64, nowMs: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chieforder_overdue(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(cursor),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChiefOrder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ChiefOrder
+
+    public static func lift(_ handle: UInt64) throws -> ChiefOrder {
+        return ChiefOrder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ChiefOrder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChiefOrder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ChiefOrder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChiefOrder_lift(_ handle: UInt64) throws -> ChiefOrder {
+    return try FfiConverterTypeChiefOrder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChiefOrder_lower(_ value: ChiefOrder) -> UInt64 {
+    return FfiConverterTypeChiefOrder.lower(value)
+}
+
+
+
+
+
+
+/**
  * Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
  * when it no longer wants that dial's link: another dial landed first, the link kept beside
  * it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
@@ -1490,6 +2008,25 @@ public func FfiConverterTypeDialCancel_lower(_ value: DialCancel) -> UInt64 {
 public protocol LinkHandleProtocol: AnyObject, Sendable {
     
     /**
+     * Closes the window in progress now (the path changed, the link ended, the timeline went
+     * off): `None` when the app never ticked or nothing was read since the last window.
+     */
+    func bandwidthFlush()  -> BandwidthWindow?
+    
+    /**
+     * Forgets the window in progress: the timeline went off, and nothing of it is kept.
+     */
+    func bandwidthReset() 
+    
+    /**
+     * One reading of the link for its bandwidth windows (`cmux_mobile_link::bandwidth`): the app
+     * calls it once a second while the session timeline is on, and gets the window this reading
+     * closed, if any (every ten seconds with traffic, every five minutes without). Reads atomics
+     * and three short locks; a link the app never ticks pays nothing.
+     */
+    func bandwidthTick()  -> BandwidthWindow?
+    
+    /**
      * Close the link and its transport. The signaling socket stays warm
      * for the next dial (`reset_warm_state` closes it).
      */
@@ -1506,9 +2043,24 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func debugNetworkChangeProbe(roam: Bool, windowMs: UInt32) async  -> String
     
     /**
+     * Whether the link has the stream for large bodies now.
+     */
+    func hasBodyLane()  -> Bool
+    
+    /**
+     * Whether the link has the open chat's own stream now.
+     */
+    func hasChatLane()  -> Bool
+    
+    /**
      * Whether the link has its own input-lane stream now.
      */
     func hasInputLane()  -> Bool
+    
+    /**
+     * Whether the link has the Workspaces list's own stream now.
+     */
+    func hasListLane()  -> Bool
     
     func isClosed()  -> Bool
     
@@ -1525,6 +2077,14 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func mediaState()  -> MediaState
     
     /**
+     * `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+     * `body`): images, video, attachments and file previews. With a Mac or
+     * a carrier that has no such stream it is an ordinary channel on the
+     * main stream.
+     */
+    func openBodyChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
      * Open a streamed Mac browser tab (`browser` service, args JSON
      * `{"tab", "url"}`): frames and host messages go to `observer`.
      */
@@ -1538,12 +2098,27 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func openChannel(service: String, argsJson: String) async throws  -> ChannelHandle
     
     /**
+     * `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+     * for the chat on screen, whose words then never wait behind other
+     * chats, the list or a file. With a Mac or a carrier that has no such
+     * stream it is an ordinary channel on the main stream.
+     */
+    func openChatChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
      * `open_channel` on the input lane (PROTOCOL.md "Lanes"): for terminal
      * keystrokes, resizes and their replies, which then never wait behind
      * bulk output. With a Mac that has no input lane the channel rides the
      * main stream at input priority.
      */
     func openInputChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
+     * `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+     * `list`). With a Mac or a carrier that has no such stream it is what
+     * `open_input_channel` opens, as the list's channel was before the lane.
+     */
+    func openListChannel(service: String, argsJson: String) async throws  -> ChannelHandle
     
     /**
      * Open a streamed Mac simulator surface (a phone tab: `surface` service,
@@ -1628,6 +2203,21 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
      */
     func warmMedia() 
     
+    /**
+     * Open the `acpmux` channel with `args_json` as two connections behind one handle: the
+     * shared one now, and a second for the chats on screen, opened in the background on the
+     * `chat` lane. `second_on_main`: keep the second connection when the link has no `chat`
+     * lane (an older Mac, WebRTC); it is then one more channel on the main stream, which
+     * still takes turns with the shared one frame by frame. Without the second connection
+     * the handle is the shared channel and nothing else.
+     */
+    func openAcpmuxSplit(argsJson: String, secondOnMain: Bool) async throws  -> AcpmuxSplitHandle
+    
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+    func repairNotes()  -> RepairNotes?
+    
 }
 /**
  * A connected link to one Mac.
@@ -1686,6 +2276,42 @@ open class LinkHandle: LinkHandleProtocol, @unchecked Sendable {
 
     
     /**
+     * Closes the window in progress now (the path changed, the link ended, the timeline went
+     * off): `None` when the app never ticked or nothing was read since the last window.
+     */
+open func bandwidthFlush() -> BandwidthWindow?  {
+    return try!  FfiConverterOptionTypeBandwidthWindow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_bandwidth_flush(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Forgets the window in progress: the timeline went off, and nothing of it is kept.
+     */
+open func bandwidthReset()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_bandwidth_reset(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * One reading of the link for its bandwidth windows (`cmux_mobile_link::bandwidth`): the app
+     * calls it once a second while the session timeline is on, and gets the window this reading
+     * closed, if any (every ten seconds with traffic, every five minutes without). Reads atomics
+     * and three short locks; a link the app never ticks pays nothing.
+     */
+open func bandwidthTick() -> BandwidthWindow?  {
+    return try!  FfiConverterOptionTypeBandwidthWindow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_bandwidth_tick(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
      * Close the link and its transport. The signaling socket stays warm
      * for the next dial (`reset_warm_state` closes it).
      */
@@ -1723,11 +2349,44 @@ open func debugNetworkChangeProbe(roam: Bool, windowMs: UInt32)async  -> String 
 }
     
     /**
+     * Whether the link has the stream for large bodies now.
+     */
+open func hasBodyLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_body_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the link has the open chat's own stream now.
+     */
+open func hasChatLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_chat_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
      * Whether the link has its own input-lane stream now.
      */
 open func hasInputLane() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_input_lane(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Whether the link has the Workspaces list's own stream now.
+     */
+open func hasListLane() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_has_list_lane(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -1762,6 +2421,29 @@ open func mediaState() -> MediaState  {
             self.uniffiCloneHandle(),$0
     )
 })
+}
+    
+    /**
+     * `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+     * `body`): images, video, attachments and file previews. With a Mac or
+     * a carrier that has no such stream it is an ordinary channel on the
+     * main stream.
+     */
+open func openBodyChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_body_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
 }
     
     /**
@@ -1808,6 +2490,29 @@ open func openChannel(service: String, argsJson: String)async throws  -> Channel
 }
     
     /**
+     * `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+     * for the chat on screen, whose words then never wait behind other
+     * chats, the list or a file. With a Mac or a carrier that has no such
+     * stream it is an ordinary channel on the main stream.
+     */
+open func openChatChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_chat_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
      * `open_channel` on the input lane (PROTOCOL.md "Lanes"): for terminal
      * keystrokes, resizes and their replies, which then never wait behind
      * bulk output. With a Mac that has no input lane the channel rides the
@@ -1818,6 +2523,28 @@ open func openInputChannel(service: String, argsJson: String)async throws  -> Ch
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_input_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
+     * `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+     * `list`). With a Mac or a carrier that has no such stream it is what
+     * `open_input_channel` opens, as the list's channel was before the lane.
+     */
+open func openListChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_list_channel(
                     self.uniffiCloneHandle(),
                     FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
                 )
@@ -2015,6 +2742,42 @@ open func warmMedia()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
+}
+    
+    /**
+     * Open the `acpmux` channel with `args_json` as two connections behind one handle: the
+     * shared one now, and a second for the chats on screen, opened in the background on the
+     * `chat` lane. `second_on_main`: keep the second connection when the link has no `chat`
+     * lane (an older Mac, WebRTC); it is then one more channel on the main stream, which
+     * still takes turns with the shared one frame by frame. Without the second connection
+     * the handle is the shared channel and nothing else.
+     */
+open func openAcpmuxSplit(argsJson: String, secondOnMain: Bool)async throws  -> AcpmuxSplitHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_acpmux_split(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(argsJson),FfiConverterBool.lower(secondOnMain)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeAcpmuxSplitHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+    
+    /**
+     * The repair notes of this link's tunnel; nil for a link that has none (WebRTC).
+     */
+open func repairNotes() -> RepairNotes?  {
+    return try!  FfiConverterOptionTypeRepairNotes.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_repair_notes(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
     
 
@@ -2259,6 +3022,144 @@ public func FfiConverterTypeLinkObserver_lift(_ handle: UInt64) throws -> LinkOb
 #endif
 public func FfiConverterTypeLinkObserver_lower(_ value: LinkObserver) -> UInt64 {
     return FfiConverterTypeLinkObserver.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The notes of one link's tunnel, in order.
+ */
+public protocol RepairNotesProtocol: AnyObject, Sendable {
+    
+    /**
+     * The next note; nil once the tunnel is gone. One caller.
+     */
+    func next() async  -> RepairLine?
+    
+}
+/**
+ * The notes of one link's tunnel, in order.
+ */
+open class RepairNotes: RepairNotesProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_repairnotes(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_repairnotes(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The next note; nil once the tunnel is gone. One caller.
+     */
+open func next()async  -> RepairLine?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_repairnotes_next(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeRepairLine.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRepairNotes: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = RepairNotes
+
+    public static func lift(_ handle: UInt64) throws -> RepairNotes {
+        return RepairNotes(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: RepairNotes) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RepairNotes {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: RepairNotes, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairNotes_lift(_ handle: UInt64) throws -> RepairNotes {
+    return try FfiConverterTypeRepairNotes.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairNotes_lower(_ value: RepairNotes) -> UInt64 {
+    return FfiConverterTypeRepairNotes.lower(value)
 }
 
 
@@ -3358,6 +4259,247 @@ public func FfiConverterTypeWorkspacesListStore_lower(_ value: WorkspacesListSto
 }
 
 
+
+
+/**
+ * One lane of a bandwidth window (`cmux_mobile_link::bandwidth::LaneWindow`).
+ */
+public struct BandwidthLane: Equatable, Hashable {
+    /**
+     * `bulk`, `input`, and the lanes a newer link adds: one of the library's fixed names.
+     */
+    public var lane: String
+    public var ownStream: Bool
+    public var bytesOut: UInt64
+    public var bytesIn: UInt64
+    public var queuedBytesMax: UInt64
+    public var queueAgeMaxMs: UInt64
+    public var blockedMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `bulk`, `input`, and the lanes a newer link adds: one of the library's fixed names.
+         */lane: String, ownStream: Bool, bytesOut: UInt64, bytesIn: UInt64, queuedBytesMax: UInt64, queueAgeMaxMs: UInt64, blockedMs: UInt64) {
+        self.lane = lane
+        self.ownStream = ownStream
+        self.bytesOut = bytesOut
+        self.bytesIn = bytesIn
+        self.queuedBytesMax = queuedBytesMax
+        self.queueAgeMaxMs = queueAgeMaxMs
+        self.blockedMs = blockedMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BandwidthLane: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBandwidthLane: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BandwidthLane {
+        return
+            try BandwidthLane(
+                lane: FfiConverterString.read(from: &buf), 
+                ownStream: FfiConverterBool.read(from: &buf), 
+                bytesOut: FfiConverterUInt64.read(from: &buf), 
+                bytesIn: FfiConverterUInt64.read(from: &buf), 
+                queuedBytesMax: FfiConverterUInt64.read(from: &buf), 
+                queueAgeMaxMs: FfiConverterUInt64.read(from: &buf), 
+                blockedMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BandwidthLane, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.lane, into: &buf)
+        FfiConverterBool.write(value.ownStream, into: &buf)
+        FfiConverterUInt64.write(value.bytesOut, into: &buf)
+        FfiConverterUInt64.write(value.bytesIn, into: &buf)
+        FfiConverterUInt64.write(value.queuedBytesMax, into: &buf)
+        FfiConverterUInt64.write(value.queueAgeMaxMs, into: &buf)
+        FfiConverterUInt64.write(value.blockedMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBandwidthLane_lift(_ buf: RustBuffer) throws -> BandwidthLane {
+    return try FfiConverterTypeBandwidthLane.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBandwidthLane_lower(_ value: BandwidthLane) -> RustBuffer {
+    return FfiConverterTypeBandwidthLane.lower(value)
+}
+
+
+/**
+ * One closed bandwidth window of a link (`cmux_mobile_link::bandwidth::Window`): numbers and
+ * fixed words only. Rates are kilobits a second.
+ */
+public struct BandwidthWindow: Equatable, Hashable {
+    public var ms: UInt64
+    public var bytesOut: UInt64
+    public var bytesIn: UInt64
+    public var txKbps: UInt64?
+    public var txKbpsP50: UInt64?
+    public var txKbpsPeak: UInt64?
+    public var txSamples: UInt32
+    public var txBusyMs: UInt64
+    public var txKbpsSeen: UInt64
+    public var rxKbpsPeak: UInt64
+    public var rxKbpsP50: UInt64?
+    public var rttMs: UInt32?
+    public var rttVarMs: UInt32?
+    public var rttMinMs: UInt32?
+    public var rttMaxMs: UInt32?
+    public var rttSamples: UInt32
+    public var pings: UInt64
+    public var lost: UInt64
+    public var peerWaitMs: UInt32?
+    public var gaps: UInt32
+    /**
+     * `idle`, `app_limited`, `link_limited`, `queue_limited` or `peer_limited`.
+     */
+    public var verdict: String
+    /**
+     * `queue_limited` only: the lane that waited and the lane that was sending.
+     */
+    public var waited: String?
+    public var behind: String?
+    public var lanes: [BandwidthLane]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(ms: UInt64, bytesOut: UInt64, bytesIn: UInt64, txKbps: UInt64?, txKbpsP50: UInt64?, txKbpsPeak: UInt64?, txSamples: UInt32, txBusyMs: UInt64, txKbpsSeen: UInt64, rxKbpsPeak: UInt64, rxKbpsP50: UInt64?, rttMs: UInt32?, rttVarMs: UInt32?, rttMinMs: UInt32?, rttMaxMs: UInt32?, rttSamples: UInt32, pings: UInt64, lost: UInt64, peerWaitMs: UInt32?, gaps: UInt32, 
+        /**
+         * `idle`, `app_limited`, `link_limited`, `queue_limited` or `peer_limited`.
+         */verdict: String, 
+        /**
+         * `queue_limited` only: the lane that waited and the lane that was sending.
+         */waited: String?, behind: String?, lanes: [BandwidthLane]) {
+        self.ms = ms
+        self.bytesOut = bytesOut
+        self.bytesIn = bytesIn
+        self.txKbps = txKbps
+        self.txKbpsP50 = txKbpsP50
+        self.txKbpsPeak = txKbpsPeak
+        self.txSamples = txSamples
+        self.txBusyMs = txBusyMs
+        self.txKbpsSeen = txKbpsSeen
+        self.rxKbpsPeak = rxKbpsPeak
+        self.rxKbpsP50 = rxKbpsP50
+        self.rttMs = rttMs
+        self.rttVarMs = rttVarMs
+        self.rttMinMs = rttMinMs
+        self.rttMaxMs = rttMaxMs
+        self.rttSamples = rttSamples
+        self.pings = pings
+        self.lost = lost
+        self.peerWaitMs = peerWaitMs
+        self.gaps = gaps
+        self.verdict = verdict
+        self.waited = waited
+        self.behind = behind
+        self.lanes = lanes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BandwidthWindow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBandwidthWindow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BandwidthWindow {
+        return
+            try BandwidthWindow(
+                ms: FfiConverterUInt64.read(from: &buf), 
+                bytesOut: FfiConverterUInt64.read(from: &buf), 
+                bytesIn: FfiConverterUInt64.read(from: &buf), 
+                txKbps: FfiConverterOptionUInt64.read(from: &buf), 
+                txKbpsP50: FfiConverterOptionUInt64.read(from: &buf), 
+                txKbpsPeak: FfiConverterOptionUInt64.read(from: &buf), 
+                txSamples: FfiConverterUInt32.read(from: &buf), 
+                txBusyMs: FfiConverterUInt64.read(from: &buf), 
+                txKbpsSeen: FfiConverterUInt64.read(from: &buf), 
+                rxKbpsPeak: FfiConverterUInt64.read(from: &buf), 
+                rxKbpsP50: FfiConverterOptionUInt64.read(from: &buf), 
+                rttMs: FfiConverterOptionUInt32.read(from: &buf), 
+                rttVarMs: FfiConverterOptionUInt32.read(from: &buf), 
+                rttMinMs: FfiConverterOptionUInt32.read(from: &buf), 
+                rttMaxMs: FfiConverterOptionUInt32.read(from: &buf), 
+                rttSamples: FfiConverterUInt32.read(from: &buf), 
+                pings: FfiConverterUInt64.read(from: &buf), 
+                lost: FfiConverterUInt64.read(from: &buf), 
+                peerWaitMs: FfiConverterOptionUInt32.read(from: &buf), 
+                gaps: FfiConverterUInt32.read(from: &buf), 
+                verdict: FfiConverterString.read(from: &buf), 
+                waited: FfiConverterOptionString.read(from: &buf), 
+                behind: FfiConverterOptionString.read(from: &buf), 
+                lanes: FfiConverterSequenceTypeBandwidthLane.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BandwidthWindow, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.ms, into: &buf)
+        FfiConverterUInt64.write(value.bytesOut, into: &buf)
+        FfiConverterUInt64.write(value.bytesIn, into: &buf)
+        FfiConverterOptionUInt64.write(value.txKbps, into: &buf)
+        FfiConverterOptionUInt64.write(value.txKbpsP50, into: &buf)
+        FfiConverterOptionUInt64.write(value.txKbpsPeak, into: &buf)
+        FfiConverterUInt32.write(value.txSamples, into: &buf)
+        FfiConverterUInt64.write(value.txBusyMs, into: &buf)
+        FfiConverterUInt64.write(value.txKbpsSeen, into: &buf)
+        FfiConverterUInt64.write(value.rxKbpsPeak, into: &buf)
+        FfiConverterOptionUInt64.write(value.rxKbpsP50, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttMs, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttVarMs, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttMinMs, into: &buf)
+        FfiConverterOptionUInt32.write(value.rttMaxMs, into: &buf)
+        FfiConverterUInt32.write(value.rttSamples, into: &buf)
+        FfiConverterUInt64.write(value.pings, into: &buf)
+        FfiConverterUInt64.write(value.lost, into: &buf)
+        FfiConverterOptionUInt32.write(value.peerWaitMs, into: &buf)
+        FfiConverterUInt32.write(value.gaps, into: &buf)
+        FfiConverterString.write(value.verdict, into: &buf)
+        FfiConverterOptionString.write(value.waited, into: &buf)
+        FfiConverterOptionString.write(value.behind, into: &buf)
+        FfiConverterSequenceTypeBandwidthLane.write(value.lanes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBandwidthWindow_lift(_ buf: RustBuffer) throws -> BandwidthWindow {
+    return try FfiConverterTypeBandwidthWindow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBandwidthWindow_lower(_ value: BandwidthWindow) -> RustBuffer {
+    return FfiConverterTypeBandwidthWindow.lower(value)
+}
 
 
 /**
@@ -5778,6 +6920,116 @@ public func FfiConverterTypePredictionLayout_lower(_ value: PredictionLayout) ->
 
 
 /**
+ * One note: a turn of the repair data, or its counters while it stays on
+ * (`cmux_mobile_link::RepairNote`).
+ */
+public struct RepairLine: Equatable, Hashable {
+    /**
+     * The repair data just turned on or off; false for the note while it stays on.
+     */
+    public var turned: Bool
+    public var on: Bool
+    /**
+     * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
+     * the way in); `clean` when it turned off.
+     */
+    public var why: String
+    public var resent: UInt64
+    public var lost: UInt64
+    public var gaps: UInt64
+    /**
+     * The tunnel's counters now.
+     */
+    public var turnedOn: UInt64
+    public var rebuilt: UInt64
+    public var repairBytes: UInt64
+    public var dataBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The repair data just turned on or off; false for the note while it stays on.
+         */turned: Bool, on: Bool, 
+        /**
+         * What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
+         * the way in); `clean` when it turned off.
+         */why: String, resent: UInt64, lost: UInt64, gaps: UInt64, 
+        /**
+         * The tunnel's counters now.
+         */turnedOn: UInt64, rebuilt: UInt64, repairBytes: UInt64, dataBytes: UInt64) {
+        self.turned = turned
+        self.on = on
+        self.why = why
+        self.resent = resent
+        self.lost = lost
+        self.gaps = gaps
+        self.turnedOn = turnedOn
+        self.rebuilt = rebuilt
+        self.repairBytes = repairBytes
+        self.dataBytes = dataBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RepairLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRepairLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RepairLine {
+        return
+            try RepairLine(
+                turned: FfiConverterBool.read(from: &buf), 
+                on: FfiConverterBool.read(from: &buf), 
+                why: FfiConverterString.read(from: &buf), 
+                resent: FfiConverterUInt64.read(from: &buf), 
+                lost: FfiConverterUInt64.read(from: &buf), 
+                gaps: FfiConverterUInt64.read(from: &buf), 
+                turnedOn: FfiConverterUInt64.read(from: &buf), 
+                rebuilt: FfiConverterUInt64.read(from: &buf), 
+                repairBytes: FfiConverterUInt64.read(from: &buf), 
+                dataBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RepairLine, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.turned, into: &buf)
+        FfiConverterBool.write(value.on, into: &buf)
+        FfiConverterString.write(value.why, into: &buf)
+        FfiConverterUInt64.write(value.resent, into: &buf)
+        FfiConverterUInt64.write(value.lost, into: &buf)
+        FfiConverterUInt64.write(value.gaps, into: &buf)
+        FfiConverterUInt64.write(value.turnedOn, into: &buf)
+        FfiConverterUInt64.write(value.rebuilt, into: &buf)
+        FfiConverterUInt64.write(value.repairBytes, into: &buf)
+        FfiConverterUInt64.write(value.dataBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairLine_lift(_ buf: RustBuffer) throws -> RepairLine {
+    return try FfiConverterTypeRepairLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRepairLine_lower(_ value: RepairLine) -> RustBuffer {
+    return FfiConverterTypeRepairLine.lower(value)
+}
+
+
+/**
  * What a failed attempt said, as the phone saw it.
  */
 public struct SendFailure: Equatable, Hashable {
@@ -7581,6 +8833,103 @@ public func FfiConverterTypeSendFailureKind_lower(_ value: SendFailureKind) -> R
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What to do with a change event that arrived.
+ */
+
+public enum Step: Equatable, Hashable {
+    
+    /**
+     * The next one: apply it, move the cursor to it, then apply [`ChiefOrder::next`] while it
+     * gives one.
+     */
+    case apply
+    /**
+     * Already applied (the other channel's copy, or older than the last read): nothing.
+     */
+    case drop
+    /**
+     * Ahead of the cursor on the shown channel: keep its body until [`ChiefOrder::next`] gives it.
+     */
+    case hold
+    /**
+     * Events were lost: read the conversation again, then ask [`ChiefOrder::next`].
+     */
+    case resync
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Step: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStep: FfiConverterRustBuffer {
+    typealias SwiftType = Step
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Step {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .apply
+        
+        case 2: return .drop
+        
+        case 3: return .hold
+        
+        case 4: return .resync
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Step, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .apply:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .drop:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .hold:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .resync:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStep_lift(_ buf: RustBuffer) throws -> Step {
+    return try FfiConverterTypeStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStep_lower(_ value: Step) -> RustBuffer {
+    return FfiConverterTypeStep.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * One face of a terminal and chat pair.
  */
 
@@ -8289,6 +9638,54 @@ fileprivate struct FfiConverterOptionTypeLinkObserver: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRepairNotes: FfiConverterRustBuffer {
+    typealias SwiftType = RepairNotes?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRepairNotes.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRepairNotes.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeBandwidthWindow: FfiConverterRustBuffer {
+    typealias SwiftType = BandwidthWindow?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBandwidthWindow.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBandwidthWindow.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeListFrame: FfiConverterRustBuffer {
     typealias SwiftType = ListFrame?
 
@@ -8377,6 +9774,30 @@ fileprivate struct FfiConverterOptionTypePredictionLayout: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePredictionLayout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRepairLine: FfiConverterRustBuffer {
+    typealias SwiftType = RepairLine?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRepairLine.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRepairLine.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8548,6 +9969,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeBandwidthLane: FfiConverterRustBuffer {
+    typealias SwiftType = [BandwidthLane]
+
+    public static func write(_ value: [BandwidthLane], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeBandwidthLane.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [BandwidthLane] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [BandwidthLane]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeBandwidthLane.read(from: &buf))
         }
         return seq
     }
@@ -9173,6 +10619,15 @@ public func tailscaleConnected() -> Bool  {
 })
 }
 /**
+ * How long held events wait, for the phone's timer.
+ */
+public func chiefHoldLimitMs() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_chief_hold_limit_ms($0
+    )
+})
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -9405,6 +10860,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_chief_hold_limit_ms() != 4455) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9465,13 +10923,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_dialcancel_is_cancelled() != 14023) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_bandwidth_flush() != 10209) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_bandwidth_reset() != 4218) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_bandwidth_tick() != 14091) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_close() != 25269) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_debug_network_change_probe() != 3637) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_body_lane() != 24447) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_chat_lane() != 49195) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_input_lane() != 13960) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_has_list_lane() != 31396) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_is_closed() != 39285) {
@@ -9483,13 +10959,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_media_state() != 4127) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_body_channel() != 25275) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_browser() != 7869) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_channel() != 27670) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_chat_channel() != 49815) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_input_channel() != 47191) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_list_channel() != 17754) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_surface() != 44893) {
@@ -9531,6 +11016,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_warm_media() != 33318) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_acpmux_split() != 6069) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_repair_notes() != 17885) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9565,6 +11056,51 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserstream_stats() != 19072) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_body_on_body_lane() != 44402) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_chats_to_move() != 15368) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_close() != 61777) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_has_body_connection() != 28615) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_has_second_connection() != 64172) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_id() != 53588) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_recv() != 30054) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_second_on_chat_lane() != 39898) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_send() != 42046) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_acpmuxsplithandle_set_on_screen() != 44194) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_held() != 60106) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_next() != 52968) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_offer() != 1807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chieforder_overdue() != 50555) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_repairnotes_next() != 33909) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {
@@ -9685,6 +11221,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_chieforder_new() != 60946) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_sendoutbox_new() != 26746) {

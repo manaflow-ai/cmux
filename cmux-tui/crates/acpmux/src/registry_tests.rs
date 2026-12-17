@@ -215,6 +215,35 @@ fn archive_programs_named_apart_from_the_id_start_once_installed() {
     );
 }
 
+/// The current registry uses archive program names that differ from their ids.
+#[test]
+fn current_binary_archive_names_are_pinned_to_their_registry_agents() {
+    let binary = |id: &str, platform: &str, cmd: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"N","version":"1.0.0","distribution":{{"binary":{{"{platform}":{{"archive":"https://example.com/a","cmd":"{cmd}"}}}}}}}}"#
+        )
+    };
+    for (id, platform, cmd, program) in [
+        ("antigravity-acp", "linux-x86_64", "./antigravity", "antigravity"),
+        ("gitlab-duo", "linux-x86_64", "./duo-linux-x64", "duo-linux-x64"),
+    ] {
+        let reg = one(&binary(id, platform, cmd));
+        let agent = reg.agent(id).unwrap_or_else(|| panic!("{id} kept"));
+        let which = |name: &str| (name == program).then(|| format!("/u/bin/{name}"));
+        assert!(
+            matches!(
+                agent.launch(Some(platform), &which),
+                Launch::Installed { argv, .. } if argv == vec![format!("/u/bin/{program}")]
+            ),
+            "{id} did not use its installed archive program"
+        );
+    }
+    // A similarly named, unpinned PATH binary is still rejected.
+    let reg = one(&binary("gitlab-duo", "linux-x86_64", "./duo"));
+    let agent = reg.agent("gitlab-duo").unwrap();
+    assert_eq!(agent.launch(Some("linux-x86_64"), &on_path(&["duo"])).method(), "download");
+}
+
 /// minion-code 0.1.44's `agent-client-protocol>=0.7.0` lets in acp versions missing names it imports
 /// (`text_block` from 1.0, `schema.AuthMethod` from 0.9), so its uvx start pins acp to 0.7.1-0.8.x;
 /// other uvx agents start unchanged.

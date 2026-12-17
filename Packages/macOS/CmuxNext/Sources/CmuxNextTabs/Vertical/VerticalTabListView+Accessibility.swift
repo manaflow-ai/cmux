@@ -4,7 +4,19 @@ import AppKit
 // (`TabAccessibilityElement`), pressable to select and with Close Tab and Mute Tab actions.
 extension VerticalTabListView {
     public override func accessibilityChildren() -> [Any]? {
-        listLayout.rows.compactMap { Self.tabID($0.kind).flatMap { accessibilityRows[$0] } }
+        if accessibilityFramesDirty { updateAccessibilityRowFrames() }
+        return listLayout.rows.compactMap { Self.tabID($0.kind).flatMap { accessibilityRows[$0] } }
+    }
+
+    /// Updates only accessibility element frames after a scroll without rebuilding labels or closures.
+    func updateAccessibilityRowFrames() {
+        accessibilityFramesDirty = false
+        let height = bounds.height
+        for row in listLayout.rows {
+            guard let id = Self.tabID(row.kind), let element = accessibilityRows[id] else { continue }
+            let frame = viewRect(row.frame)
+            element.setAccessibilityFrameInParentSpace(CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height))
+        }
     }
 
     /// Makes, updates and drops the row elements after a layout.
@@ -43,6 +55,7 @@ extension VerticalTabListView {
             kept[id] = element
         }
         accessibilityRows = kept
+        accessibilityFramesDirty = false
     }
 
     private func makeAccessibilityRow(_ id: TabID) -> TabAccessibilityElement {

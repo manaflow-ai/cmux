@@ -25,9 +25,15 @@
 # builds (ad hoc), scripts/sign-cmux-bundle.sh for Developer ID release
 # signing, before the main bundle is signed.
 #
-# Usage: sign-cef.sh <app> <identity>
+# Usage: sign-cef.sh <app> <identity> [--framework-only]
 #   identity "-" signs ad hoc without the hardened runtime.
+#   --framework-only signs only Chromium Embedded Framework.framework (and its
+#     nested Libraries/*.dylib), leaving the shim and Helper apps untouched.
 # Env: CMUX_TIMESTAMP=none skips the secure timestamp for a real identity.
+#   CMUX_CEF_SKIP_FRAMEWORK_SIGN=1 (only honored for ad-hoc identity "-" when
+#     CMUX_CEF_REUSE_FRAMEWORK is unset and the framework already passes
+#     `codesign --verify --strict`): skips re-signing the framework so an
+#     APFS-cloned cached dev framework keeps its shared physical blocks.
 #   CMUX_CEF_REUSE_FRAMEWORK=<Chromium Embedded Framework.framework> from an
 #   earlier signed build (the nightly passes the one the feed serves): when it
 #   holds the same code signed the same way as the framework just signed here,
@@ -41,8 +47,15 @@
 # Does nothing and exits 0 when the app embeds no CEF framework.
 set -euo pipefail
 
-app="${1:?usage: sign-cef.sh <app> <identity>}"
-identity="${2:?usage: sign-cef.sh <app> <identity>}"
+app="${1:?usage: sign-cef.sh <app> <identity> [--framework-only]}"
+identity="${2:?usage: sign-cef.sh <app> <identity> [--framework-only]}"
+framework_only=0
+if [[ "${3:-}" == "--framework-only" ]]; then
+  framework_only=1
+elif [[ -n "${3:-}" ]]; then
+  echo "usage: sign-cef.sh <app> <identity> [--framework-only]" >&2
+  exit 2
+fi
 frameworks="$app/Contents/Frameworks"
 framework="$frameworks/Chromium Embedded Framework.framework"
 [[ -d "$framework" ]] || exit 0
@@ -125,38 +138,50 @@ not_reusable() {
 reuse="${CMUX_CEF_REUSE_FRAMEWORK:-}"
 [[ -n "$reuse" && -d "$reuse" ]] || reuse=""
 
-for lib in "$framework/Versions/A/Libraries/"*.dylib; do
-  [[ -f "$lib" ]] || continue
-  "$sign_tool" "${flags[@]}" "$lib"
-  # The framework seals each library's whole file, signature included, so a
-  # library's fresh time stamp alone would change the framework's CDHash (two
-  # nightly-next builds with one engine pin, 2026-11-17). Same code, same
-  # signer: the earlier build's signed library, byte for byte.
-  if [[ -n "$reuse" ]]; then
-    earlier="$reuse/Versions/A/Libraries/${lib##*/}"
-    why="$(not_reusable "$lib" "$earlier" "$(fingerprint "$lib")" "$(fingerprint "$earlier" 2>/dev/null || true)")"
-    if [[ -z "$why" ]]; then cp -p "$earlier" "$lib"; fi
-  fi
-done
-"$sign_tool" "${flags[@]}" "$framework"
+skip_framework_sign=0
+if [[ "${CMUX_CEF_SKIP_FRAMEWORK_SIGN:-0}" == "1" && "$identity" == "-" && -z "$reuse" ]] &&
+  codesign --verify --strict "$framework" >/dev/null 2>&1; then
+  skip_framework_sign=1
+fi
 
-if [[ -n "$reuse" ]]; then
-  why="$(not_reusable "$framework" "$reuse" "$(framework_fingerprint "$framework")" "$(framework_fingerprint "$reuse")")"
-  if [[ -z "$why" ]]; then
-    staged="$frameworks/.cef-reuse"
-    rm -rf "$staged"
-    mkdir "$staged"
-    ditto "$reuse" "$staged/${framework##*/}"
-    if codesign --verify --strict "$staged/${framework##*/}"; then
-      rm -rf "$framework"
-      mv "$staged/${framework##*/}" "$framework"
-      echo "sign-cef: reused the signed Chromium framework of $reuse (same code, same signer)"
-    else
-      why="its copy does not verify"
+if (( ! skip_framework_sign )); then
+  for lib in "$framework/Versions/A/Libraries/"*.dylib; do
+    [[ -f "$lib" ]] || continue
+    "$sign_tool" "${flags[@]}" "$lib"
+    # The framework seals each library's whole file, signature included, so a
+    # library's fresh time stamp alone would change the framework's CDHash (two
+    # nightly-next builds with one engine pin, 2026-11-17). Same code, same
+    # signer: the earlier build's signed library, byte for byte.
+    if [[ -n "$reuse" ]]; then
+      earlier="$reuse/Versions/A/Libraries/${lib##*/}"
+      why="$(not_reusable "$lib" "$earlier" "$(fingerprint "$lib")" "$(fingerprint "$earlier" 2>/dev/null || true)")"
+      if [[ -z "$why" ]]; then cp -p "$earlier" "$lib"; fi
     fi
-    rm -rf "$staged"
+  done
+  "$sign_tool" "${flags[@]}" "$framework"
+
+  if [[ -n "$reuse" ]]; then
+    why="$(not_reusable "$framework" "$reuse" "$(framework_fingerprint "$framework")" "$(framework_fingerprint "$reuse")")"
+    if [[ -z "$why" ]]; then
+      staged="$frameworks/.cef-reuse"
+      rm -rf "$staged"
+      mkdir "$staged"
+      ditto "$reuse" "$staged/${framework##*/}"
+      if codesign --verify --strict "$staged/${framework##*/}"; then
+        rm -rf "$framework"
+        mv "$staged/${framework##*/}" "$framework"
+        echo "sign-cef: reused the signed Chromium framework of $reuse (same code, same signer)"
+      else
+        why="its copy does not verify"
+      fi
+      rm -rf "$staged"
+    fi
+    if [[ -n "$why" ]]; then echo "sign-cef: kept the fresh Chromium framework signature; $reuse: $why"; fi
   fi
-  if [[ -n "$why" ]]; then echo "sign-cef: kept the fresh Chromium framework signature; $reuse: $why"; fi
+fi
+
+if (( framework_only )); then
+  exit 0
 fi
 
 if [[ -f "$frameworks/libcmux_cef_shim.dylib" ]]; then

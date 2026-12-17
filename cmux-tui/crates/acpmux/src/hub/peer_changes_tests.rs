@@ -298,3 +298,53 @@ fn bench_apply_session_changes_2000_sessions() {
         total as f64 / 1_000.0,
     );
 }
+
+#[test]
+fn a_run_with_tools_and_time_breakdown_builds_nothing_under_the_writer_lock() {
+    let (hub, peers) = linked();
+    let peer = &peers[0];
+    let big_tools: Vec<Value> = (0..120)
+        .map(|i| json!({"id": format!("mcp:tool_{i}"), "description": "x".repeat(256)}))
+        .collect();
+    let big_chart = json!({"buckets": vec![1u64; 4096]});
+    // Seed 64 rows with heavy tools + timeBreakdown payloads.
+    let seeded: Vec<Value> = (0..64)
+        .map(|s| {
+            let mut r = row(s, 10);
+            r["tools"] = Value::Array(big_tools.clone());
+            r["toolsMutable"] = json!(true);
+            r["timeBreakdown"] = big_chart.clone();
+            r
+        })
+        .collect();
+    hub.apply_peer_notice(&peer.name, peer.generation, PeerNotice::sessions_from_values(seeded));
+    // Two non-folding changes per session (including a permission_request) so `previous != base`
+    // would have triggered JSON parse + PeerRow::new under remote_sessions.write().
+    let mut notices = Vec::with_capacity(128);
+    for s in 0..64 {
+        notices.push((peer.name.clone(), peer.generation, changed(row(s, 20), "status", 20)));
+        notices.push((
+            peer.name.clone(),
+            peer.generation,
+            changed(row(s, 21), "permission_request", 21),
+        ));
+    }
+    under_writer::take();
+    let start = std::time::Instant::now();
+    let applied = hub.apply_session_changes(notices);
+    let took = start.elapsed();
+    let cost = under_writer::take();
+    assert_eq!(applied.len(), 128);
+    assert_eq!(cost.holds, 1, "one writer lock hold for the batch");
+    assert_eq!(cost.built, 0, "zero PeerRow::new builds under remote_sessions.write()");
+    let stored = hub.remote_sessions.read().find_mux(&peer.name, "s0").unwrap().1.summary.value();
+    assert_eq!(stored["tools"].as_array().unwrap().len(), 120);
+    assert_eq!(stored["toolsMutable"], true);
+    assert_eq!(stored["timeBreakdown"]["buckets"].as_array().unwrap().len(), 4096);
+    eprintln!(
+        "BENCH apply_session_changes_heavy_rows count=128 holds={} built_under_lock={} took_ms={:.3}",
+        cost.holds,
+        cost.built,
+        took.as_secs_f64() * 1_000.0
+    );
+}

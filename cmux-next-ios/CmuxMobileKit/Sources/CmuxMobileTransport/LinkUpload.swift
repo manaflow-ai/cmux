@@ -139,7 +139,7 @@ public enum LinkUpload {
         if let cwd, cwd.hasPrefix("/") { args["cwd"] = cwd }
         let channel: any LinkChannel
         do {
-            channel = try await link.openChannel(service: "upload", args: args)
+            channel = try await BodyRouting.open(on: link, service: "upload", args: args)
         } catch let error as LinkError {
             throw Failure(code: error.code, message: error.message)
         }
@@ -248,7 +248,7 @@ public enum LinkUpload {
                                          nextChunk: (_ offset: Int, _ count: Int) throws -> Data) async throws -> Attempt {
         let channel: any LinkChannel
         do {
-            channel = try await link.openChannel(service: "upload-resume", args: args)
+            channel = try await BodyRouting.open(on: link, service: "upload-resume", args: args)
         } catch let error as LinkError where error.code == "unknown_service" {
             throw error
         } catch {

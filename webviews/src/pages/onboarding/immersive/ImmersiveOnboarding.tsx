@@ -1,15 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { focusRoute } from "../../../ui/focusRoute";
 import { setAppLanguage } from "../../shared/appLanguage";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
-import { ImmersiveAgentsList, type ImmersiveAgentsState, type ImmersiveAgentItem } from "./ImmersiveAgents";
+import { ImmersiveAgentsList, type ImmersiveAgentsState } from "./ImmersiveAgents";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
 import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
-import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
-import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { BrowserImportView } from "../BrowserImportView";
 import {
@@ -170,8 +168,8 @@ export interface ImmersivePayload {
   appIcon?: string | null;
   computerUseIcon?: string | null;
   splashReplayNonce?: number;
-  agentsLoaded: boolean;
-  agents: ImmersiveAgentItem[];
+  agentsLoaded?: boolean;
+  agents: ImmersiveAgentsState["agents"];
   signInAccounts?: ImmersiveAgentsState["signInAccounts"];
   signInReadiness?: ImmersiveAgentsState["signInReadiness"];
   launchAtLogin: boolean;
@@ -1161,7 +1159,6 @@ function AgentsStage({
         <ImmersiveAgentsList
           client={client}
           state={state}
-          send={send}
           strings={strings}
           onInlineSignInChange={onInlineSignInChange}
         />
@@ -1712,18 +1709,15 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
   );
 }
 
-function AgentsFirstMiniUI() {
-  return (
-    <div className="imm-wf-preview imm-wf-preview--agents" aria-hidden="true">
-      <img className="imm-wf-real-img" src={realWorkflowAgentsImg} alt="" draggable={false} />
-    </div>
-  );
-}
+// The page bundle inlines PNGs in JavaScript. Load these only when Personalize shows them.
+const WorkflowPreviewImage = lazy(() => import("./WorkflowPreviewImage"));
 
-function TerminalFirstMiniUI() {
+function WorkflowPreview({ workflow }: { workflow: "agents" | "terminal" }) {
   return (
-    <div className="imm-wf-preview imm-wf-preview--terminal" aria-hidden="true">
-      <img className="imm-wf-real-img" src={realWorkflowTerminalImg} alt="" draggable={false} />
+    <div className={`imm-wf-preview imm-wf-preview--${workflow}`} aria-hidden="true">
+      <Suspense fallback={null}>
+        <WorkflowPreviewImage workflow={workflow} />
+      </Suspense>
     </div>
   );
 }
@@ -2158,7 +2152,7 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
                       tabIndex={panelHidden ? -1 : 0}
                       onClick={() => send("setWorkStyle", { value: "gui" })}
                     >
-                      <AgentsFirstMiniUI />
+                      <WorkflowPreview workflow="agents" />
                       <div className="imm-wf-copy">
                         <div className="imm-wf-name">
                           {tr(strings, "onboarding.makeItYours.work.gui", "Agents First")}
@@ -2180,7 +2174,7 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
                       tabIndex={panelHidden ? -1 : 0}
                       onClick={() => send("setWorkStyle", { value: "terminal" })}
                     >
-                      <TerminalFirstMiniUI />
+                      <WorkflowPreview workflow="terminal" />
                       <div className="imm-wf-copy">
                         <div className="imm-wf-name">
                           {tr(strings, "onboarding.makeItYours.work.terminal", "Terminal First")}

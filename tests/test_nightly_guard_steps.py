@@ -26,7 +26,7 @@ CULPRITS = {
                 "Validate universal nightly workflow",
                 "Validate every nightly step has a pull request counterpart"]),
     "#56394": ([".github/workflows/nightly.yml"],
-               ["Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac",
+               ["Validate every nightly job runs on our own Mac minis and the publishers hold the signing slot",
                 "Validate the nightly signing jobs take a Blacksmith label with a moving queue"]),
     "#53840": ([".github/workflows/app-store-shelf.yml", ".github/workflows/nightly.yml"],
                ["Validate every nightly step has a pull request counterpart"]),
@@ -59,7 +59,8 @@ class NightlyGuardsStep(unittest.TestCase):
                 self.assertNotIn("nightly-guards", ci_steps.route(self.table, paths).get("linux", []))
 
     def test_the_guard_files_route_it(self) -> None:
-        for path in (".github/nightly-step-coverage.json", "tests/test_nightly_owned_minis_only.py",
+        for path in (".github/nightly-step-coverage.json", ".github/nightly-step-coverage.d/nightly--build--x.json",
+                     "tests/nightly_step_coverage.py", "tests/test_nightly_owned_minis_only.py",
                      "tests/test_cmux_tui_superseded_push.py", ".github/workflows/nightly-sign.yml",
                      "tests/test_ci_recovery_runs_after_a_timeout.py"):
             with self.subTest(path=path):

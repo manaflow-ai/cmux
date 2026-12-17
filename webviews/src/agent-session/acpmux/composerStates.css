@@ -1289,21 +1289,26 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   min-width: 0;
   padding: 4px 0 2px;
 }
-/* Media-only queued follow-up (image or file attachments with no text): draw thumbnails/chips
-   directly on row 1 with hover actions centered beside them instead of leaving a blank text line. */
-.acpmux-queued[data-media-only] > .acpmux-queued-text,
-.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-text {
+/* Media-only or annotation-only queued follow-up (standalone composer hat, no extra text): draw
+   thumbnails/chips directly on row 1 with hover actions centered beside them. */
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-text,
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-menu > .acpmux-queued-text {
   min-height: 0;
   line-height: 0;
   pointer-events: none;
 }
+.acpmux-queued[data-annotation-only] > .acpmux-queued-annotations,
+.acpmux-queued[data-annotation-only] > .acpmux-queued-menu > .acpmux-queued-annotations {
+  grid-row: 1;
+  padding: var(--grid-half-step) 0;
+}
 .acpmux-queued[data-media-only] > .acpmux-queued-images,
 .acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-images {
   grid-row: 1;
-  padding: 2px 0;
+  padding: var(--grid-half-step) 0;
 }
-.acpmux-queued[data-media-only] > .acpmux-queued-actions,
-.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-actions {
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-actions,
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-menu > .acpmux-queued-actions {
   align-self: center;
 }
 .acpmux-queued-files {
@@ -1474,4 +1479,48 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 }
 .acpmux-vim-mode[data-vim-mode="normal"] {
   color: var(--agent-text);
+}
+
+/* Pending prompts in the transcript render as normal right-aligned UserBubbles (same bubble,
+   inline/strip attachments, videos, files and annotations as sent messages), spaced by the
+   transcript's turn gap so each bubble's pending action row clears the next message. */
+.acpmux-transcript-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-gap-turn);
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--grid-gap-turn);
+}
+
+.acpmux-transcript-queue > .acpmux-queued {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: stretch;
+  min-height: 0;
+  padding: 0;
+}
+
+.acpmux-transcript-queue > .acpmux-queued[data-editing] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: var(--ds-space-1) 0;
+}
+
+.acpmux-transcript-queue .acpmux-queued-edit {
+  grid-column: 1 / -1;
+}
+
+.acpmux-queued-annotations {
+  grid-column: 1;
+  position: relative;
+  z-index: var(--layer-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+  padding: var(--ds-space-fixed-1) 0 var(--grid-half-step);
 }

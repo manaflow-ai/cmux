@@ -161,6 +161,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var appearedThisTurn = false
     /// True while cmux's own `SetFocus(true)` runs (`chromiumRequestsFocus`).
     @ObservationIgnored var isGrantingFocus = false
+    /// True while fork API 30 is keeping this child-window page active through cmux's key window.
+    @ObservationIgnored var isEmbedderActive = false
     /// The app's key window (``CEFKeyWindows``): a grant reads it and may move it.
     @ObservationIgnored var keyWindows = CEFKeyWindows.appKit
     /// The page window a grant of this page left with the keys (``grantFocus(_:)``); nil once the page lost the focus.
@@ -168,8 +170,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// Navigation state to restore once the browser exists (created with
     /// an empty URL so its history starts empty).
     @ObservationIgnored var pendingRestore: String?
-    /// The tab showed a real page (or a page opened it): its page
-    /// background is Chromium's white from now on (`PageBackground`).
+    /// The tab showed a real page (or a page opened it). A page-created tab
+    /// stays on the pane ground until its document background is sampled.
     /// Settable inside the module, not only this file: `reachedFirstRealPage`
     /// is in `CEFTab+LoadingBackground` with the rest of the page background.
     @ObservationIgnored var pastFirstRealPage = false
@@ -213,9 +215,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public var pageSeeThrough = false {
         didSet { if pageSeeThrough != oldValue { applyPageBackground() } }
     }
-    /// The fork's see-through switch was last turned on for this tab (``CEFTab/showsPaneGround``), so leaving it turns
-    /// it off; a page never see-through never calls it.
-    @ObservationIgnored var seeThroughSent = false
+    /// Memoized fork background/see-through state for the attached browser so repeated theme syncs and tab switches skip identical shim calls.
+    @ObservationIgnored var seeThroughSent = false; @ObservationIgnored var sentBackgroundBrowser: Int32?; @ObservationIgnored var sentBackgroundARGB: UInt32?
     /// Answers the page's requests for its dynamic paths (a cmux page whose scheme entry has
     /// ``CEFPageSchemes/Entry/dynamicPrefixes``); nil answers every one with a 404.
     @ObservationIgnored public var pageResources: (@MainActor (URL, String?) async -> CEFPageResponse)?
@@ -596,7 +597,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
     /// forgets it, so its close never closes that browser.
     func handBrowserOver() {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
     }
 
     func creationFailed() {
@@ -613,7 +614,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -672,7 +673,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // from the sad tab), the restarted renderer's
         // `.loadStart` sends the color scheme again rather than trusting a memo
         // no live page ever heard.
-        sentColorScheme = nil
+        (sentColorScheme, sentBackgroundBrowser, sentBackgroundARGB) = (nil, nil, nil)
         machine.apply(.processExited(exit))
         // After the sad tab, not before it: no first paint or load end is
         // coming for the document that was loading, so the page area stops
@@ -830,14 +831,21 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func setFocused(_ focused: Bool) {
         dropPageWindowWait() // a grant waiting for its page window is asked anew, or taken back
         let shown = isShown
+        let wasEmbedderActive = isEmbedderActive
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
         if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
         let canTake = shown && pageWindowHostHasArea && !appearedThisTurn
         pendingFocus = focused && (!canTake || browserID == nil)
-        if !focused { keyedPageWindow = nil }
+        if !focused {
+            keyedPageWindow = nil
+            isEmbedderActive = false
+        }
         guard !focused || canTake, let browserID else { return }
         if focused { grantFocus(browserID) } else {
+            if wasEmbedderActive {
+                _ = runtime.shim?.browserSetEmbedderActive?(browserID, 0)
+            }
             runtime.shim?.setFocus(browserID, 0)
             if presentation == .inTree { host.hostView.inTree.resignKeyboard(browser: browserID) }
         }

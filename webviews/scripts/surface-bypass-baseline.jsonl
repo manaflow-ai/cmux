@@ -80,7 +80,8 @@
 {"file":"agent-session/acpmux/conversation/BackgroundMark.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/BackgroundTaskNote.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/conversation/BlockParts.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":14}
+{"file":"agent-session/acpmux/conversation/CloudSignIn.tsx","kind":"raw-button","count":13}
+{"file":"agent-session/acpmux/conversation/CloudSignInDeviceCard.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/CommandRow.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/conversation.css","kind":"own-shell","count":20}
 {"file":"agent-session/acpmux/conversation/CopyButton.tsx","kind":"raw-button","count":1}
@@ -125,7 +126,7 @@
 {"file":"agent-session/acpmux/conversation/OpenPreview.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/OpenPreview.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"title-attribute","count":3}
+{"file":"agent-session/acpmux/conversation/PendingSteer.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/PresetApprovalCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/PresetApprovalCard.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/PromptDelivery.tsx","kind":"raw-button","count":2}
@@ -403,7 +404,7 @@
 {"file":"agent-session/acpmux/summary/SubagentStatusList.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/summary/SubagentStatusList.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/summary/SummaryBody.tsx","kind":"raw-button","count":5}
-{"file":"agent-session/acpmux/summary/SummaryCard.tsx","kind":"raw-button","count":6}
+{"file":"agent-session/acpmux/summary/SummaryCardPanel.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/summary/SummaryTasks.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/summary/WorkflowCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/summary/WorkflowCard.tsx","kind":"title-attribute","count":2}

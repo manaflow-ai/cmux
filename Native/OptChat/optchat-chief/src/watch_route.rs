@@ -1,12 +1,12 @@
-//! How the host runs a Chief `watch` command when glaeda-gh is on the host:
-//! a watch never polls GitHub itself (the user, 2026-11-19: "glaeda-gh wait
+//! How the host runs a Chief `watch` command when cmux-gh is on the host:
+//! a watch never polls GitHub itself (the user, 2026-11-19: "cmux-gh wait
 //! pr|run|comment is in everyone's agent rules, runs off webhooks so it spends
 //! no quota ... are we using this properly too?"). A watch with `until` re-runs
 //! its command every 15 s, so one `gh api .../actions/runs/N` watch spent 240
 //! REST calls an hour (w43, w45). [`route`] turns every GitHub wait it can
-//! name into one `glaeda-gh wait run|pr|comment` (the daemon is the host's one
+//! name into one `cmux-gh wait run|pr|comment` (the daemon is the host's one
 //! poller and hears GitHub's webhooks through the build controller), a file or
-//! pid check or sleep loop into `glaeda-gh wait file|pid`, and refuses a GitHub
+//! pid check or sleep loop into `cmux-gh wait file|pid`, and refuses a GitHub
 //! poll it cannot say as one wait, naming the command to use instead.
 
 use regex::Regex;
@@ -34,8 +34,9 @@ pub const WAIT_ENDED: &str = "watch: the GitHub wait ended";
 const COMMENT_SINCE: &str = "60m";
 
 /// How the host runs `command` with `until` for `timeout_seconds`, given
-/// glaeda-gh is on the host (the caller checks that).
+/// cmux-gh is on the host (the caller checks that).
 pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route {
+    let program = crate::watch::wait_program().unwrap_or("cmux-gh");
     if let Some(command) = crate::watch::quota_safe(command, until, timeout_seconds) {
         return Route::Rewrite {
             command,
@@ -54,7 +55,15 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
     });
     let reads: Vec<GhRead> = simple.iter().filter_map(|c| gh_read(&c.words)).collect();
     if reads.is_empty() {
-        return file_or_pid(command, &tokens, &simple, until, looped, timeout_seconds);
+        return file_or_pid(
+            command,
+            &tokens,
+            &simple,
+            until,
+            looped,
+            timeout_seconds,
+            program,
+        );
     }
     let t = timeout_seconds;
     let targets: Vec<&Target> = {
@@ -74,11 +83,11 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
     }
     if targets.len() > 1 {
         return Route::Refuse(format!(
-            "watch: refused, this would poll GitHub for {} targets; start one watch per run, PR or comment, each a `glaeda-gh wait` ({}), so its daemon waits for every session on this host",
+            "watch: refused, this would poll GitHub for {} targets; start one watch per run, PR or comment, each a `{program} wait` ({}), so its daemon waits for every session on this host",
             targets.len(),
             targets
                 .iter()
-                .map(|target| format!("`{}`", target.wait(pr_default(target), t)))
+                .map(|target| format!("`{}`", target.wait(pr_default(target), t, program)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -87,9 +96,9 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
         let how = match targets.first() {
             Some(target) => format!(
                 "watch `{}` with no until (it exits when the wait ends), then read the result once",
-                target.wait(pr_default(target), t)
+                target.wait(pr_default(target), t, program)
             ),
-            None => "find the run's id or the PR's number once, then watch `glaeda-gh wait run OWNER/REPO/RUN_ID` or `glaeda-gh wait pr OWNER/REPO#N` with no until".to_owned(),
+            None => "find the run's id or the PR's number once, then watch `cmux-gh wait run OWNER/REPO/RUN_ID` or `cmux-gh wait pr OWNER/REPO#N` with no until".to_owned(),
         };
         let why = if looped {
             "a shell loop re-reads GitHub on its own"
@@ -97,7 +106,7 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
             "this GitHub read names no single run, PR or comment with its OWNER/REPO, so it would be re-read every 15 s"
         };
         return Route::Refuse(format!(
-            "watch: refused, {why}; {how}. Never a polling loop, `gh run watch` or `gh pr checks --watch`: glaeda-gh's daemon is the one poller on this host and hears GitHub's webhooks"
+            "watch: refused, {why}; {how}. Never a polling loop, `gh run watch` or `gh pr checks --watch`: {program}'s daemon is the one poller on this host and hears GitHub's webhooks"
         ));
     }
     let Some(target) = targets.first().copied() else {
@@ -105,14 +114,14 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
     };
     if blocking {
         // `gh run watch` / `gh pr checks --watch`: the wait itself.
-        let wait = target.wait(pr_default(target), t);
+        let wait = target.wait(pr_default(target), t, program);
         return match until {
             None => Route::Rewrite {
                 command: wait,
                 until: None,
             },
             Some(u) => Route::Rewrite {
-                command: format!("{wait}; echo \"{WAIT_ENDED} (glaeda-gh exit $?)\""),
+                command: format!("{wait}; echo \"{WAIT_ENDED} ({program} exit $?)\""),
                 until: Some(or_ended(u)),
             },
         };
@@ -121,12 +130,12 @@ pub fn route(command: &str, until: Option<&str>, timeout_seconds: u64) -> Route 
     let Some(u) = until else {
         return Route::Keep;
     };
-    let Some(wait) = target.wait_for(u, t) else {
+    let Some(wait) = target.wait_for(u, t, program) else {
         return Route::Keep;
     };
     Route::Rewrite {
         command: format!(
-            "{wait} >/dev/null 2>&1; rc=$?\n{command}\necho \"{WAIT_ENDED} (glaeda-gh exit $rc)\""
+            "{wait} >/dev/null 2>&1; rc=$?\n{command}\necho \"{WAIT_ENDED} ({program} exit $rc)\""
         ),
         until: Some(or_ended(u)),
     }
@@ -158,7 +167,7 @@ struct Target {
 }
 
 /// Words that name a state still in progress: an `until` naming one waits
-/// for something glaeda has no wait for (a run to start), so it is kept.
+/// for something cmux has no wait for (a run to start), so it is kept.
 const PENDING_WORDS: &[&str] = &[
     "queued",
     "progress",
@@ -174,7 +183,7 @@ const PENDING_WORDS: &[&str] = &[
 ];
 
 /// Words of a finished run or check, or a merge: an `until` naming one waits
-/// for what glaeda waits for.
+/// for what cmux waits for.
 const DONE_WORDS: &[&str] = &[
     "completed",
     "success",
@@ -197,15 +206,15 @@ const DONE_WORDS: &[&str] = &[
 ];
 
 impl Target {
-    /// The glaeda-gh wait for this target.
-    fn wait(&self, pr_until: Option<&str>, seconds: u64) -> String {
+    /// The cmux-gh wait for this target.
+    fn wait(&self, pr_until: Option<&str>, seconds: u64, program: &str) -> String {
         match self.kind {
             Kind::Run => format!(
-                "glaeda-gh wait run {}/{} --timeout {seconds}",
+                "{program} wait run {}/{} --timeout {seconds}",
                 self.repo, self.number
             ),
             Kind::Pr => format!(
-                "glaeda-gh wait pr {}#{}{} --timeout {seconds}",
+                "{program} wait pr {}#{}{} --timeout {seconds}",
                 self.repo,
                 self.number,
                 pr_until
@@ -213,15 +222,15 @@ impl Target {
                     .unwrap_or_default()
             ),
             Kind::Comment => format!(
-                "glaeda-gh wait comment {}#{} --since {COMMENT_SINCE} --timeout {seconds}",
+                "{program} wait comment {}#{} --since {COMMENT_SINCE} --timeout {seconds}",
                 self.repo, self.number
             ),
         }
     }
 
     /// The wait before a polled read whose output must match `until`, or None
-    /// when that `until` is not something glaeda waits for.
-    fn wait_for(&self, until: &str, seconds: u64) -> Option<String> {
+    /// when that `until` is not something cmux waits for.
+    fn wait_for(&self, until: &str, seconds: u64, program: &str) -> Option<String> {
         let re = Regex::new(until).ok()?;
         let lower = until.to_ascii_lowercase();
         let pending = PENDING_WORDS
@@ -229,18 +238,22 @@ impl Target {
             .any(|w| lower.contains(w) || re.is_match(w) || re.is_match(&w.to_ascii_uppercase()));
         match self.kind {
             Kind::Comment => Some(format!(
-                "glaeda-gh wait comment {}#{} --match {} --since {COMMENT_SINCE} --timeout {seconds}",
+                "{program} wait comment {}#{} --match {} --since {COMMENT_SINCE} --timeout {seconds}",
                 self.repo,
                 self.number,
                 quote(until)
             )),
             _ if pending || !DONE_WORDS.iter().any(|w| lower.contains(w)) => None,
-            Kind::Run => Some(self.wait(None, seconds)),
+            Kind::Run => Some(self.wait(None, seconds, program)),
             Kind::Pr => {
                 let merge = ["merged", "closed", "true"]
                     .iter()
                     .any(|w| lower.contains(w));
-                Some(self.wait(Some(if merge { "merged" } else { "done" }), seconds))
+                Some(self.wait(
+                    Some(if merge { "merged" } else { "done" }),
+                    seconds,
+                    program,
+                ))
             }
         }
     }
@@ -428,7 +441,7 @@ fn ok_repo(repo: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
 }
 
-/// A file or pid check, or a sleep loop on one, as a glaeda-gh wait.
+/// A file or pid check, or a sleep loop on one, as a cmux-gh wait.
 fn file_or_pid(
     command: &str,
     tokens: &[Token],
@@ -436,9 +449,10 @@ fn file_or_pid(
     until: Option<&str>,
     looped: bool,
     seconds: u64,
+    program: &str,
 ) -> Route {
     if looped {
-        return sleep_loop(command, tokens, seconds).map_or(Route::Keep, |command| {
+        return sleep_loop(command, tokens, seconds, program).map_or(Route::Keep, |command| {
             Route::Rewrite {
                 command,
                 until: until.map(str::to_owned),
@@ -454,10 +468,10 @@ fn file_or_pid(
         return Route::Keep;
     };
     let rest = command[tokens_start(tokens, first.end + 1)..].trim();
-    let check = check_of(&first.words);
+    let check = check_of(&first.words, program);
     let wait = match (check, op.as_str()) {
         (Some(Check::Ready(wait)), "&&") => wait,
-        (Some(Check::Alive(pid)), "||") => format!("glaeda-gh wait pid {pid}"),
+        (Some(Check::Alive(pid)), "||") => format!("{program} wait pid {pid}"),
         _ => return Route::Keep,
     };
     Route::Rewrite {
@@ -467,8 +481,8 @@ fn file_or_pid(
 }
 
 /// `until CHECK; do sleep N; done; REST` (or `while ! CHECK`, `while kill -0
-/// PID`) as `glaeda-gh wait ...; REST`.
-fn sleep_loop(command: &str, tokens: &[Token], seconds: u64) -> Option<String> {
+/// PID`) as `cmux-gh wait ...; REST`.
+fn sleep_loop(command: &str, tokens: &[Token], seconds: u64, program: &str) -> Option<String> {
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some(w.text.as_str()),
         _ => None,
@@ -507,9 +521,9 @@ fn sleep_loop(command: &str, tokens: &[Token], seconds: u64) -> Option<String> {
         return None;
     }
     i += 2;
-    let wait = match (keyword, negated, check_of(&cond)?) {
+    let wait = match (keyword, negated, check_of(&cond, program)?) {
         ("until", false, Check::Ready(wait)) | ("while", true, Check::Ready(wait)) => wait,
-        ("while", false, Check::Alive(pid)) => format!("glaeda-gh wait pid {pid}"),
+        ("while", false, Check::Alive(pid)) => format!("{program} wait pid {pid}"),
         _ => return None,
     };
     let wait = format!("{wait} --timeout {seconds}");
@@ -529,7 +543,7 @@ fn sleep_loop(command: &str, tokens: &[Token], seconds: u64) -> Option<String> {
 
 /// What a file or pid check waits for.
 enum Check {
-    /// It passes once this glaeda-gh wait (without its timeout) is ready.
+    /// It passes once this cmux-gh wait (without its timeout) is ready.
     Ready(String),
     /// `kill -0 PID`: it passes while the process lives.
     Alive(String),
@@ -537,7 +551,7 @@ enum Check {
 
 /// The check `words` makes: `test -s|-e|-f P`, `[ ... ]`, `grep -q PAT FILE`,
 /// `kill -0 PID`; redirections are ignored.
-fn check_of(words: &[Word]) -> Option<Check> {
+fn check_of(words: &[Word], program: &str) -> Option<Check> {
     let words: Vec<&str> = words
         .iter()
         .map(|w| w.text.as_str())
@@ -551,7 +565,7 @@ fn check_of(words: &[Word]) -> Option<Check> {
                 _ => return None,
             };
             Some(Check::Ready(format!(
-                "glaeda-gh wait file {}{exists}",
+                "{program} wait file {}{exists}",
                 quote(path)
             )))
         }
@@ -561,13 +575,13 @@ fn check_of(words: &[Word]) -> Option<Check> {
             if !letters.contains('q') || !letters.chars().all(|c| matches!(c, 'q' | 'E' | 's')) {
                 return None;
             }
-            // A basic regex reads + ? ( ) { } | literally; glaeda's are extended.
+            // A basic regex reads + ? ( ) { } | literally; cmux's are extended.
             if !letters.contains('E') && pattern.contains(['+', '?', '(', ')', '{', '}', '|', '\\'])
             {
                 return None;
             }
             Some(Check::Ready(format!(
-                "glaeda-gh wait file {} --contains {}",
+                "{program} wait file {} --contains {}",
                 quote(file),
                 quote(pattern)
             )))

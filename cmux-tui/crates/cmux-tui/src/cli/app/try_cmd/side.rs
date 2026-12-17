@@ -265,10 +265,10 @@ pub(super) fn expiration_reason(
         if !dir.is_empty() && !Path::new(dir).exists() {
             return Some(format!("lane checkout ended ({dir} no longer exists)"));
         }
-    } else if let Some(repo) = repo {
-        if !repo.exists() {
-            return Some(format!("lane checkout ended ({} no longer exists)", repo.display()));
-        }
+    } else if let Some(repo) = repo
+        && !repo.exists()
+    {
+        return Some(format!("lane checkout ended ({} no longer exists)", repo.display()));
     }
     if let Some(pr_str) = source.and_then(|s| s.strip_prefix("pr:"))
         && let Ok(number) = pr_str.parse::<u64>()

@@ -159,9 +159,12 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
     public var file: ConversationFileInfo?
     /// Video only: its length, size and poster. See `ConversationVideoInfo`.
     public var video: ConversationVideoInfo?
+    /// A picked image's type as it was first sent (`image/png`, `image/heic`...), so a send made
+    /// again from `localData` names the same type. Nil: not known (a received attachment).
+    public var mimeType: String?
 
     public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil,
-                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil) {
+                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil, mimeType: String? = nil) {
         self.id = id
         self.kind = kind
         self.width = width
@@ -171,6 +174,7 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         self.audio = audio
         self.file = file
         self.video = video
+        self.mimeType = mimeType
     }
 
     public var aspectRatio: Double {
@@ -282,6 +286,13 @@ public enum ConversationDelivery: Sendable, Hashable, Codable {
         if case .waiting = self { return true }
         return false
     }
+
+    /// The reason of a message kept across a closed app whose media could not be kept with it
+    /// (an outbox past its room): its text is there, and its row says to add the attachment again.
+    public static let attachmentLostReason = "attachment needs re-adding"
+
+    /// Not Delivered because its media was let go (``attachmentLostReason``).
+    public var lostAttachment: Bool { self == .failed(Self.attachmentLostReason) }
 }
 
 public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {

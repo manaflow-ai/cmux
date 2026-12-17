@@ -39,14 +39,12 @@ async fn until(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!(
-        "never happened: {what}: {:?}; turn_errors={:?}; turn_results={:?}; summary={}",
+        "never happened: {what}: {:?}; turn_errors={:?}; turn_results={:?}; summary={}; trace={}",
         kinds(hub, id),
         records(hub, id, "turn_error"),
         records(hub, id, "turn_result"),
         hub.session_summary(&hub.resolve(id).unwrap()),
-        trace
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .unwrap_or_default(),
+        trace.and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default(),
     );
 }
 
@@ -157,11 +155,14 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
     let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
 
-    for (prompt_id, expected_results) in [("p-stuck-1", 2), ("p-stuck-2", 4)] {
+    for prompt_id in ["p-stuck-1", "p-stuck-2"] {
         c.send(method::SESSION_PROMPT, prompt(&id, "codex-stuck-turn", Some(prompt_id))).await;
         active_turn_was_recorded(&active_turns).await;
+        let retry_id = format!("{prompt_id}~resume-1");
         until(&hub, &id, "the stuck turn was reconciled and retried", Some(&trace), || {
-            records(&hub, &id, "turn_result").len() == expected_results
+            records(&hub, &id, "turn_result")
+                .iter()
+                .any(|result| result["promptId"] == retry_id && result["status"] == "completed")
         })
         .await;
     }
@@ -185,7 +186,7 @@ async fn a_codex_busy_turn_is_reconciled_and_retried_repeatedly() {
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .last()
+        .next_back()
         .expect("the fake Codex wrote an active-turn snapshot");
     assert_eq!(
         active_snapshot["activeTurns"].as_object().map_or(0, |turns| turns.len()),

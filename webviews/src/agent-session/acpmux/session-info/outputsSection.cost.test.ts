@@ -8,7 +8,7 @@
 // A chat of N finished replies, each drawing a titled HTML document, then updates: the streaming reply
 // grows, then it finishes. Parses per update stay the same at N = 10 as at N = 1,000.
 import { afterAll, expect, mock, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import * as markdown from "../conversation/markdownModel";
 
 // mock.module replaces a module for the rest of the bun process: the real one goes back after this file.
@@ -72,8 +72,10 @@ test("one streamed update parses no finished reply again, however long the chat"
     })}`,
   );
   expect(thousand.before).toHaveLength(1000);
-  expect(thousand.grown).toEqual(thousand.before);
-  expect(thousand.finished).toEqual(thousand.before);
+  expect(ten.grown).toBe(ten.before);
+  expect(ten.finished).toBe(ten.before);
+  expect(thousand.grown).toBe(thousand.before);
+  expect(thousand.finished).toBe(thousand.before);
   expect(ten.whileStreaming, "parses for one streamed token, N = 10").toBe(0);
   expect(thousand.whileStreaming, "parses for one streamed token, N = 1,000").toBe(0);
   // The reply that finished is read once; no earlier one is.
@@ -87,4 +89,63 @@ test("an open document's version scan parses no finished reply again, however lo
   expect(thousand.versions).toHaveLength(1);
   expect(thousand.versions[0]!.code).toBe(thousand.opened.code);
   expect(thousand.parses, "parses for an open document's versions, N = 1,000").toBe(0);
+});
+
+test("the combined list changes for each actual output change and preserves older snapshots", () => {
+  type Tool = NonNullable<AcpmuxActivity["tool"]>;
+  const call = (id: string, tool: Tool): AcpmuxRow => ({
+    id,
+    version: 1,
+    at: 0,
+    kind: "activity",
+    items: [{ kind: "tool", text: "", tool }],
+    toolCount: 1,
+  });
+  const history = [reply(1), reply(1)];
+  const first = outputArtifacts(history);
+  expect(first.map((item) => item.title)).toEqual(["Page 1"]);
+
+  const rendered = call("render-row", {
+    id: "render-call",
+    title: "cmux.render",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({ html: "<title>Rendered</title><p>Result</p>" }),
+    output: '{"rendered":true}',
+  });
+  const withRender = [...history, rendered];
+  const second = outputArtifacts(withRender);
+  expect(second).not.toBe(first);
+  expect(second.map((item) => item.title)).toEqual(["Rendered", "Page 1"]);
+
+  const written = call("write-row", {
+    id: "write-call",
+    title: "Write report.html",
+    kind: "edit",
+    status: "completed",
+    diffs: [{ path: "report.html", newText: "<!doctype html><title>Written</title><p>Result</p>" }],
+  });
+  const third = outputArtifacts([...withRender, written]);
+  expect(third).not.toBe(second);
+  expect(third.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Written"]);
+
+  const completed = [...withRender, written, reply(2)];
+  const fourth = outputArtifacts(completed);
+  expect(fourth).not.toBe(third);
+  expect(fourth.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Page 2", "Written"]);
+  expect(outputArtifacts(completed)).toBe(fourth);
+  expect(first.map((item) => item.title)).toEqual(["Page 1"]);
+  expect(second.map((item) => item.title)).toEqual(["Rendered", "Page 1"]);
+  expect(third.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Written"]);
+});
+
+test("interleaved chats with finished documents retain separate output lists", () => {
+  const a = [reply(17)];
+  const b = [reply(23)];
+  const aOutputs = outputArtifacts(a);
+  const bOutputs = outputArtifacts(b);
+  expect(outputArtifacts([...a, streaming(18, "Working")])).toBe(aOutputs);
+  expect(outputArtifacts([...b, streaming(24, "Working")])).toBe(bOutputs);
+  expect(aOutputs.map((item) => item.title)).toEqual(["Page 17"]);
+  expect(bOutputs.map((item) => item.title)).toEqual(["Page 23"]);
 });

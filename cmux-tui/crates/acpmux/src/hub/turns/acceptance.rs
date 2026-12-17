@@ -34,8 +34,30 @@ pub(super) fn outcome_token(outcome: &PromptOutcome) -> usize {
 pub(super) fn begin_outcome(
     session: &Session,
     prompt_id: &str,
+    retry_new_attempt: bool,
 ) -> Result<PromptOutcome, (usize, tokio::sync::watch::Receiver<Option<Result<Value, RpcError>>>)> {
     let mut ledger = session.prompts.lock().unwrap_or_else(|e| e.into_inner());
+    if retry_new_attempt
+        && ledger
+            .iter()
+            .find(|(id, _)| id == prompt_id)
+            .is_some_and(|(_, outcome)| outcome.borrow().is_some())
+    {
+        // A reconciled auto-resume retry keeps the public id, but the busy response belongs to
+        // the attempt that was just made before the stale agent turn was cleared. Retire that
+        // completed outcome so this prompt can be admitted once more without changing its id.
+        ledger.retain(|(id, _)| id != prompt_id);
+        session
+            .accepted_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(id, _, _)| id != prompt_id);
+        session
+            .pending_acceptances
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(prompt_id);
+    }
     match ledger.iter().find(|(id, _)| id == prompt_id) {
         Some((_, outcome)) => Err((outcome_token(outcome), outcome.subscribe())),
         None => {

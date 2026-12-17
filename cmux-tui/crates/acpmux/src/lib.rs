@@ -276,6 +276,7 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[cfg(unix)]
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
 pub(crate) mod program_name;
@@ -284,6 +285,7 @@ pub mod spec_exec;
 pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
+pub use subscriptions::openrouter::openrouter_login;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -364,6 +366,7 @@ mod job;
 mod joined_model_plane;
 #[path = "server/peer_auth.rs"]
 pub mod peer_auth;
+pub mod projected_git_env;
 mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
@@ -583,6 +586,7 @@ pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
+pub mod unattended_credentials;
 pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).

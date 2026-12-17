@@ -162,6 +162,15 @@ class UnreadRead(Exception):
     """
 
 
+class StillRunning(Exception):
+    """A red whose run is being rerun: the failed job's newer attempt has not finished, so the head has no verdict on
+    it yet. hq#56109 at 58d69e85 (2026-12-13): run 49073128893's attempt 1 failed 'polling-guard' at 05:46Z, attempt
+    2 started at 06:06Z, last_real_jobs kept only the running attempt 2, and judge() said "no failed job found", an
+    exit 1 the land queue records as the PR's own red. Not a Refused, so only main() catches it: exit 3, a wait, which
+    land-judge reads as a retry (classifier_rate_limited), never as red_not_excused. Detector:
+    tests/test_base_red_rerun_running.py."""
+
+
 class BrokerRefusedRead(Exception):
     """A read the lane-gh broker refused for its shape, as rate_limit_aware re-raises it so the comparison cannot
     swallow it: UnreadRead's reason exactly. Before it, the refusal was an Unread, so main() exited 3 and land-judge
@@ -384,6 +393,13 @@ PROJECTIONS = (
     # A branch's commit history.
     (re.compile(r"repos/[^/]+/[^/]+/commits\?(?:.*&)?sha=.*"),
      "[.[] | {sha, commit: {committer: {date: .commit.committer.date}}, parents: [.parents[]? | {sha}]}]"),
+    # A compare's one page (`?per_page=1`: shares_commits, Evidence.diff and the status checks): its status, counts,
+    # base tip and merge-base with that commit's time, every field those read. Named, it is a read the host's git
+    # mirror answers (gh-quota's compare reader: git merge-base and rev-list), so it is no GitHub call; whole, the
+    # mirror passed it ("Unservable: a whole REST object"). Leo, 2026-12-10: "stop relying on github".
+    (re.compile(r"repos/[^/]+/[^/]+/compare/[^/?]+\?per_page=1"),
+     "{status, ahead_by, behind_by, total_commits, base_commit: {sha: .base_commit.sha}, merge_base_commit: "
+     "{sha: .merge_base_commit.sha, commit: {committer: {date: .merge_base_commit.commit.committer.date}}}}"),
 )
 
 
@@ -3428,12 +3444,47 @@ def ran_tests_in(lines: list[str]) -> bool:
 CLA_PR_ONLY_WORKFLOWS = re.compile(r"^(?:CLA Assistant|CLA policy guard|cla(?:[-_ ].*)?)$", re.I)
 
 
-def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str) -> str | None:
-    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check (the rule
-    above), WHY_NOT_PEERS saying why other PRs do not share it; else None."""
+# Any other workflow whose own triggers are pull-request events alone (PR_ONLY_TRIGGERS; `workflow_call` runs under
+# its caller's file, so it says nothing about this file's own runs) has no base run by design either: there is no base
+# verdict to wait for or dispatch, the red is not a base red, and the PR's own result decides. 2026-12-13, cmux#81134:
+# changed-tests.yml (pull_request alone), red on the PR's own stale step-coverage entries, was refused as a base gap,
+# "no feat-cmux-next run of its workflow has a verdict for it", which reads as evidence still to come (cmuxterm-hq
+# docs/handbook/pr-only-workflow-has-no-base-verdict.md; RFD 0021: a gate waits only on what can still arrive). The
+# triggers are read at the base, never at the PR head: a pull request does not choose how its red is judged.
+# Detector: tests/test_base_red_excuse.py PrOnlyWorkflowIsThePrsOwnRed.
+PR_ONLY_TRIGGERS = frozenset({"pull_request", "pull_request_target", "workflow_call"})
+
+
+def pr_only_workflow(repo: str, base: str, workflow_info: dict, github) -> bool:
+    """Whether the workflow of run WORKFLOW_INFO, as BASE has it, is triggered by pull-request events alone (the rule
+    above); False for an unread, absent or unparsed workflow, which keeps the base-gap refusal."""
+    path = str((workflow_info or {}).get("path") or "").split("@", 1)[0]
+    if not path.startswith(".github/workflows/") or not hasattr(github, "blob"):
+        return False
+    doc = workflow_doc(repo, base, path, github)
+    triggers = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
+    if isinstance(triggers, str):
+        triggers = [triggers]
+    if not isinstance(triggers, (dict, list)) or not all(isinstance(event, str) for event in triggers):
+        return False
+    events = set(triggers)
+    return bool(events & {"pull_request", "pull_request_target"}) and events <= PR_ONLY_TRIGGERS
+
+
+def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str, *, pr_only: bool = False,
+                          base: str = "feat-cmux-next") -> str | None:
+    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check, or PR_ONLY
+    says its workflow runs on pull requests alone (pr_only_workflow; the rules above), WHY_NOT_PEERS saying why other
+    PRs do not share it; else None."""
     workflow = str((workflow_info or {}).get("name") or "")
     if not (CLA_PR_ONLY_WORKFLOWS.match(workflow) or CLA_PR_ONLY_WORKFLOWS.match(name)):
-        return None
+        if not pr_only:
+            return None
+        # The base-gap sentence stays inside it, so a reader matching it still reads "no base verdict at all".
+        return (f"'{name}': a PR-only workflow ({workflow or name} runs on pull requests alone, so no {base} run of its "
+                f"workflow has a verdict for it to compare with, and none is asked for or dispatched); its red is not a "
+                f"base red but this PR's own, not shared by other PRs ({why_not_peers[:300]}): read its failed step's "
+                "log and fix it in this PR")
     fix = ("each committer signs the CLA in the PR (the CLA Assistant comment), then the check is rerun"
            if "assistant" in f"{workflow} {name}".lower() else
            "read the guard's own error in its log: a PR that edits the CLA guard or its allowlist fails it until that "
@@ -5860,6 +5911,25 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
 FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
 FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
+# cmux#81947 (2026-12-13, run 49062503378, judged by the land executor): the fast gates ran on the merge with base
+# 01a54257, whose `measure bash 3.2 arrays` gate was red (fixed by #81990 at c15ba93b at 03:52Z), and every other
+# PR's run that failed the same gate was at 5517250b, its parent. By the time the PR was judged the base had moved 13
+# commits on, so the base's BASE_STATUS_COMMITS newest commits held neither 01a54257 nor 5517250b, and the base's red
+# read as the PR's own (own_red, a merge held). The runs compared with now also include those on the base commit the
+# run tested (its `... on the merge with base SHA` line; a dispatch's head_sha) and the BASE_STATUS_COMMITS commits at
+# or before it, listed up to the run's own start, nearest first: a red the base had there is the base's, and a red the
+# base fixed after it is never counted against the PR. Detector: tests/test_base_red_fast_gates_base_shared.py.
+FAST_GATES_TESTED_BASE = re.compile(r"\bon the merge with base (?P<sha>[0-9a-f]{40})\b")
+
+
+def fast_gates_tested_base(log: str | None, run: dict) -> str | None:
+    """The base commit a fast gates RUN merged its head with: LOG's `... on the merge with base SHA` line, else a
+    dispatch's head_sha (the base tip it was dispatched on); None when neither names one."""
+    if (found := FAST_GATES_TESTED_BASE.search(log or "")) is not None:
+        return found["sha"]
+    if run.get("event") == "workflow_dispatch" and re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha") or "")):
+        return str(run["head_sha"])
+    return None
 
 
 def _fast_gate_sections(log: str) -> dict[str, set[str]]:
@@ -5882,8 +5952,9 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
                            name: str = "fast gates") -> str | None:
     """The audit line excusing NAME, the red that run RUN_ID's failed `fast gates` job gave (the job itself, or the
     FAST_GATES_STATUS it posted), when every gate the job failed (its LOG, read here when None) also failed, with each
-    line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest commits
-    (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
+    line it printed, in another run of FAST_GATES_WORKFLOW that gated another PR or the base itself, on one of the
+    base's newest commits (Evidence.status_commits) or on the base commit RUN_ID tested or one before it
+    (fast_gates_tested_base); None otherwise."""
     if evidence.parent is not None:
         return None
     if log is None:
@@ -5900,12 +5971,36 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
     commits = set(evidence.status_commits())
     listed = {run.get("id"): run for run in [*evidence.dispatches(FAST_GATES_WORKFLOW), *evidence.runs(FAST_GATES_WORKFLOW)]
               if isinstance(run, dict)}
-    own_title = (listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}).get("display_title")
+    own_run = listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}
+    own_title = own_run.get("display_title")
+    # The base the run tested and the commits at or before it (cmux#81947 above), nearest first.
+    tested: list[str] = []
+    if (tested_base := fast_gates_tested_base(log, own_run)) is not None:
+        found = github.json(f"repos/{repo}/commits?sha={tested_base}&per_page={BASE_STATUS_COMMITS}") or []
+        tested = [commit["sha"] for commit in found if isinstance(commit, dict) and isinstance(commit.get("sha"), str)]
+        tested = tested if tested_base in tested else [tested_base, *tested]
+        if (started := own_run.get("created_at")):
+            for run in evidence.queried(FAST_GATES_WORKFLOW,
+                                        f"created=%3C%3D{urllib.parse.quote(str(started), safe='')}", BASE_RUNS_PAGE):
+                if isinstance(run, dict):
+                    listed.setdefault(run.get("id"), run)
+    commits |= set(tested)
+    nearest = {commit: index for index, commit in enumerate(tested)}
     others = sorted((run for run in listed.values()
                      if run.get("id") != run_id and run.get("head_sha") in commits
                      and run.get("status") == "completed" and run.get("conclusion") == "failure"
                      and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
-                    key=lambda run: run.get("created_at") or "", reverse=True)[:FAST_GATES_SHARED_RUNS]
+                    key=lambda run: run.get("created_at") or "", reverse=True)
+    # A base the fast gates passed at, nearer the tested base than a red's commit, had fixed that red by then (cmux#82052's
+    # review F1): an older commit's red is no evidence once another PR's run (or the base's own) went green between it
+    # and the tested base. Detector: AFixAtTheTestedBaseWins in tests/test_base_red_fast_gates_base_shared.py.
+    fixed_at = min((nearest[run["head_sha"]] for run in listed.values()
+                    if run.get("id") != run_id and run.get("head_sha") in nearest
+                    and run.get("status") == "completed" and run.get("conclusion") == "success"
+                    and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
+                   default=len(nearest))
+    others = [run for run in others if nearest.get(run.get("head_sha"), -1) < fixed_at]
+    others = sorted(others, key=lambda run: nearest.get(run.get("head_sha"), len(nearest)))[:FAST_GATES_SHARED_RUNS]
     left = list(failed)
     proof: list[str] = []
     for run in others:
@@ -7117,6 +7212,7 @@ DERIVED_STATUSES = {
                                           r"probed\))?$"),
 }
 PENDING_CHECK = ("queued", "in_progress", "waiting", "requested", "pending")
+RUNNING_KEY = ("running-jobs",)  # head_jobs' SEEN: the jobs of the asked runs still running (StillRunning)
 
 
 def read_in_full(pages: object, key: str, what: str) -> list[dict]:
@@ -7422,6 +7518,11 @@ def head_jobs(repo: str, sha: str, runs: list[int], checks: list[str], github, *
         # cancelled: #40963 review F1, a cancelled run whose jobs all passed still read "no failed job found"), and of
         # a run with a cancelled or stale job beside its failures; a run of plain failures reads no run list.
         run_jobs = last_real_jobs(repo, run, github)
+        # A job still running (a rerun's newer attempt, StillRunning): judge() says "still running" when nothing
+        # else on the head is red, never "no failed job found".
+        seen.setdefault(RUNNING_KEY, []).extend(
+            f"'{job.get('name', '')}' (job {job.get('id')}, attempt {job.get('run_attempt') or 1}, {job.get('status')})"
+            for job in run_jobs if job.get("status") in PENDING_CHECK)
         every_job = run_jobs  # validate_run_rollup's RUN_JOBS: the cancelled needs passed over below still count
         superseded = (superseding_run(repo, sha, run, github, seen)
                       if not any(job.get("conclusion") in VERDICT_REDS for job in run_jobs)
@@ -11810,6 +11911,10 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     jobs = head_jobs(repo, sha, runs, checks, github, base=base, excused=audit, suites=suites, ignored=audit,
                      seen=run_reads, evidence=evidence, rollup_jobs=rollup_jobs)
     if not jobs and not audit:
+        if running := run_reads.get(RUNNING_KEY):
+            # A rerun of the red is still going (StillRunning): no verdict yet, so neither excused nor the PR's own.
+            raise StillRunning(f"run {', '.join(map(str, runs))} has no finished failed job; still running: "
+                               f"{', '.join(running[:5])}; judge it again when it completes")
         # A red run or check with no failed job to show has nothing the base can excuse.
         raise Refused("no failed job found on the head to compare with the base")
     # The shared generated-files check is judged after its host (generated_stale_host).
@@ -12011,7 +12116,9 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             # the PR run's workflow gave no verdict), not only the one that gave a verdict (#47687's review F1).
             if (cut := search_cut_any(job_reads, (workflow, name), (caller, caller_name))) is not None:
                 raise Refused(cut_refusal(name, base, cut))
-            if (pr_only := pr_only_check_refusal(name, workflow_info, why_not_peers)) is not None:
+            if (pr_only := pr_only_check_refusal(
+                    name, workflow_info, why_not_peers, base=base,
+                    pr_only=pr_only_workflow(repo, base, workflow_info, github))) is not None:
                 raise Refused(pr_only)
             dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
             raise Refused(f"'{name}': no {base} run of its workflow has a verdict for it to compare with "
@@ -12357,6 +12464,10 @@ def main(argv: list[str] | None = None) -> int:
         # a tool error (broker_refused) naming the fix in these words, never as a quota or a red.
         print(f"not judged, tool error: {error}", file=sys.stderr)
         return 4
+    except StillRunning as error:
+        # Not "not excused": the red's rerun has not finished. Exit 3, a retry in land-judge, never a strike.
+        print(f"not judged: still running: {error}", file=sys.stderr)
+        return 3
     except unread_classes() as error:
         # Not "not excused": nothing was read, so nothing was judged. land-judge reads 3 as a retry
         # (classifier_rate_limited), never as the red_not_excused strike an exit 1 would record.

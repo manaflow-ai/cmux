@@ -422,27 +422,6 @@ extension OnboardingPageState {
         }
     }
 
-    @MainActor // The card's and the immersive Agents stage's rows (`ops.ts` `AgentsState`).
-    static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
-        let installed = model.agents.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn, problem: agent.problem,
-                     icon: images.agent(agent, source: model.source), install: nil)
-        }
-        let installable = model.installable.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false, problem: nil,
-                     icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
-        }
-        return Agents(rows: OnboardingAgent.claudeAndCodexFirst(installed) { $0.id } + OnboardingAgent.claudeAndCodexFirst(installable) { $0.id }, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
-    }
-
-    nonisolated static func install(_ install: AgentsStepModel.Install?, page: URL?) -> Install {
-        switch install {
-        case nil: Install(state: "idle", message: nil, vendorURL: page?.absoluteString)
-        case .installing: Install(state: "installing", message: nil, vendorURL: page?.absoluteString)
-        case .failed(let message): Install(state: "failed", message: message, vendorURL: page?.absoluteString)
-        }
-    }
-
     @MainActor
     static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages, installedBrowsersOnly: Bool = false) -> Importer {
         let apps = Dictionary(model.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
