@@ -68,18 +68,20 @@ impl HubHealth {
 
     /// `host`'s ask ended at `now`: with its reading, or with none (the reading kept as it was,
     /// and the failure's time kept, so placement passes the host over until one answers).
-    pub(crate) fn answered(&mut self, host: &str, reading: Option<Value>, now: u64) {
+    pub(crate) fn answered(&mut self, host: &str, reading: Option<Value>, now: u64) -> bool {
         self.out.remove(host);
         let Some(v) = reading else {
             if self.failed.contains_key(host) || self.failed.len() < MAX_HOSTS {
                 self.failed.insert(host.to_owned(), now);
             }
-            return;
+            return false;
         };
         self.failed.remove(host);
         if self.readings.contains_key(host) || self.readings.len() < MAX_HOSTS {
             self.readings.insert(host.to_owned(), (now, v));
+            return true;
         }
+        false
     }
 
     /// When `host`'s newest ask failed, if it did and none answered since.

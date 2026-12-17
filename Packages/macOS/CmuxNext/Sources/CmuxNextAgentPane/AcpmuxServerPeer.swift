@@ -79,7 +79,7 @@ nonisolated enum AcpmuxServerPeer {
     /// Another install's daemons that passed rules 1 and 2 (their WebSocket may be used), each
     /// by its pid and the process the pid named then (start time and audit token): a pid the
     /// kernel gives to another process after the daemon exits is not one of them.
-    private static let foreignDaemons = Mutex<[pid_t: AcpmuxDaemonStop.Daemon]>([:])
+    static let foreignDaemons = Mutex<[pid_t: AcpmuxDaemonStop.Daemon]>([:])
 
     /// `LOCAL_PEERTOKEN` (sys/un.h), as ``UnixSocketPeer`` reads it.
     private static let localPeerToken: Int32 = 0x006
@@ -115,49 +115,9 @@ nonisolated enum AcpmuxServerPeer {
     // about the next one. Callers check the connection they write on (``connectChecked``,
     // ``call(socketPath:method:params:executable:allowForeign:deadline:)``, ``AcpmuxCheckedLine``).
 
-    /// Whether every same-uid process that listens on TCP `port` is the acpmux this app runs
-    /// (cx-fcaq): the pane's WebSocket has no peer credential, so before it connects the app
-    /// finds the port's listeners (a libproc scan of this user's processes' sockets) and checks
-    /// each one as ``check(descriptor:executable:)`` checks a unix peer. No listener, or any
-    /// other one, refuses (logged once per port).
-    @concurrent static func verifyListener(port: Int, executable: URL) async -> Bool {
-        let owners = tcpSockets().filter { $0.listening && $0.localPort == port }.map(\.pid)
-        return judge(owners, executable: executable, what: "listener on port \(port)")
-    }
-
-    /// Watch item (cx-fcaq review P3-2): `tcpSockets()` reads every socket of every process of
-    /// this user (proc_pidinfo per process, proc_pidfdinfo per socket) twice per pane connect.
-    /// Measured cost is not known yet; if pane connects show it, scan only processes whose
-    /// executable is the acpmux this app runs, plus this process.
-    ///
-    /// After the pane connected (cx-fcaq): the process that holds the accepted end of each of
-    /// this process's connections to `port` (local port `port`, remote port = ours) is the
-    /// acpmux this app runs, so the scan before connecting and the connect are not separated.
-    /// Nil: refused. Otherwise whether the accepted end is this app's own acpmux or another
-    /// cmux install's (the pane then says its allows stay with that app).
-    @concurrent static func verifyAccepted(port: Int, executable: URL) async -> Match? {
-        let all = tcpSockets()
-        let me = getpid()
-        let ours = all.filter { $0.pid == me && $0.established && $0.remotePort == port }.map(\.localPort)
-        var owners: [pid_t] = []
-        for local in ours {
-            let peers = all.filter { $0.pid != me && $0.established && $0.localPort == port && $0.remotePort == local }
-            if peers.isEmpty { owners = []; break }
-            owners += peers.map(\.pid)
-        }
-        if ours.isEmpty { owners = [] }
-        guard judge(owners, executable: executable, what: "accepted end on port \(port)") else { return nil }
-        let wanted = executable.resolvingSymlinksInPath().path
-        let foreign = owners.contains { pid in
-            guard let path = executablePath(pid: pid) else { return true }
-            return URL(fileURLWithPath: path).resolvingSymlinksInPath().path != wanted
-        }
-        return foreign ? .foreign : .own
-    }
-
     /// Every owner passes the executable rule, or is another install's daemon that passed rules
     /// 1 and 2 on its unix socket; none refuses. The scan lists only this user's processes.
-    private static func judge(_ owners: [pid_t], executable: URL, what: String) -> Bool {
+    static func judge(_ owners: [pid_t], executable: URL, what: String) -> Bool {
         let process = AcpmuxDaemonStop.kernelProcess(pid:)
         let known = foreignDaemons.withLock { $0 }
         // Forget a daemon whose pid now names another process, or none.
@@ -198,59 +158,10 @@ nonisolated enum AcpmuxServerPeer {
     }
 
     /// The executable path of process `pid` (`proc_pidpath`), nil when unknown.
-    private static func executablePath(pid: pid_t) -> String? {
+    static func executablePath(pid: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(cString: buffer)
-    }
-
-    struct TCPSocket {
-        var pid: pid_t
-        var localPort: Int
-        var remotePort: Int
-        var listening: Bool
-        var established: Bool
-    }
-
-    /// This user's processes' TCP sockets (libproc).
-    static func tcpSockets() -> [TCPSocket] {
-        let uid = getuid()
-        let needed = proc_listpids(UInt32(PROC_UID_ONLY), uid, nil, 0)
-        guard needed > 0 else { return [] }
-        var pids = [pid_t](repeating: 0, count: Int(needed) / MemoryLayout<pid_t>.size + 32)
-        let filled = pids.withUnsafeMutableBytes { bytes in
-            proc_listpids(UInt32(PROC_UID_ONLY), uid, bytes.baseAddress, Int32(bytes.count))
-        }
-        var out: [TCPSocket] = []
-        for pid in pids.prefix(Int(filled) / MemoryLayout<pid_t>.size) where pid > 0 {
-            out += tcpSockets(of: pid)
-        }
-        return out
-    }
-
-    private static func tcpSockets(of pid: pid_t) -> [TCPSocket] {
-        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard bytes > 0 else { return [] }
-        let stride = MemoryLayout<proc_fdinfo>.stride
-        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 8)
-        let filled = fds.withUnsafeMutableBytes { buffer in
-            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, Int32(buffer.count))
-        }
-        var out: [TCPSocket] = []
-        for fd in fds.prefix(Int(filled) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
-            var info = socket_fdinfo()
-            let size = Int32(MemoryLayout<socket_fdinfo>.size)
-            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
-                  info.psi.soi_kind == Int32(SOCKINFO_TCP) else { continue }
-            let tcp = info.psi.soi_proto.pri_tcp
-            // The ports are in network byte order in the low 16 bits.
-            let port = { (raw: Int32) in Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: raw))) }
-            out.append(TCPSocket(pid: pid, localPort: port(tcp.tcpsi_ini.insi_lport),
-                                 remotePort: port(tcp.tcpsi_ini.insi_fport),
-                                 listening: tcp.tcpsi_state == Int32(TSI_S_LISTEN),
-                                 established: tcp.tcpsi_state == Int32(TSI_S_ESTABLISHED)))
-        }
-        return out
     }
 
     /// A strict on-disk check before a Team-signed app launches its acpmux.

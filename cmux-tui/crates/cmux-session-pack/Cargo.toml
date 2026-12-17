@@ -22,3 +22,6 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 zstd.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

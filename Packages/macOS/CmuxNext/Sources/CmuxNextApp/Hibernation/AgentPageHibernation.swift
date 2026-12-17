@@ -142,8 +142,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         }
         pages.sync(changed) { !AgentTabKey(relaunchStorageKey: $0).machine.isEmpty || isRendering(drawnTab($0)) } // the cache keys renderers by tab id: a page whose id two machines share stays awake
     }
-    /// The tab that draws page `storageKey`: the Mac tab showing its Cloud chat in place (CloudFrontedChats; that chat's own tab is in no window and never draws, so its page froze for good, cmux#57188), else `own` (default its own id).
-    func drawnTab(_ storageKey: String, own: String? = nil) -> String { store().flatMap { tabs in tabs.frontedChats.isEmpty ? nil : tabs.frontedChats.mac(showing: tabs.resolvedKey(scopedKey(storageKey, in: tabs)))?.key } ?? own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
+    /// The tab that draws page `storageKey`.
+    func drawnTab(_ storageKey: String, own: String? = nil) -> String { own ?? AgentTabKey(relaunchStorageKey: storageKey).key }
     func replan() { pages.replan() }
     func keepsPage(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? { pages.keepsPage(key, onScreen: onScreen) }
     func keepsAwake(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? { pages.keepsAwake(key, onScreen: onScreen) }
@@ -312,7 +312,7 @@ extension AgentPageHibernation: RendererPackingHost {
         let slot = tabs.launchImages.slot(scoped.key, machine: scoped.machine)
         let wake = await wakeState(page)
         if let kept = AgentPaneWakeState.keepReason(wake, hasHandshake: page.model.hasHandshake) { return kept }
-        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame.image, size: frame.size, appearance: frame.appearance) else { return "no frame" }
+        guard let frame = await snapshot(page), await tabs.launchImages.hold(slot, frame, of: page) else { return "no frame" }
         guard let stored = tabs.views.entries.first(where: { $0.value === page }).map({ tabs.resolvedKey($0.key) }), stillIdle() else {
             tabs.launchImages.drop(slot)
             return "in use"
@@ -361,6 +361,7 @@ extension AgentPageHibernation {
         guard !chatRenderers.isEmpty else { return }
         recycleRunning = true
         defer { recycleRunning = false }
+        let beforeRenderers = chatRenderers
         for renderer in chatRenderers.sorted() {
             guard let sample = await ChromiumHelperProcess.renderer(client: renderer),
                   recycleState.isDue(renderer: renderer, resident: sample.resident, now: .now, live: chatRenderers) else { continue }
@@ -368,10 +369,11 @@ extension AgentPageHibernation {
             switch CEFChatRendererRecycle.decide(recycleClassify(pages, tabs: tabs, agentPages: agentPages), personIdle: recyclePersonIdle, shuttingDown: recycleShuttingDown) {
             case .skip(let why):
                 logger.info("chat renderer \(renderer) at \(sample.resident >> 20) MB not recycled: \(why, privacy: .public)")
+                if !CEFChatRendererRecycle.isPerRendererSkip(why) { return }
             case .recycle(let release, let show):
-                await recycleRenderer(renderer: renderer, pid: sample.pid, before: sample.resident, release: release, show: show, tabs: tabs, agentPages: agentPages)
+                await recycleRenderer(renderer: renderer, pid: sample.pid, before: sample.resident, release: release, show: show, tabs: tabs, agentPages: agentPages, beforeRenderers: beforeRenderers)
+                return
             }
-            return
         }
     }
 
@@ -407,7 +409,7 @@ extension AgentPageHibernation {
     private static func recycleBrowserID(of view: AgentPaneView) -> Int32? { (view.chromiumPage as? CEFPageChromiumPage)?.tab.browserID }
 
     private func recycleRenderer(renderer: Int32, pid: Int32, before: Int, release: [String], show: [String],
-                         tabs: AgentTabStore, agentPages: AgentPageHibernation) async {
+                         tabs: AgentTabStore, agentPages: AgentPageHibernation, beforeRenderers: Set<Int32>) async {
         // 1. Capture every chat; one kept ends the recycle.
         var captured: [(key: String, page: AgentPaneView, wake: AgentPaneWakeState?, frame: CGImage?, size: NSSize)] = []
         var kept: String?
@@ -468,13 +470,14 @@ extension AgentPageHibernation {
         // 4. The fresh renderer's size once its chats drew.
         let shownCount = panes.count
         recycleSettle.schedule(after: Self.recycleSettleDelay) { @MainActor [weak self] in
-            await self?.recycleSettled(before: before, released: released, shown: shownCount, exited: exited)
+            await self?.recycleSettled(before: before, released: released, shown: shownCount, exited: exited, beforeRenderers: beforeRenderers)
         }
     }
 
-    private func recycleSettled(before: Int, released: Int, shown: Int, exited: Bool) async {
-        guard let cef = recycleServices?.cache.cef,
-              let renderer = cef.rendererPages.first(where: { $0.origin == CEFChatRendererRecycle.chatOrigin })?.rendererClients.first,
+    private func recycleSettled(before: Int, released: Int, shown: Int, exited: Bool, beforeRenderers: Set<Int32>) async {
+        guard let cef = recycleServices?.cache.cef else { return }
+        let liveChat = cef.rendererPages.filter { $0.origin == CEFChatRendererRecycle.chatOrigin }.compactMap(\.rendererClients.first)
+        guard let renderer = CEFChatRendererRecycle.settledRenderer(live: liveChat, before: beforeRenderers),
               let sample = await ChromiumHelperProcess.renderer(client: renderer) else {
             return logger.notice("chat renderer recycled before=\(before >> 20) MB after=none released=\(released) shown=\(shown) exited=\(exited)")
         }

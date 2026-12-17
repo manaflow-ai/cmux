@@ -2,7 +2,7 @@ import XCTest
 
 /// Each composer builds its photo picker on the first Photos request, not on its first render
 /// (`lazyPhotosPicker`). The system picker must still open on that first tap, from every composer that
-/// offers it: the agent chat's + menu, the terminal's attach menu and the New Task sheet. One shot of
+/// offers it: the agent chat's + menu, and the terminal's attach menu. One shot of
 /// the open picker per composer, in light and dark.
 final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
@@ -72,31 +72,17 @@ final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
 
     @MainActor
     func testTerminalAttachMenu() {
-        // On the base too (feat-cmux-next a4836e746c8d, before the lazy picker), the terminal attach menu stays open
-        // after the Photo Library tap in the simulator and no picker shows, in light and dark: not this change's doing.
-        // Kept, non-strict, so its shots stay in the run and a fix shows up as a pass.
+        // On iOS 27.2 simulators the terminal attach menu stays open after XCUITest's Photo Library tap and no picker
+        // shows, in light and dark, before and after the menu was made stable (`TerminalAttachMenu`); a plain touch on
+        // the same row opens the picker there, and on iOS 26.5 this test passes. Kept, non-strict, so its shots stay
+        // in the run and a fix shows up as a pass.
         let pre = XCTExpectedFailure.Options()
         pre.isStrict = false
-        XCTExpectFailure("the terminal attach menu ignores the Photo Library tap on the base as well", options: pre)
+        XCTExpectFailure("XCUITest's tap on the terminal attach menu's row is ignored on iOS 27.2 simulators", options: pre)
         run("terminal", args: ["-cmux-mobile-demo", "ws-terminal-armed"], settle: 7) { app in
             C.steps([
                 { C.tap(C.any(app, "terminal.composer.attach"), "attach") },
                 { Self.menuItem(app, "Photo Library") },
-            ])
-        }
-    }
-
-    @MainActor
-    func testNewTaskAttach() {
-        run("new-task", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-restore"]) { app in
-            C.steps([
-                { C.tap(C.any(app, "workspaces.newTask"), "New Task button") },
-                { C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
-                { let next = app.buttons["Continue"].firstMatch
-                  if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-                  return nil },
-                { C.tap(C.any(app, "taskComposer.attach"), "attach") },
-                { C.tap(C.any(app, "taskComposer.addPhotos"), "Photos") },
             ])
         }
     }

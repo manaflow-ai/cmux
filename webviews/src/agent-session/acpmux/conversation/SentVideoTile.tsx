@@ -28,6 +28,7 @@ import { parseVideoInfo, type VideoInfo } from "../composer/videoAttachments";
 import { MediaPlayer, VideoViewer } from "../chips/ReplyMedia";
 import { loadPlayableMedia } from "../chips/replyMediaModel";
 import { PlayTriangle } from "./icons";
+import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { TurnActionsContext } from "./turnActions";
 import { noteVideoSize, type SentVideo } from "./sentVideos";
@@ -63,7 +64,8 @@ export function SentVideoTile(props: SentVideoTileProps) {
 
 function SentVideoTilePreview({ video: sent, ...box }: SentVideoTileProps) {
   const t = useT();
-  const video = useReadVideo(sent);
+  const { video, sizing } = useReadVideo(sent);
+  useUnsettledHeight((box.width === undefined || box.height === undefined) && sizing);
   const own = sentVideoSize(video);
   const width = box.width ?? own.width;
   const height = box.height ?? own.height;
@@ -200,21 +202,23 @@ function readVideo(path: string): Promise<VideoInfo | undefined> {
 }
 
 /// `video`, with the poster and length the host reads from its file when the row has no poster.
-function useReadVideo(video: SentVideo): SentVideo {
-  const [info, setInfo] = useState<{ path: string; info: VideoInfo }>();
+function useReadVideo(video: SentVideo): { video: SentVideo; sizing: boolean } {
+  const [info, setInfo] = useState<{ path: string; info: VideoInfo | undefined }>();
   const needs = !video.poster;
   useEffect(() => {
     if (!needs) return;
     let live = true;
     void readVideo(video.path).then((read) => {
-      if (live && read) setInfo({ path: video.path, info: read });
+      if (live) setInfo({ path: video.path, info: read });
     });
     return () => {
       live = false;
     };
   }, [needs, video.path]);
+  const settled = !needs || info?.path === video.path;
   const read = needs && info?.path === video.path ? info.info : undefined;
-  return useMemo(
+  const sizing = !settled && !(video.width && video.height) && !video.shape;
+  const resolved = useMemo(
     () =>
       read
         ? {
@@ -227,13 +231,32 @@ function useReadVideo(video: SentVideo): SentVideo {
         : video,
     [video, read],
   );
+  return { video: resolved, sizing };
 }
 
+/// The waits before a poster whose read failed is read again, in ms; the last repeats while the tile
+/// shows.
+const posterRetry = { delaysMs: [2_000, 5_000, 15_000, 60_000] as readonly number[] };
+
 /// The first frame: the pane's own bytes before acpmux's echo, else read by its id (imageEntries.ts).
+/// A read that failed (the pane drew the chat before its connection had a session again, a restart to
+/// update, a reconnect) is read again on its own: the tile has no Retry, and it stayed an empty tile
+/// for good though acpmux keeps the frame (Leo, 2026-12-16: "and how come the video thumb previews
+/// disappeared after i sent and after i restarted to update!?").
 function Poster({ video, width, height }: { video: SentVideo; width: number; height: number }) {
   const { promptImage } = useContext(TurnActionsContext);
   const image = video.poster!;
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: promptImage }, video);
+  const retry = useRef(shown.retry);
+  retry.current = shown.retry;
+  const tries = useRef(0);
+  useEffect(() => {
+    if (shown.status === "ready") tries.current = 0;
+    if (shown.status !== "failed") return;
+    const delays = posterRetry.delaysMs;
+    const timer = setTimeout(() => retry.current(), delays[Math.min(tries.current++, delays.length - 1)]);
+    return () => clearTimeout(timer);
+  }, [shown.status, image.id]);
   // A poster never read (imageEntries.ts IMAGE_READ_MS) leaves the tile its plain slot with the play
   // glyph: the video still plays; only its picture is missing.
   if (shown.src === undefined)

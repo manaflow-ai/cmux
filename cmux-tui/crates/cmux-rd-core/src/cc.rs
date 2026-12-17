@@ -635,6 +635,21 @@ impl CongestionController {
         self.outage.on_rtt(rtt_us);
     }
 
+    /// The path's round trip as the caller measures it now, for a carrier whose
+    /// path can get longer with no path change to report (a phone that walks from
+    /// Wi-Fi coverage into a cell's, a shaped link): it replaces the smallest round
+    /// trip seen, which [`Self::on_rtt`] only ever lowers. A stream of single large
+    /// frames on a 300 ms path whose smallest round trip was 5 ms (or was never
+    /// given) reads as an outage at every frame, since each frame's first feedback
+    /// comes a round trip after it left, over [`outage_threshold_us`]: the
+    /// controller then stays frozen, at whatever target it had, for as long as the
+    /// frames stay sparse.
+    pub fn on_path_rtt(&mut self, rtt_us: u64) {
+        if rtt_us > 0 {
+            self.outage.min_rtt_us = Some(rtt_us);
+        }
+    }
+
     /// Under `lan_rtt_us`, before any overuse, the target jumps to `lan_start_bps`.
     fn lan_start(&mut self, rtt_us: u64) {
         // Ultra starts from probes, not from a LAN guess.

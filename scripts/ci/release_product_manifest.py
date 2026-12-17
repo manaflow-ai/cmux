@@ -2,14 +2,14 @@
 """Per-file digests of an unsigned Release cmux.app, and a comparison of two of them.
 
 The golden Release compile (nightly-golden-compile.yml) and the nightly's own Release build
-(nightly.yml build-nightly-app) both compile the same commit. Before any stage reuses another's
+(nightly.yml) both compile the same commit. Before any stage reuses another's
 output, this measures whether the two products are byte-identical, and which files are not:
 `write` records a manifest beside the golden compile, and `compare` runs in the nightly after its
 fresh build, as a shadow that changes nothing (scripts/ci/nightly-steps/shadow-compare-golden.sh).
 
 Usage:
   release_product_manifest.py write APP OUT.json [--sha SHA] [--recipe NAME]
-  release_product_manifest.py compare GOLDEN.json FRESH.json [--summary FILE] [--json FILE]
+  release_product_manifest.py compare GOLDEN.json FRESH.json [--sha SHA] [--summary FILE] [--json FILE]
 """
 from __future__ import annotations
 
@@ -138,7 +138,12 @@ def _summary(r: dict) -> str:
 
 
 def compare(args: argparse.Namespace) -> int:
-    r = compare_docs(json.loads(Path(args.golden).read_text()), json.loads(Path(args.fresh).read_text()))
+    golden = json.loads(Path(args.golden).read_text())
+    fresh = json.loads(Path(args.fresh).read_text())
+    if args.sha and any(doc.get("sha") != args.sha for doc in (golden, fresh)):
+        print(f"release_product_manifest: both manifests must be for {args.sha}", file=sys.stderr)
+        return 1
+    r = compare_docs(golden, fresh)
     text = _summary(r)
     sys.stdout.write(text)
     if args.summary:
@@ -161,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("compare")
     c.add_argument("golden")
     c.add_argument("fresh")
+    c.add_argument("--sha", default="")
     c.add_argument("--summary", default="")
     c.add_argument("--json", default="")
     c.set_defaults(fn=compare)

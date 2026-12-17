@@ -71,6 +71,7 @@ final class PerfHub {
         tools.onStart = { [weak self] load in Task { await self?.start(load) } }
         tools.onStop = { [weak self] in Task { await self?.stop() } }
         tools.onLink = { [weak self] host, query in self?.open(host: host, query: query) }
+        tools.onRecording = { [weak self] in self?.recording() }
         tools.noteResult(runs.first?.lines ?? [])
 
         monitor.onSample = { [weak self] sample in self?.sampled(sample) }
@@ -189,7 +190,8 @@ final class PerfHub {
     }
 
     /// The named preset, with the query's own numbers over it (`rows`, `agents`, `hz`, `seconds`, `scroll`, `whole`;
-    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least).
+    /// `add`, `close`, `move`: seconds between new, closed and moved workspaces, 0 for none, 0.05 at the least;
+    /// `reveal`: rows of the bench's own to reveal in the list, at most 8, as `7000,20`).
     private static func load(_ query: [String: String]) -> PerfTools.Load? {
         guard var load = PerfTools.presets.first(where: { $0.id == query["preset"] ?? "aziz" }) else { return nil }
         if let rows = query["rows"].flatMap(Int.init), rows > 0 { load.rows = min(rows, 50_000) }
@@ -198,9 +200,10 @@ final class PerfHub {
         if let seconds = query["seconds"].flatMap(Double.init), seconds >= 0 { load.seconds = min(seconds, 3600) }
         if let scroll = query["scroll"] {
             load.autoScroll = scroll != "0"
-            load.scrollStyle = scroll == "hard" ? "hard" : "skim"
+            load.scrollStyle = scroll == "hard" || scroll == "knob" ? scroll : "skim"
         }
         if let whole = query["whole"] { load.wholeList = whole != "0" }
+        if let reveal = query["reveal"] { load.reveals = Array(reveal.split(separator: ",").compactMap { Int($0) }.prefix(8)) }
         if let tabs = query["tabs"].flatMap(Int.init) { load.tabs = min(max(tabs, 1), 4) }
         func every(_ name: String) -> Double? {
             query[name].flatMap(Double.init).flatMap { $0 >= 0 ? ($0 == 0 ? 0 : max($0, 0.05)) : nil }
@@ -227,11 +230,31 @@ final class PerfHub {
                          error: error)
     }
 
+    /// A list load with the numbers the dashboard draws worked out here.
+    private struct ListLoadView: Encodable, Sendable {
+        var load: WorkspaceListLoad
+        init(_ load: WorkspaceListLoad) { self.load = load }
+        enum Extra: String, CodingKey { case phases, pageCount, wireBytes, bytes, pageWaitMs, pageTransferMs, totalMs }
+        func encode(to encoder: any Encoder) throws {
+            try load.encode(to: encoder)
+            var extra = encoder.container(keyedBy: Extra.self)
+            try extra.encode(load.phases, forKey: .phases)
+            try extra.encode(load.pageCount, forKey: .pageCount)
+            try extra.encode(load.wireBytes, forKey: .wireBytes)
+            try extra.encode(load.bytes, forKey: .bytes)
+            try extra.encode(load.pageWaitMs, forKey: .pageWaitMs)
+            try extra.encode(load.pageTransferMs, forKey: .pageTransferMs)
+            try extra.encodeIfPresent(load.totalMs, forKey: .totalMs)
+        }
+    }
+
     private struct Page: Codable, Sendable {
         var state: PerfState
         var samples: [PerfSample]
         var events: [PerfEvent]
         var causes: [PerfCause]
+        /// With `causes=N` only: the same holds by what began the work.
+        var roots: [PerfCause] = []
     }
 
     private func answer(_ request: PerfServer.Request) async -> PerfServer.Reply {
@@ -242,7 +265,11 @@ final class PerfHub {
             // A first read takes the last ten minutes; each later one, what came since.
             let since = request.query["since"].flatMap(Int.init) ?? max(0, monitor.seq - 600)
             let page = monitor.since(sample: since, event: request.query["events"].flatMap(Int.init) ?? 0)
-            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events, causes: monitor.topCauses))
+            // `causes=N`: that many causes (a bench script adds up a whole run's); else the dashboard's table.
+            let asked = request.query["causes"].flatMap(Int.init).map { min($0, PerfMonitor.causeLimit + 1) }
+            return Self.encoded(Page(state: state(), samples: page.samples, events: page.events,
+                                     causes: asked.map { monitor.topCauses($0) } ?? monitor.topCauses,
+                                     roots: asked.map { monitor.topRoots($0) } ?? []))
         case ("GET", "/api/state"):
             return Self.encoded(state())
         case ("POST", "/api/bench/start"):
@@ -252,6 +279,9 @@ final class PerfHub {
         case ("POST", "/api/bench/stop"):
             await stop()
             return Self.encoded(state())
+        case ("GET", "/api/listloads"):
+            // Each Mac's last Workspaces list loads, phase by phase (`WorkspaceListLoad`), newest last.
+            return Self.encoded(WorkspaceListLoadRecorder.shared.loads().map(ListLoadView.init))
         case ("POST", "/api/disk/bench"):
             // Both ways of keeping the Macs' rows on disk, timed on this device, off the main thread.
             let results = await WorkspaceRowDiskBench.run(rows: request.query["rows"].flatMap(Int.init) ?? 10_000)
@@ -267,6 +297,16 @@ final class PerfHub {
         default:
             return .status(404, "not found")
         }
+    }
+
+    /// What the monitor holds as one JSON document, for Settings' Share row: the answer to a
+    /// first `/api/samples?causes=200` (ten minutes of samples, the events, every cause and root).
+    private func recording() -> Data? {
+        guard monitor.isRunning else { return nil }
+        let page = monitor.since(sample: max(0, monitor.seq - 600), event: 0)
+        return try? JSONEncoder().encode(Page(state: state(), samples: page.samples, events: page.events,
+                                              causes: monitor.topCauses(PerfMonitor.causeLimit),
+                                              roots: monitor.topRoots(PerfMonitor.causeLimit)))
     }
 
     private static func encoded(_ value: some Encodable & Sendable) -> PerfServer.Reply {

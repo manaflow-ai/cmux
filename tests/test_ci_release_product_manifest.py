@@ -89,6 +89,43 @@ class ShadowStepTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("golden_match=unknown", out.read_text())
 
+    def test_captured_app_is_compared_after_mutation_against_the_exact_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = make_app(root)
+            golden = root / "golden.json"
+            run("write", str(app), str(golden), "--sha", "abc", "--recipe", "golden")
+            gh = root / "gh"
+            gh.write_text(
+                '#!/usr/bin/env bash\n'
+                'printf \'%s\\n\' "$*" >>"$GH_CALLS"\n'
+                'if [[ "$1" == api ]]; then printf \'42\\n\'; exit; fi\n'
+                'destination="${@: -1}"\n'
+                'mkdir -p "$destination"\n'
+                'cp "$GOLDEN_FIXTURE" "$destination/golden-release-manifest.json"\n'
+            )
+            gh.chmod(0o755)
+            calls = root / "gh-calls"
+            out = root / "out"
+            env = dict(os.environ, BUILD_SHA="abc", SHADOW_APP=str(app), RUNNER_TEMP=tmp,
+                       GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(root / "summary"),
+                       GOLDEN_FIXTURE=str(golden), GH_CALLS=str(calls), PATH=f"{tmp}:{os.environ['PATH']}")
+            subprocess.run(["bash", str(SHADOW), "capture"], cwd=ROOT, env=env, check=True)
+            self.assertFalse(calls.exists())
+            key, fresh = out.read_text().strip().split("=", 1)
+            self.assertEqual(key, "manifest")
+
+            (app / "Contents/MacOS/cmux").write_bytes(MACHO + b"signed")
+            env["SHADOW_FRESH_MANIFEST"] = fresh
+            subprocess.run(["bash", str(SHADOW)], cwd=ROOT, env=env, check=True)
+            self.assertIn("golden_match=true", out.read_text())
+            self.assertIn("head_sha=abc", calls.read_text())
+
+            run("write", str(app), str(golden), "--sha", "other", "--recipe", "golden")
+            out.write_text("")
+            subprocess.run(["bash", str(SHADOW)], cwd=ROOT, env=env, check=True, capture_output=True)
+            self.assertEqual(out.read_text(), "golden_match=unknown\n")
+
     def test_nightly_runs_the_shadow_after_the_build_and_before_bundling(self) -> None:
         text = NIGHTLY.read_text()
         build = text.index("      - name: Build nightly app (Release)\n")
@@ -98,6 +135,13 @@ class ShadowStepTest(unittest.TestCase):
         step = text[shadow:bundle]
         self.assertIn("continue-on-error: true", step)
         self.assertIn("shadow-compare-golden.sh", step)
+
+    def test_the_signer_runs_no_shadow_compare(self) -> None:
+        # The shadow capture ran only after the signer's own Release compile; the signer now takes
+        # nightly-next-build's app and compiles nothing, so neither the capture nor the compare is left in it.
+        text = NIGHTLY.read_text().split("\n  nightly-next-one:\n", 1)[1].split("\n  shadow-release-publisher:\n", 1)[0]
+        self.assertNotIn("id: golden-shadow-capture", text)
+        self.assertNotIn("SHADOW_FRESH_MANIFEST:", text)
 
     def test_golden_uploads_its_manifest(self) -> None:
         text = GOLDEN.read_text()

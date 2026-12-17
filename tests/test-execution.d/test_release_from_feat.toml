@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_release_from_feat.py"
+lane = "linux-guard"

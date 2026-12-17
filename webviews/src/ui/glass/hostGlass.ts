@@ -86,10 +86,11 @@ export type HostGlassLevel = "popover" | "menu" | "chip" | "chrome";
 const LEVELS: ReadonlySet<string> = new Set<HostGlassLevel>(["popover", "menu", "chip", "chrome"]);
 
 /** On a surface: the native role whose glass the App draws instead of its level's (`sheet`: a dialog's
- * neutral glass, as CmuxDialogCardSurface; `toast`). */
+ * neutral glass, as CmuxDialogCardSurface; `toast`; `card`: the native hover card's surface, the
+ * theme's solid popup surface by default, Glass.makeHoverCardSurface). */
 export const HOST_GLASS_ROLE_ATTRIBUTE = "data-host-glass-role";
-export type HostGlassRole = "sheet" | "toast";
-const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast"]);
+export type HostGlassRole = "sheet" | "toast" | "card";
+const ROLES: ReadonlySet<string> = new Set<HostGlassRole>(["sheet", "toast", "card"]);
 
 /** One surface's box in the page's viewport (CSS px, as shown under a pinch zoom), corner
  * radius and own opacity (a fade). */
@@ -398,27 +399,33 @@ export function reportHostGlass(
     const applies = live && hostGlassApplies(doc);
     // Read with the boxes, same frame: their zoom.
     const zoom = hostGlassPageZoom(doc);
-    root.toggleAttribute(HOST_GLASS_ROOT_ATTRIBUTE, applies);
-    const surfaces: HostGlassSurface[] = [];
-    const elements: Element[] = [];
-    // Every surface that would have App glass under it, and those over another: found before any is
-    // reported or held, so one mounting over Session Info is on the page's glass in its first frame
-    // and the two glasses never paint together.
-    const boxes = new Map<Element, HostGlassSurface>();
-    if (applies)
-      for (const [element, id] of ids) {
-        if (!element.isConnected || !element.hasAttribute(HOST_GLASS_ATTRIBUTE)) continue;
-        if (element.hasAttribute(HOST_GLASS_ENDING_ATTRIBUTE) || pageDrawsHover(element)) continue;
-        if (fellBack(element) || keepsPageGlass(element)) continue;
-        const box = hostGlassSurface(element, id);
-        if (box) boxes.set(element, box);
-      }
-    stacked = stackedHostGlass([...boxes].map(([element, box]) => ({ element, box })));
+    // Pure READ phase first: measure each surface once (never twice!) before any DOM attribute writes
+    // so multiple surfaces never trigger write-then-read layout thrash on the same frame.
+    const measured = new Map<Element, HostGlassSurface>();
+    const stackCandidates: { element: Element; box: HostGlassSurface }[] = [];
+    const stale: Element[] = [];
     for (const [element, id] of ids) {
       if (!element.isConnected || !element.hasAttribute(HOST_GLASS_ATTRIBUTE)) {
-        forget(element);
+        stale.push(element);
         continue;
       }
+      if (!applies || fellBack(element)) continue;
+      if (element.hasAttribute(HOST_GLASS_ENDING_ATTRIBUTE) || pageDrawsHover(element)) continue;
+      const box = hostGlassSurface(element, id);
+      if (!box) continue;
+      measured.set(element, box);
+      if (!keepsPageGlass(element)) stackCandidates.push({ element, box });
+    }
+    stacked = stackCandidates.length > 1 ? stackedHostGlass(stackCandidates) : new Set();
+
+    // Pure WRITE phase: update attributes from the already-read boxes.
+    if (root.hasAttribute(HOST_GLASS_ROOT_ATTRIBUTE) !== applies)
+      root.toggleAttribute(HOST_GLASS_ROOT_ATTRIBUTE, applies);
+    for (const element of stale) forget(element);
+
+    const surfaces: HostGlassSurface[] = [];
+    const elements: Element[] = [];
+    for (const element of ids.keys()) {
       // A closing surface fades on the page's glass, unreported: its App glass is gone.
       if (closing(element)) {
         // Not held either: one that reopens holds again, content first.
@@ -434,7 +441,7 @@ export function reportHostGlass(
         continue;
       }
       // A fallen-back surface is not reported: no App glass under the page's own.
-      const surface = applies && !fellBack(element) ? hostGlassSurface(element, id) : undefined;
+      const surface = measured.get(element);
       if (surface && surfaces.length >= HOST_GLASS_MAX) {
         // Past what one report carries: the page's glass at once, never content on no glass.
         firstShown.delete(element);
@@ -532,12 +539,26 @@ export function reportHostGlass(
       }, HOST_GLASS_DEADLINE_MS),
     );
   };
-  const collect = (node: Node) => {
-    if (node.nodeType !== 1) return;
+  const collect = (node: Node): boolean => {
+    if (node.nodeType !== 1) return false;
     const element = node as Element;
-    if (element.matches(SELECTOR)) adopt(element);
+    let found = false;
+    if (element.hasAttribute(HOST_GLASS_ATTRIBUTE)) {
+      adopt(element);
+      found = true;
+    }
     // A portal mounts its positioner with the surface inside.
-    if (element.firstElementChild) for (const inner of element.querySelectorAll(SELECTOR)) adopt(inner);
+    if (element.firstElementChild)
+      for (const inner of element.querySelectorAll(SELECTOR)) {
+        adopt(inner);
+        found = true;
+      }
+    return found;
+  };
+  const containsTracked = (target: Node | null): boolean => {
+    if (!target || ids.size === 0) return false;
+    for (const element of ids.keys()) if (target.contains(element)) return true;
+    return false;
   };
   const observer = new view.MutationObserver((records) => {
     let changed = false;
@@ -569,9 +590,30 @@ export function reportHostGlass(
         changed = true;
         continue;
       }
-      for (const node of record.addedNodes) collect(node);
-      if (record.addedNodes.length > 0 || (record.removedNodes.length > 0 && ids.size > 0)) changed = true;
-      if (record.removedNodes.length > 0 && ids.size > 0) gone = true;
+      let adopted = false;
+      for (const node of record.addedNodes) if (collect(node)) adopted = true;
+      if (adopted) {
+        changed = true;
+        continue;
+      }
+      if (ids.size === 0) continue;
+      // Ignore childList churn inside unrelated subtrees (e.g., virtualized transcript rows mounting/unmounting)
+      // that neither adopt a glass surface, disconnect a tracked surface, nor mutate an ancestor of a tracked surface.
+      if (record.removedNodes.length > 0) {
+        let disconnected = false;
+        for (const element of ids.keys()) {
+          if (!element.isConnected) {
+            disconnected = true;
+            break;
+          }
+        }
+        if (disconnected || containsTracked(record.target)) {
+          changed = true;
+          gone = true;
+        }
+      } else if (record.addedNodes.length > 0 && containsTracked(record.target)) {
+        changed = true;
+      }
     }
     // A surface that went is withdrawn now, so the App drops its glass as the page paints the frame
     // without its content.
@@ -596,9 +638,15 @@ export function reportHostGlass(
       OVER_ATTRIBUTE,
     ],
   });
-  // A popup is placed by its positioner's inline style, rewritten on scroll; a fade is a transition.
-  const follow = () => {
-    if (ids.size > 0) kick();
+  // A popup is placed by its positioner's inline style, rewritten on scroll (watched by `restyled`);
+  // only scrolls of the viewport or an ancestor containing a tracked glass surface can move it directly.
+  const follow = (event?: Event) => {
+    if (ids.size === 0) return;
+    if (event?.type === "scroll") {
+      const target = event.target;
+      if (target instanceof view.Element && target !== root && target !== doc.body && !containsTracked(target)) return;
+    }
+    kick();
   };
   view.addEventListener("scroll", follow, { capture: true, passive: true });
   view.addEventListener("resize", follow);

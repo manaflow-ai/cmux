@@ -62,6 +62,14 @@ final class MacSession {
     /// Why the chat (acpmux) channel failed on the current link, shown in the status line.
     var chatsError: String?
     var daemonError: String?
+    /// Binds a list the Mac's host refused as unavailable (cmux on it stopped or restarting) again, with backoff and no
+    /// last try, while its link stays this Mac's (`LiveCoordinator+WorkspacesRefusal.swift`).
+    var workspacesRefusalRetry: (id: UUID, task: Task<Void, Never>)?
+    /// The refusal's loop waited out a turn (the link down, the app in the background): its backoff starts over
+    /// when the link is back or the app in front (`wakeWorkspacesRefusalRetry`).
+    var workspacesRefusalRetryMissed = false
+    /// `loadWorkspaces` runs under way (a bind, Retry, a rebind's try): a refusal retry waits for them to end.
+    var workspacesLoadsInFlight = 0
     var workspacesTimeout: Task<Void, Never>?
     /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
     /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its
@@ -80,6 +88,20 @@ final class MacSession {
     /// While it is set and no rebind runs (the link went down under the rebind), the link coming back
     /// connected binds the list again (`workspacesLinkBack`).
     var workspacesLost = false
+    /// The rebind's tries ran out on a link that stayed up (`rebindWorkspaces`): the list is still
+    /// lost, and binds again once that link drops and connects again (`workspacesLinkBack`), not on
+    /// every phase change of a link that stayed up. Before, running out cleared `workspacesLost`, so
+    /// nothing but Retry or a new link bound the list again, and its rows stayed dimmed for good
+    /// while the Mac showed online.
+    var workspacesAwaitLinkDrop = false
+    /// When the link, connected, lost its route while `workspacesAwaitLinkDrop` was set: a route
+    /// back after ``LiveCoordinator/noPathDrop`` counts as the link's return.
+    var workspacesNoPathSince: ContinuousClock.Instant?
+    /// The rebind's tries made while the link said no route and the Mac did not answer: their own
+    /// backoff (`LiveCoordinator.uncountedRebindDelay`), apart from the six counted tries.
+    var workspacesUncountedTries = 0
+    /// The Mac answered the rebind's try under way: an open it refused, or reply bytes on its line.
+    var workspacesTryHeard = false
     /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
     /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
     /// `RetryBounds.workspacesRebindHeld` of that keeps counting.
@@ -96,6 +118,8 @@ final class MacSession {
 
     struct WeakTerminal {
         weak var session: DaemonTerminalSession?
+        /// The tab the session was made for (what the list is asked about, `terminalsListed`).
+        var tabID: String?
     }
 
     init(macID: String, name: String, link: LinkController, deviceID: String, deviceName: String, feedStore: FeedStore,
@@ -114,6 +138,17 @@ final class MacSession {
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
         workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
+        // The open chat's older pages are read ahead only when nothing else wants this Mac's link:
+        // never during the Workspaces list's full read, nor on a slow round trip.
+        acpmux.prefetchSignals = { [weak self] in
+            var now = ChatPrefetchConditions()
+            guard let self else { return now }
+            now.workspacesListRead = self.workspaces.readsWholeList
+            let reading = self.currentLink?.linkReading
+            now.rttMillis = reading?.rttMillis
+            now.rttP50Millis = reading?.rttP50Millis
+            return now
+        }
     }
 
     /// Maps the sessions' asks and titles into the workspace rows at the next display frame,

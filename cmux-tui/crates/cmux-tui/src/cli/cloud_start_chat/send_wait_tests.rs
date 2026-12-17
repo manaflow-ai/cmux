@@ -185,7 +185,7 @@ fn run_refused_send_exec(script: &str, failed_from: u32) -> (String, Duration) {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let ran = cmux_process::Command::new("sh")
         .arg("-c")
         .arg(script)
@@ -308,6 +308,29 @@ fn a_send_without_wait_runs_no_wait() {
     assert!(sent.contains("echo @@history;"), "{sent}");
 }
 
+/// A chat that `start-chat` just created has no earlier turn, so its first send skips the otherwise-required
+/// history round trip. The existing-chat path above still reads it.
+#[test]
+fn a_fresh_chat_send_does_not_read_an_empty_history() {
+    let mut fake = Fake::new(vec![exec_out("@@send\nd-1\n@@exit 0\n@@cwd\n\n")]);
+    let mut progress = Progress::default();
+    let Outcome::Done(answer) = send_prompt(
+        &mut fake,
+        &existing(false),
+        "vm-1",
+        "sess-1",
+        ("hello", json!({"machine_id": "vm-1"}), None, false),
+        Deadline(None),
+        &mut progress,
+    ) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["sent"], true);
+    let sent = script(&fake.ran[0]);
+    assert!(!sent.contains("acp history"), "{sent}");
+    assert!(sent.contains("acp send --no-wait sess-1 -"), "{sent}");
+}
+
 #[test]
 fn a_wait_for_the_start_is_known_by_what_it_printed_or_its_timeout() {
     let polled = |text: &str| sections(text);
@@ -358,7 +381,7 @@ fn run_wait_read(
     let tool = guest_bin.join("cmux-tui");
     std::fs::write(&tool, cmux_tui).unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let ran = cmux_process::Command::new("sh")
         .arg("-c")
         .arg(format!("{GUEST_PRELUDE}{script}"))

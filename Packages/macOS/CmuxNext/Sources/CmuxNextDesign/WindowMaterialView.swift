@@ -103,10 +103,12 @@ public final class WindowMaterialView: NSView {
     var artFit: BackdropArtFit = .fill
     /// The last `apply`, run again when the appearance flips under art that follows it.
     private var applied: (backdrop: WindowBackdrop, tint: NSColor)?
-    /// A video wallpaper over the art (its poster), playing while seen (``BackdropVideoView``).
-    public let videoView: BackdropVideoView
-    /// A living wallpaper over the art (its still), drawn every frame while seen (``BackdropShaderView``).
-    public let shaderView: BackdropShaderView
+    let videos: BackdropVideoPlayers
+    var _videoView: BackdropVideoView?
+    var _shaderView: BackdropShaderView?
+    var _liveView: BackdropLiveView?
+    var desktopFillColor: CGColor?
+    var liveBadgeIdentity: LiveWallpaperBadgeIdentity?
     private(set) var artImage: NSImage? {
         didSet {
             guard artImage !== oldValue else { return }
@@ -118,15 +120,13 @@ public final class WindowMaterialView: NSView {
     private(set) var artLight: WallpaperLightField?
     /// A video wallpaper plays over the art (pages get no still of it, `glassSource`).
     private(set) var showsVideo = false
-    /// A live wallpaper (`live:<id>`) runs in place of the art (``BackdropLiveView``).
-    public let liveView: BackdropLiveView
     /// A live wallpaper shows (pages get no still of it, `glassSource`).
     private(set) var showsLive = false
     /// A living wallpaper draws over the art (pages get no still of it, `glassSource`).
     private(set) var showsShader = false
     /// The web views lensing this backdrop, told when what they draw changes (`glassSource`).
     let glassFeeds = NSHashTable<GlassBackdropFeed>.weakObjects()
-    private let images: BackdropImageStore
+    let images: BackdropImageStore
     /// The app's ``ActiveLookScope``: its glass keeps the key look while the window is not key
     /// (nil: the glass follows the key state). A child window takes its owner's
     /// (`NSWindow.backdropActiveLook`).
@@ -169,11 +169,9 @@ public final class WindowMaterialView: NSView {
     public init(frame frameRect: NSRect, images: BackdropImageStore, videos: BackdropVideoPlayers = .shared,
                 activeLook: ActiveLookScope? = nil, fillsWindow: Bool = false) {
         self.images = images
+        self.videos = videos
         self.activeLook = activeLook
         self.fillsWindow = fillsWindow
-        videoView = BackdropVideoView(frame: frameRect, players: videos)
-        liveView = BackdropLiveView(frame: frameRect, programs: images.livePrograms)
-        shaderView = BackdropShaderView(frame: frameRect, renderer: images.shaders)
         super.init(frame: frameRect)
         artView.wantsLayer = true
         artView.frame = bounds
@@ -190,18 +188,6 @@ public final class WindowMaterialView: NSView {
         liveArtClip.autoresizingMask = [.width, .height]
         liveArtClip.layer?.masksToBounds = true
         addSubview(liveArtClip)
-        videoView.frame = liveArtClip.bounds
-        videoView.autoresizingMask = [.width, .height]
-        liveArtClip.addSubview(videoView)
-        liveView.frame = liveArtClip.bounds
-        liveView.autoresizingMask = [.width, .height]
-        liveArtClip.addSubview(liveView)
-        shaderView.frame = liveArtClip.bounds
-        shaderView.autoresizingMask = [.width, .height]
-        liveArtClip.addSubview(shaderView)
-        // The living wallpaper moves on the video wallpaper's terms, through its observers.
-        shaderView.sight = { [weak videoView] in (videoView?.screensAsleep ?? false, videoView?.sessionInactive ?? false) }
-        videoView.onSightChange = { [weak shaderView] closing in shaderView?.sightChanged(closing: closing) }
         glassTint.overlay.frame = bounds
         glassTint.overlay.autoresizingMask = [.width, .height]
         addSubview(glassTint.overlay)
@@ -395,24 +381,23 @@ public final class WindowMaterialView: NSView {
         }
         artView.isHidden = hidesArt || artImage == nil
         showsVideo = !hidesArt && shown?.isVideo == true
-        videoView.show(showsVideo ? shown?.resolvedImageURL(dark: dark) : nil)
+        if showsVideo { videoView.show(shown?.resolvedImageURL(dark: dark)) } else { _videoView?.show(nil) }
         showsLive = !hidesArt && live != nil
-        liveView.show(showsLive ? live.flatMap(LiveWallpaper.named) : nil)
-        // Every theme apply: new colors are activity, and a held wallpaper redraws once in them.
-        if showsLive { liveView.themeDidChange() }
+        if showsLive {
+            liveView.show(live.flatMap(LiveWallpaper.named))
+            liveView.themeDidChange()
+        } else {
+            _liveView?.show(nil)
+        }
         // TODO(gcp-codex-lane-11/wallpaper-lighting): hand Wallpaper Lighting one 256-px-wide still per
         // wallpaper or theme change (LiveWallpaperRenderer.still, read with WallpaperLightField.read),
         // then artDidChange(), once WindowMaterialView.setArtLight lands from that lane.
         let shader = hidesArt ? nil : shown?.shader
         showsShader = shader != nil
-        shaderView.show(shader, dark: dark)
-        // Window Glass: the desktop shows through the art. The model value only, so a fade-in in
-        // flight runs on to it.
+        if let shader { shaderView.show(shader, dark: dark) } else { _shaderView?.show(nil, dark: dark) }
         artOpacity = Float(backdrop.artOpacity)
         if artView.layer?.opacity != artOpacity { artView.layer?.opacity = artOpacity }
-        if videoView.layer?.opacity != artOpacity { videoView.layer?.opacity = artOpacity }
-        if liveView.layer?.opacity != artOpacity { liveView.layer?.opacity = artOpacity }
-        if shaderView.layer?.opacity != artOpacity { shaderView.layer?.opacity = artOpacity }
+        for view in materializedMediaViews where view.layer?.opacity != artOpacity { view.layer?.opacity = artOpacity }
         if backdrop.material != material {
             material = backdrop.material
             materialView?.removeFromSuperview()
@@ -435,8 +420,9 @@ public final class WindowMaterialView: NSView {
         washColor = material == .opaque ? nil : color.withAlphaComponent(1).cgColor
         let glass = materialView as? GlassPanelView
         // Liquid Glass takes the new tint once; an overlay blends from the old one on the render
-        // server (appearance.colorTransition).
-        if let glass { glassTint.set(glass, to: color, in: self) }
+        // server (appearance.colorTransition). A light tint goes to the glass as gray: Liquid Glass
+        // makes any color near white very strong (``liquidGlassTint(_:)``).
+        if let glass { glassTint.set(glass, to: Self.liquidGlassTint(color), in: self) }
         // Glass tints itself; a tint view over it would dim the desktop twice.
         let shows = material != .opaque && glass == nil
         tintView.isHidden = !shows
@@ -484,12 +470,7 @@ public final class WindowMaterialView: NSView {
         // as it did on the still (scripts/measure/frosted-art-2x.sh, cmux#51381). The views run past
         // the clip instead, so the blur's edges read the picture and its fading rim is cut off.
         let reach = Self.liveBlurReach(radius)
-        for view in [videoView as NSView, liveView as NSView, shaderView as NSView] {
-            if radius > 0 { view.layerUsesCoreImageFilters = true }
-            view.frame = liveArtClip.bounds.insetBy(dx: -reach, dy: -reach)
-            view.layer?.filters = radius > 0
-                ? [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])].compactMap { $0 } : nil
-        }
+        for view in materializedMediaViews { applyLiveBlur(to: view, radius: radius, reach: reach) }
     }
 
     /// How far a blurred video or living wallpaper runs past each edge, in points: three times the

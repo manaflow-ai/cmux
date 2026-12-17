@@ -98,22 +98,66 @@ rbh_commit_ids() {
   done
 }
 
+# rbh_has_local_paths GITDIR REV: 0 when REV and every RBH_CACHE_PATHS entry exist locally without lazy promisor fetches.
+rbh_has_local_paths() {
+  local dir="$1" rev="$2" p
+  GIT_NO_LAZY_FETCH=1 git -c safe.directory="$dir" -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || return 1
+  for p in "${RBH_CACHE_PATHS[@]}"; do
+    GIT_NO_LAZY_FETCH=1 git -c safe.directory="$dir" -C "$dir" cat-file -e "$rev:$p" 2>/dev/null || return 1
+  done
+}
+
+# rbh_try_host_mirror DIR REV: lend a ready, non-partial local host mirror's objects when it already holds REV.
+rbh_try_host_mirror() {
+  local dir="$1" rev="$2" m mp mlent gdir="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}"
+  for m in "${gdir%/}/cmux.git" "${CMUX_GIT_MIRROR_LINUX:-/var/lib/cmux-git/cmux.git}"; do
+    m="${m%/}"
+    if ! { [[ -f "$m/glaeda-verified" && ! -e "$m/glaeda-repair-pending" ]] || [[ -e "$m/cmux-ready" && ! -e "$(dirname "$m")/repair" ]]; }; then
+      continue
+    fi
+    mp="$(git -c safe.directory="$m" --git-dir="$m" config --get extensions.partialClone 2>/dev/null || true)"
+    [[ -z "$mp" ]] || continue
+    GIT_NO_LAZY_FETCH=1 git -c safe.directory="$m" --git-dir="$m" cat-file -e "$rev^{commit}" 2>/dev/null || continue
+    mlent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"
+    mkdir -p "$(dirname "$mlent")"
+    if git -c safe.directory="$m" --git-dir="$m" rev-parse --path-format=absolute --git-path objects >"$mlent"       && rbh_has_local_paths "$dir" "$rev"; then
+      printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
+      return 0
+    fi
+    rm -rf "$dir" && git init --quiet "$dir"
+  done
+  return 1
+}
+
 rbh_fetch_source() {
   local root="$1" dir="$2" rev="$3" remote="$4"
   rm -rf "$dir" && git init --quiet "$dir"
-  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && ! git -C "$root" cat-file -e "$rev^{commit}" 2>/dev/null; then
+  local shallow partial have_local=0
+  shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo true)"
+  partial="$(git -C "$root" config --get extensions.partialClone 2>/dev/null || true)"
+  if [[ $shallow == false && -z $partial ]] && rbh_has_local_paths "$root" "$rev"; then
+    have_local=1
+  fi
+  # A shallow or partial-clone checkout lends nothing below (a promisor checkout's bare cat-file -e
+  # without GIT_NO_LAZY_FETCH=1 silently fetches gigabytes from origin: RC run 48901340321 spent 437 s /
+  # 2901 MiB there). Check a ready host mirror, then CMUX_SOURCE_CACHE_URL, before any remote fetch.
+  if (( ! have_local )) && rbh_try_host_mirror "$dir" "$rev"; then
+    echo "remote browser host source $rev: read from host git mirror"
+    return 0
+  fi
+  if [[ -n "${CMUX_SOURCE_CACHE_URL:-}" ]] && (( ! have_local )); then
     if rbh_cache_get "$rev" "$dir"; then
       echo "remote browser host source $rev: read from the source cache"
       return 0
     fi
     rm -rf "$dir" && git init --quiet "$dir"
   fi
-  if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == false ]]; then
+  if [[ $shallow == false && -z $partial ]]; then
     local lent
     lent="$(git -C "$dir" rev-parse --path-format=absolute --git-path objects/info/alternates)"
     mkdir -p "$(dirname "$lent")"
     git -C "$root" rev-parse --path-format=absolute --git-path objects >"$lent"
-    if git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    if rbh_has_local_paths "$dir" "$rev"; then
       printf '%s\n' "$rev" >"$(git -C "$dir" rev-parse --path-format=absolute --git-path FETCH_HEAD)"
       echo "remote browser host source $rev: already in this checkout's objects"
       return 0
@@ -126,5 +170,7 @@ rbh_fetch_source() {
     echo "warn: fetching $rev beside this checkout's objects failed; fetching it alone" >&2
     rm -rf "$dir" && git init --quiet "$dir"
   fi
-  net_retry "fetch the remote browser host source $rev" git -C "$dir" fetch --no-recurse-submodules --quiet --depth 1 "$remote" "$rev"
+  net_retry "fetch the remote browser host source $rev" git -C "$dir" fetch --no-recurse-submodules --quiet --depth 1 "$remote" "$rev" || return
+  # Every way out prints one line, so the build log always says where the source came from.
+  echo "remote browser host source $rev: fetched alone from $remote"
 }

@@ -293,9 +293,9 @@ APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -310,6 +310,12 @@ SCANNERS = (
      # Only paths the gate diffs (SCOPES); CI's step reads the whole tree, the first-party apps and the Rust tokens.
      (PKG + "/", "webviews/src/", "cmux-tui/crates/acpmux/web/")),
     ("Overlays are glass, never solid", ["python3", "-I", "{s}/check-overlay-glass.py", "{root}"], (PKG + "/",)),
+    # Aziz 2026-12-05: "replace each with the real native API-backed scroll edge effect ... Add a guard so fake ones
+    # can't come back." A hand-drawn top or bottom scroll edge (a fade, mask, scrim or material strip) fails.
+    ("Scroll edges are the system's (no hand-drawn fades)",
+     ["python3", "-I", "{s}/check-native-scroll-edges.py", "{root}"],
+     (PKG + "/Sources/", "Packages/Shared/", "Packages/iOS/", "cmux-next-ios/",
+      "scripts/cmux-next/check-native-scroll-edges.py", "scripts/cmux-next/native-scroll-edges-baseline.tsv")),
     (SURFACE_MATERIALS_CHECK,
      ["python3", "-I", "{s}/check-surface-materials.py", "{root}"],
      (PKG + "/", "webviews/src/", "schemas/surface-materials/", "scripts/cmux-next/check-surface-materials.py")),
@@ -342,6 +348,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -590,6 +602,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -602,6 +615,8 @@ RATCHET_BASELINES = {
     "app-id-special-cases-baseline.tsv": ((0,), 1),
     "swift-type-scale-baseline.tsv": ((0, 1), 2),
     "visible-only-baseline.tsv": ((0, 1), 2),
+    # check-native-scroll-edges.py: path, rule, hits (Aziz 2026-12-05: no hand-drawn scroll edges).
+    "native-scroll-edges-baseline.tsv": ((0, 1), 2),
 }
 
 
@@ -700,7 +715,7 @@ UI_FONT_GUARD = "which is not in INPUTS"
 HIGHLIGHTS_CHECK = "What's New highlights (scripts/whats-new/validate.py, the release-notary test)"
 HIGHLIGHTS_DIR = "release-notes/next/highlights/"
 HIGHLIGHTS_CODE = ("scripts/whats-new/digest.py", "scripts/whats-new/validate.py")
-HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, "
+HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, "
                    "240 characters (release-notes/next/WRITING.md).")
 # A New or Improved highlight the push adds names where its picture comes from (goal whats-new-pretty; Leo, 2026-10-20:
 # "tho i think vids and before/afters for our techincal stuff is p important... we want things to be PRETTY!!!!").
@@ -2689,13 +2704,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:
@@ -4813,13 +4843,20 @@ def advisory_port_drift(repo: Path, ranges: list) -> tuple[list[AdvisoryFinding]
     return _record_findings(ADVISORY_PORT_DRIFT, repo, found), []
 
 
-def _summary(summary: str | None, rows: list[tuple[str, str]]) -> None:
+def _advisory_report(summary: str | None, ranges: list, rows: list[tuple[str, str, str]]) -> None:
+    """One receipt in the job log, even without a step-summary file; advisory results never authorize a merge."""
+    receipt = {
+        "schema": 1,
+        "ranges": [{"base": own.base, "head": own.head, "excluded": own.before} for own in ranges],
+        "checks": [{"check": name, "state": state, "detail": detail} for name, state, detail in rows],
+    }
+    safe_print("prepush-advisory-receipt: " + json.dumps(receipt, separators=(",", ":")), flush=True)
     if not summary:
         return
     lines = ["### prepush advisory (hook-only checks, never a gate)", "",
              "Run on CI only to show what a push that skipped the pre-push hook adds; the step's result is "
              "unchanged by them.", "", "| check | result |", "| --- | --- |"]
-    lines += [f"| {name} | {result.replace('|', '/')} |" for name, result in rows]
+    lines += [f"| {name} | {result.replace('|', '/')} |" for name, _, result in rows]
     try:
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n\n")
@@ -4833,7 +4870,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
 
     A layer whose checker reports it did not judge everything (a rule that raised, a ratchet note that says "not
     judged") or that raised itself is "incomplete", never "clean"."""
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     findings: list[AdvisoryFinding] = []
     diagnostics: list[tuple[str, str]] = []
     layers = ((ADVISORY_ARCH, advisory_arch), (ADVISORY_GUARDRAILS, advisory_guardrails),
@@ -4846,21 +4883,21 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         except (Exception, SystemExit) as error:  # noqa: BLE001 - advisory: report it, never fail the gate
             text = f"did not run ({type(error).__name__}: {str(error)[:300]})"
             diagnostics.append((name, text))
-            rows.append((name, f"incomplete: {text}"))
+            rows.append((name, "incomplete", f"incomplete: {text}"))
             continue
         found, notes, skipped = (got + (None,))[:3]
         if skipped:
-            rows.append((name, f"skipped: {skipped}"))
+            rows.append((name, "skipped", f"skipped: {skipped}"))
             continue
         findings.extend(found)
         diagnostics += [(name, note) for note in notes]
         took = f" ({time.monotonic() - t0:.1f}s)"
         if notes:
-            rows.append((name, f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
+            rows.append((name, "incomplete", f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
         else:
-            rows.append((name, (f"{len(found)} finding(s)" if found else "clean") + took))
+            rows.append((name, "findings" if found else "clean", (f"{len(found)} finding(s)" if found else "clean") + took))
     print("prepush-gate: advisory, hook-only checks on this range (they never fail this step): "
-          + "; ".join(f"{name}: {result}" for name, result in rows), flush=True)
+          + "; ".join(f"{name}: {result}" for name, _, result in rows), flush=True)
     for name, text in diagnostics:
         print(f"::warning title={_workflow_property(f'prepush advisory ({name}) incomplete')}::{_workflow_data(text)}",
               flush=True)
@@ -4868,7 +4905,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         print(advisory_annotation(finding), flush=True)
     if len(findings) > ADVISORY_ANNOTATIONS:
         print(f"prepush-gate: advisory: {len(findings) - ADVISORY_ANNOTATIONS} more finding(s) not annotated", flush=True)
-    _summary(summary, rows)
+    _advisory_report(summary, ranges, rows)
 
 
 def advisory_seconds() -> float:
@@ -4894,11 +4931,16 @@ def advisory_start(repo: Path, base: str | None, head: str):
         return None
 
 
-def advisory_finish(started, summary: str | None, seconds: float) -> None:
+def advisory_incomplete(summary: str | None, ranges: list, reason: str) -> None:
+    _advisory_report(summary, ranges, [(name, "incomplete", f"incomplete: {reason}") for name in ADVISORY_LAYERS])
+
+
+def advisory_finish(started, summary: str | None, seconds: float, ranges: list) -> None:
     """Wait for the advisory child until SECONDS after it started. Past that: SIGTERM then SIGKILL to its whole
     process group, reap it, and print one "timed out" warning. Returns nothing: the gate's exit code never depends
     on the child (Codex review of #40811: a stalled child joined at interpreter exit ran into the gate's watchdog)."""
     if started is None:
+        advisory_incomplete(summary, ranges, "advisory child did not start")
         return
     process, t0 = started
     try:
@@ -4922,13 +4964,14 @@ def advisory_finish(started, summary: str | None, seconds: float) -> None:
         except subprocess.TimeoutExpired:
             pass
         safe_print(f"::warning title=prepush advisory timed out::the hook-only checks gave no result in {seconds:g}s and "
-                   "were stopped; this step's result is unchanged. Run the pre-push hook (or prepush-gate.py) locally.",
+                   "were stopped; this step's result is unchanged. Rerun the applicable CI check or the local hook.",
                    flush=True)
-        _summary(summary, [(name, f"incomplete: timed out after {seconds:g}s") for name in ADVISORY_LAYERS])
+        advisory_incomplete(summary, ranges, f"timed out after {seconds:g}s")
         return
     if code != 0:
         safe_print(f"::warning title=prepush advisory incomplete::the advisory pass exited {code}; this step's result is "
                    "unchanged.", flush=True)
+        advisory_incomplete(summary, ranges, f"advisory child exited {code}")
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -5061,8 +5104,8 @@ def _main(argv: list[str] | None = None) -> int:
     for own in ranges:
         log(f"prepush-gate: judging {own.describe()}")
     # Next to the gate, in its own process group; joined (or killed at its deadline) after the gate's own checks.
-    advised = (advisory_start(repo, args.base, args.head) if args.advisory and only is None and not args.pre_push
-               else None)
+    advisory_requested = args.advisory and only is None and not args.pre_push
+    advised = advisory_start(repo, args.base, args.head) if advisory_requested else None
     # Local only: CI runs this script too (--commits, and --base/--head on pull requests), and must gain no gate.
     local_only = (not args.no_guardrails and not backup_push and not os.environ.get("GITHUB_ACTIONS")
                   and only is None)
@@ -5075,7 +5118,8 @@ def _main(argv: list[str] | None = None) -> int:
         # The highlights run where SwiftFormat runs: the hook and a plain local run, never CI or a merge-time gate.
         found_any += gate_own(repo, own, only, args.timings, trusted_scripts, swiftformat_layer,
                               highlights_layer=swiftformat_layer)
-    advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds())
+    if advisory_requested:
+        advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds(), ranges)
     if args.pre_push and trusted_scripts:
         stale_hook_warning(repo, trusted_scripts)
     guarded = False
@@ -5283,43 +5327,64 @@ def start_watchdog(limit: float) -> None:
     timer.start()
 
 
-GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a loaded Mac's gate gets; past it the push goes through another Mac
+GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a busy Mac's gate gets; past it the push goes through another Mac
+BUSY_CPU_PCT = 90.0  # CPU % busy at or past which a host is busy and a check's limit stretches
+BUSY_STRETCH = 10.0  # how much longer a check gets on a busy host
 
 
-def loaded_limit(base: float, load: float, cpus: int) -> float:
-    """BASE on a Mac with a free core, and BASE times the runnable processes per core on a loaded one, up to
-    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check that shares each core with LOAD/CPUS
-    others is slow, not hung: on 2026-11-10 (load average 300-770 on 18 cores) every push's gate ran to 600 s and
-    was refused with nothing wrong in it, while the same push's gate took 8 s on an idle Mac."""
-    if cpus <= 0 or load <= cpus:
+def loaded_limit(base: float, cpu_busy_pct: float | None) -> float:
+    """BASE on a host with CPU to spare, and BASE times BUSY_STRETCH on one at BUSY_CPU_PCT % busy or more, up to
+    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check sharing every core is slow, not hung:
+    on 2026-11-10 (every one of 18 cores busy) every push's gate ran to 600 s and was refused with nothing wrong in
+    it, while the same push's gate took 8 s on an idle Mac. Measured CPU, never a load average: Leo, 2026-12-16:
+    "\"load \" is meaningless we cant keep doing load"."""
+    if cpu_busy_pct is None or cpu_busy_pct < BUSY_CPU_PCT:
         return base
-    return max(base, min(base * load / cpus, GATE_LIMIT_MAX_SECONDS))
+    return max(base, min(base * BUSY_STRETCH, GATE_LIMIT_MAX_SECONDS))
+
+
+_CPU_BUSY: list = []
+
+
+def cpu_busy_pct() -> float | None:
+    """This host's CPU % busy, read once a process (a gate runs minutes; its checks ask often): Linux /proc/stat over
+    0.2 s (I/O wait counts idle), macOS the processes' CPU % (`ps`) over the cores. None when unread."""
+    if _CPU_BUSY:
+        return _CPU_BUSY[0]
+    got = None
+    try:
+        def ticks():
+            with open("/proc/stat", encoding="ascii") as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
+            return sum(v), v[3] + v[4]
+        (t1, i1), _, (t2, i2) = ticks(), time.sleep(0.2), ticks()
+        got = round(100.0 * (1 - (i2 - i1) / (t2 - t1)), 1) if t2 > t1 else None
+    except (OSError, ValueError, IndexError):
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+            got = round(min(100.0, sum(float(x) for x in out.split()) / (os.cpu_count() or 1)), 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = None
+    _CPU_BUSY.append(got)
+    return got
 
 
 def loaded_timeout(seconds: float) -> float:
-    """One check's SECONDS for this host's load (loaded_limit), so a check refuses a hang, not a busy host: on
-    2026-11-17 a 2-core lane VM at load 26 took 133 s of wall time for the single-host fallback checker's 30 s of
-    CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return seconds
-    return loaded_limit(seconds, load, os.cpu_count() or 1)
+    """One check's SECONDS for this host's CPU (loaded_limit), so a check refuses a hang, not a busy host: on
+    2026-11-17 a 2-core lane VM with both cores busy took 133 s of wall time for the single-host fallback checker's
+    30 s of CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
+    return loaded_limit(seconds, cpu_busy_pct())
 
 
 def gate_limit() -> float:
-    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this load."""
+    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this CPU."""
     raw = os.environ.get("CMUX_NEXT_GATE_LIMIT_SECONDS", "").strip()
     try:
         if raw:
             return float(raw)
     except ValueError:
         pass
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return GATE_LIMIT_SECONDS
-    return loaded_limit(GATE_LIMIT_SECONDS, load, os.cpu_count() or 1)
+    return loaded_limit(GATE_LIMIT_SECONDS, cpu_busy_pct())
 
 
 # The gate's scratch: the base and head trees it checks out (about 200 MB a run) in the temp dir. A `with

@@ -125,7 +125,7 @@ thread_local! {
 
 /// A hold of [`ForkView`]'s `dropping`, or none when this thread holds it already.
 enum Held<'a> {
-    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'a, ()>),
+    Shared(#[allow(dead_code)] crate::worker_lock::ReadHold<'a, ()>),
     Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'a, ()>),
     Nested,
 }
@@ -179,91 +179,6 @@ fn is_history(kind: &str) -> bool {
 impl ForkView {
     pub fn new(inner: Box<dyn Store>) -> Self {
         Self { inner, refs: Default::default(), dropping: Default::default() }
-    }
-
-    /// Held by every read of a fork's history for its whole run: a write of that history and the
-    /// delete or compaction of its chat wait for it, so a read never takes a reference and then
-    /// reads a chat already gone (review of #37020: an export wrote a fork with no history).
-    fn shared(&self) -> Held<'_> {
-        if HELD.with(|h| h.replace(true)) {
-            return Held::Nested;
-        }
-        Held::Shared(self.dropping.read().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
-    /// being made ([`ForkUnsaved`]: reserved, its meta not saved yet). That fork saves in moments,
-    /// under this same lock, so the lock is let go between tries, for at most
-    /// [`FORK_SAVE_WAIT`]. A caller already under the lock (nested) gets one try: waiting there
-    /// would hold off the very save it waits for.
-    fn exclusive_awaiting_forks<T>(&self, mut f: impl FnMut() -> Result<T>) -> Result<T> {
-        use cmux_tui_util::retry::{Attempt, Patience};
-        Patience::new("a fork of this chat to be saved", FORK_SAVE_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
-            .run(|| {
-                let held = self.exclusive();
-                let nested = matches!(held, Held::Nested);
-                f().map_err(|e| {
-                    if !nested && e.is::<ForkUnsaved>() {
-                        Attempt::Retry(e)
-                    } else {
-                        Attempt::Fail(e)
-                    }
-                })
-            })
-    }
-
-    /// [`Self::reserve_reference`]'s wait for a move or delete of the chat (`fenced`) to end.
-    fn exclusive_unfenced(&self, chat: &str) -> Result<Held<'_>> {
-        use cmux_tui_util::retry::{Attempt, Patience};
-        Patience::new("a move or delete of the chat to end", FORK_SAVE_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(10), std::time::Duration::from_millis(200))
-            .run(|| {
-                let held = self.exclusive();
-                let nested = matches!(held, Held::Nested);
-                let fenced =
-                    self.refs.read().unwrap_or_else(|e| e.into_inner()).fenced.contains_key(chat);
-                match (fenced, nested) {
-                    (false, _) => Ok(held),
-                    (true, false) => Err(Attempt::Retry(())),
-                    (true, true) => Err(Attempt::Fail(())),
-                }
-            })
-            .map_err(|()| {
-                anyhow::anyhow!("the chat is being moved or deleted, so it cannot be forked now")
-            })
-    }
-
-    fn exclusive(&self) -> Held<'_> {
-        if HELD.with(|h| h.replace(true)) {
-            return Held::Nested;
-        }
-        #[cfg(test)]
-        if self.dropping.write_would_wait() {
-            super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
-        }
-        Held::Exclusive(self.dropping.write().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// [`Self::exclusive`] if `dropping` is free now, else None: never waits. A writer that
-    /// waits behind a long read holds every read after it (macOS queues new readers behind a
-    /// waiting writer, `worker_lock.rs`), and every chat's log read goes through here: an
-    /// export's history pack held a read for minutes on a Mac at load 105, a cold archive's
-    /// commit queued behind it, and for 5 min every delivery, `events` page and inbox read
-    /// queued behind that commit (2026-11-27).
-    fn try_exclusive(&self) -> Option<Held<'_>> {
-        if HELD.with(|h| h.replace(true)) {
-            return Some(Held::Nested);
-        }
-        match self.dropping.try_write() {
-            Some(guard) => Some(Held::Exclusive(guard)),
-            None => {
-                HELD.with(|h| h.set(false));
-                None
-            }
-        }
     }
 
     /// The history `id` references, if any. A meta that cannot be read is an error, never taken
@@ -505,6 +420,23 @@ impl Store for ForkView {
         }
         self.inner.scan(id, after.max(r.through_seq), visit)
     }
+    fn events_preview(&self, id: &str, after: u64, limit: usize) -> Result<Vec<EventRecord>> {
+        self.events_preview_fork(id, after, limit)
+    }
+    fn scan_preview(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_preview_fork(id, after, visit)
+    }
+    fn read_blob(&self, id: &str, blake3_hex: &str) -> Result<String> {
+        self.read_blob_fork(id, blake3_hex)
+    }
+    fn hydrate_record(&self, id: &str, record: &mut EventRecord) -> Result<usize> {
+        self.hydrate_record_fork(id, record)
+    }
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
         // A fork's own log is read as its lines; one read from its source is read as `scan`
         // reads it, each record serialized.
@@ -574,6 +506,14 @@ impl Store for ForkView {
         max_turns: usize,
     ) -> Result<Vec<TurnOffset>> {
         self.turn_offsets_before_fork(id, before, max_turns)
+    }
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_fork(id, before, max_turns)
     }
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         self.turn_offset_at_or_before_fork(id, seq)

@@ -20,9 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly_next_delta_check.py"
 UPLOAD = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-spec = importlib.util.spec_from_file_location("nightly_next_delta_check", SCRIPT)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+sys.path.insert(0, str(SCRIPT.parent))
+import nightly_next_delta_check as mod  # noqa: E402
 
 R2 = "https://files-next.cmux.com/nightly-next/"
 GH = "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/"
@@ -130,7 +129,7 @@ workflow = WORKFLOW.read_text(encoding="utf-8")
 expect("appcast-with-nearest-deltas.sh" in workflow and "Check the published feed offers deltas" in workflow,
        "nightly-next-one builds the nearest deltas and the detector runs after the feed write")
 download = (ROOT / "scripts/ci/nightly-steps/publish-next-download.sh").read_text(encoding="utf-8")
-expect(".delta" in download and "prune" in download, "the publication uploads its deltas to R2 before the feed")
+expect(".delta" in download and "download-batch" in download, "the publication uploads its deltas to R2 before the feed")
 one_job = (ROOT / "scripts/ci/nightly-steps/one-job.sh").read_text(encoding="utf-8")
 expect('-"$NIGHTLY_BUILD"-*.delta' in one_job, "one-job.sh hands on only this build's deltas")
 expect("NIGHTLY_DELTAS_NEAREST_SHIPPED" in workflow and "RECENT_BASES=0" in (ROOT / "scripts/ci/generate-nightly-deltas.sh").read_text(encoding="utf-8"),
@@ -237,7 +236,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
            "CHANNEL_FEED_BASE": "https://feed.example", "NIGHTLY_BUILD": "200",
            "DELTAS_ONLY_WHILE_NEWEST": "1", "GITHUB_STEP_SUMMARY": str(root / "summary")}
-    subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True)
+    subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
     calls = (root / "calls").read_text(encoding="utf-8")
     expect("newest --feed-file" in calls and "merge" not in calls,
            "a superseded target is skipped before merge when it is absent from the live feed")
@@ -249,7 +248,8 @@ expect(0 <= prune_at < write_at < check_at, "prune before the feed write, the de
 expect("scripts/ci/nightly_next_delta_check.py" in WORKFLOW.read_text(encoding="utf-8"),
        "republish-nightly-deltas must check out nightly_next_delta_check.py")
 
-if failures:
-    print("\n".join(f"FAIL: {f}" for f in failures))
-    sys.exit(1)
-print("PASS")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("\n".join(f"FAIL: {f}" for f in failures))
+        sys.exit(1)
+    print("PASS")

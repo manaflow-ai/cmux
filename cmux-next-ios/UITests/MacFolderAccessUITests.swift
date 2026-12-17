@@ -8,7 +8,10 @@ import XCTest
 /// wait on Full Disk Access) and a folder opens as a new workspace. Don't Allow is a choice in
 /// Settings > Folders on Macs only: it keeps today's menu, and Allow there opens the folders with no
 /// note; the next launch keeps it. Mock data: the Mac Studio's mock folders (MockMacFolders.swift).
-/// Every step in light and dark.
+/// T99 (Aziz, 2026-12-15: "the default for folder access on ios should be full to make the
+/// experience super seamless and frictionless") made Allow All Macs the default: a new phone opens
+/// any folder of the Mac with no note, and the note shows only once the person turned Allow All
+/// Macs off (`-cmuxMobile.settings.macFolderAccess.allMacs NO`). Every step in light and dark.
 final class MacFolderAccessUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -16,15 +19,61 @@ final class MacFolderAccessUITests: XCTestCase {
 
     private static let looks = ["light", "dark"]
     private static let mac = "Aziz's Mac Studio"
+    /// Allow All Macs turned off by the person (T99: on by default).
+    private static let allMacsOff = ["-cmuxMobile.settings.macFolderAccess.allMacs", "NO"]
+
+    /// T99: a phone that never chose sees Settings > Folders on Macs at Allow All Macs, and its first
+    /// Browse Folders… opens the Mac's home with no note; folders no workspace is in (~/Projects,
+    /// ~/.ssh) open too.
+    @MainActor
+    func testANewPhoneBrowsesEveryFolderWithNoNote() {
+        for look in Self.looks {
+            let settings = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "folderAccess"],
+                                  look: look, list: false)
+            let all = settings.switches["settings.folders.allMacs"].firstMatch
+            XCTAssertTrue(all.waitForExistence(timeout: 20), "\(look): Allow All Macs\n\(settings.debugDescription)")
+            XCTAssertEqual(all.value as? String, "1", "\(look): Allow All Macs is on for a phone that never chose")
+            let studio = element(settings, "settings.folders.mac.mac-studio")
+            XCTAssertTrue(studio.waitForExistence(timeout: 10), "\(look): the Mac's row\n\(settings.debugDescription)")
+            XCTAssertTrue(studio.label.contains("Allow") && !studio.label.contains("Don"), "\(look): the Mac reads Allow: \(studio.label)")
+            attach(settings, "t99-1-settings-default-\(look)")
+            studio.tap()
+            let allow = element(settings, "settings.folders.choice.allow")
+            XCTAssertTrue(allow.waitForExistence(timeout: 10), "\(look): the Mac's page\n\(settings.debugDescription)")
+            XCTAssertTrue(allow.isSelected, "\(look): Allow is checked by default")
+            XCTAssertTrue(element(settings, "settings.folders.choice.askFirst").exists, "\(look): Ask First stays a choice")
+            XCTAssertTrue(element(settings, "settings.folders.choice.deny").exists, "\(look): Don't Allow stays a choice")
+            attach(settings, "t99-2-settings-mac-default-\(look)")
+            settings.terminate()
+
+            let app = launch(["-cmux-mobile-reset-folder-access"], look: look)
+            openBrowseFolders(app, look: look, capture: "t99-3-menu-\(look)")
+            let projects = element(app, "folders.row.Projects")
+            XCTAssertTrue(projects.waitForExistence(timeout: 15), "\(look): the Mac's home opens at once\n\(app.debugDescription)")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "\(look): no note on a new phone")
+            attach(app, "t99-4-home-no-note-\(look)")
+            projects.tap()
+            let budget = element(app, "folders.row.budget-app")
+            XCTAssertTrue(budget.waitForExistence(timeout: 10), "\(look): ~/Projects\n\(app.debugDescription)")
+            budget.tap()
+            XCTAssertTrue(element(app, "folders.row.main.py").waitForExistence(timeout: 10),
+                          "\(look): a folder no workspace is in lists its files\n\(app.debugDescription)")
+            XCTAssertFalse(app.alerts.firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'folders.error.'")).firstMatch.exists,
+                           "\(look): no refusal")
+            attach(app, "t99-5-outside-workspace-\(look)")
+            app.terminate()
+        }
+    }
 
     @MainActor
-    func testFirstUseNoteOKOpensEveryFolderOfTheMac() {
+    func testAskFirstNoteOKOpensEveryFolderOfTheMac() {
         for look in Self.looks { allow(look) }
     }
 
     @MainActor
     private func allow(_ look: String) {
-        let app = launch(["-cmux-mobile-reset-folder-access"], look: look)
+        let app = launch(["-cmux-mobile-reset-folder-access"] + Self.allMacsOff, look: look)
         openBrowseFolders(app, look: look, capture: "0-menu-\(look)")
         let alert = expectAlert(app, look: look)
         attach(app, "1-alert-\(look)")
@@ -59,13 +108,13 @@ final class MacFolderAccessUITests: XCTestCase {
 
         element(app, "folders.open").tap()
         let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.new-'")).firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): Open in New Workspace pushes the new workspace\n\(app.debugDescription)")
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): New Terminal pushes the new workspace\n\(app.debugDescription)")
         XCTAssertFalse(element(app, "folders.sheet").exists, "\(look): the browser closed")
         attach(app, "6-new-workspace-\(look)")
         app.terminate()
 
         // The next launch remembers Allow: no alert.
-        let again = launch([], look: look)
+        let again = launch(Self.allMacsOff, look: look)
         openBrowseFolders(again, look: look)
         XCTAssertTrue(element(again, "folders.row.Developer").waitForExistence(timeout: 15), "\(look): allowed once, never asked again\n\(again.debugDescription)")
         XCTAssertFalse(again.alerts.firstMatch.exists)
@@ -84,7 +133,7 @@ final class MacFolderAccessUITests: XCTestCase {
                             look: look, list: false)
         let studio = element(choose, "settings.folders.mac.mac-studio")
         XCTAssertTrue(studio.waitForExistence(timeout: 20), "\(look): the Mac's row\n\(choose.debugDescription)")
-        XCTAssertTrue(studio.label.contains("Default"), "\(look): the row says Default: \(studio.label)")
+        XCTAssertTrue(studio.label.contains("Allow") && !studio.label.contains("Don"), "\(look): the row says Allow (T99): \(studio.label)")
         studio.tap()
         let deny = element(choose, "settings.folders.choice.deny")
         XCTAssertTrue(deny.waitForExistence(timeout: 10), "\(look): the Mac's page\n\(choose.debugDescription)")
@@ -125,9 +174,9 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     func testTheMacsSwitchOffSaysHowToTurnItOn() {
         for look in Self.looks {
+            // No note on a phone that never chose (T99): the browser says the Mac's switch is off.
             let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-off"], look: look)
             openBrowseFolders(app, look: look)
-            expectAlert(app, look: look).buttons["OK"].firstMatch.tap()
             let off = element(app, "folders.error.off")
             XCTAssertTrue(off.waitForExistence(timeout: 15), "\(look): the Mac's switch is off\n\(app.debugDescription)")
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Let iPhones Browse Folders")).firstMatch.exists,
@@ -137,16 +186,16 @@ final class MacFolderAccessUITests: XCTestCase {
         }
     }
 
-    /// Allow All Macs (onboarding's up-front Allow, here from Settings): no note on any Mac without a
-    /// choice of its own; with Full Disk Access on the Mac, Documents opens. Also at the largest
-    /// accessibility text size.
+    /// Allow All Macs (on by default, T99; turned back on here from Settings after the person turned
+    /// it off): no note on any Mac without a choice of its own; with Full Disk Access on the Mac,
+    /// Documents opens. Also at the largest accessibility text size.
     @MainActor
     func testAllowAllMacsSkipsTheAlertAndFullDiskAccessOpensDocuments() {
         for (look, size) in [("light", ""), ("dark", ""), ("light", "UICTContentSizeCategoryAccessibilityXL")] {
             let suffix = size.isEmpty ? look : "\(look)-ax"
             let sizeArgs = size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size]
-            let settings = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "folderAccess"] + sizeArgs,
-                                  look: look, list: false)
+            let settings = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "folderAccess"]
+                                  + Self.allMacsOff + sizeArgs, look: look, list: false)
             let all = settings.switches["settings.folders.allMacs"].firstMatch
             XCTAssertTrue(all.waitForExistence(timeout: 20), "\(suffix): Allow All Macs\n\(settings.debugDescription)")
             attach(settings, "13-settings-ask-\(suffix)")
@@ -207,8 +256,9 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func openMenu(_ app: XCUIApplication) {
         let new = element(app, "workspaces.new")
-        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
+        // The compose button's tap opens its panel of ways to start (Slack's compose button).
+        new.tap()
     }
 
     @MainActor

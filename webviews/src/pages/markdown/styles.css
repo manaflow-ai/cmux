@@ -43,6 +43,7 @@
   --cmux-md-table-border: 1px solid var(--cmux-md-border-color);
   --cmux-md-table-header-background: var(--cmux-md-code-background);
   --cmux-md-task-checked-color: var(--cmux-diff-accent, var(--cmux-md-text-color));
+  --cmux-md-task-check-color: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
   --cmux-md-selection-color: var(--cmux-text-selection, color-mix(in srgb, var(--cmux-md-link-color) 28%, transparent));
   --cmux-md-caret-color: var(--cmux-caret, var(--cmux-md-text-color));
   --cmux-md-footnote-size: 0.9em;
@@ -494,13 +495,16 @@ body {
   position: relative;
 }
 
+/* The shared task checkbox (markdown-task-checkbox.css) in the bullet's place, centered on the
+   item's first line at any text size. The check takes the on-accent ink, as in agent replies; a
+   custom `colors.taskChecked` fill takes the page color instead (settings.ts). */
 .md-prose li[data-item-type="task"] .cmux-markdown-checkbox {
   position: absolute;
   left: -1.4em;
-  top: 0.3em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--cmux-md-muted-color);
   --cmux-markdown-checkbox-accent: var(--cmux-md-task-checked-color);
-  --cmux-markdown-checkbox-ink: var(--cmux-surface-solid, Canvas);
+  --cmux-markdown-checkbox-ink: var(--cmux-md-task-check-color);
 }
 
 .md-prose hr {
@@ -2416,6 +2420,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  /* motion-allow: the 40ms is the pointer's wait before the outline opens (--md-outline-open-delay), not a motion */
   transition:
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),

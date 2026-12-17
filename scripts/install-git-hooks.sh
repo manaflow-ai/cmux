@@ -201,6 +201,15 @@ install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_
 # ...and the HTTP transport that fallback imports from beside itself.
 install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
 install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+# ...and the bounded-run helper it imports from beside itself (the ci-infra overlay's copy does; a fixture
+# tree that copies only the hook's own files has none to install).
+if [[ -f scripts/ci/ci_process_tree.py ]]; then
+    install -m 0644 scripts/ci/ci_process_tree.py "$TRUSTED_HOOK_DIR/ci_process_tree.py"
+fi
+# ...and the Swift build-break lint its typecheck phase runs (a tree from before the lint has none to install).
+if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
+    install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
+fi
 # ...and the workflow job-bounds reader its JOB_BOUNDS_CHECK loads from beside itself.
 install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
 # ...and the reusable-workflow permission reader its REUSABLE_PERMS_CHECK loads from beside itself.
@@ -393,6 +402,8 @@ echo "==> generated file merge driver installed (merge.cmux-generated-v1.driver)
 git config merge.cmux-export-v1.name "Mac-only generated export (trusted three-way merge, union of insertions)"
 git config merge.cmux-export-v1.driver "$INSERTIONS_DRIVER"
 echo "==> export merge driver installed (merge.cmux-export-v1.driver)."
+# The ci-infra-overlay `if` merge driver is retired with the overlay job (RFD 0284): drop an older install's config.
+git config --remove-section merge.cmux-overlay-if-v1 2>/dev/null || true
 
 # Last, so a failure here never leaves the hooks half installed: remove every checks copy nobody holds. Only an
 # install removes copies, and installs run one at a time (the install lock), so each tree has one remover: not

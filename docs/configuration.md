@@ -13,6 +13,11 @@ terminal's original process group. Use `password` or `cmuxOnly` when untrusted
 code may run inside a cmux terminal. `allowAll` also grants
 access to other local macOS users and is unsafe on a shared Mac.
 
+cmux-next reads the same `automation.socketControlMode` value and also accepts
+the older spellings `disabled` (off) and `restricted` (cmuxOnly). A value it
+does not recognize is named in the log, with the mode that is in effect, instead
+of being silently replaced by the default (`automation`).
+
 ## Ghostty config live reload
 
 cmux reads terminal settings from the Ghostty config: `~/.config/ghostty/config` and
@@ -260,7 +265,7 @@ Option-click on the + (a tab of the selected tab's kind) goes to the same place.
 
 ## `tabs.newTabTemplate`
 
-The layout of the New Tab page. On `classic`, the template dots under the page switch it in place and save the choice here.
+Your work style: what Cmd-T and Cmd-N open. The first run asks it, and Settings shows it as **Settings > General > Workflow > Work style** (the palette: Work Style).
 
 ```json
 {
@@ -268,13 +273,14 @@ The layout of the New Tab page. On `classic`, the template dots under the page s
 }
 ```
 
-- `minimal` (the default): the composer, with its folder and machine, and nothing else.
-- `classic`: the Terminal, Browser and Agent switch.
-- `terminal`: the `minimal` page. New Tab never opens a terminal by itself; pick one on the page or use New Terminal Tab.
+- `minimal` (the default): GUI. Cmd-T opens the New Tab page: the composer, with its folder and machine, and nothing else. Cmd-N opens a new workspace on that page. Ctrl-` opens a terminal (New Terminal Tab).
+- `terminal`: Terminals. Cmd-T opens a terminal, not the New Tab page, and Cmd-N opens a new workspace with a terminal. Ctrl-` opens the New Tab page (New Tab Page), which draws `minimal`.
 
-Cmd-T and the + button always open the New Tab page. Change the template in **Settings > General > Tabs** or with `cmux settings set tabs.newTabTemplate classic`.
+Ctrl-` always opens the kind the work style does not. A key you set yourself for New Terminal Tab or New Tab Page (`shortcuts` in cmux.json, or Settings > Keyboard Shortcuts) wins over this.
 
-The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console` or the older `composer` shows `minimal`.
+GUI in Settings clears the key. The first run calls the two Agents First and Terminal First. On the command line: `cmux settings set tabs.newTabTemplate terminal`.
+
+The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console`, `classic` (the Terminal, Browser and Agent page) or the older `composer` shows `minimal`.
 
 ## `tabs.newTabApp`
 
@@ -493,6 +499,64 @@ Whether the sidebar groups workspaces by computer.
 - `true`: a section per computer, each under a header you can collapse.
 
 Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupByComputer true`.
+
+## `sidebar.groupBy`
+
+How the sidebar groups workspaces in the Projects list.
+
+```json
+{
+  "sidebar": { "groupBy": "none" }
+}
+```
+
+- `"none"` (default): keeps workspaces in their existing sidebar order.
+- `"folder"`: places loose workspaces under a header for each front tab's working folder, in first-seen order. Set `sidebar.folderlessUngrouped` to `true` to put workspaces without a folder at the end without a `No Folder` header.
+- `"recents"`: puts the first five top-level groups under `Projects`, then places loose workspaces under `Recents` in newest-activity-first order. Use the `Show N more` row to reveal additional groups.
+
+Grouping disables drag reordering while it is on. Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupBy folder`.
+
+## `sidebar.density`
+
+Controls how much detail each workspace row shows and how much vertical space it uses.
+
+```json
+{
+  "sidebar": { "density": "compact" }
+}
+```
+
+- `"compact"` (default): the shortest rows with the minimum status detail.
+- `"comfortable"`: gives rows more room while keeping the standard status details.
+- `"expanded"`: shows status, age, pull request and computer details under each workspace name.
+
+Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.density comfortable`.
+
+## `sidebar.sections.hidden`
+
+Hides sidebar sections by their section id.
+
+```json
+{
+  "sidebar": { "sections": { "hidden": ["sec_pinned"] } }
+}
+```
+
+The default is an empty list (`[]`). The section containing the selected workspace stays visible so the current workspace remains reachable. Set the value with a JSON array, for example `cmux settings set sidebar.sections.hidden '["sec_pinned"]'`.
+
+## `sidebar.sections.order`
+
+Places sidebar sections in a chosen order within their part of the sidebar.
+
+```json
+{
+  "sidebar": { "sections": { "order": ["sec_pinned", "sec_workspaces"] } }
+}
+```
+
+The default is an empty list (`[]`), which keeps the normal order. List section ids in the order you want them to appear. The built-in pinned and workspace sections use `sec_pinned` and `sec_workspaces`. Set the value with a JSON array, for example `cmux settings set sidebar.sections.order '["sec_pinned", "sec_workspaces"]'`.
+
+Read any of these values back with `cmux settings get <key>` after changing them, for example `cmux settings get sidebar.sections.order`.
 
 ## `workspaces.autoName`
 
@@ -740,8 +804,8 @@ cmux puts a monochrome cmux icon in the macOS menu bar. Its menu, top to bottom:
 
 - Your cmux account: your name, email and team (the team row opens the team picker), or Sign In to cmux… when you are signed out.
 - Agents working: N, and Needs input: N (it jumps to the newest unread), when agents run or wait.
-- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Message the Chief, Start Agent…
-- Send Feedback, cmux Documentation…, Troubleshooting and Support.
+- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Start Agent…
+- Send Feedback, cmux Documentation, Troubleshooting and Support.
 - Join the cmux Discord, Follow @cmux on X, cmux on GitHub, What's New in cmux.
 - About cmux, Check for Updates… (Restart to Update instead when an update is downloaded; cmux restarts only when you choose it), Settings….
 - Reveal Logs in Finder (this build's error journal folder) and Copy Logs (the build, macOS version and the problems of the last 3 days, redacted, as text to paste into a bug report).
@@ -759,15 +823,23 @@ The Help menu and the command palette have the same Troubleshooting, Discord, X,
 
 Or turn off Settings > General > Show Menu Bar Icon. With the icon off and no cmux window open, background mode still shows its own menu bar item, so there is always a way back to cmux. A build started by an agent (`CMUX_NEXT_NO_ACTIVATE=1`) shows no menu bar item.
 
-## Message the Chief from any app
-
-Message the Chief (command palette) shows the floating Chief pet with its reply box open. With the pet off, it shows the pet for that message only and hides it again when the box closes; `home.chiefPetEnabled` stays off. Its system-wide key is a separate Keyboard Shortcuts row, Message the Chief from Any App (default Ctrl+Option+Cmd+C), rebound with `shortcuts.bindings["home.messageChiefFromAnyApp"]`. It works from any app, cmux included, while the Chief pet is on (`home.chiefPetEnabled`, Settings > Home > Show Chief Pet or View > Show Chief Pet). With the pet off, cmux leaves the key to other apps; use Message the Chief in the command palette. When another app already holds the key, the Keyboard Shortcuts row shows a warning and the key works only inside cmux.
-
 ## The Chief's + menu and `home.clipboardHistory`
 
 The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
 
 The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files and text over 256 KB. Images of any size are kept; the oldest entries go first when the history passes its total size, but the newest one always stays. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
+
+```json
+{ "home": { "clipboardHistory": false } }
+```
+
+When it's off, cmux doesn't read your clipboard for the menu, and the Clipboard section is gone. The Chief's composer has no @-mentions, slash commands or plan mode yet, so its + menu doesn't show those rows from the agent chat's + menu.
+
+## The Chief's + menu and `home.clipboardHistory`
+
+The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
+
+The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files, text over 256 KB and images over 10 MB. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
 
 ```json
 { "home": { "clipboardHistory": false } }

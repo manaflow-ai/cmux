@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -25,10 +26,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
-SPEC = importlib.util.spec_from_file_location("swiftpm_prefetch", SCRIPT)
-PREFETCH = importlib.util.module_from_spec(SPEC)
-sys.modules["swiftpm_prefetch"] = PREFETCH
-SPEC.loader.exec_module(PREFETCH)
+sys.path.insert(0, str(SCRIPT.parent))
+import swiftpm_prefetch_binary_artifacts as PREFETCH  # by name: one module object per file (tests/test_script_module_loads.py)
 
 URL = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip"
 BODY = b"zip bytes" * 1000
@@ -131,6 +130,80 @@ class SeedsTheSharedCache(unittest.TestCase):
             self.assertEqual(passed_at, [1, 1, 1], "it retried each second for the whole wait, then went on without")
 
 
+class GoldenAppFFICache(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.package = root / "package"
+        self.source_packages = root / "SourcePackages"
+        self.store = root / "store"
+        self.package.mkdir()
+        pin_source = ROOT / "Packages/macOS/CmuxNext"
+        spec = importlib.util.spec_from_file_location("app_ffi_pin", SCRIPT.with_name("app_ffi_pin.py"))
+        pin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pin)
+        pin_text, manifest = pin.rewrite((pin_source / "app-ffi-pin.json").read_text(),
+                                         (pin_source / "Package.swift").read_text(), "a" * 40, CHECKSUM)
+        (self.package / "app-ffi-pin.json").write_text(pin_text)
+        (self.package / "Package.swift").write_text(manifest)
+        self.url = json.loads(pin_text)["url"]
+        self.archive = self.source_packages / ".package-cache" / "artifacts" / PREFETCH.swiftpm_cache_key(self.url)
+        self.archive.parent.mkdir(parents=True)
+        old_bytes = b"previous local build"
+        self.archive.write_bytes(old_bytes)
+        old_source = {"type": "remote", "url": self.url, "checksum": hashlib.sha256(old_bytes).hexdigest()}
+        self.unrelated = [
+            {"targetName": "OtherTarget", "source": old_source},
+            {"targetName": "CCmuxAppFFI", "source": {**old_source, "url": URL}},
+        ]
+        self.state = self.source_packages / "workspace-state.json"
+        self.state.write_text(json.dumps({
+            "version": 6,
+            "object": {
+                "dependencies": [{"identity": "keep-my-checkout"}],
+                "artifacts": [{"targetName": "CCmuxAppFFI", "source": old_source}, *self.unrelated],
+            },
+        }))
+
+    def test_replacing_a_local_build_preserves_other_workspace_records_and_the_warm_hit(self) -> None:
+        def fetch(url: str, destination: Path) -> None:
+            self.assertEqual(url, self.url)
+            destination.write_bytes(BODY)
+
+        download = mock.Mock(side_effect=fetch)
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        self.assertEqual(self.archive.read_bytes(), BODY)
+        self.assertEqual(json.loads(self.state.read_text()), {
+            "version": 6,
+            "object": {"dependencies": [{"identity": "keep-my-checkout"}], "artifacts": self.unrelated},
+        })
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        download.assert_called_once()
+
+    def test_locally_built_zip_is_recovered_without_downloading_an_unpublished_release(self) -> None:
+        local_zip = self.package / "local.zip"
+        local_zip.write_bytes(BODY)
+        PREFETCH.install_built_zip(self.url, local_zip, CHECKSUM, self.archive.parent, self.store)
+        self.archive.unlink()
+        download = mock.Mock(side_effect=AssertionError("the local zip is already in the store"))
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        self.assertEqual(self.archive.read_bytes(), BODY)
+        download.assert_not_called()
+
+    def test_checksum_failure_preserves_the_previous_archive_and_workspace_state(self) -> None:
+        old_archive = self.archive.read_bytes()
+        old_state = self.state.read_bytes()
+
+        def fetch(_url: str, destination: Path) -> None:
+            destination.write_bytes(b"wrong zip")
+
+        with self.assertRaisesRegex(ValueError, "has checksum .* the manifest says"):
+            PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, fetch)
+        self.assertEqual(self.archive.read_bytes(), old_archive)
+        self.assertEqual(self.state.read_bytes(), old_state)
+
+
 class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
     def test_keep_steps_seed_the_artifact_cache(self) -> None:
         # Each step's run as the workflow resolves it: a step that reuses another's block through a YAML alias
@@ -198,11 +271,12 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
     "binary target 'CCmuxAppFFI' could not be mapped"; the worker then names the controller's release proxy."""
 
     PROXY = {"CMUX_CI_GITHUB_RELEASE_PROXY": "http://ctl:18765/v1/github-release/"}
+    OFF = {"CMUX_CI_GITHUB_RELEASE_PROXY": ""}  # set and empty: no proxy (unset reads the host's controller)
 
     def test_a_release_url_maps_onto_the_proxy(self) -> None:
         self.assertEqual(PREFETCH.release_proxy_url(URL, self.PROXY),
                          "http://ctl:18765/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip")
-        self.assertIsNone(PREFETCH.release_proxy_url(URL, {}))
+        self.assertIsNone(PREFETCH.release_proxy_url(URL, self.OFF))
         self.assertIsNone(PREFETCH.release_proxy_url("https://example.com/a.zip", self.PROXY))
 
     def test_the_proxy_goes_first_and_github_is_the_fallback(self) -> None:
@@ -212,13 +286,13 @@ class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):
             seen.append(args[-1])
             raise PREFETCH.subprocess.CalledProcessError(22, args)
 
-        def github(url, destination, environ, run):
+        def github(url, destination, environ, run, deadline=None):
             seen.append(url)
 
         PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.PROXY, run=run, fetch=github)
         self.assertEqual(seen, [PREFETCH.release_proxy_url(URL, self.PROXY), URL])
         seen.clear()
-        PREFETCH.curl_download(URL, Path("/nonexistent"), environ={}, run=run, fetch=github)
+        PREFETCH.curl_download(URL, Path("/nonexistent"), environ=self.OFF, run=run, fetch=github)
         self.assertEqual(seen, [URL])
 
 

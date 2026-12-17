@@ -16,6 +16,9 @@ export type MachineBoot = {
  */
 export type MachineOwner = { machineId: string; teamId: string | null; ownerId: string | null };
 
+/** See `MachineDriver.resume`. */
+export type ResumeHooks = { started?: (startMs: number) => void };
+
 export type DriverCapabilities = {
   pause: boolean; // keeps memory (resume skips boot)
   snapshot: boolean;
@@ -41,7 +44,12 @@ export interface MachineDriver {
   readonly capabilities: DriverCapabilities;
   create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string; owner?: MachineOwner }): Promise<{ providerId: string }>;
   pause(providerId: string, owner?: MachineOwner): Promise<void>;
-  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner): Promise<void>;
+  /**
+   * Wakes the machine and makes sure its agent will dial in. `started`, when the driver can say it, is called the
+   * moment the provider has answered the wake (the VM runs), with how long that took: the caller waits for the
+   * agent's link from then on, beside whatever else the resume still does (a boot write), not after it.
+   */
+  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner, o?: ResumeHooks): Promise<void>;
   snapshot(providerId: string, owner?: MachineOwner): Promise<{ snapshotId: string }>;
   deleteSnapshot?(snapshotId: string): Promise<void>;
   resize?(providerId: string, size: MachineSize, owner?: MachineOwner): Promise<void>;

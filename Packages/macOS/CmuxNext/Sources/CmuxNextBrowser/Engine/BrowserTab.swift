@@ -19,6 +19,9 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     var contentView: NSView { get }
 
     var state: BrowserTabState { get }
+    /// Observable load progress in `0...1`, tracked separately from `state` so
+    /// high-frequency progress ticks do not wake observers of non-progress tab state.
+    var loadProgress: Double { get }
     var favicon: NSImage? { get }
     /// Unanswered permission requests and JavaScript dialogs, oldest first.
     var pendingPrompts: [BrowserPrompt] { get }
@@ -145,9 +148,20 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// default is nil: the chrome keeps the tab's own zoom.
     var siteZoomLevels: SiteZoomLevels? { get }
 
+    /// Persisted site chrome colors this tab reads and updates (its engine's ``BrowserSharedStores``).
+    var siteChromeColors: SiteChromeColors? { get }
+
+    /// Seeds a carried-over website chrome color (e.g. from hibernation wake or stand-in swap) before the new
+    /// document paints, without marking the live document as freshly sampled.
+    func seedPageChromeARGB(_ argb: UInt32)
+
     /// The shown page's own background, as the engine read it from the document (`pageBackdropARGB`): the ground its
     /// pane shows when it closes (``BrowserChromeView`` as `PaneGroundReporting`). The default is nil: the chrome's.
     var pageGround: CGColor? { get }
+
+    /// The shown website's top chrome/theme color as opaque 0xAARRGGBB (sampled from the top edge, `<meta name="theme-color">`,
+    /// or document background), observable so the omnibar row adapts to the website. Nil on New Tab/blank pages.
+    var pageChromeARGB: UInt32? { get }
 
     /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
     /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
@@ -155,6 +169,7 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
 }
 
 extension BrowserTab {
+    public var loadProgress: Double { state.progress }
     public func thumbnail() async throws -> CGImage { try await snapshot() }
 
     public func beginThumbnail() -> BrowserPictureRequest { BrowserPictureRequest { try await self.thumbnail() } }
@@ -183,7 +198,10 @@ extension BrowserTab {
     public func handOverWebAuthn(during trigger: @Sendable () async throws -> Void) async throws { try await trigger() }
     public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
+    public var siteChromeColors: SiteChromeColors? { nil }
+    public func seedPageChromeARGB(_ argb: UInt32) {}
     public var pageGround: CGColor? { nil }
+    public var pageChromeARGB: UInt32? { nil }
     public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
 

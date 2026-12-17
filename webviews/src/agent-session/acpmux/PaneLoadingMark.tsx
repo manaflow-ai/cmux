@@ -9,7 +9,7 @@
 // 2026-12-01: "the whole loading spinner or whatever just seems to pop up way too much ... Just show what
 // should be there"). It may show once the copy is gone and the page still has nothing.
 import { useEffect, useState } from "react";
-import { Spinner } from "./conversation/icons";
+import { PaneMark } from "./PaneMark";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 
 /// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay).
@@ -41,9 +41,10 @@ export function PaneLoadingMark({ label }: { label: string }) {
       observer?.disconnect();
     };
   }, []);
+  // The host's mark, at its size and in its place (PaneMark.tsx): the handoff never shrinks or moves it.
   return (
-    <output className="acpmux-pane-loading" aria-label={label}>
-      {late && <Spinner size={20} loading />}
-    </output>
+    <div className="acpmux-pane-loading">
+      <PaneMark label={label} shown={late} />
+    </div>
   );
 }

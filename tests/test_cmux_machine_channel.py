@@ -976,9 +976,51 @@ class MacLivePayload(unittest.TestCase):
             self.live.write_text(json.dumps(live))
             with self.subTest(live=str(live)[:60]), self.assertRaises(SystemExit):
                 self.run_payload()
-        self.live.write_text(json.dumps({"live_from": [MAC_COMMIT]}))
-        with self.assertRaises(SystemExit):
-            self.run_payload("--machine-path")
+
+    def test_a_try_build_names_the_commits_machine_copies(self):
+        # MAC_LIVE_ONLY (cmux-tui-artifacts.yml publish-try-mac-live): a PR try build's darwin files go to
+        # cmux-tui/<sha>/machine/, the other url every `cmux app try` takes, never the names a full build publishes.
+        files = self.run_payload("--machine-path")["targets"]["aarch64-apple-darwin"]
+        self.assertEqual(files["cmux-tui"]["url"], f"{channel.FILES}/{MAC_COMMIT}/machine/cmux-tui-aarch64-apple-darwin")
+        self.assertTrue(all(f["url"].startswith(f"{channel.FILES}/{MAC_COMMIT}/machine/") for f in files.values()))
+
+    def test_try_upload_writes_once_and_names_the_bytes_put(self):
+        src = self.tmp / "try-darwin"
+        src.mkdir()
+        for published in ("cmux-tui-aarch64-apple-darwin", "cmux-tui-host-aarch64-apple-darwin",
+                          "cmux-tui-hook-aarch64-apple-darwin"):
+            (src / published).write_bytes(f"{published} built".encode())
+        calls, kept = [], b"bytes another attempt put"
+
+        def r2(argv, *a, **k):
+            calls.append(argv)
+            key = argv[argv.index("--key") + 1]
+            if "--download-to" in argv:
+                pathlib.Path(argv[argv.index("--download-to") + 1]).write_bytes(kept)
+                return subprocess.CompletedProcess(argv, 0)
+            return subprocess.CompletedProcess(argv, 75 if key.endswith("/cmux-tui-host-aarch64-apple-darwin") else 0)
+
+        out = self.tmp / "try-manifest.json"
+        with mock.patch.dict(os.environ, {"R2_ENDPOINT": "https://r2.invalid"}), \
+                mock.patch.object(channel.subprocess, "run", side_effect=r2):
+            channel.main(["cmux-machine-channel.py", "try-upload", "--binaries-dir", str(src), "--commit", MAC_COMMIT,
+                          "--out", str(out)])
+        manifest = json.loads(out.read_text())
+        self.assertEqual(manifest["commit"], MAC_COMMIT)
+        # Only the app's bin files (not the hook), each under machine/, write-once; a conflict names the kept bytes.
+        self.assertEqual(manifest["binaries"], {
+            "cmux-tui-aarch64-apple-darwin": hashlib.sha256(b"cmux-tui-aarch64-apple-darwin built").hexdigest(),
+            "cmux-tui-host-aarch64-apple-darwin": hashlib.sha256(kept).hexdigest()})
+        uploads = [c for c in calls if "--file" in c]
+        self.assertTrue(all("--write-once" in c for c in uploads))
+        self.assertEqual(sorted(c[c.index("--key") + 1] for c in uploads),
+                         [f"cmux-tui/{MAC_COMMIT}/machine/cmux-tui-aarch64-apple-darwin",
+                          f"cmux-tui/{MAC_COMMIT}/machine/cmux-tui-host-aarch64-apple-darwin"])
+        (src / "cmux-tui-aarch64-apple-darwin").unlink()
+        with mock.patch.dict(os.environ, {"R2_ENDPOINT": "https://r2.invalid"}), \
+                mock.patch.object(channel.subprocess, "run", side_effect=r2), self.assertRaises(SystemExit):
+            channel.main(["cmux-machine-channel.py", "try-upload", "--binaries-dir", str(src), "--commit", MAC_COMMIT,
+                          "--out", str(out)])
 
     def helper_record(self, **change):
         data = b"the signed helper's zip"
@@ -1129,8 +1171,10 @@ class CloudMachineRollback(unittest.TestCase):
     CHANNEL = "cmux-tui/channels/cloud-machine.json"
 
     def build(self, commit, committed_at, key):
+        # published_at from the clock, not LinuxReleasePoint's fixed 1794208000: `step` stamps the wider file's
+        # expiry from published_at, and the fixed one made it expired from 2026-12-09 on (1796801800).
         path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at,
-                                         purpose="cmux-cloud-machine-update")
+                                         published_at=int(time.time()) - 3600, purpose="cmux-cloud-machine-update")
         value = json.loads(path.read_bytes()) | {"key": key}
         path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
         return path
@@ -1179,15 +1223,23 @@ class CloudMachineRolloutStep(unittest.TestCase):
     time; the point script publishes the wider file of the same build (web-ota-pointer.py widens) and never a
     narrower one, and the next push's build still replaces it."""
 
-    setUp, point, served, verified, assert_ok = (LinuxReleasePoint.setUp, LinuxReleasePoint.point,
-                                                 LinuxReleasePoint.served, LinuxReleasePoint.verified,
-                                                 LinuxReleasePoint.assert_ok)
+    point, served, verified, assert_ok = (LinuxReleasePoint.point, LinuxReleasePoint.served,
+                                          LinuxReleasePoint.verified, LinuxReleasePoint.assert_ok)
     CHANNEL = "cmux-tui/channels/cloud-machine.json"
     BUILD = "a" * 40
 
+    def setUp(self):
+        LinuxReleasePoint.setUp(self)
+        # The point script runs the shipped-app skew gate on every cmux-cloud-machine-update build; the ring gate is
+        # what these tests judge, so the sandbox's skew check passes (CloudMachinePoint.fake_skew covers the gate).
+        republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
+                               "#!/usr/bin/env python3\nprint('protocol skew: 0 refusal(s) against base')\n")
+
     def build(self, commit=BUILD, committed_at=COMMITTED_AT, key="1" * 64, pct=1):
+        # published_at from the clock, not LinuxReleasePoint's fixed 1794208000: `step` stamps the wider file's
+        # expiry from published_at, and the fixed one made it expired from 2026-12-09 on (1796801800).
         path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at,
-                                         purpose="cmux-cloud-machine-update")
+                                         published_at=int(time.time()) - 3600, purpose="cmux-cloud-machine-update")
         value = json.loads(path.read_bytes()) | {"key": key}
         if pct is not None:
             value["rollout"] = {"pct": pct}
@@ -1901,6 +1953,85 @@ class CloudMachinePoint(unittest.TestCase):
         self.assertIn("**Not judged** (exit 2)", summary)
         _, summary = self.skew_step(self.D, 0, ["protocol skew: 0 refusal(s) against base, nightly 249ce9c515d"])
         self.assertIn("**Pass.**", summary)
+
+    def pairs_verdict(self, commit, *lines, rc=1):
+        # scripts/ci/mac-cloud-pair-skew.sh's verdict file (RFD 0247 Mac<->cloud runtime pairs).
+        path = self.tmp / f"pairs-{len(list(self.tmp.iterdir()))}.txt"
+        path.write_text(f"commit {commit} rc {rc}\n" + "\n".join(lines) + "\n")
+        return {"CLOUD_CHANNEL_PAIRS_RESULT": str(path)}
+
+    def test_a_shipped_mac_build_that_does_not_link_holds_the_channel(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        broke = "red forward: Mac nightly 4c81d308706 -> Cloud HEAD ddddddddddd: the link was not connected in 30 s"
+        env = self.pairs_verdict(self.D, "pass reverse: Mac HEAD ddddddddddd -> Cloud channel bbbbbbbbbbb", broke)
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False, env_extra=env)
+        self.assertIn(broke, result.stdout)
+        self.assertIn("does not link with a shipped Mac app", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="3",
+                            env_extra={**env, "CLOUD_CHANNEL_SKEW_OVERRIDE": "fix forward #2"})
+        self.assertIn("past a broken Mac<->cloud pair", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
+
+    def test_a_pair_with_no_result_warns_and_moves(self):
+        # The 2026-12-16 live receipt's shape (cmux-ci job 44e6489d): linked pairs plus unjudged builds that have no
+        # published Linux binary. Unjudged warns and never holds; it is not counted as red.
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        env = self.pairs_verdict(
+            self.D, "pass forward: Mac stable 8eb19d9fa5b -> Cloud HEAD ddddddddddd (connected in 55 ms, remote build x)",
+            "unjudged forward: Mac stable d3ca427493b -> Cloud HEAD ddddddddddd: the Mac build stable d3ca427493b "
+            "has no result: cmux-tui/d3ca427493b/manifest.json is not published",
+            "unjudged window: no stable build could be read from S",
+            "mac-cloud pairs: 0 red, 2 unjudged, 1 pass of 3 cell(s) in 9.9 s", rc=3)
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", env_extra=env)
+        self.assertIn("::warning::Mac<->cloud pair not judged: unjudged forward: Mac stable d3ca427493b", result.stdout)
+        self.assertIn("::warning::Mac<->cloud pair not judged: unjudged window:", result.stdout)
+        self.assertNotIn("does not link with a shipped Mac app", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
+
+    def test_a_pairs_verdict_for_another_commit_or_none_warns_and_moves(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        env = self.pairs_verdict(self.C, "red reverse: Mac HEAD ccccccccccc -> Cloud channel bbbbbbbbbbb: x")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", env_extra=env)
+        self.assertIn("runtime pairs did not run", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
+
+    def test_the_pairs_step_summary_holds_on_a_broken_pair_only(self):
+        shutil.copy(ROOT / "scripts/ci/mac-cloud-pair-skew.sh", self.repo / "scripts/ci/")
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", self.repo / "scripts/ci/")
+        for lines, rc, expect in (
+                (["pass forward: Mac nightly 1 -> Cloud HEAD 2 (connected in 9 ms, remote build x)"], 0, "**Pass.**"),
+                (["unjudged forward: Mac stable 1 -> Cloud HEAD 2: the Mac build stable 1 has no result: y"], 3,
+                 "**Not judged in full.**"),
+                (["unjudged forward: Mac stable 1 -> Cloud HEAD 2: the Mac build stable 1 has no result: y",
+                  "red reverse: Mac HEAD 2 -> Cloud channel 3: the link was not connected in 30 s"], 1, "**Held.** 1 pair"),
+                (["red reverse: Mac HEAD 2 -> Cloud channel 3: the link was not connected in 30 s"], 1, "**Held.**")):
+            body = "\n".join(lines)
+            republish.Sandbox._exe(self.repo / "scripts/ci/mac_cloud_pairs.py", (
+                "#!/usr/bin/env python3\nimport sys\nargs = sys.argv\nout = args[args.index('--out') + 1]\n"
+                f"open(out, 'w').write('commit ' + args[args.index('--head') + 1] + ' rc {rc}\\n' + {body!r} + '\\n')\n"
+                f"raise SystemExit({rc})\n"))
+            verdict, summary = self.tmp / "pairs.txt", self.tmp / "pairs-summary.md"
+            if summary.exists():
+                summary.unlink()
+            result = subprocess.run(["bash", "scripts/ci/mac-cloud-pair-skew.sh", self.D, str(verdict)],
+                                    cwd=self.repo, text=True, capture_output=True,
+                                    env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary),
+                                         "MAC_CLOUD_PAIRS_WORK": str(self.tmp / "mcp")})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(verdict.read_text().splitlines()[0], f"commit {self.D} rc {rc}")
+            self.assertIn(expect, summary.read_text())
+
+    def test_a_pairs_runner_that_died_leaves_a_verdict_that_warns(self):
+        shutil.copy(ROOT / "scripts/ci/mac-cloud-pair-skew.sh", self.repo / "scripts/ci/")
+        shutil.copy(ROOT / "scripts/ci/timeout.sh", self.repo / "scripts/ci/")
+        republish.Sandbox._exe(self.repo / "scripts/ci/mac_cloud_pairs.py", "#!/usr/bin/env python3\nraise SystemExit(9)\n")
+        verdict = self.tmp / "pairs.txt"
+        subprocess.run(["bash", "scripts/ci/mac-cloud-pair-skew.sh", self.D, str(verdict)], cwd=self.repo,
+                       text=True, capture_output=True, env={k: v for k, v in os.environ.items()
+                                                             if k != "GITHUB_STEP_SUMMARY"}, check=True)
+        self.assertEqual(verdict.read_text().splitlines(),
+                         [f"commit {self.D} rc 9", "unjudged window: the runner did not finish (exit 9)"])
 
     def moves(self):
         log = self.tmp / "uploads.log"

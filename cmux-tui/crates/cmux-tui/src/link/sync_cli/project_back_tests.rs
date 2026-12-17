@@ -68,7 +68,7 @@ fn detach_record_preserves_manual_names_and_disambiguates_shared_folders() {
     let manual = record("manual");
     assert_eq!(detach_record([manual.clone()].into_iter(), None).unwrap(), manual);
     let other = record("chat-page-key");
-    let records = [manual.clone(), other.clone()];
+    let records = [manual, other.clone()];
     assert!(detach_record(records.clone().into_iter(), None).is_err());
     assert!(detach_record(records.clone().into_iter(), Some("chat-removing")).is_err());
     assert_eq!(detach_record(records.into_iter(), Some(&other.name)).unwrap(), other);
@@ -134,7 +134,7 @@ fn a_folder_moved_more_than_once_comes_back_from_the_projection_it_serves_else_t
     let all = vec![stale.clone(), newer.clone(), newest.clone()];
     assert_eq!(pick(all.clone(), None), Some(newest.clone()));
     assert_eq!(pick(all.clone(), Some(&newer.name)), Some(newer));
-    assert_eq!(pick(all.clone(), Some("chat-move-gone")), Some(newest));
+    assert_eq!(pick(all, Some("chat-move-gone")), Some(newest));
     assert_eq!(pick(vec![stale.clone()], None), Some(stale));
     assert_eq!(pick(Vec::new(), Some("x")), None);
 }
@@ -151,7 +151,7 @@ fn bring_back_uses_only_this_machines_projection_records() {
     // named their machine; the chat now on machine "new" was copied there, not projected.
     let legacy = record("chat-move-p1d70602316aedee0-18ede56baaff8dc0", None);
     let gone = record("chat-move-p1d70602316aedee0-18ee02aba37128e0", Some("993114c5"));
-    let all = vec![legacy.clone(), gone.clone()];
+    let all = vec![legacy.clone(), gone];
     assert!(
         of_machine(all.clone(), Some("new"), None).is_empty(),
         "the copy's pull, not a stale projection"
@@ -347,4 +347,36 @@ fn a_stream_that_ends_early_is_named_never_taken_as_a_shorter_copy() {
         .map_err(|error| broke_off(error, "files"))
         .unwrap_err();
     assert!(format!("{error:#}").contains("the stream ended inside a"), "{error:#}");
+}
+
+#[test]
+fn a_silent_machine_ends_a_pull_at_its_deadline_not_at_answer_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    // Takes the request and never answers (a hung-up machine link).
+    let holder = std::thread::spawn(move || {
+        let kept: Vec<_> = listener.incoming().take(3).flatten().collect();
+        std::thread::sleep(Duration::from_secs(3));
+        drop(kept);
+    });
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() + Duration::from_millis(600))));
+    let began = Instant::now();
+    let error =
+        dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
+            .unwrap_err()
+            .to_string();
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
+    assert!(error.contains("Bring Back stopped") || error.contains("did not answer"), "{error}");
+    drop(holder);
+}
+
+#[test]
+fn no_deadline_means_no_cap() {
+    PULL_DEADLINE.with(|d| d.set(None));
+    assert!(left_of_pull().unwrap().is_none());
+    PULL_DEADLINE.with(|d| d.set(Some(Instant::now() - Duration::from_secs(1))));
+    assert!(left_of_pull().unwrap_err().to_string().contains("nothing changed here"));
+    PULL_DEADLINE.with(|d| d.set(None));
 }

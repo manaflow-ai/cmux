@@ -19,9 +19,8 @@ import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "scripts" / "ci"
-spec = importlib.util.spec_from_file_location("changed_test_files", HERE / "changed_test_files.py")
-ctf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ctf)
+sys.path.insert(0, os.path.dirname(str(HERE / "changed_test_files.py")))
+import changed_test_files as ctf  # by name: one module object per file (tests/test_script_module_loads.py)
 spec = importlib.util.spec_from_file_location("changed_test_files_replay", HERE / "changed_test_files_replay.py")
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)
@@ -31,13 +30,20 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # The carry CLI is named like a test but defines none. A neighboring unittest still routes.
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_launch_tti_check.py"], ["scripts/ci/test_launch_tti_check.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",
     "needles": [
         "python3 scripts/ci/changed_test_files.py < \"$RUNNER_TEMP/changed-tests-paths\" | tee -a \"$GITHUB_OUTPUT\"",
-        "python3 scripts/ci/changed_test_files.py --timeout 1500 --run \"${files[@]}\"",
+        # GitHub checks out the test merge, whose first parent is the target branch even after a PR base update.
+        "git diff --no-renames --name-only HEAD^1 HEAD > \"$RUNNER_TEMP/changed-tests-paths\"",
+        # --base HEAD^1: a failed changed file is run again at the merge parent, and a red it shares test for test is
+        # the base's, not counted. Base pushes never run this workflow, so no base verdict exists for the land judge
+        # to compare with; without it a base red in a changed file stops the PR (cmux#81615, 2026-12-12).
+        "python3 scripts/ci/changed_test_files.py --timeout 1500 --base HEAD^1 --run \"${files[@]}\"",
         "python3 tests/test_ci_changed_test_files.py",
     ],
 }
@@ -327,16 +333,118 @@ class CmuxRoutes(unittest.TestCase):
         p = next(f for f in files if f.startswith("webviews/test/") and ctf.kind_of(f) == "js")
         self.assertIn(p, self.route(p)["routed"])
 
+    def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
+        with unittest.mock.patch.object(sys, "path", [str(HERE), *sys.path]):
+            import ci_steps
+
+        path = "daemon/remote/cmd/cmuxd-remote/tmux_corpus_behavior_test.go"
+        result = self.route(path)
+        self.assertIn("remote-daemon-behavior", result["routed"][path])
+
+        table = ci_steps.load()
+        routed = ci_steps.route(table, [path], pr_scope=True, tier="pr")
+        self.assertIn("remote-daemon-behavior", routed.get("linux", []))
+        self.assertIn("remote-daemon-behavior", ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn("remote-daemon-behavior", ci_steps.controller_land_gates(table, [path]))
+        self.assertIn("go -C daemon/remote test -race", table.steps["remote-daemon-behavior"].run)
+
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)
-        for kind in ("swift", "rust", "go", "js"):
-            sample = [f for f in files if ctf.kind_of(f) == kind][:40]
+        samples = {kind: [] for kind in ("swift", "rust", "go", "js")}
+        for path in files:
+            sample = samples.get(ctf.kind_of(path))
+            if sample is not None and len(sample) < 40:
+                sample.append(path)
+        for kind, sample in samples.items():
             with self.subTest(kind):
                 self.assertTrue(sample, kind)
                 r = ctf.route(sample, ctf.ROOT, exists=lambda p: True)
                 handled = set(r["run"]) | set(r["routed"]) | set(r["allowed"]) | set(r["unmapped"])
                 handled |= {p for ps in r["suites"].values() for p in ps}
                 self.assertEqual(handled, set(sample))
+
+
+def candidates_script(workflow_text: str) -> str:
+    """The shell the "Look for test paths" step runs before its Python heredoc, as the runner sees it."""
+    lines = workflow_text.splitlines()
+    start = next(i for i, l in enumerate(lines) if l.strip() == "- name: Look for test paths in the complete diff")
+    run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    body = []
+    for line in lines[run + 1:]:
+        if "python3 -I -" in line:
+            break
+        body.append(line)
+    indent = min(len(l) - len(l.lstrip()) for l in body if l.strip())
+    return "\n".join(l[indent:] for l in body) + "\n"
+
+
+class TheDiffIsThePullRequestsOwn(unittest.TestCase):
+    """The step's own shell, run on real merge commits shaped like refs/pull/N/merge (2026-12-13).
+
+    A string needle did not hold this: cmux#79104 rewrote the step to diff_base=HEAD^2 and rewrote its needle with it,
+    so for four hours every pull request routed every base-side change as its own (a 10-file pull request ran
+    Swift/iOS/mobile tests, run 49096441362). GitHub's merge ref has the base as HEAD^1 and the pull request head as
+    HEAD^2; only a diff against HEAD^1 is the pull request's change, with or without a base-update merge in its head.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "base")
+        self.commit("base0.txt")
+        self.script = candidates_script((ctf.ROOT / THIS_REPO["workflow"]).read_text())
+
+    def git(self, *args):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run(["git", *args], cwd=self.repo, env=env, check=True, capture_output=True,
+                              text=True, timeout=60).stdout.strip()
+
+    def commit(self, path):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(path)
+        self.git("add", path)
+        self.git("commit", "-q", "-m", path)
+
+    def merge_ref(self, base, head):
+        """refs/pull/N/merge: a merge commit whose first parent is BASE and second is HEAD."""
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "-q", "--no-ff", "--no-edit", head)
+        self.assertEqual(self.git("rev-parse", "HEAD^1"), self.git("rev-parse", base))
+        self.assertEqual(self.git("rev-parse", "HEAD^2"), self.git("rev-parse", head))
+
+    def changed(self):
+        temp = Path(self._tmp.name) / "runner"
+        temp.mkdir(exist_ok=True)
+        subprocess.run(["bash", "-c", self.script], cwd=self.repo, check=True, timeout=60,
+                       env={**os.environ, "RUNNER_TEMP": str(temp), "GIT_CONFIG_GLOBAL": os.devnull})
+        return sorted((temp / "changed-tests-paths").read_text().split())
+
+    def test_a_merge_ref_after_the_base_moved_diffs_only_the_pull_requests_files(self):
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit("tests/test_pr.py")
+        self.git("checkout", "-q", "base")
+        self.commit("ios/tests/test_base_only.py")
+        self.merge_ref("base", "pr")
+        self.assertEqual(self.changed(), ["tests/test_pr.py"])
+
+    def test_a_merge_ref_whose_head_merged_a_base_update_diffs_only_the_pull_requests_files(self):
+        self.git("checkout", "-q", "-b", "pr")
+        self.commit("tests/test_pr.py")
+        self.git("checkout", "-q", "base")
+        self.commit("ios/tests/test_base_one.py")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "base")
+        self.git("checkout", "-q", "base")
+        self.commit("mobile/tests/test_base_two.py")
+        self.merge_ref("base", "pr")
+        self.assertEqual(self.changed(), ["tests/test_pr.py"])
+
+    def test_a_plain_single_parent_commit_diffs_against_its_parent(self):
+        self.commit("tests/test_pushed.py")
+        self.assertEqual(self.changed(), ["tests/test_pushed.py"])
 
 
 if __name__ == "__main__":

@@ -241,7 +241,8 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []
@@ -322,7 +323,7 @@ struct AcpmuxRecords {
 }
 
 /// acpmux `SessionSummary` fields the app reads.
-public struct AcpmuxSession: Hashable, Sendable {
+public struct AcpmuxSession: Hashable, Sendable, Codable {
     public var id: String
     public var name: String
     /// `title`: the chat's generated title, else its first prompt.
@@ -355,6 +356,9 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var watching = false
     /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
     public var archived = false
+    /// A chat list shows it (`LiveWorkspaceCreationBackend.listing`): one of this Mac's own chats
+    /// with an agent, not a side chat, and not one another chat's agent started.
+    public var listed = true
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
     /// sessions (optchat-chief names them `optchat-<home>-<n>`, `optchat-sub-<home>-a<n>`,
@@ -422,6 +426,8 @@ public struct AcpmuxSession: Hashable, Sendable {
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
         archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
+        listed = !id.isEmpty && value["harness"]?.stringValue?.isEmpty == false && peer == nil && value["tags"]?["side"] == nil
+            && !["spawnedBy", "startedBy"].contains { value[$0]?.stringValue?.isEmpty == false }
     }
 
     public var summaryStatus: AgentSessionSummary.Status {

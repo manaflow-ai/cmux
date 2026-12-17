@@ -104,7 +104,7 @@ struct ConversationSideInsetsTests {
 
     @Test func photoViewerDetailsHeaderAndEffectPickerAreUnchangedWithoutSideInsets() {
         for (width, _) in Self.phones {
-            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .zoom27] {
+            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .topBar27] {
                 #expect(ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 62, sides: .zero)
                     == ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 62))
                 #expect(ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: 62, bottom: 874, sides: .zero)
@@ -112,7 +112,7 @@ struct ConversationSideInsetsTests {
             }
             #expect(ConversationPhotoViewerLayout.shareFrame(.quickLook26, width: width, safeTop: 62, bottom: 874) == CGRect(x: width - 28 - 48, y: 874 - 76, width: 48, height: 48))
             #expect(ConversationPhotoViewerLayout.titleFrame(width: width, safeTop: 62, sides: .zero) == CGRect(x: 76, y: 62, width: width - 152, height: 44))
-            #expect(ConversationPhotoViewerLayout.actionsFrame(bottom: 874, sides: .zero) == CGRect(x: 28, y: 874 - 52 - 24, width: 111, height: 48))
+            #expect(ConversationPhotoViewerLayout.replyFrame(bottom: 874, sides: .zero) == CGRect(x: 28, y: 874 - 52 - 24, width: 48, height: 48))
 
             for offset: CGFloat in [0, 40, 200] {
                 let layout = ConversationDetailsHeaderGeometry.layout(width: width, safeTop: 62, offset: offset, showsTabs: true, isGroup: false, sides: .zero)
@@ -226,14 +226,14 @@ struct ConversationSideInsetsTests {
     @Test func photoViewerChromeStaysOutOfTheBar() {
         let width = Self.duoWidth
         for safe in Self.duoSides {
-            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .zoom27] {
+            for style in [ConversationPhotoViewerLayout.Style.quickLook26, .topBar27] {
                 #expect(Self.inside(ConversationPhotoViewerLayout.closeFrame(style, width: width, safeTop: 24, sides: safe), width, safe))
                 #expect(Self.inside(ConversationPhotoViewerLayout.shareFrame(style, width: width, safeTop: 24, bottom: 678, sides: safe), width, safe))
             }
             let title = ConversationPhotoViewerLayout.titleFrame(width: width, safeTop: 24, sides: safe)
             #expect(Self.inside(title, width, safe))
             #expect(title.midX == safe.midX(width: width))
-            #expect(Self.inside(ConversationPhotoViewerLayout.actionsFrame(bottom: 678, sides: safe), width, safe))
+            #expect(Self.inside(ConversationPhotoViewerLayout.replyFrame(bottom: 678, sides: safe), width, safe))
         }
     }
 

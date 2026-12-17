@@ -778,7 +778,7 @@ const backspace = (repeat = false) =>
   });
 
 // Austin 2026-10-21 asked Backspace at the prompt's start to take back the last chip. Lucas,
-// 2026-11-25: in the strip view (the default) a chip goes only by its ×, so Backspace there edits the
+// 2026-11-25: in the strip view a chip goes only by its ×, so Backspace there edits the
 // text and takes no chip, pressed or held; the take-back stays the inline view's (backspacedAttachment).
 test("strip view: Backspace at the prompt's start takes no chip; in the text it edits the text", async () => {
   const composer = await openComposer();

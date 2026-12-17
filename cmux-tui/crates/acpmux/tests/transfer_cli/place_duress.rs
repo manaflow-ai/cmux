@@ -477,11 +477,11 @@ async fn duress_b_offline_during_the_move() {
     assert_ne!(info["status"], "closed");
     assert_eq!(dirty_after, dirty_before);
     // A failed move leaves the mode as it was, and its Undo pins nothing.
-    assert_eq!(got["mode"]["mode"], "auto", "{got}");
+    assert_eq!(got["mode"]["mode"], "machine", "{got}");
     assert_eq!(undo["chats"][0]["state"], "refused", "{undo}");
     assert_eq!(undo["chats"][0]["reason"], "this chat has no move to undo", "{undo}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
-    assert_eq!(got["mode"]["mode"], "auto", "after undo: {got}");
+    assert_eq!(got["mode"]["mode"], "machine", "after undo: {got}");
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.
@@ -546,7 +546,7 @@ async fn duress_b_source_dies_during_the_move() {
         let failed: Vec<_> = lines.iter().filter(|l| l["failed"] == json!(true)).collect();
         assert_eq!(failed.len(), 1, "{lines:?}");
         assert!(verbs(rig.scratch.path()).iter().any(|v| v == "cloud pause-machine"));
-        assert_eq!(got["mode"]["mode"], "auto", "{got}");
+        assert_eq!(got["mode"]["mode"], "machine", "{got}");
     }
 }
 
@@ -574,7 +574,17 @@ async fn duress_b_source_dies_while_the_move_waits_for_the_turn() {
     while !verbs(rig.scratch.path()).iter().any(|v| v == "vm new") && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Killed only once the move is waiting for the turn with its machine made (its kept stage is
+    // `waiting`): a fixed 2 s after `vm new` began left it still `starting` on a loaded runner
+    // (session move tests run 48729612717), which tests a different death.
+    let kept = rig.source.home.join("place-moves").join(format!("{id}.json"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("\"stage\":\"waiting\""))
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    report(n, "kept_stage_at_kill", std::fs::read_to_string(&kept).unwrap_or_default());
     drop(src);
     let vars: Vec<(String, String)> =
         rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

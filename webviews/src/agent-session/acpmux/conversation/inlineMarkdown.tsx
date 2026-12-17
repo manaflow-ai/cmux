@@ -145,6 +145,8 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
   );
 }
 
+const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
   const refs: string[] = [];
@@ -161,7 +163,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
     const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
     // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
-    const directive = m[1] && !opts.insideLink ? new RegExp(`^${DIRECTIVE_RE.source}$`).exec(inner) : null;
+    const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
     if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
     else if (named)
       out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);

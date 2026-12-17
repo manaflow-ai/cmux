@@ -17,7 +17,7 @@ import Testing
                         let expected: Bool = switch config {
                         case .debug: developerSwitch
                         case .testFlight: true
-                        case .appStore, .production: isTeam || (choice ?? TelemetryPreference.appStoreDefaultOn)
+                        case .appStore, .production: isTeam || (choice ?? false)
                         }
                         #expect(policy.isEnabled == expected, "\(config) team=\(isTeam) switch=\(developerSwitch) choice=\(String(describing: choice))")
                     }
@@ -26,8 +26,27 @@ import Testing
         }
     }
 
-    @Test func appStoreIsOffUntilThePersonChoosesAndTheDefaultIsOff() {
-        #expect(TelemetryPreference.appStoreDefaultOn == false)
+    /// New installs and upgrades without a saved choice must both wait for opt-in.
+    @Test func appStoreSharesOnlyAfterOptIn() throws {
+        #expect(!TelemetryPreference.appStoreDefaultOn)
+        let suite = "telemetry-default-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func enabled() -> Bool {
+            TelemetryEnablement(config: .appStore, isTeam: false,
+                                appStoreShares: TelemetryPreference.appStoreShares(defaults), developerSwitch: false).isEnabled
+        }
+        #expect(TelemetryPreference.userChoice(defaults) == nil)
+        #expect(!enabled())
+        TelemetryPreference.setUserChoice(false, defaults: defaults)
+        #expect(!enabled())
+        TelemetryPreference.setUserChoice(true, defaults: defaults)
+        #expect(enabled())
+        TelemetryPreference.setUserChoice(nil, defaults: defaults)
+        #expect(!enabled())
+    }
+
+    @Test func appStoreFollowsTheChoiceItIsGivenAndTheTeamAlwaysSends() {
         let off = TelemetryEnablement(config: .appStore, isTeam: false, appStoreShares: false, developerSwitch: true)
         #expect(!off.isEnabled)
         #expect(TelemetryEnablement(config: .appStore, isTeam: false, appStoreShares: true, developerSwitch: false).isEnabled)

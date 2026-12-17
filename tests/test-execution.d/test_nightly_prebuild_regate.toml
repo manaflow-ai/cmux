@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_prebuild_regate.py"
+lane = "linux-guard"

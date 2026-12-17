@@ -18,13 +18,12 @@ final class ChiefTabUITests: XCTestCase {
     func testFirstTabIsChiefAndHomeIsGone() {
         let app = launch()
         defer { app.terminate() }
-        let bar = app.tabBars.firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 30), "the tab bar\n\(app.debugDescription)")
-        let first = bar.buttons.element(boundBy: 0)
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "the first tab button\n\(app.debugDescription)")
+        guard let bar = waitForRootTabBar(app, timeout: 30), let first = bar.buttons.first else {
+            return XCTFail("the tab bar and its first button\n\(app.debugDescription)")
+        }
         XCTAssertEqual(first.label, "Chief", "the first tab is Chief")
-        XCTAssertTrue(bar.buttons["Chief"].isSelected, "a launch with no tab named shows the Chief tab")
-        XCTAssertFalse(bar.buttons["Home"].exists, "no Home tab")
+        XCTAssertTrue(bar.button("Chief")?.isSelected == true, "a launch with no tab named shows the Chief tab")
+        XCTAssertNil(bar.button("Home"), "no Home tab")
         attach(app, "chief-tab-bar")
     }
 
@@ -38,7 +37,7 @@ final class ChiefTabUITests: XCTestCase {
                       "the main Chief's message box\n\(app.debugDescription)")
         XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 10),
                       "the Chief tab's root (its Teams button)\n\(app.debugDescription)")
-        XCTAssertTrue(app.tabBars.firstMatch.exists, "the root keeps the tab bar")
+        XCTAssertNotNil(app.rootTabBar(), "the root keeps the tab bar; \(geometry(app))")
         pause(1)
         attach(app, "chief-launch-no-tab")
         assertMessageBoxClearsTheTabBar(app)
@@ -90,6 +89,15 @@ final class ChiefTabUITests: XCTestCase {
                           "\(look): the root\n\(app.debugDescription)")
             pause(2)
             attach(app, "chief-root-\(look)")
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // The short fixture has a service label and a date above its first bubble.
+                // Extra safe area from an empty question bar used to push all three down.
+                let name = app.buttons["conversation.header.name"].firstMatch
+                let message = NSPredicate(format: "identifier BEGINSWITH %@", "conversation.message.")
+                let first = app.cells.matching(message).firstMatch
+                XCTAssertTrue(name.exists && first.exists)
+                XCTAssertLessThan(first.frame.minY - name.frame.maxY, 128, "The first message should follow the header")
+            }
             app.terminate()
         }
     }
@@ -127,9 +135,7 @@ final class ChiefTabUITests: XCTestCase {
         let setUp = app.buttons["chief.noMac.setUp"].firstMatch
         XCTAssertTrue(setUp.waitForExistence(timeout: 5), "the toast's Set Up\n\(app.debugDescription)")
         setUp.tap()
-        let workspaces = app.tabBars.buttons["Workspaces"]
-        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: workspaces)
-        wait(for: [selected], timeout: 10)
+        XCTAssertTrue(waitForSelectedTab(app, "Workspaces", timeout: 10), "Set Up selects the Workspaces tab; \(geometry(app))")
         pause(1)
         attach(app, "chief-no-mac-set-up-workspaces")
     }
@@ -149,12 +155,17 @@ final class ChiefTabUITests: XCTestCase {
         let name = app.buttons["conversation.header.name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5), "the header's name\n\(app.debugDescription)")
         XCTAssertEqual(name.label, "Chief", "the header names Chief before Chief answers")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let gap = notice.frame.minY - name.frame.maxY
+            XCTAssertLessThan(gap, 36, "The toast should sit directly below Chief")
+            XCTAssertGreaterThan(notice.frame.minY, name.frame.midY, "The toast should clear the name")
+        }
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
-        // The plain circle puts its glyph's button 2 pt in from the circle, at the same margin as the "…" circle.
-        XCTAssertEqual(teams.frame.minX - 2, app.frame.width - more.frame.maxX, accuracy: 0.75,
-                       "the Teams circle is the plain one (\(teams.frame), \(more.frame))")
+        // Both are the navigation bar's items (the system bar carries them, so a push morphs them), on
+        // the bar's side margins.
+        assertHeaderCirclesSitOnTheirMargins(app, leading: teams.frame, trailing: more.frame)
         assertMessageBoxClearsTheTabBar(app)
     }
 
@@ -168,10 +179,47 @@ final class ChiefTabUITests: XCTestCase {
                       "the empty Chief's message box\n\(app.debugDescription)")
         pause(3)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard nobody asked for\n\(app.debugDescription)")
-        XCTAssertTrue(app.tabBars.firstMatch.buttons["Workspaces"].isHittable, "the tab bar stays usable")
+        XCTAssertTrue(tabElement(app, "Workspaces").isHittable, "the tab bar stays usable; \(geometry(app))")
         XCTAssertEqual(app.buttons["conversation.header.name"].firstMatch.label, "Chief", "the header names Chief")
         attach(app, "chief-empty")
         assertMessageBoxClearsTheTabBar(app)
+    }
+
+    // MARK: The message box on every display
+
+    /// Chief's message box is on screen wherever the system puts the tab bar: inside the window,
+    /// hittable, and clear of the bar. On iPhone Duo's cover display the bar is a side bar whose
+    /// frame starts at the window's top; the root took it for a bottom bar and lifted the message
+    /// box above the window's top edge, off screen (2026-12-06).
+    @MainActor
+    func testMessageBoxIsOnScreenOverAnyTabBar() {
+        let app = launch(["-cmux-mobile-demo", "chief-open"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 30),
+                      "the Chief tab's root\n\(app.debugDescription)")
+        pause(2)
+        attach(app, "chief-message-box-on-screen")
+        attachGeometry(app, "chief-message-box-geometry")
+        assertMessageBoxIsOnScreen(app)
+    }
+
+    /// The same once the person turns the device: a phone keeps Chief in portrait, a display in the
+    /// wide layout (iPhone Duo's inner display) turns, and either way the message box stays on
+    /// screen and clear of the bar.
+    @MainActor
+    func testMessageBoxIsOnScreenTurned() {
+        let app = launch(["-cmux-mobile-demo", "chief-open"])
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 30),
+                      "the Chief tab's root\n\(app.debugDescription)")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
+        attach(app, "chief-message-box-turned")
+        attachGeometry(app, "chief-message-box-turned-geometry")
+        assertMessageBoxIsOnScreen(app)
     }
 
     // MARK: The "…" menu
@@ -268,20 +316,154 @@ final class ChiefTabUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// The root's message box rests above the floating tab bar, not under its glass.
+    /// The root's message box rests clear of the floating tab bar, not under its glass: above a bar
+    /// along the bottom edge (every iPhone), beside a side bar (iPhone Duo's displays).
     @MainActor
     private func assertMessageBoxClearsTheTabBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let plus = app.buttons["conversation.composer.plus"].firstMatch
-        let bar = app.tabBars.firstMatch
-        XCTAssertTrue(plus.exists && bar.exists, "the message box and the tab bar\n\(app.debugDescription)", file: file, line: line)
+        guard plus.exists, let bar = app.rootTabBar() else {
+            XCTFail("the message box and the tab bar; \(geometry(app))\n\(app.debugDescription)", file: file, line: line)
+            return
+        }
+        let buttons = bar.buttons.filter(\.exists).map(\.frame)
+        guard bar.frame.width >= bar.frame.height else {
+            // A side bar: no control of the message box under the bar or its buttons.
+            let glass = buttons.reduce(bar.frame) { $0.union($1) }
+            let field = app.textViews["conversation.composer.text"].firstMatch
+            for (name, control) in [("the + button", plus), ("the message field", field)] {
+                XCTAssertFalse(control.frame.intersects(glass),
+                               "\(name) (\(control.frame)) is clear of the side tab bar (\(glass)); \(geometry(app))",
+                               file: file, line: line)
+            }
+            return
+        }
+        if bar.frame.midY < app.windows.firstMatch.frame.midY {
+            // A floating iPad bar sits above the conversation, including its header.
+            let glass = buttons.reduce(bar.frame) { $0.union($1) }
+            let teams = app.buttons["chief.teams"].firstMatch
+            XCTAssertGreaterThanOrEqual(plus.frame.minY, glass.maxY, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(teams.frame.midY, glass.maxY, file: file, line: line)
+            return
+        }
         // The bar's own frame holds its glass; its buttons sit inside it.
-        let buttonsTop = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame.minY).min() ?? bar.frame.minY
+        let buttonsTop = buttons.map(\.minY).min() ?? bar.frame.minY
         let tabTop = bar.frame.height > 20 ? min(bar.frame.minY, buttonsTop) : buttonsTop
         let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
         let measured = probe.exists ? (probe.value as? String ?? "-") : "no probe"
         XCTAssertLessThanOrEqual(plus.frame.maxY, tabTop - 4,
                                  "the message box (\(plus.frame)) rests above the tab bar (\(bar.frame), buttons from \(buttonsTop)); "
                                  + "the root measured \(measured)", file: file, line: line)
+    }
+
+    /// The root's message box is on screen: its field and + button inside the window and
+    /// hittable, and clear of the tab bar.
+    @MainActor
+    private func assertMessageBoxIsOnScreen(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        for (name, control) in [("the message field", app.textViews["conversation.composer.text"].firstMatch),
+                                ("the + button", app.buttons["conversation.composer.plus"].firstMatch)] {
+            XCTAssertTrue(control.waitForExistence(timeout: 10), "\(name)\n\(app.debugDescription)", file: file, line: line)
+            XCTAssertTrue(!control.frame.isEmpty && window.insetBy(dx: -0.5, dy: -0.5).contains(control.frame),
+                          "\(name) (\(control.frame)) lies inside the window (\(window)); \(geometry(app))", file: file, line: line)
+            XCTAssertTrue(control.isHittable, "\(name) takes a tap; \(geometry(app))", file: file, line: line)
+        }
+        assertMessageBoxClearsTheTabBar(app, file: file, line: line)
+    }
+
+    // MARK: The root tab bar, along the bottom or down a side
+
+    /// The root tab bar once it is drawn with its buttons, or nil after `timeout`.
+    @MainActor
+    private func waitForRootTabBar(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIApplication.RootTabBar? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let bar = app.rootTabBar(), !bar.buttons.isEmpty { return bar }
+            pause(0.25)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Whether the root tab bar's `label` button is the selected one within `timeout`.
+    @MainActor
+    private func waitForSelectedTab(_ app: XCUIApplication, _ label: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if app.rootTabBar()?.button(label)?.isSelected == true { return true }
+            pause(0.25)
+        } while Date() < deadline
+        return false
+    }
+
+    /// The root tab bar's `label` button, on a bar along the bottom or a side bar.
+    @MainActor
+    private func tabElement(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        app.rootTabBar()?.button(label) ?? app.tabBars.buttons[label].firstMatch
+    }
+
+    // MARK: The header's circles
+
+    /// The header's two circles sit on its side margins, as a navigation bar's items do: the side
+    /// with the smaller safe inset shows the plain margin, and the other side sits on
+    /// that margin or its own safe inset, whichever is wider. iPhone Duo's side bar is an 84 pt safe
+    /// inset on the trailing side, so there the "\u{2026}" circle sits 84 pt in and the Teams circle on
+    /// the plain margin; an iPhone in portrait has the same margin on both sides.
+    @MainActor
+    private func assertHeaderCirclesSitOnTheirMargins(_ app: XCUIApplication, leading: CGRect, trailing: CGRect,
+                                                      file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        let leadingMargin = leading.minX - window.minX, trailingMargin = window.maxX - trailing.maxX
+        let safe = rootSideInsets(app) ?? (left: 0, right: 0)
+        let (plain, other, otherSafe) = safe.left <= safe.right
+            ? (leadingMargin, trailingMargin, safe.right) : (trailingMargin, leadingMargin, safe.left)
+        let frames = "Teams \(leading), \u{2026} \(trailing), window \(window), safe \(safe)"
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // The system reports a 36 pt item inside the glass on iPad mini. Its edge is at
+            // 14 pt, but the symbol is centered 32 pt in, just like the Workspaces toolbar.
+            let left = leading.midX - window.minX
+            let right = window.maxX - trailing.midX
+            XCTAssertGreaterThanOrEqual(min(left, right), 32, frames, file: file, line: line)
+            XCTAssertEqual(leading.midY, trailing.midY, accuracy: 0.75, frames, file: file, line: line)
+        } else {
+            XCTAssertGreaterThanOrEqual(plain, 16, "the plain margin is never under 16 pt (\(frames))", file: file, line: line)
+        }
+        XCTAssertEqual(other, max(plain, otherSafe), accuracy: 0.75,
+                       "the other circle sits on the plain margin or its side's safe inset (\(frames))", file: file, line: line)
+    }
+
+    /// The root's left and right safe insets, as the root's probe measured them
+    /// (`chief.root.tabBarClearance`, "safe=top,left,bottom,right").
+    @MainActor
+    private func rootSideInsets(_ app: XCUIApplication) -> (left: CGFloat, right: CGFloat)? {
+        let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
+        guard probe.exists, let value = probe.value as? String, let start = value.range(of: "safe=") else { return nil }
+        let numbers = value[start.upperBound...].prefix { $0 != " " }.split(separator: ",").compactMap { Double($0) }
+        guard numbers.count == 4 else { return nil }
+        return (left: CGFloat(numbers[1]), right: CGFloat(numbers[3]))
+    }
+
+    /// What the root and the shell measured, and the frames a test judges, in one line.
+    @MainActor
+    private func geometry(_ app: XCUIApplication) -> String {
+        let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
+        let shell = app.descendants(matching: .any)["shell.tabbar.probe"].firstMatch
+        let bar = app.rootTabBar()
+        let buttons = bar?.buttons.filter(\.exists).map { "\($0.label)=\($0.frame)" } ?? []
+        let field = app.textViews["conversation.composer.text"].firstMatch
+        let plus = app.buttons["conversation.composer.plus"].firstMatch
+        return "window=\(app.windows.firstMatch.frame) "
+            + "root=[\(probe.exists ? (probe.value as? String ?? "-") : "no probe")] "
+            + "shell=[\(shell.exists ? (shell.value as? String ?? "-") : "no probe")] "
+            + "tabBar=\(bar.map { "\($0.frame)" } ?? "none") buttons=\(buttons) "
+            + "field=\(field.exists ? "\(field.frame)" : "none") plus=\(plus.exists ? "\(plus.frame)" : "none") "
+            + "device=\(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "-")"
+    }
+
+    @MainActor
+    private func attachGeometry(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(string: geometry(app))
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor

@@ -145,13 +145,13 @@ pub use results::TerminalCloseResult;
 pub use results::TerminalMoveResult;
 pub use results::TerminalPlacementResult;
 use results::TerminalReservationRequest;
-pub use results::TerminalResolution;
 use results::TreeCloseTarget;
 use results::WorkspaceMutationAuthority;
 pub use results::WorkspaceMutationResult;
 pub use results::WorkspacePlacement;
 use results::terminal_env_field;
 pub(crate) use results::validate_terminal_env;
+pub use results::{TabTerminal, TerminalResolution};
 mod guards;
 use guards::CLIENT_FOCUS_MEMORY_LIMIT;
 use guards::ClientFocusRecord;
@@ -837,7 +837,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)

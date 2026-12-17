@@ -84,8 +84,6 @@ UNGUARDED_JOBS: dict[tuple[str, str], str] = {
 
 # Label-triggered workflows that may run on any label, and why.
 REACTS: dict[str, str] = {
-    "classic-frozen-guard.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
-    "passing, and only the classic-migration label it judges may let a frozen change through",
     "language-boundaries.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
     "passing, and only the leo-approved-port label it judges may let a port through",
     "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
@@ -196,8 +194,9 @@ def top_level_and_terms(condition: str) -> list[str]:
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
-# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
-NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule', 'check_run', 'check_suite',
+# 'workflow_run') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule|check_run|check_suite|workflow_run)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 

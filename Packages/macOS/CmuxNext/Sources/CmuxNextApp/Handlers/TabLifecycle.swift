@@ -24,7 +24,7 @@ enum TabLifecycle {
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.markAction() } // `debug.new_terminal_trace`
         #endif
-        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
+        let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
@@ -59,7 +59,7 @@ enum TabLifecycle {
             // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
-            let spawn = SpawnOptions(cwd: chatStart, size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+            let spawn = SpawnOptions(cwd: chatStart ?? NewTerminalStart.fallbackFolder(in: pane, on: ctx.services.daemon(for: pane)), size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
             if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
@@ -72,10 +72,10 @@ enum TabLifecycle {
                                    placementOwner: homePlacement, then: placed)
             return
         }
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        let daemon = ctx.services.daemon(for: pane), store = daemon.store
+        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon), size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
-        let daemon = ctx.services.daemon(for: pane), store = daemon.store
         let closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
         ctx.send("new-tab") { connection in
             let target = try await store.daemonTarget(handle)
@@ -237,7 +237,7 @@ enum TabLifecycle {
         if case .explicit(let id) = profileRequest, !ctx.services.browserProfiles.isKnown(id) {
             return ctx.refuse(MiscHandlerStrings.unknownBrowserProfile(id))
         }
-        guard let invoked = ctx.daemonPane(invocation), !CloudFrontedChats.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
+        guard let invoked = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.browser, pane: invoked, invocation: invocation, namesPlace: plan.engine == BrowserEngineTag.webkit.rawValue, url: url, services: ctx.services) else { return }
         let engine = plan.engine
         if openBrowserFromDock(ctx, invocation, pane: invoked, url: url, engine: engine, profile: profileRequest) { return }
         // From the docked agent chat, a tab in the strip (ChatColumnPlacement); the header's Preview as an agent's. A lone chat's New Browser Tab (Shift-Cmd-L, menus, palette) stays a tab in its pane, never docks (#49625).

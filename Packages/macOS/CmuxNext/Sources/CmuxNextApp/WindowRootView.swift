@@ -21,7 +21,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     private var mainPaneObservation: OwnedTask?
     let cornerFlush = CornerFlushChrome(frame: .zero)
     let sidebar: SidebarContainerView
-    var contentAreaMotionRoots = NSHashTable<LayoutRootView>.weakObjects()
+    let contentMotion = ContentAreaMotion()
     var sidebarSide: SidebarSide = .left { didSet { if sidebarSide != oldValue { applySidebarSide() } } }
     var sidePins: [SidebarSide: [NSLayoutConstraint]] = [:]
     private var placementObservation: OwnedTask?
@@ -116,7 +116,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
                                            DesignSettings.shared.titlebarButtons == .hover ? 1 : 0,
                                            DesignSettings.shared.sidebarSections.hidesControlsUntilHover ? 1 : 0,
                                            DesignSettings.shared.sidebarSections.floatOnHover ? 1 : 0,
-                                           DesignSettings.shared.tabBarPosition == .bottom ? 1 : 0] }) {
+                                           DesignSettings.shared.tabBarPosition == .bottom ? 1 : 0, OmnibarPlacement.current == .compact ? 1 : 0] }) {
                 self?.applyTokens()
                 self.map { $0.applyTitlebarButtonsMode(); TitlebarBandButton.relayoutAll(in: $0) } // a look's button gap and corner too
             }
@@ -181,9 +181,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Called from layout when the band's presence changed, so strips under
     /// the top row recompute their inset in the same layout pass.
     var onToolbarBandPresenceChange: (() -> Void)?
-    /// The toolbar band at its fully open width in window coordinates, at the last layout
-    /// (`titlebarAccessoryReserve`): where a hover opens it to, also while it is closed.
-    var toolbarBandReserve: CGRect?
+    /// The toolbar band at its widest in window coordinates, at the last layout (`titlebarAccessoryReserve`): where a
+    /// hover opens it to, also while it is closed (`TitlebarBandTrail.reach`).
+    var toolbarBandReserve: CGRect? { didSet { if toolbarBandReserve != oldValue { onToolbarBandPresenceChange?() } } } // the address field's layout changed: what keeps clear places again
     /// The main pane card moved or resized (every frame of a sidebar slide, its last included).
     var onMainPaneMove: (() -> Void)?
 
@@ -231,24 +231,24 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             (window as? ShellWindow)?.noteTrafficLights(lights)
             let local = convert(lights, from: nil)
             // One ink gap before the toggle's glyph and between glyphs (`TopRowSpacing.glyphGap`).
-            (lightsMaxX, lead) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk))
-            midY = WindowTitlebar.topRowLine(in: window).map { bounds.maxY - $0.centerY } ?? local.midY
+            (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
         }
-        let presence = toolbarBandPresence
+        if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
+        let presence = toolbarBandPresence, trail = OmnibarPlacement.bandTrailPresence(band: presence, sidebar: sidebar.onScreenShare)
         let bandHeight = TopRowSpacing.buttonSide
         let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,
                               width: toolbarBand.slots().width, height: bandHeight)
-        let presenceChanged = toolbarBand.presence != presence
-        toolbarBand.presence = presence
+        let presenceChanged = toolbarBand.presence != presence || toolbarBand.trail.presence != trail
+        (toolbarBand.presence, toolbarBand.trail.presence, toolbarBand.trail.showsWithSidebar) = (presence, trail, OmnibarPlacement.current == .compact)
         let targetScale = PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor)
         toolbarBand.frame = WindowTitlebar.alignedFrame(CGRect(x: lightsMaxX + lead * presence, y: fullBand.minY,
-                                                              width: fullBand.width * presence, height: bandHeight),
+                                                              width: toolbarBand.trail.bandWidth(toolbarBand.slots(), band: presence), height: bandHeight),
                                                        scale: targetScale)
         // A right sidebar's header is clear of the traffic lights and the band.
         // The reserve is the full band, so the header does not reflow while
         // the sidebar slides out.
         let alignedFullBand = WindowTitlebar.alignedFrame(fullBand, scale: targetScale), fullBandMaxX = alignedFullBand.maxX
-        toolbarBandReserve = convert(alignedFullBand, to: nil)
+        toolbarBandReserve = convert(alignedFullBand.divided(atDistance: TitlebarBandTrail.reach(toolbarBand.slots(), sidebarHidden: sidebarHidden), from: .minXEdge).slice, to: nil)
         let (left, bandEdge) = (sidebarSide == .left, convert(toolbarBand.frame, to: nil).maxX + Metrics.space2) // the band's edge as it closes up
         sidebar.sidebarView.followToolbarBand(windowControls: left, reserve: left ? fullBandMaxX + Metrics.space2 : Metrics.space3, edgeInWindow: left ? bandEdge : nil)
         if presenceChanged { onToolbarBandPresenceChange?() }
@@ -269,9 +269,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
-    /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
-    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    /// A workspace's view is about to hide while still on screen (`AgentPanePictures.willHide`, #56159).
     var willHideWorkspace: ((NSView) -> Void)?
+    var keepsVisible: ((NSView) -> Bool)? // views staying on screen in a dock/stage must not be withdrawn (#74660)
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -301,7 +301,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             // stays (no detach of its panes).
             paintHold.end()
             if !holds {
-                for case let old? in [previous, outgoing] where old !== view { withdraw(old) }
+                for case let old? in [previous, outgoing] where old !== view && keepsVisible?(old) != true { withdraw(old) }
             }
         }
         (view as? any RevealPreparable)?.prepareForReveal(targetRect: frame, scale: targetScale)
@@ -319,15 +319,17 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let paneCards = (view as? WorkspaceContentView)?.layoutView as? any PaneCardSource
         if holds, let outgoing {
             paintHold.begin(outgoing: outgoing, incoming: view, in: contentHost, release: { [weak self] outgoing in
-                guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
+                guard let self, outgoing.superview === contentHost, outgoing !== content, keepsVisible?(outgoing) != true else { return }
                 withdraw(outgoing)
             }, ended: { [weak self, weak view] in
                 // The shade cuts out the panes on screen: the incoming workspace's once it shows.
                 guard let self, let view, view === content else { return }
                 mainPaneShade.paneCards = paneCards
+                cornerFlush.paneCards = paneCards
             })
         } else {
             mainPaneShade.paneCards = paneCards
+            cornerFlush.paneCards = paneCards
         }
         // A workspace's theme scope inherits this window's room theme.
         view.reparentRootedThemeScope()

@@ -74,7 +74,7 @@ STRING_TABLE_SUFFIX = ".xcstrings"
 # Not UI a person sees: tests, galleries, previews, fixtures, mocks, experiments, generated tables.
 SKIP = re.compile(
     r"(^|/)(test|tests|\w*Tests|__tests__|fixtures|Fixtures|Preview Content|gallery|Gallery|prototypes?|backend|"
-    r"scripts)/"
+    r"scripts|verify)/"
     r"|\.(test|spec|gallery|stories|fixtures?|experiment|bench|generated)\.(ts|tsx|swift)$"
     r"|(Tests?|Previews?|Gallery\w*|Fixtures?|Tunables|Stress\w*|Debug\w*)\.swift$"
     r"|(^|/)(Mock|mock|Debug)\w*\.(ts|tsx|swift)$|[Ff]ixtures?\.(ts|tsx|swift)$|Fixture\w*\.(ts|tsx|swift)$"
@@ -147,6 +147,9 @@ BOUND_COPIES: tuple[tuple[str, str, int], ...] = (
      r"connectionQuiet: Duration = \.milliseconds\(([0-9_]+)\)", 1),
     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
      r"threshold: Duration = \.seconds\(([0-9_]+)\)", 1000),
+    # How long a conversation read the person waits on (a video to play) retries before it says it failed.
+    ("Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRetry.swift",
+     r"bound: Duration = \.milliseconds\(([0-9_]+)\)", 1),
 )
 
 # A person action on the same unit.
@@ -254,8 +257,9 @@ class Tree:
         except (OSError, subprocess.CalledProcessError):
             names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
                      if p.is_file()]
-        self.missing = sorted(n for n in names if not (self.root / n).exists())
-        return sorted(n for n in names if (self.root / n).is_file())
+        checked = [n for n in names if is_checked_file(n)]
+        self.missing = sorted(n for n in checked if not (self.root / n).exists())
+        return sorted(n for n in checked if (self.root / n).is_file())
 
     def read(self, path: str) -> str:
         return (self.root / path).read_text(encoding="utf-8", errors="replace")
@@ -266,6 +270,15 @@ def surface_of(path: str) -> str | None:
         if path.startswith(prefix):
             return name
     return None
+
+
+def is_checked_file(path: str) -> bool:
+    """Whether this check reads PATH: a string table or a non-skipped UI source file under SURFACES."""
+    if surface_of(path) is None:
+        return False
+    if path.endswith(STRING_TABLE_SUFFIX):
+        return True
+    return path.endswith(SOURCE_SUFFIXES) and not SKIP.search(path)
 
 
 def policy_bound_ms(tree: Tree) -> int:

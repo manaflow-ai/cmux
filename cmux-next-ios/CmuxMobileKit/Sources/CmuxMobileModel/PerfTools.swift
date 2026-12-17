@@ -44,14 +44,21 @@ public final class PerfTools {
         /// (the real daemon's 64 KiB pages hold about 14 rows; a relay answers one in tens of ms).
         public var pageRows = 14
         public var pageDelay = 0.02
-        /// How the bench scrolls (`autoScroll`): `skim`, a reader's pace with rests, or `hard`,
-        /// flings at a finger's fastest with turns mid-flight and slow crawls across page starts.
+        /// How the bench scrolls (`autoScroll`): `skim`, a reader's pace with rests; `hard`,
+        /// flings at a finger's fastest with turns mid-flight and slow crawls across page starts;
+        /// or `knob`, as a finger dragging the list's scroll indicator through the whole list.
         public var scrollStyle = "skim"
         /// The list shows every workspace at once for the run, as it did before it showed them a
         /// page at a time (`WorkspacesListPages`): the two compared on one build.
         public var wholeList = false
         /// Tabs a workspace of the fake Mac: 1, or 4 over two panes (the usual shape of one in use).
         public var tabs = 1
+        /// Rows of the bench's Mac the list is asked to reveal, by the number in their title, one
+        /// every `revealEvery` seconds from the start: Reveal in Workspaces List, as a workspace's
+        /// tab menu asks for it (`AppStore.requestReveal`), so a row far outside the pages the list
+        /// holds can be asked for on an iPhone, where the list is under the workspace's page.
+        public var reveals: [Int] = []
+        public static let revealEvery: Double = 10
 
         public init(id: String, title: String, rows: Int, agents: Int, titleHz: Double = 3, addEvery: Double = 2,
                     closeEvery: Double = 0, moveEvery: Double = 0, burst: Int = 0, autoScroll: Bool = false, seconds: Double = 0) {
@@ -112,6 +119,11 @@ public final class PerfTools {
             onLink(pending.host, pending.query)
         }
     }
+    /// The monitor's recording as one JSON document (what the dashboard's first read gets: ten
+    /// minutes of samples, the events, and every cause of a held main thread with its stack),
+    /// for Settings' Share row: a phone hands it over as a file, with no browser open on a Mac
+    /// beside it. Nil while the monitor is off. Set by CmuxMobileShell at launch.
+    @ObservationIgnored public var onRecording: (@MainActor () -> Data?)?
     /// A link that opened the app: it waits for the shell.
     @ObservationIgnored private var pending: (host: String, query: [String: String])?
 
@@ -123,6 +135,17 @@ public final class PerfTools {
     public func setMonitoring(_ on: Bool) { onMonitoring?(on) }
     public func start(_ load: Load) { onStart?(load) }
     public func stop() { onStop?() }
+    public func recording() -> Data? { onRecording?() }
+
+    /// The shared recording's file name: when it was taken, to the second, so one is told from
+    /// the next and can be put beside a screen recording of the same minute.
+    public nonisolated static func recordingFileName(at date: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return String(format: "cmux-performance-%04d%02d%02d-%02d%02d%02d.json", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0,
+                      parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+    }
     public func open(host: String, query: [String: String]) {
         if let onLink { onLink(host, query) } else { pending = (host, query) }
     }

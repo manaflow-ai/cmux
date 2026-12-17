@@ -69,9 +69,9 @@ final class PagedListStressUITests: XCTestCase {
         // Any row: under a flood or inserts the first row read can already be off screen.
         XCTAssertTrue(lab.list.cells.firstMatch.waitForExistence(timeout: 20), "\(name): no rows")
         let gestures = speed == .slow ? 14 : 12
-        for _ in 0..<gestures { lab.scroll(towardOlder: true, direction: direction, speed: speed) }
+        lab.scroll(towardOlder: true, direction: direction, speed: speed, repetitions: gestures)
         lab.attach("\(name)-deep")
-        for _ in 0..<(gestures / 2) { lab.scroll(towardOlder: false, direction: direction, speed: speed) }
+        lab.scroll(towardOlder: false, direction: direction, speed: speed, repetitions: gestures / 2)
         lab.settle(lab.list.cells.firstMatch)
         lab.attach("\(name)-back")
         let reading = lab.reading

@@ -150,7 +150,7 @@ public struct DaemonLauncher: Sendable {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
         DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
-        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory)
+        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           rememberedSocket: socketMemory.socket(session: session).flatMap {
                                               DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
@@ -163,14 +163,14 @@ public struct DaemonLauncher: Sendable {
         // shell integration keeps the bundled `cmux` first (cmux-tui `cli_path`).
         let cli = bundle.resourceURL.map { BundledCLIEnvironment(binDirectory: $0.path + "/bin", pathIntegration: nil) }
         let environment = appEnvironment(cache: .shared, base: processEnvironment, overrides: overrides, cli: cli)
-        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its
-        // terminals' Files and Folders checks are one identity's for every DEV build.
-        // The helper check reads the disk, so it runs with the ensure, not here.
+        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its terminals' Files and Folders
+        // checks are one identity's for every DEV build. The helper check reads the disk, so it runs with the ensure, not here.
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
         var launcher = DaemonLauncher(configuration: configuration, environment: {
             let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
                                                         processEnvironment: processEnvironment)
                 .merging(daemonEnvironment) { _, given in given }
+                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: processEnvironment)) { given, _ in given }
             return await environment().merging(ownerEnvironment) { _, owner in owner }
         })
         launcher.health = health
@@ -496,13 +496,9 @@ public struct DaemonLauncher: Sendable {
         return parsed
     }
 
-    /// Starts capturing the login environment now, so the first terminals
-    /// have it as early as possible and the next launch remembers it. Call
-    /// at the top of `main`; the capture runs off the main thread.
-    public static func prewarmLoginEnvironment() {
-        // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
-        Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() }
-    }
+    /// Prewarms login env in `main` if uncached, and refreshes it at utility priority after launch settles.
+    public static func prewarmLoginEnvironment() { Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() } } // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
+    public static func refreshLoginEnvironment() { Task.detached(priority: .utility) { await LoginEnvironmentCache.shared.refresh() } } // task-owner: one-shot background refresh of the process-lifetime login-env cache; ends with the capture's own timeout.
 
     static func parseEnsure(_ result: ProcessResult) throws -> EnsureResult {
         // The JSON object is the last non-empty stdout line.
@@ -553,16 +549,6 @@ public struct DaemonLauncher: Sendable {
         }
     }
 
-    /// Asks the running owner to exit (version handoff), then ensures a new
-    /// one from this binary. PTY hosts survive and are adopted. An owner with
-    /// `daemon-takeover-v1` is taken over warm instead, with no stop.
-    public func restartDaemon(identity: DaemonIdentity, using connection: DaemonConnection) async throws -> EnsureResult {
-        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
-            return try await ensure(takingOverFrom: identity)
-        }
-        _ = try await connection.request(ShutdownDaemonRequest(pid: identity.pid, generation: identity.generation))
-        return try await ensure()
-    }
 }
 
 /// A remembered socket path that is handed out once.

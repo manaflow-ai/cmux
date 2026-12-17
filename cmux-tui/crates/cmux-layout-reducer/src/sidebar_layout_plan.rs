@@ -653,6 +653,20 @@ pub fn retired_item_ops(document: &Document) -> Vec<Op> {
         .collect()
 }
 
+/// One removal per item, in any section, whose ref names one of `home_refs`: the home workspaces (`kind` "home",
+/// and a window's own Home) as workspace refs. The Chief item stands for them and they are never rows; with the
+/// Chief taken off the sidebar one listed as an unremovable "home" row (Leo 2026-12-10), and pinning it or moving it
+/// into a section stored it in the layout. The app runs this once per Mac on launch.
+pub fn stray_home_item_ops(document: &Document, home_refs: &[ItemRef]) -> Vec<Op> {
+    document
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter(|item| home_refs.iter().any(|home| home.same(&item.reference)))
+        .map(|item| remove(&item.id))
+        .collect()
+}
+
 /// Every migration in order (sections, then app refs, then retired items),
 /// as one op list that applies to `document`. The All chats section is no
 /// longer offered (cx-n0i9), so no migration adds it.
@@ -756,6 +770,10 @@ pub enum Request {
     Migrate {
         document: Document,
     },
+    StrayHomeItems {
+        document: Document,
+        home_refs: Vec<ItemRef>,
+    },
 }
 
 /// `{"op": ...}` (absent: nothing to do), `{"ops": [...]}` or `{"index": n}`.
@@ -810,6 +828,9 @@ pub fn respond(request: &Request) -> Reply {
             op(app_section_move_op(id, region, before.as_deref(), shown, document))
         }
         Request::Migrate { document } => ops(layout_migration_ops(document)),
+        Request::StrayHomeItems { document, home_refs } => {
+            ops(stray_home_item_ops(document, home_refs))
+        }
     }
 }
 

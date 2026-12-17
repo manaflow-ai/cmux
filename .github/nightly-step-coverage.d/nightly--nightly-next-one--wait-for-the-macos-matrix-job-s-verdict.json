@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Wait for the macOS matrix job's verdict",
+  "nightly_only": "waits for this run's macos-matrix-nightly job, which launches the final notarized DMG in a VM of each supported macOS on the VM host, and fails closed on anything but its pass; only a release run has a DMG (tests/test_ci_macos_matrix_gate.py runs the wait on fixtures)"
+}

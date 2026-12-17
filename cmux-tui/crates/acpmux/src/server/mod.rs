@@ -31,8 +31,8 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
-mod account_sign_in;
-mod accounts;
+pub(crate) mod account_sign_in;
+pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
@@ -44,10 +44,9 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
+mod artifacts;
 #[cfg(test)]
 mod attach_latency_bench;
-mod auto_gate;
-mod autocloud_enroll;
 pub(crate) mod bg_rearm;
 mod bg_tasks;
 pub(crate) mod browser_workspaces;
@@ -61,10 +60,12 @@ pub mod carrier;
 mod change_kind;
 /// Agent byte channels (design A1, RFD 0164 B9).
 pub(crate) mod channels;
-mod chat_place;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
+#[cfg(test)]
+#[path = "chat_window_supersede_tests.rs"]
+mod chat_window_supersede_tests;
 mod chat_windows;
 #[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
@@ -80,7 +81,6 @@ pub(crate) mod computer_use_relay;
 pub mod conn_auth;
 pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
-mod prompt_carry;
 mod connection_loop;
 #[cfg(test)]
 #[path = "connection_token_tests.rs"]
@@ -99,6 +99,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod prompt_carry;
 mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
@@ -117,8 +118,8 @@ mod forum;
 mod github_lane;
 mod github_prs;
 mod github_write;
-mod github_write_leaks;
-mod github_write_pr_target;
+pub(crate) mod github_write_leaks;
+pub(crate) mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
@@ -145,6 +146,9 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
 #[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
@@ -196,7 +200,7 @@ mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
-pub mod peer_auth;
+pub use crate::peer_auth;
 mod peer_demand_wait;
 mod peer_forward;
 mod peer_presence;
@@ -227,6 +231,7 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;
@@ -283,6 +288,7 @@ pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
 mod team_settings;
+mod transport;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
@@ -475,24 +481,6 @@ impl MessageNoticeBook {
     }
 }
 
-/// Only the local byte stream can switch from JSON-RPC to a pipe on its first line.
-enum Transport {
-    Messages,
-    LocalStream {
-        /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
-        provisioner: bool,
-        /// What a take-over needs to capture this connection (`conn_capture.rs`).
-        movable: Option<Arc<conn_handover::Movable>>,
-    },
-}
-
-impl Transport {
-    /// The verified root peer of a Cloud VM's non-root daemon (`daemon/provision.rs`).
-    fn provisioner(&self) -> bool {
-        matches!(self, Transport::LocalStream { provisioner: true, .. })
-    }
-}
-
 pub struct Conn {
     /// The owner of this connection's own tasks (each request it sent, a reply waiting for room),
     /// a child of the hub's scope. A request a client sent before it hung up still runs to its
@@ -572,13 +560,8 @@ pub struct Conn {
     /// Changed under `subs`' lock, so the show that ends it (`view.rs`) sends one `_acpmux/lagged`
     /// with `watch: true` that covers every row left out, and the page reads the list again.
     rows_left_out: AtomicU64,
-    /// Page-level hidden flag set by `_acpmux/view` notifications (e.g. a hidden or frozen tab
-    /// before attaching a session, or a hidden New Tab page).
-    page_hidden: AtomicBool,
-    /// Non-zero (`list_seq + 1`) while other chats' list updates are paused because this page is
-    /// hidden (`is_list_hidden_locked`): `interest` stops routing watch events and `outbound`
-    /// drops any in-flight list notices until the page shows again.
-    list_hidden_at: AtomicU64,
+    /// Whether the page is hidden, and what it is owed when it shows (`hidden_list.rs`).
+    hidden: hidden_list::Hidden,
     watch_inventory: StdMutex<bool>,
     /// The unix socket peer's audit token, read at accept (macOS); what
     /// `_acpmux/person_enroll` checks. None for WebSocket connections.
@@ -1178,11 +1161,9 @@ impl Conn {
                 if reply_to == Some(controls::METHOD) {
                     self.controls.reply(self, msg, line);
                 } else {
-                    self.out.lock().push_row(
-                        line,
-                        outbound::reply_lane(msg, reply_to, in_order),
-                        row,
-                    );
+                    let line = conn_capture::mark_status(&self.transport, reply_to, msg, line);
+                    let lane = outbound::reply_lane(msg, reply_to, in_order);
+                    self.out.lock().push_row(line, lane, row);
                 }
             }
             Err(bytes) => self.left_out_too_large(msg.method(), bytes),
@@ -1322,12 +1303,6 @@ impl Conn {
             _ => false,
         }
     }
-    /// This daemon's own chats this connection is attached to.
-    #[allow(dead_code)]
-    fn local_attached_ids(&self) -> Vec<String> {
-        let subs = self.subs.lock_or_recover();
-        subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
-    }
     pub(super) fn bind_mailbox_receipt(&self, receipt: SessionReceipt) {
         self.mailbox_bindings.lock_or_recover().insert(receipt.mux_session_id.clone(), receipt);
     }
@@ -1379,7 +1354,7 @@ use unix_bind::tighten_socket_dir;
 #[cfg(unix)]
 pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
-#[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
+#[cfg(all(unix, feature = "tailnet"))] // its one user is the tailnet ingress
 pub(crate) use crate::accept_errors::accept_ends_listener;
 pub(crate) use crate::accept_errors::accept_retry_delay;
 
@@ -2231,11 +2206,17 @@ fn origin_usage_key(origin: Origin) -> &'static str {
 }
 
 use connection_loop::serve_connection_from;
+use transport::Transport;
 
 use delivery::deliver;
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
+}
+
+/// Starts the watch that pushes sign-ins made outside cmux (`account_sign_in/watch.rs`).
+pub(crate) fn start_account_watch(hub: &Arc<Hub>) {
+    account_sign_in::watch::start(hub);
 }
 
 pub(crate) fn session_key(params: &Value) -> Result<&str, RpcError> {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { lintFile, lintTree, readJson, updateLock, CONTRACT_PATH, LOCK_PATH, type Lock, type RoleContract, type TreeRoleContract } from "../lint.ts"
 import { REPO_ROOT, TREES } from "../trees.ts"
@@ -15,6 +17,40 @@ const optionsFor = (root: string, base?: string) => ({
   lock: readJson<Lock>(join(root, LOCK_PATH)),
   contract: readJson<RoleContract>(join(root, CONTRACT_PATH)),
   ...(base ? { base } : {}),
+})
+
+it("release rails resolves a new tag's migration base in a depth-one checkout", () => {
+  const workflow = Bun.YAML.parse(readText(join(REPO_ROOT, ".github/workflows/release-rails.yml"))) as {
+    jobs: { rails: { steps: Array<{ name?: string; run?: string }> } }
+  }
+  const step = workflow.jobs.rails.steps.find(s => s.name?.startsWith("Migration lint"))?.run
+  if (!step) throw new Error("missing migration lint step")
+
+  const dir = mkdtempSync(join(tmpdir(), "rails-tag-"))
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim()
+    git("init", "-q", "-b", "feat-cmux-next")
+    const commit = (msg: string) => git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg, "--allow-empty")
+    commit("previous")
+    const previous = git("rev-parse", "HEAD")
+    commit("tagged")
+    git("tag", "v2.0.0")
+    commit("branch tip")
+    const tip = git("rev-parse", "HEAD")
+    git("clone", "-q", "--depth=1", "--branch=v2.0.0", "--single-branch", "file://" + dir, "checkout")
+
+    // Run the workflow's shell with a probe in place of the linter. Resolve the exact argument it receives.
+    const probe = 'bun() { [[ "$1" == lint.ts && "$2" == --base ]] && git rev-parse --verify "$3^{commit}"; }'
+    const resolve = (BASE: string) => execFileSync("bash", ["-ec", probe + "\n" + step], {
+      cwd: join(dir, "checkout"), env: { ...process.env, BASE }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim()
+    expect(resolve("0".repeat(40))).toBe(tip)
+    expect(resolve("")).toBe(tip)
+    expect(resolve(previous)).toBe(previous)
+    expect(() => resolve("f".repeat(40))).toThrow()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 describe("refused without a contract header (one fixture per rule)", () => {

@@ -10,9 +10,9 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
+import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
-import { NEXT_STEP } from "../conversation/turns";
+import { NEXT_STEP, DATE } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useLiveToolRow } from "../liveToolOutput";
@@ -150,6 +150,7 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef,
   intrinsicHeight,
   top,
+  compositedTop,
   rowWidth,
   expanded,
   observer,
@@ -227,6 +228,10 @@ export const RowFrame = React.memo(function RowFrame({
   setSizeRef: React.MutableRefObject<string>;
   intrinsicHeight: number | undefined;
   top: number;
+  /// Position this row with `top: 0; transform: translateY(...)` instead of `top` so downward travel
+  /// beneath growing streaming lines produces zero Chromium layout-shift (CLS) while keeping the row
+  /// attached directly beneath the row above it.
+  compositedTop?: boolean;
   rowWidth: number;
   expanded: boolean;
   observer: ResizeObserver | undefined;
@@ -373,6 +378,8 @@ export const RowFrame = React.memo(function RowFrame({
   // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
   const holdEntranceOnMount = useEffectEvent(() => {
     if (!entering || !ref.current) return undefined;
+    // An entrance WebKit never plays is finished, never left at opacity 0 (entranceClock.ts).
+    watchStalledEntrances(ref.current.ownerDocument);
     if (messageEntering)
       return row.kind === "user" && sendPopEnabled()
         ? holdEntranceForFirstFrame(ref.current, undefined, true)
@@ -480,11 +487,13 @@ export const RowFrame = React.memo(function RowFrame({
       // from the thread's padding edge, not where an unset one sat, so it adds the padding.
       // Large CSS numeric offsets lose fractional bits in WebKit. Keep the integer offset and
       // its subpixel remainder separate so animated row heights remain adjacent in long chats.
-      // The unread line's row takes no height and draws its mark over the gap under it
-      // (conversation/unread.css), so it reads the gap's length. A shelved row (shelvedRows.ts) holds
-      // its height hidden; any other settled row may hold its indexed height while the browser skips
-      // it (settledRowSkip.ts); with both off its style is exactly `{top, marginTop}`.
+      // The unread and date lines take no height and draw over the gap under them
+      // (conversation/unread.css, conversation/conversation.css), so they read the gap's length.
+      // A shelved row (shelvedRows.ts) holds its height hidden; any other settled row may hold its
+      // indexed height while the browser skips it (settledRowSkip.ts); with both off its style is
+      // exactly `{top, marginTop}`.
       data-shelved={shelved > 0 ? "true" : undefined}
+      data-date-edge={row.kind === DATE && top <= 0 && gapBelow <= 0 ? "top" : undefined}
       style={
         row.kind === SINCE_DIVIDER
           ? ({
@@ -492,9 +501,17 @@ export const RowFrame = React.memo(function RowFrame({
               marginTop: placedTop - integralTop,
               "--cv-since-gap": `${gapBelow}px`,
             } as React.CSSProperties)
-          : shelved > 0
-            ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
-            : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
+          : row.kind === DATE
+            ? ({
+                top: integralTop,
+                marginTop: placedTop - integralTop,
+                "--cv-date-gap": `${gapBelow}px`,
+              } as React.CSSProperties)
+            : shelved > 0
+              ? { top: integralTop, marginTop: placedTop - integralTop, height: shelved, contentVisibility: "hidden" }
+              : compositedTop
+                ? { top: 0, transform: `translateY(${placedTop}px)` }
+                : rowFrameStyle(integralTop, placedTop, intrinsicHeight)
       }
       onFocus={() => onFocus(row.id)}
     >
@@ -527,4 +544,4 @@ const speaker = (kind: string, t: Translate) =>
 
 /// The thread's top padding (styles.css `.acpmux-thread`): rows draw this far below their places
 /// (each row's `top` adds it), so the transcript ends this far past their total height.
-export const THREAD_TOP = 16;
+export const THREAD_TOP = 32;

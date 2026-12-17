@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 import CmuxNextIcons
@@ -32,7 +33,10 @@ import Testing
         let order = bar.badges.arrangedSubviews
         let egress = try #require(order.firstIndex { $0 === bar.egressButton })
         let annotate = try #require(order.firstIndex { $0 === bar.annotateButton })
-        #expect(egress + 1 == annotate)
+        // Next to it: only hidden badges between (the zoom badge shows at a zoom other than 100%).
+        let between = order.dropFirst(egress + 1).prefix(max(0, annotate - egress - 1))
+        #expect(egress < annotate && between.allSatisfy(\.isHidden),
+                "\(between.filter { !$0.isHidden }) between the egress switch (\(egress)) and Annotate Page (\(annotate))")
         #expect(AnnotatePageButton.spacing(after: bar.egressButton, in: bar.badges) == AnnotatePageButton.starSpacing)
         #expect(bar.egressButton.shownIcon == .cloud)
         #expect(bar.egressButton.accessibilityLabel() == "Loads from Cloud")
@@ -69,8 +73,27 @@ import Testing
         let menu = try #require(bar.egressButton.choicesMenu())
         #expect(menu.items.map(\.title) == ["Automatic: localhost from Cloud", "Every Site from Cloud", "Every Site from This Mac"])
         #expect(menu.items.map(\.state) == [.off, .on, .off])
+        // Each row runs its choice's action (check-menu-actions.py), not a selector of its own.
+        #expect(menu.items.map { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["browser.egress.automatic", "browser.egress.cloud", "browser.egress.local"])
         menu.performActionForItem(at: 0)
-        #expect(chosen == [.automatic])
+        menu.performActionForItem(at: 2)
+        #expect(chosen == [.automatic, .local])
+    }
+
+    /// cmux#76980: an SSH host is a computer like this Mac, in the switch and in its menu; a Cloud machine keeps the cloud.
+    @Test func anSSHHostDrawsAComputerNotTheCloud() throws {
+        let (chrome, window) = chrome(url: "https://example.com/")
+        defer { window.close() }
+        let bar = chrome.addressBar
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "macbook-pro-171", machineIsCloud: false))
+        #expect(bar.egressButton.shownIcon == .machineRemote)
+        let menu = try #require(bar.egressButton.choicesMenu())
+        #expect(menu.items.map(\.title) == ["Automatic: localhost from macbook-pro-171", "Every Site from macbook-pro-171", "Every Site from This Mac"])
+        #expect(menu.items.map { $0.image != nil } == [false, true, true])
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .local, leavesFromCloud: false, machineName: "macbook-pro-171", machineIsCloud: false))
+        #expect(bar.egressButton.shownIcon == .machineLocal)
+        bar.setEgressSwitch(BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"))
+        #expect(bar.egressButton.shownIcon == .cloud)
     }
 
     @Test func theTabStateDrivesTheSwitchForEachPage() {

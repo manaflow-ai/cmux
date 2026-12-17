@@ -213,10 +213,20 @@ pub enum Input {
         made: Option<crate::action_lifetime::Made>,
         /// It starts under the goal (goal.rs).
         goal: bool,
+        /// Its first prompt (view and task) and that prompt's id, kept until
+        /// its session shows it (`Brain::confirm_brief`).
+        brief: Option<crate::state::Brief>,
     },
     /// A subagent's first prompt (view and task) is sent: its inbox follows.
     SubagentPrompted {
         id: String,
+    },
+    /// The answer of a subagent's first prompt `prompt_id` was lost with its
+    /// acpmux link (`TurnSignal::Lost`): whether the prompt arrived is read
+    /// from its session, and it goes again if not (`Brain::brief_lost`).
+    SubagentPromptLost {
+        id: String,
+        prompt_id: String,
     },
     /// A subagent's task turn started at acpmux: `turn_started` after the
     /// echo of its task prompt `prompt_id` (`Spawner::forward_answer`).
@@ -602,6 +612,9 @@ pub enum Input {
     },
 }
 
+/// The harness the compactor runs on now (compactor_follow.rs).
+pub type CompactorHarness = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// What chief.engine.get / chief.engine.set ask the brain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
@@ -716,6 +729,11 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
+    /// when another non-brain harness exists: a turn on gemini, opencode,
+    /// antigravity, pi, etc. starts with it instead of falling back to the
+    /// Claude turn preset.
+    pub other_preset: Option<String>,
     /// The open-source brains (Hermes, OpenClaw; brain_home.rs): each brain harness's turn
     /// preset and whether it can run a turn. A turn engine.json puts on one that cannot runs on
     /// `harness` with a visible note.
@@ -954,8 +972,8 @@ pub struct Brain {
     length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
-    /// of the turn names them.
-    turn_landed: Vec<(String, String)>,
+    /// of the turn names them or their work (`wakes::Landed`).
+    turn_landed: Vec<(String, wakes::Landed)>,
     /// The words the turn posted (`send`, `reply`), to see whom it named.
     turn_posts: String,
     /// This turn was refused once for a landed report it had not told.
@@ -992,6 +1010,11 @@ pub struct Brain {
     /// Turn sessions that are not kept but still run moved work: followed
     /// until their background turn ends, then ended (`background.rs`).
     draining: Vec<background::Draining>,
+    /// The followed session (kept or draining) that runs a turn Claude Code
+    /// started on its own now (`background.rs`): `stop` ends that turn.
+    background_live: Option<String>,
+    /// That turn was ended by the Chief's `stop`: its end posts nothing.
+    background_stopped: Option<String>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1118,8 +1141,9 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
-    /// The harness the compactor runs on (`None` for the direct Messages API route).
-    compactor_harness: Option<String>,
+    /// The harness the compactor runs on now (`None` for the direct Messages API route): it
+    /// follows the turns' harness (compactor_follow.rs).
+    compactor_harness: Option<CompactorHarness>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1296,6 +1320,9 @@ impl Brain {
         let file = file.attach(chat.clone());
         let mut state = file.load();
         let acpmux = matches!(settings.engine, Engine::Acpmux);
+        // The kept turn session an update's handoff left: prompted again by the next turn
+        // when its shape still matches (`turns::KeptTurn::restore`).
+        let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
@@ -1356,6 +1383,8 @@ impl Brain {
             waiting_tool: None,
             moved: None,
             draining: Vec::new(),
+            background_live: None,
+            background_stopped: None,
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -1367,7 +1396,7 @@ impl Brain {
             ttl_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             prewarm_ttl: None,
             prewarm_ours: None,
-            kept: None,
+            kept,
             keep_pending: None,
             ttl_stale: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chief,
@@ -1542,7 +1571,12 @@ impl Brain {
     }
 
     /// The acpmux harness the compactor runs on (`None` for the direct API route).
-    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
+    pub fn with_compactor_harness(self, harness: Option<String>) -> Brain {
+        self.with_compactor_route(harness.map(|h| Arc::new(move || h.clone()) as CompactorHarness))
+    }
+
+    /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
+    pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
         self
     }
@@ -1954,12 +1988,14 @@ impl Brain {
                     .spawn_peer(peer.as_deref(), place.as_deref())
                     .and_then(|peers| {
                         let engine = self.spawn_engine();
-                        let family = self.family_of(
-                            harness
-                                .as_deref()
-                                .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
-                                .unwrap_or(&self.settings.harness),
-                        );
+                        // The harness the subagents start on: a peer that
+                        // cannot start it is no auto-placement candidate.
+                        let spawn_harness = harness
+                            .as_deref()
+                            .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
+                            .unwrap_or(&self.settings.harness)
+                            .to_owned();
+                        let family = self.family_of(&spawn_harness);
                         self.register_spawn_sized(
                             &tasks,
                             &peers,
@@ -1967,6 +2003,7 @@ impl Brain {
                             size.as_deref(),
                             &machines,
                             family,
+                            Some(&spawn_harness),
                             &taken,
                         )
                     })
@@ -1989,7 +2026,9 @@ impl Brain {
                 harness,
                 made,
                 goal,
-            } => self.sub_started(&id, session_id, policy, harness, made, goal),
+                brief,
+            } => self.sub_started(&id, session_id, policy, harness, made, goal, brief),
+            Input::SubagentPromptLost { id, prompt_id } => self.brief_lost(&id, &prompt_id),
             Input::SubagentPrompted { id } => {
                 self.sub_prompted(&id);
                 self.stop_if_cancelled(&id);
@@ -2292,7 +2331,7 @@ impl Brain {
                     || crate::harness_gate::turn_agent_signed_out(
                         &text,
                         self.turn_harness(),
-                        self.compactor_harness(),
+                        self.compactor_harness().as_deref(),
                     ) =>
             {
                 (self.log)(&text);
@@ -2319,8 +2358,8 @@ impl Brain {
     }
 
     /// The harness the compactor runs on (`None` for the direct API route).
-    pub(super) fn compactor_harness(&self) -> Option<&str> {
-        self.compactor_harness.as_deref()
+    pub(super) fn compactor_harness(&self) -> Option<String> {
+        self.compactor_harness.as_ref().map(|h| h())
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the

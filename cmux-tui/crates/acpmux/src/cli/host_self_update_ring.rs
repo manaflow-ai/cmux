@@ -145,11 +145,18 @@ pub(super) async fn tick(
         Ok(body) => body,
         Err(why) => return RingOutcome::NotRead(why),
     };
-    let verified =
-        match config_ring::verify(&body, keys, ring, now, last.as_ref().map(|last| last.seq)) {
-            Ok(verified) => verified,
-            Err(why) => return RingOutcome::Refused(why),
-        };
+    let ratchet = home.join("pq-ratchet.json");
+    let verified = match config_ring::verify_at(
+        &body,
+        keys,
+        ring,
+        now,
+        last.as_ref().map(|last| last.seq),
+        Some(&ratchet),
+    ) {
+        Ok(verified) => verified,
+        Err(why) => return RingOutcome::Refused(why),
+    };
     if last.as_ref().is_some_and(|last| last.seq == verified.seq) {
         return RingOutcome::Unchanged { seq: verified.seq };
     }

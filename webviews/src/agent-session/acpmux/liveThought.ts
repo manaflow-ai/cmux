@@ -173,7 +173,7 @@ export function thoughtOnly(
   // the whole pane each (119 pane renders for a 111-chunk thought, agent-pane-stream-renders). Not
   // one the open read found (turns.ts `heldAsRead`): the running turn leaves it out until it ends, so
   // it gives the fold nothing, and each of its chunks drew the whole pane (about one a chunk).
-  if (drawnNow === undefined && hiddenUnderFold(next.rows, index)) {
+  if (drawnNow === undefined && hiddenUnderFold(next.rows, index, previous.rows)) {
     if (drewEmptyFold() && isQuietThought(before) && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
@@ -237,7 +237,7 @@ export function thoughtMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): str
   if (!after.text.startsWith(before.text)) return "notprefix";
   const drawnNow = drawnThought(now.id);
   if (drawnNow === undefined)
-    return hiddenUnderFold(next.rows, index)
+    return hiddenUnderFold(next.rows, index, previous.rows)
       ? "hit-hidden"
       : `notdrawn(${drewInPlace(now.id, next.rows.length - 1 - index)})`;
   if (drawnNow.text !== before.text) return `drawntext(${drawnNow.text.length}/${before.text.length})`;

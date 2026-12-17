@@ -279,20 +279,22 @@ from `cmux terminal list` and renders only that terminal, without session
 chrome or unrelated event traffic. Startup attach does not accept internal
 runtime identifiers, abbreviated identifiers, names, or `current`.
 
-Interactive and headless ownership are intentionally separate:
+Interactive and headless ownership have explicit lifecycle commands:
 
 | Form | Contract |
 | --- | --- |
-| `cmux` or `cmux --session NAME` | Create or attach an interactive session. |
-| `cmux daemon start --session NAME` | Start a headless owner. |
+| `cmux` or `cmux --session NAME` | Start or reuse a detached owner and attach interactively by default. |
+| `cmux daemon ensure --session NAME` | Start or reuse a detached owner without attaching. |
+| `cmux daemon start --session NAME` | Run a headless owner in the foreground. |
 | `cmux attach --session NAME` | Attach an existing owner and fail if it is absent. |
 
-The explicit split prevents two clients from silently creating competing
-owners. A future attach-or-create shortcut needs a readiness and concurrency
-contract before it can be added safely.
+The ordinary interactive path uses the same detached-owner readiness contract
+as ensure; competing clients converge on one owner. A session normally
+survives its clients detaching. Set `server.detached_owner` to `false` to host
+it in the first TUI process instead. Modes requiring in-process ownership,
+including ephemeral state, retain that path.
 
-Migration from tmux or Zellij keeps the owner and client steps visible. Run the
-owner in one terminal:
+For callers supervising a foreground owner, run it in one terminal:
 
 ```bash
 cmux daemon start --session agents
@@ -304,8 +306,8 @@ Then attach from another terminal:
 cmux attach --session agents
 ```
 
-Callers supervise the owner. A blind attach retry cannot distinguish a missing
-owner from an owner still starting.
+The caller supervises the foreground owner and waits for readiness before
+attaching. For unattended start-or-reuse, use `daemon ensure`.
 
 `daemon` is the local durable mux owner for exactly one named session
 (`cmux-tui server …` is the same scope; on `cmux`, `server` is the machine
@@ -313,6 +315,7 @@ server, see `cmux help server`):
 
 ```text
 cmux daemon start [START OPTIONS]
+cmux daemon ensure [--session <name>] [--socket <path>] [--restore-progress]
 cmux daemon status [--session <name>] [--socket <path>]
 cmux daemon stats [--session <name>] [--socket <path>] [--json]
 cmux daemon stop [--session <name>] [--socket <path>] [--force] [--end-terminals]
@@ -327,8 +330,7 @@ admission); see `docs/journal-operations.md` for how to read it.
 `daemon start` is the canonical foreground spelling of `--headless`.
 The shared `--session` and `--socket` routing options can also precede the
 scope, for example `cmux --session agents daemon start --socket /path/to.sock`.
-Detached startup is deferred until cmux has explicit supervisor ownership,
-readiness, log, PID/state, crash, and stop contracts.
+Detached startup uses the owner readiness and identity checks described below.
 The owner binds its local socket before it restores its session (registry,
 terminal host adoption). While it restores, the socket accepts connections
 and answers an `identify` with `restore_progress: true` at once:
@@ -559,12 +561,21 @@ resolves to the caller's own session socket (`CMUX_TUI_SOCKET` or
 request routes to the caller's own session, so an agent never acts on the
 workspace or pane the person is looking at. It is the session's focused object
 when no caller is known or the caller cannot be found (a shell outside cmux, a
-stale terminal id, an app that does not answer), under `--socket`, `--session`
-or `--machine`, below an explicit parent that is not the caller's, above an
-explicit id or name, and for a browser target. The daemon itself only knows
-`current` as focused. `cmux agents` keeps `current` focused and does not take
-`caller`. The MCP tools resolve `current` to the chat's own place themselves,
+stale terminal id, an app that does not answer), on a route to another session
+or machine, below an explicit parent that is not the caller's, or above an
+explicit id or name. A known agent chat that the app cannot place is refused.
+The daemon itself only knows `current` as its active object. `cmux agents`
+keeps `current` focused and does not take `caller`. The MCP tools resolve
+`current` to the chat's own place themselves, refuse an unresolved chat,
 use `focused` for the object the person looks at, and do not take `caller`.
+
+Browser requests have separate caller resolution: when the app identifies a
+caller and its nearby browser, a `current` browser with implicit or `current`
+parents follows that browser. A placed caller with an explicit no-browser
+answer receives `selector.not_found`; a reported browser in another session
+receives `selector.invalid`. An explicit parent keeps its own scope. When
+caller-browser resolution is unavailable, the daemon's active selection can
+apply; name a browser tab id for a deterministic target.
 
 An agent name (`cmux agent start NAME`) and any tab name that is unique in the
 session select that tab's terminal, tab or pane wherever such a selector goes:
@@ -869,6 +880,7 @@ notification banners
 notification open <banner-id>
 feedback
 feedback --email <email> --body <text> [--image <path> ...]
+welcome [--json]
 attention request --tab <tab_…> --reason <text>
 attention clear --tab <tab_…>
 attention next [--after <tab_…>] [--focus]
@@ -985,6 +997,14 @@ true, attachment_count}`. A draft Send would refuse (bad email, empty or too
 long message, more than 10 images, a file that is not an image) is
 `invalid_params` and posts nothing; a failed post is `request_failed`, with the
 composer's own words. It shows nothing and moves no focus.
+
+`welcome` is cmux Classic's welcome banner, updated for cmux NEXT. It prints
+the true-color gradient logo, cmux NEXT's default keyboard shortcuts read
+directly from `cmux-action-catalog` (in the active locale), the docs/community
+links, and the footer commands (`cmux --help`, `cmux settings
+keyboard-shortcuts`, `cmux feedback`). It needs no running daemon or cmux app,
+honors `NO_COLOR` and `TERM=dumb`, adapts subtle colors to macOS dark/light
+appearance, and returns a structured JSON object under `--json`/`--jsonl`.
 
 `terminal <selector> output read` returns a bounded plain-text window of the
 terminal's journaled output stream: `{text, start_offset, next_offset,

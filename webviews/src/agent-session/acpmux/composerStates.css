@@ -117,6 +117,7 @@
 }
 
 .acpmux-shell,
+#nt-boot,
 .ui-positioner:has(> .nt-popover) {
   /* The composer's surface (Leo 10-14), New Tab's box and the chat composer alike, derived from the
      theme's opaque page color: in a light theme the page lifted toward white, so the composer is
@@ -172,6 +173,7 @@
    light rim above. The prompt is primary text, which the window's tint floor already keeps at 4.5:1
    over the art. Reduce Transparency keeps it solid. */
 :root[data-cmux-see-through] .acpmux-shell,
+:root[data-cmux-see-through] #nt-boot,
 :root[data-cmux-see-through] :where(.ui-positioner:has(> .nt-popover)) {
   --acpmux-composer-surface: color-mix(in srgb, var(--acpmux-composer-solid) var(--ds-glass-chrome-tint), transparent);
 }
@@ -416,11 +418,13 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-cmux-see-through] .acpmux-shell {
+  :root[data-cmux-see-through] .acpmux-shell,
+  :root[data-cmux-see-through] #nt-boot {
     --acpmux-composer-surface: var(--acpmux-composer-solid);
   }
 }
-:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] .acpmux-shell {
+:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] .acpmux-shell,
+:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] #nt-boot {
   --acpmux-composer-surface: var(--acpmux-composer-solid);
 }
 /* The rim is a layer of its own only on glass: Reduce Transparency keeps the one opaque ring and
@@ -887,7 +891,8 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
    to 26% (CMUX-652; Leo at standup 2026-11-18: the composer's border read thinner than session info's). */
 .acpmux-composer,
 .nt-composer,
-.nt-composer-surface {
+.nt-composer-surface,
+.cv-annotation-editor {
   --acpmux-composer-edge-focus: color-mix(in srgb, var(--agent-text) 26%, var(--agent-page-bg, var(--acpmux-base)));
 }
 /* Under Increase Contrast the resting edge is already the full text color, so 28% would dim it on
@@ -895,14 +900,15 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
 @media (prefers-contrast: more) {
   .acpmux-composer,
   .nt-composer,
-  .nt-composer-surface {
+  .nt-composer-surface,
+  .cv-annotation-editor {
     --acpmux-composer-edge-focus: var(--acpmux-composer-edge);
   }
 }
-:root[data-page-inactive] :is(.acpmux-composer, .nt-composer, .nt-composer-surface) {
+:root[data-page-inactive] :is(.acpmux-composer, .nt-composer, .nt-composer-surface, .cv-annotation-editor) {
   --acpmux-composer-edge-focus: var(--acpmux-composer-edge);
 }
-:root[data-borders="none"] :is(.acpmux-composer, .nt-composer, .nt-composer-surface) {
+:root[data-borders="none"] :is(.acpmux-composer, .nt-composer, .nt-composer-surface, .cv-annotation-editor) {
   --acpmux-composer-edge-focus: transparent;
 }
 /* Focus-visible in a card is the card owner's `data-focused` (ComposerBox.tsx, NewTabScreen.tsx;
@@ -1116,6 +1122,9 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   white-space: nowrap;
   letter-spacing: var(--text-detail--letter-spacing);
 }
+.acpmux-queued-action.acpmux-queued-steer .ui-key-hint {
+  margin-inline-start: var(--grid-half-step);
+}
 .acpmux-queued-more .ui-menu-shortcut {
   margin-inline-start: auto;
   padding-inline-start: 20px;
@@ -1281,9 +1290,64 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   grid-column: 1;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   padding: 4px 0 2px;
+}
+/* Media-only or annotation-only queued follow-up (standalone composer hat, no extra text): draw
+   thumbnails/chips directly on row 1 with hover actions centered beside them. */
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-text,
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-menu > .acpmux-queued-text {
+  min-height: 0;
+  line-height: 0;
+  pointer-events: none;
+}
+.acpmux-queued[data-annotation-only] > .acpmux-queued-annotations,
+.acpmux-queued[data-annotation-only] > .acpmux-queued-menu > .acpmux-queued-annotations {
+  grid-row: 1;
+  padding: var(--grid-half-step) 0;
+}
+.acpmux-queued[data-media-only] > .acpmux-queued-images,
+.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-images {
+  grid-row: 1;
+  padding: var(--grid-half-step) 0;
+}
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-actions,
+.acpmux-queued:is([data-media-only], [data-annotation-only]) > .acpmux-queued-menu > .acpmux-queued-actions {
+  align-self: center;
+}
+.acpmux-queued-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.acpmux-queued-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 7px 0 6px;
+  border-radius: 6px;
+  background: var(--acpmux-pill-fill);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge);
+  color: var(--agent-text);
+  font-size: var(--text-detail);
+  line-height: 18px;
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+.acpmux-queued-file > .acpmux-icon,
+.acpmux-queued-file > svg {
+  flex: none;
+  color: var(--acpmux-composer-dim);
+}
+.acpmux-queued-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .acpmux-queued-image-slot {
   position: relative;
@@ -1421,4 +1485,48 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 }
 .acpmux-vim-mode[data-vim-mode="normal"] {
   color: var(--agent-text);
+}
+
+/* Pending prompts in the transcript render as normal right-aligned UserBubbles (same bubble,
+   inline/strip attachments, videos, files and annotations as sent messages), spaced by the
+   transcript's turn gap so each bubble's pending action row clears the next message. */
+.acpmux-transcript-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-gap-turn);
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--grid-gap-turn);
+}
+
+.acpmux-transcript-queue > .acpmux-queued {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  align-items: stretch;
+  min-height: 0;
+  padding: 0;
+}
+
+.acpmux-transcript-queue > .acpmux-queued[data-editing] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: var(--ds-space-1) 0;
+}
+
+.acpmux-transcript-queue .acpmux-queued-edit {
+  grid-column: 1 / -1;
+}
+
+.acpmux-queued-annotations {
+  grid-column: 1;
+  position: relative;
+  z-index: var(--layer-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+  padding: var(--ds-space-fixed-1) 0 var(--grid-half-step);
 }

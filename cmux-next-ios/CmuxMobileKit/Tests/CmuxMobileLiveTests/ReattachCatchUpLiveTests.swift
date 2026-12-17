@@ -1,4 +1,5 @@
 import CmuxMobileAgentChat
+import CmuxMobileDesign
 import CmuxMobileTransport
 import Foundation
 import Observation
@@ -207,6 +208,36 @@ import Testing
         // Read again from the last record applied, not from the live one.
         #expect(calls.attaches.prefix(3) == [0, Chat.turns * 5, (Chat.turns + 1) * 5])
     }
+
+    #if os(iOS)
+    /// A catch-up page fails on a link that stays up, and the read after it catches up. The chat
+    /// said "Couldn't connect to {Mac}" for the failed read and went on saying it for as long as it
+    /// stayed open (a real pair, 2026-12-13: still there 2 min after the link was back and its pages
+    /// were in). It is said while the read is failing and taken back when one catches up.
+    @Test(.timeLimit(.minutes(1))) func aFailedCatchUpIsNotSaidOnceTheChatCaughtUp() async throws {
+        let calls = Calls()
+        let log = Self.log(turns: Chat.turns + 2)
+        let link = Self.fake(calls, log: log, reattach: { id, after, _ in
+            let (records, more) = Self.page(log, after: after)
+            return [Self.reply(id, #"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":\#(more),"events":[\#(records)]}"#)]
+        }, events: { id, after, n in
+            if n == 1 { return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"page timed out"}}"#.utf8)] }
+            let (records, more) = Self.page(log, after: after)
+            return [Self.reply(id, #"{"hasMore":\#(more),"events":[\#(records)]}"#)]
+        })
+        let (hub, store) = try await Self.openThenReconnect(link)
+        defer { withExtendedLifetime(hub) {} }
+        var said: [String] = []
+        let last = Chat.turns + 1
+        try await Self.waitForObservedState {
+            if let line = store.pageNotice?.state.text, said.last != line { said.append(line) }
+            return store.turns.last?.id == "t\(last)" && store.turns.last?.status == .completed && !store.isLoadingHistory
+        }
+        #expect(said.count == 1, "the failed read was said once while it failed: \(said)")
+        #expect(store.pageNotice?.state.text == nil, "caught up, the chat still says \(store.pageNotice?.state.text ?? "")")
+        #expect(store.clientError == nil, "a failed read is not a refused send")
+    }
+    #endif
 
     /// As `aFailedPageIsReadAgainBeforeNewerRecords`, on a link slower than any fixed wait: the
     /// read again after the failed page is answered 11 s after it was sent. A full kit run gives

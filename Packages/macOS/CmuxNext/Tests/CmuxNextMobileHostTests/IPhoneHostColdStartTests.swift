@@ -71,7 +71,7 @@ import Testing
         defer { host.stop() }
         host.follow(allowed: { toggle.on })
         host.accountChanged(IPhoneHostDaemonRetryTests.account)
-        await IPhoneHostDaemonRetryTests.until { reads.reads == 1 }
+        try await IPhoneHostDaemonRetryTests.until { reads.reads == 1 }
         #expect(socket.asks == 0, "a cold launch must not wait for the daemon's connection")
         #expect(clock.sleeperCount == 0)
     }
@@ -113,19 +113,19 @@ import Testing
         func lines() -> [String] {
             ((try? String(contentsOf: record, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         }
-        func until(_ condition: () -> Bool) async {
-            while !condition() { try? await Task.sleep(for: .milliseconds(20)) }
+        func until(_ condition: () -> Bool) async throws {
+            while !condition() { try await Task.sleep(for: .milliseconds(20)) }
         }
-        await until { lines().count >= 2 }
+        try await until { lines().count >= 2 }
         #expect(lines()[0] == "start /tmp/cmux-tui-501/remembered.sock")
         // The first line hostd reads is the daemon's state, before any token: no phone channel opens unknowing.
         #expect(lines()[1].contains("\"state\":\"starting\""))
         daemon.cold = IPhoneHostDaemonColdStart(firstConnectionPending: true, expectedSocket: "/tmp/cmux-tui-501/remembered.sock",
                                                 restoringMs: 5_000, connected: false)
-        await until { lines().contains { $0.contains("\"state\":\"restoring\"") && $0.contains("5000") } }
+        try await until { lines().contains { $0.contains("\"state\":\"restoring\"") && $0.contains("5000") } }
         // The daemon answers, on another socket: hostd hears ready, then starts again on that socket.
         daemon.connect(at: "/tmp/cmux-tui-501/actual.sock")
-        await until { lines().contains("start /tmp/cmux-tui-501/actual.sock") }
+        try await until { lines().contains("start /tmp/cmux-tui-501/actual.sock") }
         #expect(lines().contains { $0.contains("\"state\":\"ready\"") })
         #expect(lines().filter { $0.hasPrefix("start ") }.count == 2)
     }

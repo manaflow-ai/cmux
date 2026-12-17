@@ -156,11 +156,12 @@ esac
 # --- one run ----------------------------------------------------------------------------------------------------
 [[ -x "$ncli" ]] || die "no NIGHTLY at $nightly (MOVE_TRIAL_NIGHTLY names another signed-in app)"
 if [[ -z "$ref" ]]; then
-  git -C "$repo" fetch -q --no-tags origin feat-cmux-next || die "cannot fetch feat-cmux-next"
+  git -C "$repo" fetch -q --no-tags --no-recurse-submodules origin feat-cmux-next || die "cannot fetch feat-cmux-next"
   ref="$(git -C "$repo" rev-parse FETCH_HEAD)"
 fi
-git -C "$repo" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$repo" fetch -q --no-tags origin "$ref" \
-  || die "cannot fetch $ref"
+# shellcheck source=fetch-commit.sh
+. "$repo/scripts/measure/fetch-commit.sh"
+measure_fetch_commit "$repo" "$ref" || die "cannot fetch $ref"
 ref="$(git -C "$repo" rev-parse "$ref^{commit}")"
 for c in "${must[@]+"${must[@]}"}"; do
   git -C "$repo" merge-base --is-ancestor "$c" "$ref" || die "$ref does not contain $c"
@@ -290,7 +291,7 @@ printf '# move trial\n\nA small folder for Move to Cloud and Bring Back Local.\n
 git -C "$folder" init -q && git -C "$folder" add -A \
   && git -C "$folder" -c user.name=move-trial -c user.email=move-trial@example.invalid commit -qm init
 status=0
-IFS=',' read -r -a hs <<<"$harnesses"
+IFS=',' read -r -a hs < <(printf '%s\n' "$harnesses")
 for h in "${hs[@]}"; do
   say "harness $h: $runs round trips"
   ( eval "$(copy_cli_env "$run_dir")"
