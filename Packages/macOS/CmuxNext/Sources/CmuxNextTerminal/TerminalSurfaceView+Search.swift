@@ -15,7 +15,6 @@ extension TerminalSurfaceView {
     }
 
     public override func accessibilitySelectedText() -> String? {
-        // Matches accessibilitySelectedTextRange: the IME's caret while composing.
         markedText.length > 0 ? markedText.attributedSubstring(from: selectedRange()).string : TerminalSelection.read(surface)?.text
     }
 
