@@ -151,7 +151,6 @@ import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
-import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
 import { useMinuteClock } from "../clock";
@@ -3392,18 +3391,6 @@ export function NewTabScreen(props: Props) {
               quiet row (the mode, model and effort), then the mic and Send, one grid row (screen.css), in the
               order they read and tab. */}
             {split && attachmentPicker}
-            {split && Chips && (
-              <div className="nt-foot" onPointerDownCapture={touch}>
-                <ComposerFoot ref={foot} plain={plainFooter}>
-                  <ChipsSlot
-                    chips={Chips}
-                    snapshot={chipSnapshot}
-                    {...(chipFolder ? { cwd: chipFolder } : {})}
-                    onAddAgent={openSetup}
-                  />
-                </ComposerFoot>
-              </div>
-            )}
             {split && pickers}
           </div>
           {dropHost && (

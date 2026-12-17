@@ -13,8 +13,6 @@ import { KindIcon, StrokeIcon as Icon, AgentMark } from "./tabMarks";
 import { agentDisplayName } from "./agents";
 import { useLastPick } from "./lastPick";
 import { ArrowUpIcon } from "./ComposerPickers";
-import { ComposerFoot } from "./ComposerFoot";
-import { useRowFit } from "./composerRowFit";
 import { MarkdownField, type MarkdownFieldHandle } from "./MarkdownField";
 import { useComposerSettings } from "./composerSettings";
 import type { AcpmuxSnapshot } from "./model";
@@ -172,7 +170,7 @@ export function NewTabPage({
 }: Props) {
   const t = useT();
   const allChatsKey = useShortcut(SHORTCUT_ACTIONS.searchChats);
-  const { plainFooter, spellChecking } = useComposerSettings();
+  const { spellChecking } = useComposerSettings();
   // The classic template is a New Tab page too: what it opens (the project chooser, its menus)
   // appears at once; exits keep their fades (newtab/noEntryMotion.ts).
   useNoEntryMotion();
@@ -651,9 +649,6 @@ export function NewTabPage({
     }
     setText(next);
   };
-  const foot = useRef<HTMLDivElement>(null);
-  useRowFit(foot, `${kind}:${plainFooter}`);
-
   return (
     <div className="acpmux-newtab" data-kind={kind}>
       {above !== undefined && <div className="nt-above-room">{above}</div>}
@@ -803,13 +798,6 @@ export function NewTabPage({
             </button>
           </div>
         </form>
-        {kind === "agent" && Chips && (
-          <div className="acpmux-newtab-foot">
-            <ComposerFoot ref={foot} plain={plainFooter}>
-              <Chips snapshot={chipSnapshot} {...(chatCwd ? { cwd: chatCwd } : {})} />
-            </ComposerFoot>
-          </div>
-        )}
         {rows.length > 0 && (
           <div
             ref={attachList}

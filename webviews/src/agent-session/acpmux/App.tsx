@@ -6885,6 +6885,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   const sessionInfo = useSessionInfo({
     snapshot: sessionInfoSnapshot,
+    modelControls: sessionInfoSubagent ? undefined : <ComposerChips snapshot={sessionInfoSnapshot} />,
     split: sessionInfoSplit,
     machineName,
     repository: githubRepository,
