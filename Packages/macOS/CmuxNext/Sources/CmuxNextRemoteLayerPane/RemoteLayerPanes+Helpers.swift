@@ -148,7 +148,7 @@ extension RemoteLayerPanes {
 
     /// The terminal daemon stops answering `entry`'s helper (its level there is none until a start of it says more).
     public func revokeAtDaemon(_ entry: RemoteLayerAddedHelper) async {
-        _ = await helpers.handover?.facts(entry.id, entry.name, nil)
+        _ = await helpers.handover?.facts(entry.id, entry.name, nil, 0)
     }
 
     /// The person pressed Add or Show Once on a pane whose start was refused: cmux asks them on the card, and starts it

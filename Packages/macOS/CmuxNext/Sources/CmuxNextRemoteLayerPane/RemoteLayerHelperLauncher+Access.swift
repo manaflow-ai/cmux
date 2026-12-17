@@ -11,9 +11,9 @@ nonisolated extension RemoteLayerHelperLauncher {
     }
 
     /// Tells the terminal daemon the helper's level, and gives where cmux is when it has one.
-    func handOver(_ standing: RemoteLayerHelperStanding) async -> RemoteLayerCmuxFacts? {
+    func handOver(_ standing: RemoteLayerHelperStanding, pid: pid_t = 0) async -> RemoteLayerCmuxFacts? {
         guard let id = standing.id, let handover = running.handover else { return nil }
-        return await handover.facts(id, standing.name, standing.helper?.access)
+        return await handover.facts(id, standing.name, standing.helper?.access, pid)
     }
 
     @concurrent
@@ -22,6 +22,6 @@ nonisolated extension RemoteLayerHelperLauncher {
         let allowed = standing(RemoteLayerCode.process(pid), launched: true)
         // The socket first: a level taken away is gone before anything else hears of it.
         running.set(allowed.helper, for: pid)
-        return (allowed, await handOver(allowed))
+        return (allowed, await handOver(allowed, pid: pid))
     }
 }

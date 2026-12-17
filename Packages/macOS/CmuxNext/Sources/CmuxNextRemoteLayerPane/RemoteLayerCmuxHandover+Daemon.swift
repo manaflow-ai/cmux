@@ -15,9 +15,10 @@ nonisolated extension RemoteLayerCmuxHandover {
             var env = terminal
             if let daemon = await link.connection?.readyLocalSocketPath { env["CMUX_TUI_SOCKET"] = daemon }
             return RemoteLayerCmuxFacts(socket: socket, cli: cli, env: env)
-        }, credential: { key, name, access in
+        }, credential: { key, name, access, pid in
             guard let connection = link.connection else { return nil }
-            let params: [String: JSONValue] = ["helper": .string(key), "name": .string(name), "access": .string(access)]
+            var params: [String: JSONValue] = ["helper": .string(key), "name": .string(name), "access": .string(access)]
+            if pid > 0 { params["pid"] = .number(Double(pid)) }
             let answer = try? await ResourceRelayClient(connection: connection)
                 .send(operation: "credential.mint", params: params, idempotencyKey: nil)
             guard case .object(let fields)? = answer, case .string(let credential)? = fields["credential"] else { return nil }

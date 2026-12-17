@@ -93,10 +93,12 @@ public nonisolated struct RemoteLayerCmuxFacts: Sendable, Equatable {
 /// (it names the helper in a launch credential, and checks each request against the level it was last told).
 public nonisolated struct RemoteLayerCmuxHandover: Sendable {
     /// The facts for the helper `id` (its daemon key, its name) at `access`; nil access tells the daemon it has
-    /// none, and gives no facts.
-    public var facts: @Sendable (_ id: String, _ name: String, _ access: ControlHelperAccess?) async -> RemoteLayerCmuxFacts?
+    /// none, and gives no facts. `pid`: the helper's running process, once it has one (0 before): the daemon then
+    /// knows every connection from that process and what it starts as the helper's.
+    public var facts: @Sendable (_ id: String, _ name: String, _ access: ControlHelperAccess?, _ pid: pid_t) async -> RemoteLayerCmuxFacts?
 
-    public init(facts: @escaping @Sendable (_ id: String, _ name: String, _ access: ControlHelperAccess?) async -> RemoteLayerCmuxFacts?) {
+    public init(facts: @escaping @Sendable (_ id: String, _ name: String, _ access: ControlHelperAccess?, _ pid: pid_t) async
+        -> RemoteLayerCmuxFacts?) {
         self.facts = facts
     }
 
@@ -105,10 +107,11 @@ public nonisolated struct RemoteLayerCmuxHandover: Sendable {
     /// level and returns the credential, nil at none or when the daemon is away; the helper then reaches the app's
     /// socket and the daemon refuses it, which fails closed.
     public static func make(paths: @escaping @Sendable () async -> RemoteLayerCmuxFacts?,
-                            credential: @escaping @Sendable (_ key: String, _ name: String, _ access: String) async -> String?) -> Self {
-        Self { id, name, access in
+                            credential: @escaping @Sendable (_ key: String, _ name: String, _ access: String, _ pid: pid_t) async -> String?)
+        -> Self {
+        Self { id, name, access, pid in
             let key = RemoteLayerHelperStanding.daemonKey(id)
-            let credential = await credential(key, name, access?.rawValue ?? "none")
+            let credential = await credential(key, name, access?.rawValue ?? "none", pid)
             guard access != nil, var facts = await paths() else { return nil }
             facts.env["CMUX_SOCKET_PATH"] = facts.socket
             facts.env["CMUX_HELPER_ID"] = id

@@ -226,7 +226,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         guard let executable = Self.executable(for: path) else { throw Failure.notExecutable(path) }
         // A launched cmux would start as a whole second cmux beside this one, never as its helper.
         guard executable != Bundle.main.executablePath else { throw Failure.thisApp(path) }
-        // What the file may use of cmux decides the variables it starts with; the process that runs is asked again below.
+        // What the file may use of cmux decides its variables; the process that runs is asked again below.
         let expected = standing(try admit(file: path, once: once), launched: true)
         let facts = await handOver(expected)
         var pair: [Int32] = [-1, -1]
@@ -252,9 +252,11 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
                 watchExit(of: pid) { _ in }
                 throw error
             }
-            // SECURITY: the socket admits this pid at the level of the code the kernel runs in it, set before it runs.
+            // SECURITY: the socket admits this pid at the level of the code the kernel runs in it, set before it runs;
+            // the daemon learns the process while it is still stopped.
             let allowed = standing(RemoteLayerCode.process(pid), launched: true)
             running.set(allowed.helper, for: pid)
+            if allowed.helper != nil, allowed.helper == expected.helper { _ = await handOver(allowed, pid: pid) }
             Darwin.kill(pid, SIGCONT)
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path),
                                            standing: allowed, facts: allowed.helper == expected.helper ? facts : nil)

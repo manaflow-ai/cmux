@@ -34,8 +34,8 @@ struct RemoteLayerHelperAccessTests {
         let levels = Mutex<[String]>([])
         var handover: RemoteLayerCmuxHandover {
             .make(paths: { RemoteLayerCmuxFacts(socket: "/tmp/cmux-test.sock", cli: "/tmp/cmux", env: ["CMUX_TAG": "test"]) },
-                  credential: { [self] key, _, access in
-                      levels.withLock { $0.append("\(key)=\(access)") }
+                  credential: { [self] key, _, access, pid in
+                      levels.withLock { $0.append("\(key)=\(access)" + (pid > 0 ? "@pid" : "")) }
                       return access == "none" ? nil : "cmuxlc1.test"
                   })
         }
@@ -231,7 +231,9 @@ struct RemoteLayerHelperAccessTests {
         #expect(handle.facts?.env["CMUX_HELPER_ID"] == id)
         #expect(handle.facts?.env["CMUX_LAUNCH_CREDENTIAL"] == "cmuxlc1.test")
         #expect(handle.facts?.startEnvironment["CMUX_HELPER_CLI"] == "/tmp/cmux")
-        #expect(told.levels.withLock { $0 } == ["\(RemoteLayerHelperStanding.daemonKey(id))=control"])
+        // Told before the start, for the credential the helper starts with, and again with its process, still stopped.
+        let key = RemoteLayerHelperStanding.daemonKey(id)
+        #expect(told.levels.withLock { $0 } == ["\(key)=control", "\(key)=control@pid"])
 
         // Lowered: the socket holds the running helper to it from this call on, and its streams are told to end.
         await approvals.setAccess(id, to: .see)
@@ -244,7 +246,7 @@ struct RemoteLayerHelperAccessTests {
         #expect(standing.helper == nil && facts == nil)
         #expect(running.grant(of: handle.pid) == nil)
         #expect(changed.withLock { $0 } == [handle.pid, handle.pid, handle.pid])
-        #expect(told.levels.withLock { $0.last?.hasSuffix("=none") } == true)
+        #expect(told.levels.withLock { $0.last } == "\(key)=none@pid")
         // Removed from the list: still none.
         _ = await approvals.remove(id)
         #expect(await launcher.standing(of: handle.pid).0.helper == nil)
@@ -273,7 +275,7 @@ struct RemoteLayerHelperAccessTests {
         #expect(handle.preview != nil)
         #expect(running.grant(of: handle.pid) == nil)
         #expect(handle.standing.blocked == RemoteLayerHelperStanding.previewBlock && handle.facts == nil)
-        #expect(told.levels.withLock { $0.allSatisfy { $0.hasSuffix("=none") } })
+        #expect(told.levels.withLock { $0.allSatisfy { $0.contains("=none") } })
 
         #expect(await approvals.retrust(signer) != nil)
         let (standing, facts) = await launcher.standing(of: handle.pid)
@@ -299,7 +301,7 @@ struct RemoteLayerHelperAccessTests {
         #expect(running.current == [handle.pid])
         #expect(running.grant(of: handle.pid) == nil)
         #expect(handle.facts == nil && handle.standing.stated == .control)
-        #expect(told.levels.withLock { $0.allSatisfy { $0.hasSuffix("=none") } })
+        #expect(told.levels.withLock { $0.allSatisfy { $0.contains("=none") } })
     }
 
     /// A helper's own `accessRequest` only asks: without the person's click on the card nothing changes, and with it
