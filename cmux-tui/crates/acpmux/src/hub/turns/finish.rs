@@ -14,6 +14,7 @@ impl Hub {
         prompt_id: &str,
         turn_id: &str,
         turn_seq: u64,
+        deferred_codex_busy: Option<DeferredCodexBusy>,
         joined: Option<&super::digest::DigestTurn>,
         trigger: bool,
         next: Option<&super::carried_turn::NextTurn>,
@@ -541,11 +542,27 @@ impl Hub {
                     }
                 }
                 Err(e) => {
-                    let mut record = json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
-                    if let Some(o) = record.as_object_mut() {
-                        o.extend(crate::recovery::fields(e));
+                    let defer = deferred_codex_busy.as_ref().is_some_and(|marker| {
+                        crate::turn_errors::is_codex_turn_already_running(e.code, &e.message)
+                    });
+                    if defer {
+                        if let Some(marker) = deferred_codex_busy.as_ref() {
+                            *marker.lock().unwrap_or_else(|p| p.into_inner()) =
+                                Some(DeferredCodexBusyError {
+                                    error: e.clone(),
+                                    prompt_id: prompt_id.to_owned(),
+                                    turn_id: turn_id.to_owned(),
+                                    turn_seq,
+                                });
+                        }
+                    } else {
+                        let mut record =
+                            json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
+                        if let Some(o) = record.as_object_mut() {
+                            o.extend(crate::recovery::fields(e));
+                        }
+                        self.append(session, "mux", "turn_error", record);
                     }
-                    self.append(session, "mux", "turn_error", record);
                     self.note_model_refusal(session, &e.message);
                     self.goal_turn_ended(session, prompt_id, false);
                     // A turn acpmux ended as stalled holds nothing for the person's Resume: its
