@@ -11,7 +11,7 @@ struct SubscriptionState: Sendable {
     }
 }
 
-final class RemoteSubscriptionLock: @unchecked Sendable {
+nonisolated final class RemoteSubscriptionLock: Sendable {
     private struct State {
         var held = false
         var waiters: [CheckedContinuation<Void, Never>] = []
