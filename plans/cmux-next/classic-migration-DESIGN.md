@@ -79,8 +79,9 @@ placement):
 3. Decide (`ClassicMigrationPlanner.decision`): first run, resume (ledger `inProgress`), merge
    (classic saved since the last run), or skip (same save, classic running, no session, ledger
    from a newer schema or unreadable, disabled).
-4. First contact with a tree already in use (launch made no first workspace): record classic's
-   workspaces as seen (baseline), make nothing. The action still brings them over.
+4. No question: the launch run imports by itself (no dialog, no Set Up card row). A No or a
+   baseline an earlier build recorded made nothing, so it does not hold classic's save back: the
+   next launch merges it. A baseline is recorded only when classic left nothing to import.
 5. Plan (`ClassicMigrationPlanner.plan`): per window, workspaces not done; duplicates and Cloud
    VMs skipped; half-made workspaces of a cut-off run listed for cleanup; groups reused while their
    cmux-next group exists.
@@ -119,7 +120,7 @@ staging). `CMUX_NEXT_CLASSIC_MIGRATION=0` turns it off, `=1` turns it on for dev
 | Sparkle update relaunch | Classic's quit save is seconds old; the first launch still migrates. (Before 2026-10-20 a save under 90 s old counted as "classic running", so the first launch after every update migrated nothing.) | `theFirstLaunchBringsEverythingOnce` (all profiles), `onlyAnotherProcessWithClassicsIDIsClassic` |
 | Classic crashed or was force quit | Its last save is an autosave without scrollback; each terminal's scrollback comes from classic's checkpoint (`session-<bundle>-scrollback/<panel>.json`). A quit save's own scrollback always wins. | `aCrashedClassicsScrollbackComesFromItsCheckpoints`, `aQuitSavesOwnScrollbackWins` |
 | Both running, same bundle ID (stable) | Cannot happen after Sparkle replaces the app; a second copy elsewhere counts as "classic running". | design only |
-| cmux-next in use before this build | Baseline: recorded, nothing made; later merges bring only new classic work. | `aBaselineRecordsWithoutMaking` |
+| cmux-next in use before this build | Classic's save still comes over at launch, without asking. An earlier build's baseline or No does not hold it back. | `a_baseline_or_a_no_does_not_hold_classics_save_back`, `a_recorded_no_does_not_hold_the_launchs_import_back` |
 | Damaged session file | Next copy (`-previous`, archive) is tried; if none reads, nothing is made, launch is fine, a later good save migrates. | `aDamagedSessionFileIsLeftAndRetriedOnceClassicSavesAgain`, `aFileThatIsNotASessionIsAnError` |
 | Damaged ledger | Moved aside; automatic runs stop (cannot dedupe); the action still works. | `aDamagedLedgerIsMovedAside` |
 | Ledger from a newer cmux-next (next downgraded) | Left alone; automatic and manual runs stop. | `aNewerLedgerIsLeftAlone` |
