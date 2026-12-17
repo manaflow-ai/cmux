@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, Send crash reports and Share diagnostics are switches at the top level of Settings, each with its own choice.",
+  "launch_args": ["-cmux-mobile-demo", "settings-diagnostics", "-cmuxMobile.settings.appearance", "dark"],
+  "env": {"CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE": "1"},
+  "steps": [
+    {"title": "Settings opens on the diagnostics switches", "wait": 3},
+    {"title": "Share diagnostics on, then crash reports off", "wait": 4, "clip": true}
+  ],
+  "crop": [0, 0.2, 1, 0.6]
+}
