@@ -311,11 +311,8 @@ echo provenance > "$2.ref"
         self.assertEqual((steps[submit].get("with") or {}).get("mode"), "start")
 
     def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
-        compare = next(step for step in self.job["steps"]
-                       if step.get("name") == "Compare the signer shadow with the live signed app")
-        self.assertTrue(compare["continue-on-error"])
-        self.assertEqual(compare["timeout-minutes"], 2)
-        action = yaml.safe_load((ROOT / compare["uses"] / "action.yml").read_text())
+        # Comparison runs in the separate signer-shadow-compare job after the one-job signer finishes.
+        action = yaml.safe_load((ROOT / ".github/actions/nightly-sign-shadow/action.yml").read_text())
         body = next(step["run"] for step in action["runs"]["steps"] if "inputs.mode == 'compare'" in step["if"])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -330,7 +327,7 @@ echo provenance > "$2.ref"
                 'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
             )
             env = dict(os.environ, RUNNER_TEMP=tmp, LIVE_APP=tmp, CMUX_CI_CLIENT=str(client),
-                       GITHUB_STEP_SUMMARY=str(root / "summary"), DEADLINE=compare["with"]["deadline"])
+                       GITHUB_STEP_SUMMARY=str(root / "summary"), DEADLINE="5s")
             for wait, manifest, expected, message in (
                 (2, 0, 0, "not finished"), (3, 0, 0, "controller unreachable"),
                 (1, 0, 1, "shadow step shadow-id failed"), (0, 0, 0, "compared compare"),
@@ -623,7 +620,7 @@ echo provenance > "$2.ref"
             )
         for name in ("nightly-next-deltas", "nightly-next-deltas-prebuild", "nightly-next-deltas-publish"):
             self.assertNotIn(name, str(jobs["published-build"].get("needs")))
-            self.assertNotIn(name, str(jobs["wake-nightly-next-tick"].get("needs")))
+        self.assertNotIn("wake-nightly-next-tick", jobs)
 
         # The keyless half: the DMG from the public feed (digest-checked) or the artifact, then BinaryDelta.
         pre_steps = prebuild_job.get("steps") or []
@@ -707,7 +704,6 @@ echo provenance > "$2.ref"
         self.assertEqual((pub_steps[upload].get("env") or {}).get("DELTAS_ONLY_WHILE_NEWEST"), "1")
         self.assertLess(upload, readback)
         self.assertNotIn("if", pub_steps[readback], "readback requires successful upload")
-        self.assertNotIn("Check the published feed offers deltas", [s.get("name") for s in jobs["wake-nightly-next-tick"]["steps"]])
         self.assertNotRegex(yaml.safe_dump(publish_job), self.SPARKLE_SECRET)
 
     def test_delta_artifact_cannot_replace_signing_code_or_shell_startup(self) -> None:
