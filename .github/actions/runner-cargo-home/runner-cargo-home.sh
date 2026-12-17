@@ -12,8 +12,9 @@
 #   failed at 13:06:17.4Z (run 42478799348), both on 2026-11-08.
 #
 # The home is <runner>/_work/.cargo-home: it persists between this runner's jobs,
-# and the hosts' idle-runner eviction skips dot names in _work. The rustup home
-# and the toolchains stay shared; the toolchain is on PATH by its own bin dir.
+# and the hosts' idle-runner eviction skips dot names in _work. On shared macOS
+# hosts Rustup gets a sibling per-runner home too, so downloads and component
+# renames cannot race. Linux owned images keep their image-provided RUSTUP_HOME.
 # A single runner whose ~/.cargo or registry holds entries it cannot write (the
 # Linux pool slots share one crate cache across uids) gets one too. Other
 # ephemeral and single-runner hosts, and a job that sets CARGO_HOME itself to
@@ -68,17 +69,17 @@ fi
 # the shared home, not a home of the job's own, so it does not count.
 if [[ -n "${CARGO_HOME:-}" && "${CARGO_HOME%/}" != "${HOME%/}/.cargo" ]]; then
   echo "CARGO_HOME is set by the job ($CARGO_HOME); it is kept"
-  exit 0
+  return 0 2>/dev/null || exit 0
 fi
 if [[ "${RUNNER_OS:-}" == "Windows" || -z "${RUNNER_TEMP:-}" || -z "${HOME:-}" ]]; then
   echo "a Windows runner, or RUNNER_TEMP or HOME is unset; the default CARGO_HOME is kept"
-  exit 0
+  return 0 2>/dev/null || exit 0
 fi
 
 # <runner>/_work
 if ! work="$(cd "$RUNNER_TEMP/.." 2>/dev/null && pwd -P)"; then
   echo "cannot resolve the work directory of $RUNNER_TEMP; the default CARGO_HOME is kept"
-  exit 0
+  return 0 2>/dev/null || exit 0
 fi
 runner_root="$(dirname "$work")"
 runners=0
@@ -121,7 +122,17 @@ else
 fi
 if [[ -z "$why" ]]; then
   echo "this runner does not share its HOME with other runner instances and its cargo registry is its own; the default CARGO_HOME is kept"
-  exit 0
+  return 0 2>/dev/null || exit 0
+fi
+
+# Rustup's downloads and component renames are not safe when sibling runners
+# share RUSTUP_HOME. Keep the Linux owned image's /opt/rustup contract intact,
+# while giving shared macOS runners an independent home before rustup runs.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  rustup_home="$work/.rustup-home"
+  mkdir -p "$rustup_home"
+  export RUSTUP_HOME="$rustup_home"
+  echo "RUSTUP_HOME=$rustup_home" >> "$GITHUB_ENV"
 fi
 
 cargo_home="$work/.cargo-home"
