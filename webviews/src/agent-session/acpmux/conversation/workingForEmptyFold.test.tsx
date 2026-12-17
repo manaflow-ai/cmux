@@ -52,8 +52,11 @@ test("a running header does not acquire a fold when a thought grows", () => {
 });
 
 const draw = (row: AcpmuxRow) =>
-  new JSDOM(`<main>${renderToStaticMarkup(<WorkingFor row={row} now={() => 5_000} onToggle={() => {}} />)}</main>`)
-    .window.document;
+  new JSDOM(
+    `<main>${renderToStaticMarkup(
+      <WorkingFor row={row} now={() => 5_000} onToggle={row.foldOpen === undefined ? undefined : () => {}} />,
+    )}</main>`,
+  ).window.document;
 const running: AcpmuxRow = { id: "worked-p", kind: "worked", version: 1, at: 0, turnPhase: "running" };
 
 test("a running header without a fold has no disclosure control", () => {

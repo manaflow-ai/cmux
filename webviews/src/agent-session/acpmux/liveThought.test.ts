@@ -147,7 +147,7 @@ test("thought fast path keeps the chunks after a thought left the quiet rule on 
   expect(thoughtOnly(previous, next)).toEqual({ id: "activity-folded", before: beforeThought, after: afterThought });
 });
 
-test("thought fast path keeps a thought the open read found visible", () => {
+test("thought fast path redraws the pane when an open read finds a thought visible", () => {
   // A chat opened while a thought streams keeps that active thought visible; `readAtOpen` no longer
   // hides it until the turn ends.
   const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
@@ -165,7 +165,7 @@ test("thought fast path keeps a thought the open read found visible", () => {
   expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(true);
   drewThoughts(shaped);
 
-  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read", before: beforeThought, after: afterThought });
+  expect(thoughtOnly(previous, next)).toBeUndefined();
 });
 
 test("thought fast path draws the pane for a hidden row of an earlier turn", () => {
