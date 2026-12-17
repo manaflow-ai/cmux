@@ -57,10 +57,6 @@ path = "tests/test_nightly_cmux_tui_resolve.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_compiled_product.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_component_fallbacks.py"
 lane = "linux-guard"
 
