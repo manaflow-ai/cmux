@@ -3,15 +3,14 @@
 // that machine asks again; nothing here widens a grant (that takes the person's click on the card).
 import { useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { deepEqual, useSettingsSelector, useStore } from "../context";
 import { t } from "../strings";
 
 export function FolderAccessGroup() {
   const store = useStore();
-  const { host } = useSettingsState();
+  const grants = useSettingsSelector((s) => s.host?.read_grants ?? null, deepEqual);
   const [removing, setRemoving] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const grants = host?.read_grants;
   if (!grants) return null;
   return (
     <section className="group" data-devices-group="folder-access">

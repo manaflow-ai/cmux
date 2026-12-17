@@ -42,9 +42,9 @@ test("Folder Access lists each folder or All reads with its machine, and Remove 
   page.unmount();
 });
 
-test("with no grants left it says how one is added", async () => {
+test("with no grants left it says nothing reads without asking", async () => {
   const page = await renderPage({ path: "/settings/devices", mock: { readGrants: [] } });
   await settle();
-  expect(group(page.container)!.textContent).toContain("Always Allow");
+  expect(group(page.container)!.textContent).toContain("No machine reads here without asking.");
   page.unmount();
 });
