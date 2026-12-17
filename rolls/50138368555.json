@@ -10,5 +10,34 @@
     "superseded": false
   },
   "rolled_back": false,
-  "rollback": null
+  "rollback": null,
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50138368555",
+  "recorded_at": "2026-12-17T19:52:28Z",
+  "reason": "cmux-tui 548662707300 changes the image's cmux-tui (pinned c6ec01de3a11)",
+  "dry_run": false,
+  "cmux_tui": "548662707300ad52678c848632d946d15120c56d",
+  "fixes": [
+    {
+      "sha": "548662707300ad52678c848632d946d15120c56d",
+      "mergedAt": "2026-12-17T18:43:20+00:00",
+      "subject": "acpmux: a filled segment gets its kind copy again, so a first start reads the copies, not the history (#86049)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T19:52:28Z",
+    "snapshot_id": "sh-507809df922a4c629474cdc4f451c3a7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50138368555): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5f3dd732a2fdf94a081d9ba80fa4aa5bc3c6bc09",
+    "image": "cloud-native-auto-54866270-50138368555-1",
+    "revision": "ci-50138368555-1",
+    "at": "2026-12-17T19:52:28Z"
+  }
 }
