@@ -198,13 +198,17 @@ await requireBrowserLane("agent-pane-scroll-up-never-snaps-browser.test.ts", asy
       count,
     );
 
-  /// Frames where the watched row moved up on screen (the transcript took the reader's scroll back).
+  /// Past this many px from the end the reader has left following (TanStackTranscript WHEEL_BREAK_PX): a
+  /// first trackpad step of 3 px still follows, by design, so the turn's growth moves the rows with it then.
+  const LEFT_END_PX = 4;
+  /// Frames where the watched row moved up on screen after the reader left the end (the transcript took the
+  /// reader's scroll back).
   const snapsIn = (log: Frame[]) => {
     const snaps: { at: number; by: number; fromEnd: number }[] = [];
     for (let i = 1; i < log.length; i++) {
       const a = log[i - 1]!;
       const b = log[i]!;
-      if (a.y === null || b.y === null) continue;
+      if (a.y === null || b.y === null || a.fromEnd <= LEFT_END_PX) continue;
       if (b.y < a.y - 2) snaps.push({ at: b.t, by: Math.round(a.y - b.y), fromEnd: b.fromEnd });
     }
     return snaps;
