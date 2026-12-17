@@ -44,6 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
+mod artifacts;
 #[cfg(test)]
 mod attach_latency_bench;
 pub(crate) mod bg_rearm;
@@ -117,8 +118,8 @@ mod forum;
 mod github_lane;
 mod github_prs;
 mod github_write;
-mod github_write_leaks;
-mod github_write_pr_target;
+pub(crate) mod github_write_leaks;
+pub(crate) mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;

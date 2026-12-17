@@ -261,9 +261,20 @@ impl std::fmt::Debug for ClientIdentityStore {
 
 impl ClientIdentityStore {
     pub fn load_or_create(state_dir: impl Into<PathBuf>) -> Result<Arc<Self>, IdentityError> {
+        Self::load_or_create_with_private(state_dir, None)
+    }
+
+    /// Load the client's one persistent identity, optionally adopting a legacy private key when
+    /// no identity has been written yet. The fallback is used only for a first-run migration so
+    /// existing vault enrollments keep their key while every later consumer reads this record.
+    pub fn load_or_create_with_private(
+        state_dir: impl Into<PathBuf>,
+        legacy_private: Option<[u8; 32]>,
+    ) -> Result<Arc<Self>, IdentityError> {
         let state_dir = state_dir.into();
         secure_directory(&state_dir)?;
-        let identity = load_or_create_identity(&state_dir.join("client-identity.json"))?;
+        let identity =
+            load_or_create_identity(&state_dir.join("client-identity.json"), legacy_private)?;
         let path = state_dir.join(CLIENT_STATE_FILE);
         let lock_path = sibling_lock_path(&path).map_err(IdentityError::Io)?;
         let _path_lock = OwnerFileLock::acquire(&lock_path).map_err(IdentityError::Io)?;
@@ -1012,7 +1023,10 @@ impl std::fmt::Debug for PersistedInvitation {
     }
 }
 
-fn load_or_create_identity(path: &Path) -> Result<StaticIdentity, IdentityError> {
+fn load_or_create_identity(
+    path: &Path,
+    legacy_private: Option<[u8; 32]>,
+) -> Result<StaticIdentity, IdentityError> {
     let lock_path = sibling_lock_path(path).map_err(IdentityError::Io)?;
     let _path_lock = OwnerFileLock::acquire(&lock_path).map_err(IdentityError::Io)?;
     if path.exists() {
@@ -1027,7 +1041,10 @@ fn load_or_create_identity(path: &Path) -> Result<StaticIdentity, IdentityError>
         }
         return Ok(StaticIdentity::from_private(decode_key(&persisted.private_key)?));
     }
-    let identity = StaticIdentity::generate().map_err(IdentityError::Crypto)?;
+    let identity = legacy_private
+        .map(StaticIdentity::from_private)
+        .map(Ok)
+        .unwrap_or_else(|| StaticIdentity::generate().map_err(IdentityError::Crypto))?;
     atomic_json(
         path,
         &PersistedIdentity {

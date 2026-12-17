@@ -88,7 +88,11 @@ live) until `hot-verify.py stop --side NAME`, which stops the copy and everythin
 change's web and Rust put in and left running, and no screenshots, video or steps. A later run reuses the kept copy
 when it came from the same APP and no layer of the last run would stay (reusable_copy); else it clones afresh. Its
 last stdout line is JSON {side, from, copy, copy_reused, socket, pid, plan, applied, errors, edit_to_live_s,
-phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build (no copy made). `extract --side NAME`
+run_to_socket_s, run_to_apply_complete_s, phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build
+(no copy made). The two run_to times start on entry to run (after any CLI-side revision resolution): the first
+ends at the child's validated control socket, the second when its planned layer application finishes. Unreached
+milestones are null. Neither measures first visible paint or input readiness; a background dev-server start can
+still be pending. edit_to_live_s keeps its earlier, narrower timing. `extract --side NAME`
 keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran and a patch of the change (JSON
 {branch, patch, files, ...}).
 `stop --remove` also deletes the copy.
@@ -1252,7 +1256,7 @@ class Side:
         if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
-                subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
                                timeout=60)
         recorder = state.get("recorder_pid")
         # Only the recorder this look started, by its pid and name: record-window, or the kit's own
@@ -1568,6 +1572,7 @@ class Video:
         self.stem = stem
         self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
         self.mov = out / f".{stem}.mov"
+        self.timestamps = out / f".{stem}-timestamps.json"
         self.process = None
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
@@ -1591,7 +1596,10 @@ class Video:
                 raise LookError(f"CuaDriver's recording did not start: {str(error)[:300]}") from error
             return self.recorder.process.pid
         self.mov.unlink(missing_ok=True)
-        self.process = subprocess.Popen([str(self.binary()), str(pid), str(self.mov)], stdin=subprocess.PIPE,
+        self.timestamps.unlink(missing_ok=True)
+        self.process = subprocess.Popen(
+            [str(self.binary()), str(pid), str(self.mov), "--timestamps", str(self.timestamps)],
+            stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         import selectors
         with selectors.DefaultSelector() as ready:
@@ -1644,6 +1652,13 @@ class Video:
             if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
                 self.mov.unlink(missing_ok=True)
                 self.facts["window"] = True
+                if self.timestamps.is_file():
+                    self.facts["timestamps"] = str(self.timestamps)
+                    try:
+                        import ui_proof_clip  # noqa: E402
+                        self.facts["frame_budget"] = ui_proof_clip.analyze_timestamps_file(self.timestamps)
+                    except Exception:
+                        pass
                 return mp4
         raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
 
@@ -1952,9 +1967,15 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results
@@ -2019,7 +2040,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
     return results
 
 
-def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str,
+                     flow_fake=None):
     """Use the capture kit's preflight inside this copy, never the worker account's home.
 
     Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
@@ -2033,14 +2055,21 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     files = root / "kit"
     files.mkdir(exist_ok=True)
     fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
+    # The steps file's fakeHarness, else the look flow's (look_flow.py: a flow's chat runs on the test agent).
+    wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
+    spec = fake.normalize(wanted)
     if spec is not None:
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        agent_source = git(repo, "show", f"{head}:{fake.AGENT_PATH}")
+        (files / "fake_agent.py").write_text(agent_source + "\n")
         folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
+        # The names come from the agent's own source (the kit's siblings_of), so a data file the head's agent starts
+        # reading is carried without a list to keep; an older kit without siblings_of still has its SIBLINGS list.
+        # Reading only SIBLINGS failed every chat look once hq#59733 dropped the list (cmux#80864, 2026-12-16).
+        siblings_of = getattr(fake, "siblings_of", None)
+        for name in siblings_of(agent_source) if callable(siblings_of) else fake.SIBLINGS:
             if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
                 (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
@@ -2770,7 +2799,7 @@ def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
     logged = cache_dir() / f"dev-server-start-{side.name}.log"
     logged.parent.mkdir(parents=True, exist_ok=True)
     with open(logged, "w") as out:
-        started = subprocess.Popen([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
+        started = subprocess.Popen(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
                                     "--port", str(free_port())], env=env, stdin=subprocess.DEVNULL, stdout=out,
                                    stderr=subprocess.STDOUT, start_new_session=True)
     side.remember(dev_server_starter_pid=started.pid)
@@ -2853,13 +2882,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
             page_log.start()
-            served = subprocess.run([str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
+            served = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
                                     capture_output=True, text=True, timeout=60)
             if served.returncode != 0:
                 raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
             bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
         clock = time.monotonic()
-        done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
+        done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
@@ -2902,7 +2931,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     if port is None:
         port = free_port()
     side.remember(dev_server=True)
-    done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
+    done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
@@ -3658,7 +3687,7 @@ LOOK_START = [
 ]
 
 
-def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
+def route_plan(planned: dict, flow_info: dict, read=None, registry: dict | None = None) -> tuple[list[dict], dict]:
     """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
     scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
     {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
@@ -3675,6 +3704,10 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
             info.update(id="look-start", note="no ui goto route shows the change's paths: both sides start from the "
                         "same screen (Chief plus workspace-1, on a New Tab page)")
             return list(LOOK_START), info
+        if entry["id"] == "settings":
+            surfaced = settings_route(planned, paths, info, read, target, registry)
+            if surfaced is not None:
+                return surfaced
         shown, steps, skipped = ui_routes.expand(table, target)
     except ui_routes.RouteError as error:
         info["note"] = f"ui goto routes: {error}"
@@ -3686,6 +3719,130 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
         info.update(arrived=True, note="Chief Home is the change's screen, and a launch opens it")
         return [], info
     return steps, info
+
+
+def settings_route(planned: dict, paths: list[str], info: dict, read, target: str, registry: dict | None = None):
+    """The steps to the Settings page the change draws (ui_routes.settings_surface, from the Settings page registry)
+    and the route record with its `surface` {category, title, setting, row, name}; None to take the file-name hint
+    variant TARGET names. A Settings change no page can be named for records `unreached`, the loud reason the record
+    fails with (ui_proof_verdict.py surface_problem), and takes no steps. Leo, 2026-12-15, on cutting the gate's noise:
+    cmux#83006's look clicked Settings, landed on General, shot the same pixels twice and posted nothing."""
+    try:
+        surface = ui_routes.settings_surface(list(planned.get("changed") or []), read or (lambda _path: None),
+                                             registry=registry)
+    except ui_routes.RouteError as error:
+        surface = {"category": None, "why": str(error)}
+    info["matched_paths"] = paths[:20]
+    if surface.get("category") is None:
+        if target != "settings":
+            info["note"] = f"no Settings page from the registry ({surface['why']}): the file-name hint {target}"
+            return None
+        name = "the Settings page this change draws"
+        info.update(id="settings", surface={"name": name, "why": surface["why"]}, note=surface["why"],
+                    unreached=ui_routes.surface_unreached(name, surface["why"]))
+        return [], info
+    name = f"Settings > {surface['title']}"
+    info.update(id=f"settings/{surface['category']}", surface={**surface, "name": name},
+                note=f"{name} ({surface['how']}: {surface['setting']})")
+    return ui_routes.surface_steps(surface), info
+
+
+SETTINGS_SCHEMA = "schemas/settings/settings-schema.json"
+
+
+def head_registry(repo: Path, planned: dict) -> dict | None:
+    """The Settings page registry as the change has it (SETTINGS_SCHEMA at its head, else its fork or base), None
+    when no commit's copy reads. A fleet look's engine is an export of hot-verify's own scripts, with no schemas/:
+    the engine's copy named no page, cmux#84001's look (step eff21763, 2026-12-15) recorded "no Settings page
+    registry" and shot the main window, and cmux#83006's (step e02188b8) fell back to a file-name hint."""
+    for ref in dict.fromkeys(r for r in (planned.get("head"), planned.get("fork"), planned.get("base")) if r):
+        try:
+            text = git(repo, "show", f"{ref}:{SETTINGS_SCHEMA}", check=False)
+        except (OSError, subprocess.SubprocessError, LookError, Usage):
+            continue
+        if not text:
+            continue
+        try:
+            return ui_routes.settings_registry(Path(f"{ref[:12]}:{SETTINGS_SCHEMA}"), text=text)
+        except ui_routes.RouteError:
+            continue
+    return None
+
+
+def unreached_refusal(route: dict) -> str | None:
+    """The loud reason a look stops before it launches a copy: the route names the change's surface and no step
+    reaches it (ui_routes.surface_unreached). Shots of another screen would read "not visible", which blames the
+    change for the look's miss (cmux#84001, 2026-12-15: "captures-identical" on the main window)."""
+    said = (route or {}).get("unreached")
+    return str(said) if said else None
+
+
+def web_pages(changed: list[str]) -> list[str]:
+    """The pages (webviews/src/pages/NAME/) the change's paths draw."""
+    return sorted({p.split("/")[3] for p in changed or [] if p.startswith("webviews/src/pages/") and p.count("/") >= 4})
+
+
+# The bundled pages of a cmux NEXT .app, and the same folder in a published bundles root (web-overlay.sh APP_PAGES, PAGES).
+APP_PAGES = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages"
+BUNDLE_PAGES = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages"
+# Close the tab the route opened: the copy's page loaded NIGHTLY's bundle before the swap, and a reopened tab is a new
+# page, which loads what the overlay holds.
+REOPEN = [{"cmux": ["action", "run", "closeTab"], "wait": 1.0}]
+
+
+def page_chunks(index: Path) -> set[str]:
+    """The script and style files a page's index.html names (its hashed chunk names), empty when unread."""
+    try:
+        text = index.read_text(errors="replace")
+    except OSError:
+        return set()
+    return set(re.findall(r'(?:src|href)="[^"]*?([A-Za-z0-9_.-]+-[A-Za-z0-9]{6,}\.(?:js|css))"', text))
+
+
+def swap_proof(asked: list[str], page: str, bundles: Path, app: Path) -> dict:
+    """Whether the copy shows PAGE from the head's web: {"ok", "why"?, ...}. ASKED is what the copy asked the page
+    log's server for since the install (look_page_log.Sink.asked_since): the server answers 404, so the copy takes
+    each file from the overlay, and the names it asks for are the bundle it draws. BUNDLES is the installed bundles
+    root, APP the copy's app. Fails, naming it, when the head's page is NIGHTLY's own bundle, when the copy never
+    loaded the page again after the install, or when it asked only for NIGHTLY's chunks. cmux#83006's look (step
+    e02188b8, 2026-12-15) opened Settings > Appearance before the swap and shot it after with NIGHTLY's dropdown:
+    the reloaded overlay held the new tiles (its look with click-through steps showed them), the open page did not."""
+    mine = page_chunks(bundles / BUNDLE_PAGES / page / "index.html")
+    nightly = page_chunks(app / APP_PAGES / page / "index.html")
+    if mine and mine == nightly:
+        return {"ok": False, "page": page,
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (the head's pages/{page} names "
+                       f"NIGHTLY's own chunks, {', '.join(sorted(mine)[:2])}): the look cannot show the change"}
+    paths = [p.split("?")[0] for p in asked]
+    document = any(p.rstrip("/") in (f"/{page}", f"/{page}/index.html") for p in paths)
+    names = {p.rsplit("/", 1)[-1] for p in paths}
+    theirs, ours = sorted(names & (nightly - mine)), sorted(names & (mine - nightly))
+    if not document:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: the copy never loaded pages/{page} again after the install (it asked "
+                       f"its page server {len(paths)} times since, never for /{page}/): its shots would show "
+                       "NIGHTLY's bundled page"}
+    if theirs and not ours:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (pages/{page} loaded NIGHTLY's "
+                       f"{', '.join(theirs[:2])}, none of the head's {len(mine)} chunks)"}
+    return {"ok": True, "page": page, "asked": len(paths), "head_chunks": ours[:4]}
+
+
+def change_lines(repo: Path, planned: dict):
+    """READ(path) for settings_surface: the lines the change adds to PATH (a new file's whole text), None unread."""
+    start = planned.get("fork") or planned.get("base")
+
+    def read(path: str) -> str | None:
+        if not start or not planned.get("head"):
+            return None
+        try:
+            diff = git(repo, "diff", "--no-renames", "-U0", start, planned["head"], "--", path, check=False)
+        except (OSError, subprocess.SubprocessError, LookError):
+            return None
+        lines = [line[1:] for line in (diff or "").splitlines() if line.startswith("+") and not line.startswith("+++")]
+        return "\n".join(lines) or None
+    return read
 
 
 # action.run answers after about 2 s while the action goes on: {"error": {"code": "timeout", "data": {"state":
@@ -3858,7 +4015,25 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         shutil.rmtree(scratch, ignore_errors=True)
         raise Usage(refused)
     receipt["flow"] = flow_info
-    route_steps, receipt["route"] = route_plan(planned, flow_info)
+    route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned),
+                                               registry=head_registry(repo, planned))
+    refused = unreached_refusal(receipt["route"])
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        receipt["errors"].append(refused)
+        log(refused)
+        return finish(out, receipt, phases, began, EXIT_FAILED)
+    surface = receipt["route"].get("surface") or {}
+    if surface.get("category") and flow is None and kit is None and not args.state:
+        # The route opened the change's Settings page: its shot is the walk (the generic walk's New Tab and bare
+        # Settings would leave that page).
+        steps = [{"shot": "settings-" + re.sub(r"[^a-z0-9-]", "-", str(surface["category"]).lower())[:40]}]
+    # Steps that name shots run on both copies, before and after the change, each before its theme pair: the
+    # step shots are then a before/after pair the record diffs (before/steps/NAME.png against steps/NAME.png). Before
+    # this they ran on the after copy alone, the record diffed only the theme pair, which a click-through had left on
+    # another screen, and a look on the right page read "no change" (cmux#83006's steps/appearance-theme.png showed
+    # the new tiles; 2026-12-15).
+    paired = flow is None and kit is None and any(isinstance(s, dict) and "shot" in s for s in steps)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
@@ -3890,7 +4065,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             return None
         # Clear any web overlay or dev server from the prior look so before shots see clean base app.
         with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-            subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+            subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
                            capture_output=True, text=True, timeout=60)
         if isinstance(getattr(shoot, "sockets", None), dict):
             shoot.sockets[pid] = sock
@@ -3916,7 +4091,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(
+                kit,
+                home_state,
+                repo,
+                planned["head"],
+                side,
+                engine,
+                flow_fake=None if args.state else (flow or {}).get("fakeHarness"),
+            )
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
@@ -3966,6 +4149,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             try:
                 if route_steps:
                     arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                if paired:
+                    receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
                 theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
             except LookError as error:
                 if built_app is None:
@@ -4021,11 +4206,25 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 if not getattr(args, "no_page_log", False):
                     config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
                     page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
+                installed = time.time()
                 applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
                 # and settle (a change the main window does not show waits out the bound).
                 dev = applied["web"].get("how") == "dev server"
                 repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                page = str(receipt["route"].get("id") or "").split("/")[0]
+                if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
+                        and applied["web"].get("key")):
+                    # The route's page opened before the swap, on NIGHTLY's bundle: open it again, then prove the
+                    # copy drew it from the head's bundles before any after shot.
+                    arrive("after", REOPEN + route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    proof = swap_proof(page_log.asked_since(installed), page,
+                                       cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                    applied["web"]["proof"] = proof
+                    if not proof["ok"]:
+                        receipt["applied"] = applied
+                        raise LookError(proof["why"])
         receipt["applied"] = applied
         with phases("after"):
             def first_shot() -> None:
@@ -4033,6 +4232,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 pushed = commit_time(repo, planned["head"])
                 if pushed is not None:
                     receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            if paired:
+                receipt["steps"] = run_steps(steps, pid, sock, side.app(), out, shoot)
             # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
@@ -4043,7 +4244,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            if flow is not None:
+            if paired:
+                pass  # taken with the after shots, as with the before ones
+            elif flow is not None:
                 receipt["steps"] = flow_pass("after", flow, steps, flow_info, flow_ctx())
             else:
                 receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
@@ -4067,7 +4270,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # The copy keeps running with no sink: web-dev.json names no server again, so its pages load the
                 # overlay with the app's own start check, as a look without a page log leaves them.
                 with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-                    subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
+                    subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
                                    capture_output=True, text=True, timeout=60)
         keep_warm = (bool(getattr(args, "keep_side", False)) and kit is None and built_app is None
                      and not planned.get("ffi_baseline") and "rust" not in (planned.get("layers") or []))
@@ -4080,7 +4283,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         elif keep_warm and not args.watch:
             # Leave the warm side copy running for subsequent --reuse-side looks after clearing the overlay.
             with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-                subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
                                capture_output=True, text=True, timeout=60)
             shutil.rmtree(scratch, ignore_errors=True)
             log(f"keeping warm side {side.name} running for --reuse-side")
@@ -4089,7 +4292,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
-    looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
+    step_pairs = paired and any((out / "before" / "steps" / p.name).is_file() for p in (out / "steps").glob("*.png"))
+    looked = "applied" in receipt and (step_pairs or all((out / "after" / f"{mode}.png").is_file()
+                                                         for mode in ("light", "dark")))
     return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
 
 
@@ -4717,8 +4922,11 @@ def command_run(args) -> int:
     if the_app is None:
         raise Usage("run needs --app APP: the app the copy is cloned from")
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
-              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
+              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None,
+              "run_to_socket_s": None, "run_to_apply_complete_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
     # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
     prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
@@ -4777,7 +4985,11 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
+                    side_mutation_started = True
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -4785,9 +4997,11 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
@@ -4802,6 +5016,7 @@ def command_run(args) -> int:
                 owner_pid = None
             if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
                 owner_pid = None
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
@@ -4828,6 +5043,7 @@ def command_run(args) -> int:
                 pid = int(found.group(1))
                 named = side.socket()
                 sock = copy_socket(side, pid, named)
+                result["run_to_socket_s"] = round(time.monotonic() - began, 3)
             result.update(copy=str(side.app()), socket=sock, pid=pid)
             if handed is None:
                 handed = time.monotonic()
@@ -4836,14 +5052,17 @@ def command_run(args) -> int:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
                                                          kept=kept, prefetch=prefetch)
-            result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
+            applied_at = time.monotonic()
+            result["edit_to_live_s"] = round(applied_at - handed, 3)
+            result["run_to_apply_complete_s"] = round(applied_at - began, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)

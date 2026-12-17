@@ -977,7 +977,7 @@ jobs:
       # Why: docs/ci/cmux-next-workflow-notes.md#note-561
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: contains(runner.name, '-glaeda')
+        if: (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))
         continue-on-error: true
         run: |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
