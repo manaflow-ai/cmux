@@ -276,6 +276,11 @@ public struct ConnectMacSteps: View {
             if let previous, !breaks.contains(previous), !breaks.contains(character) {
                 out.append("\u{2060}")
             }
+            // After its own mark, a zero-width space: Unicode line breaking allows no break between "." and
+            // a letter and treats "@" as a letter, so "journey@manaflow.dev" alone could only break by force.
+            if let previous, breaks.contains(previous), !breaks.contains(character) {
+                out.append("\u{200B}")
+            }
             out.append(character)
             previous = character
         }

@@ -13,19 +13,20 @@ import UIKit
 
     @Test func keepsTheAddressAndJoinsOnlyLetters() {
         let joined = ConnectMacSteps.unhyphenated(Self.address)
-        #expect(joined.replacingOccurrences(of: "\u{2060}", with: "") == Self.address)
+        #expect(joined.replacingOccurrences(of: "\u{2060}", with: "").replacingOccurrences(of: "\u{200B}", with: "") == Self.address)
         #expect(joined.contains("m\u{2060}a\u{2060}n\u{2060}a\u{2060}f\u{2060}l\u{2060}o\u{2060}w"))
         for mark in ["@", ".", "-"] {
             #expect(!joined.contains("\u{2060}\(mark)"))
             #expect(!joined.contains("\(mark)\u{2060}"))
         }
+        #expect(joined.contains("@\u{200B}m") && joined.contains(".\u{200B}d"))
     }
 
     /// The German sentence, laid out with hyphenation on at every step width from 200 to 380 pt: the plain
     /// address ends a line inside a word at some width (the bug, as "…@manaf-low.dev" on the phone), the
     /// joined one at none.
     @Test func germanLayoutBreaksTheAddressOnlyAtItsOwnMarks() {
-        let widths = stride(from: CGFloat(200), through: 380, by: 4)
+        let widths = stride(from: CGFloat(160), through: 380, by: 4)
         let plain = widths.flatMap { Self.lineEnds(Self.address, width: $0) }
         #expect(plain.contains { !Self.breaks.contains($0) }, "the control lost its mid-word break: \(plain)")
         let joined = ConnectMacSteps.unhyphenated(Self.address)
@@ -62,7 +63,7 @@ import UIKit
             // Only a line that ends strictly inside the address: its next line starts in the address too.
             guard NSMaxRange(range) > start, NSMaxRange(range) < end else { return }
             var index = NSMaxRange(range) - 1
-            while index > range.location, characters[index] == 0x20 || characters[index] == 0x2060 { index -= 1 }
+            while index > range.location, characters[index] == 0x20 || characters[index] == 0x2060 || characters[index] == 0x200B { index -= 1 }
             ends.append(Character(UnicodeScalar(characters[index])!))
         }
         return ends
