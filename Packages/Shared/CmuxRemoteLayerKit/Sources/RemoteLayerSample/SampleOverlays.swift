@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// What a view shows outside itself, each on a button: a tooltip, a popover, an alert and a sheet, in AppKit. The SDK
+/// What a view shows outside itself, each on a button: a tooltip, a popover, an alert run as a sheet, a sheet and an
+/// alert run as a modal panel, in AppKit. The SDK
 /// keeps each over the pane and gives it the pane's input (PROTOCOL.md, "Tooltips, popovers, alerts and sheets").
 @MainActor
 final class OverlayRow: NSView, NSPopoverDelegate, NSTextFieldDelegate {
@@ -10,6 +11,7 @@ final class OverlayRow: NSView, NSPopoverDelegate, NSTextFieldDelegate {
     private let popoverButton = NSButton(title: "Popover", target: nil, action: nil)
     private let alertButton = NSButton(title: "Alert", target: nil, action: nil)
     private let sheetButton = NSButton(title: "Sheet", target: nil, action: nil)
+    private let modalButton = NSButton(title: "Modal", target: nil, action: nil)
     private var popover: NSPopover?
     private var sheet: NSWindow?
 
@@ -20,7 +22,8 @@ final class OverlayRow: NSView, NSPopoverDelegate, NSTextFieldDelegate {
         popoverButton.action = #selector(showPopover)
         alertButton.action = #selector(showAlert)
         sheetButton.action = #selector(showSheet)
-        for button in [tooltip, popoverButton, alertButton, sheetButton] {
+        modalButton.action = #selector(runModalAlert)
+        for button in [tooltip, popoverButton, alertButton, sheetButton, modalButton] {
             button.bezelStyle = .push
             button.target = self
             addSubview(button)
@@ -33,8 +36,8 @@ final class OverlayRow: NSView, NSPopoverDelegate, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
-        let width = (bounds.width - 24) / 4
-        for (index, button) in [tooltip, popoverButton, alertButton, sheetButton].enumerated() {
+        let width = (bounds.width - 32) / 5
+        for (index, button) in [tooltip, popoverButton, alertButton, sheetButton, modalButton].enumerated() {
             button.frame = NSRect(x: CGFloat(index) * (width + 8), y: 0, width: width, height: bounds.height)
         }
     }
@@ -83,6 +86,18 @@ final class OverlayRow: NSView, NSPopoverDelegate, NSTextFieldDelegate {
             // main-proof: AppKit ends a sheet on the main thread
             MainActor.assumeIsolated { self?.log?("alert: \(response == .alertFirstButtonReturn ? "OK" : "Cancel")") }
         }
+    }
+
+    /// `runModal()`: the alert as a modal panel, with the helper's main thread inside its loop until a button ends it.
+    @objc private func runModalAlert() {
+        let alert = NSAlert()
+        alert.messageText = "A modal alert of the helper's"
+        alert.informativeText = "The helper runs a modal loop until you answer."
+        alert.addButton(withTitle: "Yes")
+        alert.addButton(withTitle: "No")
+        log?("modal: shown")
+        let response = alert.runModal()
+        log?("modal: \(response == .alertFirstButtonReturn ? "Yes" : "No")")
     }
 
     @objc private func showSheet() {

@@ -54,6 +54,8 @@ public final class RemoteLayerHelper {
     }
     /// A pane connected (true) or closed (false).
     public var onConnection: ((Bool) -> Void)?
+    /// A tooltip of the view's showed over the pane (its words), or went (nil).
+    public var onTooltip: ((String?) -> Void)?
     public private(set) var theme: Theme?
 
     private let window: RemoteLayerWindow
@@ -113,10 +115,7 @@ public final class RemoteLayerHelper {
         }
         // Before the view adds its tooltip rects (a layout pass, later): they are recorded as they are added.
         let source = RemoteLayerTooltipSource()
-        let panel = tooltipPanel
-        tooltips = RemoteLayerTooltips(resolve: { source.tooltip(in: $0, at: $1) }, present: { hit, pointer in
-            if let hit { panel.show(hit.text, pointer: pointer) } else { panel.hide() }
-        })
+        tooltips = RemoteLayerTooltips(resolve: { source.tooltip(in: $0, at: $1) }, present: { _, _ in })
         input.overlays = overlays
         input.tooltips = tooltips
         accessibility.extraRoots = { [weak overlays] in overlays?.contentViews ?? [] }
@@ -134,6 +133,11 @@ public final class RemoteLayerHelper {
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
         overlays.onChange = { [weak self] in self?.refreshKeyState() }
+        tooltips.present = { [weak self] hit, pointer in
+            guard let self else { return }
+            if let hit { tooltipPanel.show(hit.text, pointer: pointer) } else { tooltipPanel.hide() }
+            onTooltip?(hit?.text)
+        }
     }
 
     /// A view that lays itself out with constraints (`translatesAutoresizingMaskIntoConstraints` off) ignores its

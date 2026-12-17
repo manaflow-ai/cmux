@@ -111,6 +111,7 @@ struct RemoteLayerOverlayTests {
     func popover() async throws {
         guard let rig = Self.rig() else { return }
         defer { rig.pane.close() }
+        RemoteLayerOverlayKeying.install()
         let counter = PressCounter()
         let controller = NSViewController()
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 60))
@@ -287,15 +288,25 @@ struct RemoteLayerOverlayTests {
         panel.close()
     }
 
-    @Test("a window made to read as key keeps its class's name and follows the pane's keyboard")
+    @Test("the overlay with the pane's keyboard reads as key, no other window does, and it is freed as any window")
     func keying() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
-        panel.isReleasedWhenClosed = false
-        #expect(RemoteLayerOverlayKeying.adopt(panel))
-        #expect(RemoteLayerOverlayKeying.adopt(panel))
+        #expect(RemoteLayerOverlayKeying.install())
+        var panel: NSPanel? = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        panel?.isReleasedWhenClosed = false
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        other.isReleasedWhenClosed = false
+        defer {
+            // Freed here: AppKit removes its own observers of the window, which a changed class once broke.
+            RemoteLayerOverlayKeying.key = nil
+            RemoteLayerOverlayKeying.hostKey = false
+            panel = nil
+        }
+        guard let panel else { return }
         #expect(panel.className == "NSPanel")
-        #expect(panel.isKind(of: NSPanel.self))
+        #expect(!panel.isKeyWindow)
         RemoteLayerOverlayKeying.key = panel
+        RemoteLayerOverlayKeying.hostKey = true
+        #expect(!other.isKeyWindow)
         RemoteLayerOverlayKeying.hostKey = true
         #expect(panel.isKeyWindow)
         RemoteLayerOverlayKeying.hostKey = false
@@ -303,6 +314,5 @@ struct RemoteLayerOverlayTests {
         RemoteLayerOverlayKeying.hostKey = true
         RemoteLayerOverlayKeying.key = nil
         #expect(!panel.isKeyWindow)
-        RemoteLayerOverlayKeying.hostKey = false
     }
 }

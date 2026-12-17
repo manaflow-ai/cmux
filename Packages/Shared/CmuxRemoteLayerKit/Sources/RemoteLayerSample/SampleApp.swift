@@ -39,6 +39,7 @@ enum SampleMain {
             if started { view.log("live resize: started (inLiveResize \(view.inLiveResize))") }
         }
         helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
+        helper.onTooltip = { view.log($0.map { "tooltip: shown \"\($0)\"" } ?? "tooltip: hidden") }
         view.onTitle = { helper.setTitle($0) }
         view.onContent = { helper.contentDidChange() }
         helper.run()

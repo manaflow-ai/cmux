@@ -14,7 +14,6 @@ let everyCase: [RemoteLayerMessage] = {
         .appearance(M.Appearance(dark: false, background: "#ffffff", foreground: "#000000", accent: "#0a84ff")),
         .focus(M.Focus(focused: true)),
         .activation(M.Activation(active: true)),
-        .visibility(M.Visibility(shown: false, covered: true)),
         .mouse(M.Mouse(seq: 11, kind: .dragged, x: 10.5, y: 20.25, button: 2, buttonNumber: 4, clicks: 3,
                        modifiers: 0x10_0000, pressure: 0.75)),
         .scroll(M.Scroll(seq: 12, x: 1, y: 2, dx: -3.5, dy: 42.125, precise: true, phase: 4, momentum: 1, modifiers: 0x8_0000)),
@@ -50,6 +49,7 @@ let everyCase: [RemoteLayerMessage] = {
         .resized(M.Resized(width: 640.5, height: 480.25, fence: 9, canvasWidth: 2560, canvasHeight: 1440, committed: 123_456_789)),
         .fenceReleased(M.FenceReleased(fence: 12)),
         .frame,
+        .visibility(M.Visibility(shown: false, covered: true)),
     ]
 }()
 
@@ -91,7 +91,7 @@ struct RemoteLayerFramingTests {
     @Test("t discriminators are pinned", arguments: [
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
-        ("frame", 28),
+        ("frame", 28), ("visibility", 29),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -104,7 +104,7 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "visibility"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)

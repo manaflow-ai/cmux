@@ -60,6 +60,7 @@ final class RemoteLayerOverlays: NSObject {
     /// Starts watching for overlays (``RemoteLayerHelper/start(listen:admitting:)``).
     func start() {
         guard observer == nil else { return }
+        RemoteLayerOverlayKeying.install()
         weak var weakSelf: RemoteLayerOverlays?
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Self.order) { _, _ in
             // main-proof: the observer is added to the main run loop only (below), so it runs on the main thread
@@ -155,7 +156,6 @@ final class RemoteLayerOverlays: NSObject {
         window.ignoresMouseEvents = true
         // The helper is never the active app.
         (window as? NSPanel)?.hidesOnDeactivate = false
-        RemoteLayerOverlayKeying.adopt(window)
         // A window that becomes key gives its first responder to its initial one; this one never does for real.
         if window.firstResponder === window, let first = window.initialFirstResponder { window.makeFirstResponder(first) }
     }
