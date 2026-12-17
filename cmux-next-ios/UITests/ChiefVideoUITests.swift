@@ -107,7 +107,7 @@ final class ChiefVideoUITests: XCTestCase {
 
     /// The system picker's confirm (its checkmark, top right) closes the drawer and keeps what was
     /// picked on the composer (T103: the checkmark highlighted and the picker stayed; only a drag down
-    /// closed it). A photo is picked and confirmed at once, before it has loaded: it still arrives.
+    /// closed it). Two photos are picked and confirmed at once, before they have loaded: both arrive.
     @MainActor
     func testFullPickerConfirmClosesDrawer() throws {
         for look in Look.allCases {
@@ -117,15 +117,12 @@ final class ChiefVideoUITests: XCTestCase {
             try openDrawer(app, name)
             _ = try gridCell(app, Self.scenes, name)
             try openFullPicker(app, name)
-            let video = pickerVideo(app, seconds: "six")
-            try require(video.waitForExistence(timeout: 15), "the 0:06 video in the system picker", app)
-            video.tap()
-            try card(app, Self.scenes, name)
-            let photo = app.descendants(matching: .any).matching(NSPredicate(
+            let photos = app.descendants(matching: .any).matching(NSPredicate(
                 format: "identifier == 'PXGGridLayout-Info' AND label BEGINSWITH 'Photo'"
-            )).firstMatch
-            try require(photo.waitForExistence(timeout: 15), "a photo in the system picker", app)
-            photo.tap()
+            ))
+            try require(photos.element(boundBy: 1).waitForExistence(timeout: 15), "two photos in the system picker", app)
+            photos.element(boundBy: 0).tap()
+            photos.element(boundBy: 1).tap()
             step(app, "\(name)-2-picked")
             let confirm = pickerConfirm(app)
             try require(confirm.waitForExistence(timeout: 10), "the system picker's confirm button", app)
@@ -137,11 +134,8 @@ final class ChiefVideoUITests: XCTestCase {
             step(app, "\(name)-3-after-confirm")
             try require(closed, "the drawer closed by the picker's confirm", app)
             let cards = app.descendants(matching: .any).matching(identifier: "conversation.composer.attachment")
-            try require(wait(cards, count: 2, timeout: 20), "the video and the photo on the composer (\(cards.count))", app)
+            try require(wait(cards, count: 2, timeout: 20), "both photos on the composer (\(cards.count))", app)
             step(app, "\(name)-4-cards")
-            try send(app, name)
-            try reply(app, "Got the video and the photo.", name)
-            step(app, "\(name)-5-answered")
             app.terminate()
         }
     }

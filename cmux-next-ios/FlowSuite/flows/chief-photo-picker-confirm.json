@@ -1,6 +1,6 @@
 {
   "id": "chief-photo-picker-confirm",
-  "title": "Chief's Photos drawer dragged up to the system picker: its checkmark closes the drawer and what was picked stays on the composer, a photo still loading included",
+  "title": "Chief's Photos drawer dragged up to the system picker: its checkmark closes the drawer and what was picked stays on the composer, photos still loading included",
   "source": ["regression:PRNUM"],
   "kit": [],
   "ui": ["ChiefVideoUITests"],
