@@ -78,6 +78,7 @@ pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
 pub mod antigravity_transcript;
+pub mod app_try_run;
 pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;

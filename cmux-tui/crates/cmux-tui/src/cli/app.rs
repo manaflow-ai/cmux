@@ -313,6 +313,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     match scope.as_str() {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
+        "try" => return try_cmd::parse(tail).map(|command| Some(AppCommand::Try(command))),
         // `cmux ui goto|routes|where`: put the app on one screen and state, and shoot it (app/ui_goto.rs).
         "ui" => return ui_goto::parse(tail).map(|command| Some(AppCommand::Ui(command))),
         _ => {}
@@ -1663,8 +1664,7 @@ pub(super) fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
-/// Uid-checks the peer before writing: a shared-dir socket can't pose
-/// as the app.
+/// Uid-checks the peer before writing: a shared-dir socket can't pose as the app.
 pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
@@ -1977,8 +1977,7 @@ pub(super) fn send_line(stream: &mut UnixStream, value: &Value) -> Result<(), St
     stream.write_all(&bytes).map_err(|error| io_message(&error))
 }
 
-/// An I/O error's text; a dropped connection reads as the app's `closed`
-/// ([`is_dropped`]).
+/// An I/O error's text; a dropped connection reads as the app's `closed` ([`is_dropped`]).
 fn io_message(error: &std::io::Error) -> String {
     use std::io::ErrorKind::{
         BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected, UnexpectedEof,

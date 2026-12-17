@@ -216,6 +216,27 @@ test("a bare /mcp is cmux's, the agent's own /mcp gives way, and /mcp with argum
   expect(cmuxCommandRefusal(mcp.command, "enable github", { ...state, summary: false })).toBeUndefined();
 });
 
+test("/try is cmux's own: it runs `cmux try` on this Mac, never in a Cloud chat", () => {
+  const command = composerCommand("/try 71655", "claude");
+  expect(command).toMatchObject({ kind: "cmux", command: { action: "try" }, args: "71655" });
+  if (command?.kind !== "cmux") throw new Error("not cmux's");
+  const state = {
+    summary: true,
+    sideAvailable: false,
+    canContinue: false,
+    sideSessions: false,
+    session: true,
+    isSideSession: false,
+    targets: [],
+  };
+  expect(cmuxCommandRefusal(command.command, command.args, state)).toBeUndefined();
+  expect(cmuxCommandRefusal(command.command, command.args, { ...state, inCloud: true })).toBe("composer.cmuxTryHere");
+  expect(cmuxCommandRefusal(command.command, command.args, { ...state, startsElsewhere: true })).toBe(
+    "composer.cmuxTryHere",
+  );
+  expect(composerCommand("/try", "claude")).toMatchObject({ kind: "cmux", command: { action: "try" }, args: "" });
+});
+
 test("a stale harness that still lists models is a switch target (Leo 2026-12-11: Gemini 4 Neon under Antigravity)", () => {
   const catalog = [
     { id: "codex", name: "Codex" },

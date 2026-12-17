@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "tryCommand.running" : {
+      "comment" : "Agent pane: toast while /try makes a copy of the person's cmux with a change in. {target} is what was typed (a PR number, branch, commit or link).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجربة {target} في نسخة؛ يستمر cmux لديك في العمل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isprobavam {target} u kopiji; vaš cmux nastavlja raditi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøver {target} i en kopi; din cmux kører videre."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{target} wird in einer Kopie ausprobiert; dein cmux läuft weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trying {target} in a copy; your cmux keeps working."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probando {target} en una copia; tu cmux sigue funcionando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essai de {target} dans une copie ; votre cmux continue de fonctionner."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provo {target} in una copia; il tuo cmux continua a funzionare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{target} をコピーで試しています。いつもの cmux はそのまま使えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំពុងសាក {target} ក្នុងច្បាប់ចម្លង; cmux របស់អ្នកនៅតែដំណើរការ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사본에서 {target}을(를) 시험하는 중입니다. 사용 중인 cmux는 그대로 작동합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøver {target} i en kopi; cmux-en din fortsetter å kjøre."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wypróbowuję {target} w kopii; Twój cmux działa dalej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testando {target} em uma cópia; seu cmux continua funcionando."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пробую {target} в копии; ваш cmux продолжает работать."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังลอง {target} ในสำเนา cmux ของคุณยังทำงานต่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{target} bir kopyada deneniyor; cmux'unuz çalışmaya devam ediyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пробую {target} у копії; ваш cmux працює далі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang thử {target} trong một bản sao; cmux của bạn vẫn hoạt động."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在副本中试用 {target}；你的 cmux 照常工作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在副本中試用 {target}；你的 cmux 照常運作。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

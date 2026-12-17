@@ -428,8 +428,7 @@ pub mod method {
     pub const SESSION_SET_MODE: &str = "session/set_mode";
     pub const SESSION_SET_MODEL: &str = "session/set_model";
     pub const SESSION_SET_CONFIG_OPTION: &str = "session/set_config_option";
-    /// Turn one of a chat's tools on or off (`hub/tools.rs`): `{sessionId,
-    /// id, enabled}`.
+    /// Turn one of a chat's tools on or off (`hub/tools.rs`): `{sessionId, id, enabled}`.
     pub const MUX_SET_TOOLS: &str = "_acpmux/set_tools";
     /// Replace the folders a chat sees beside its own (`hub/additional_dirs.rs`):
     /// `{sessionId, additionalDirectories}`; its agent restarts on them.
@@ -444,8 +443,7 @@ pub mod method {
     /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
     /// row 7): `{op: base|pack|apply, sessionId, ...}`.
     pub const MUX_FORK_MERGE: &str = "_acpmux/fork_merge";
-    /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`):
-    /// `{sessionId, server}`.
+    /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`): `{sessionId, server}`.
     pub const MUX_MCP_RECONNECT: &str = "_acpmux/mcp/reconnect";
     pub const SESSION_UPDATE: &str = "session/update";
     pub const SESSION_REQUEST_PERMISSION: &str = "session/request_permission";
@@ -694,6 +692,8 @@ pub mod method {
     /// A wrap-up card's Try it on, Keep or Revert: `cmux customize` run from a typed, allowlisted
     /// request (`customize_run.rs`).
     pub const MUX_CUSTOMIZE_RUN: &str = "_acpmux/customize_run";
+    /// The composer's `/try` and the palette's Try actions: a typed `cmux try` (`app_try_run.rs`).
+    pub const MUX_APP_TRY_RUN: &str = "_acpmux/app_try_run";
     pub const MUX_PERMISSION_RESPOND: &str = "_acpmux/permission_respond";
     /// The signed app gives this launch's person key (`hub/person.rs`).
     pub const MUX_PERSON_ENROLL: &str = "_acpmux/person_enroll";

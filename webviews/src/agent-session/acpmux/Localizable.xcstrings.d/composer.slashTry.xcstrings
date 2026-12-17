@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "composer.slashTry" : {
-      "comment" : "Agent pane: the slash menu's description of /try, which asks the chat's agent to run another build of cmux (a pull request, branch or commit) in this app or another copy on this Mac with `cmux app try` (appTryCommand.ts)",
+      "comment" : "Agent pane: the slash menu's description of /try, which runs another build of cmux (a pull request, branch or commit) in a copy beside this cmux or in another copy on this Mac with `cmux try` (tryCommand.ts)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try another build of cmux here: a PR, branch or commit (undo puts it back)"
+            "value" : "Try a PR, branch or commit in cmux or a copy beside it (undo puts it back)"
           }
         },
         "es" : {
@@ -56,7 +56,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別の cmux ビルドをここで試す: PR、ブランチ、コミット (undo で元に戻す)"
+            "value" : "PR、ブランチ、コミットをこの cmux または横のコピーで試します (undo で元に戻します)"
           }
         },
         "km" : {
