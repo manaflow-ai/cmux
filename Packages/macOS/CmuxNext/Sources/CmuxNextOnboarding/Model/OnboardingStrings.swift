@@ -18,6 +18,16 @@ enum OnboardingStrings {
         String(localized: "onboarding.import.fromFiles", defaultValue: "Import from Another Browser…", bundle: .localizedModule)
     }
     static var noBrowsers: String { String(localized: "onboarding.import.none", defaultValue: "No other browsers found on this Mac.", bundle: .localizedModule) }
+    /// The Full Disk Access list's name, in the drag panel's line.
+    static var fullDiskAccessGrant: String {
+        String(localized: "onboarding.import.fda.grant", defaultValue: "Full Disk Access", bundle: .localizedModule)
+    }
+    /// The drag panel's last line: the grant is the helper's, so turning it on never quits cmux.
+    static var fullDiskAccessHelperRestarts: String {
+        String(localized: "onboarding.import.fda.helperRestarts",
+               defaultValue: "Turning it on restarts only this small helper, not cmux. Your import continues where you left it.",
+               bundle: .localizedModule)
+    }
     static var fullDiskAccessSubtitle: String { String(localized: "onboarding.import.fda.subtitle", defaultValue: "Needs Full Disk Access", bundle: .localizedModule) }
     static var openSystemSettings: String { String(localized: "onboarding.button.openSystemSettings", defaultValue: "Open System Settings", bundle: .localizedModule) }
 

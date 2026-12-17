@@ -95,8 +95,11 @@ mod marker;
 #[cfg(all(feature = "bench", any(target_os = "linux", target_os = "macos")))]
 mod observe;
 mod permissions;
+// `__protected-files`: Safari's files for the app's browser import, under the helper's Full Disk Access.
 #[cfg(feature = "bench")]
 mod process_cpu;
+#[cfg(unix)]
+pub mod protected_files;
 // Wayland sharing: mutter's own screen cast on GNOME, else the portal handshakes and grant
 // (`portal-dbus`), and the PipeWire capture (`portal`), chosen by the capture-backend seam in
 // desktop.rs.
@@ -328,6 +331,12 @@ pub fn run_cli(args: &[String]) -> i32 {
     // helper's Screen Recording and Accessibility grants; stdio is the app's, passed through.
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
+    }
+    // Safari's files for the cmux app's browser import, read under this helper's Full Disk Access
+    // (stdout is the app's pipe: nothing else may print there).
+    #[cfg(unix)]
+    if cmd == protected_files::MODE {
+        return protected_files::run(&args[1..]);
     }
     // Web pages' screen capture for the cmux app that started this helper: its stdin and stdout are
     // the app's control socket, so nothing else may print there.

@@ -30351,127 +30351,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on cmux under Full Disk Access."
+            "value": "Turn on the cmux helper under Full Disk Access. Only that small helper restarts, not cmux, and your import picks up here."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "فعّل cmux ضمن الوصول الكامل إلى القرص."
+            "value": "فعّل مساعد cmux ضمن الوصول الكامل إلى القرص. يُعاد تشغيل هذا المساعد الصغير فقط، وليس cmux، ويستمر الاستيراد هنا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uključite cmux pod Potpuni pristup disku."
+            "value": "Uključite cmux pomoćni program pod Potpuni pristup disku. Ponovo se pokreće samo taj mali pomoćni program, ne cmux, a uvoz se nastavlja ovdje."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå cmux til under Fuld diskadgang."
+            "value": "Slå cmux-hjælperen til under Fuld diskadgang. Kun den lille hjælper genstarter, ikke cmux, og din import fortsætter her."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aktiviere cmux unter Festplattenvollzugriff."
+            "value": "Aktiviere den cmux-Helfer unter Festplattenvollzugriff. Nur dieser kleine Helfer startet neu, nicht cmux, und dein Import geht hier weiter."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Activa cmux en Acceso total al disco."
+            "value": "Activa el asistente de cmux en Acceso total al disco. Solo se reinicia ese pequeño asistente, no cmux, y la importación continúa aquí."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Activez cmux dans Accès complet au disque."
+            "value": "Activez l’assistant cmux dans Accès complet au disque. Seul ce petit assistant redémarre, pas cmux, et votre importation reprend ici."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Attiva cmux in Accesso completo al disco."
+            "value": "Attiva l’assistente di cmux in Accesso completo al disco. Si riavvia solo quel piccolo assistente, non cmux, e l’importazione riprende qui."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "フルディスクアクセスで cmux をオンにしてください。"
+            "value": "フルディスクアクセスで cmux ヘルパーをオンにしてください。再起動するのはその小さなヘルパーだけで、cmux は再起動せず、読み込みはここで続きます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បើក cmux ក្រោម Full Disk Access។"
+            "value": "បើកកម្មវិធីជំនួយ cmux ក្រោម Full Disk Access។ មានតែកម្មវិធីជំនួយតូចនោះប៉ុណ្ណោះដែលចាប់ផ្ដើមឡើងវិញ មិនមែន cmux ទេ ហើយការនាំចូលរបស់អ្នកបន្តនៅទីនេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "전체 디스크 접근 권한에서 cmux를 켜세요."
+            "value": "전체 디스크 접근 권한에서 cmux 도우미를 켜세요. 그 작은 도우미만 다시 시작되고 cmux는 다시 시작되지 않으며, 가져오기는 여기서 이어집니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på cmux under Full disktilgang."
+            "value": "Slå på cmux-hjelperen under Full disktilgang. Bare den lille hjelperen startes på nytt, ikke cmux, og importen fortsetter her."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Włącz cmux w sekcji Pełny dostęp do dysku."
+            "value": "Włącz pomocnika cmux w sekcji Pełny dostęp do dysku. Ponownie uruchamia się tylko ten mały pomocnik, nie cmux, a import będzie kontynuowany tutaj."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ative o cmux em Acesso Total ao Disco."
+            "value": "Ative o assistente do cmux em Acesso Total ao Disco. Só esse pequeno assistente reinicia, não o cmux, e sua importação continua aqui."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Включите cmux в разделе «Доступ к диску»."
+            "value": "Включите помощника cmux в разделе «Доступ к диску». Перезапустится только этот небольшой помощник, а не cmux, и импорт продолжится здесь."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิด cmux ในหัวข้อการเข้าถึงดิสก์เต็มรูปแบบ"
+            "value": "เปิดตัวช่วยของ cmux ในหัวข้อการเข้าถึงดิสก์เต็มรูปแบบ จะรีสตาร์ตเฉพาะตัวช่วยเล็กๆ นั้น ไม่ใช่ cmux และการนำเข้าของคุณจะทำต่อที่นี่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tam Disk Erişimi altında cmux’u açın."
+            "value": "Tam Disk Erişimi altında cmux yardımcısını açın. Yalnızca bu küçük yardımcı yeniden başlar, cmux değil; içe aktarma burada devam eder."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Увімкніть cmux у розділі «Повний доступ до диска»."
+            "value": "Увімкніть помічника cmux у розділі «Повний доступ до диска». Перезапуститься лише цей невеликий помічник, а не cmux, і імпорт продовжиться тут."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bật cmux trong mục Quyền truy cập toàn ổ đĩa."
+            "value": "Bật trình trợ giúp cmux trong mục Quyền truy cập toàn ổ đĩa. Chỉ trình trợ giúp nhỏ đó khởi động lại, không phải cmux, và quá trình nhập tiếp tục tại đây."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在“完全磁盘访问权限”中开启 cmux。"
+            "value": "在“完全磁盘访问权限”中开启 cmux 助手。只有这个小助手会重新启动，cmux 不会，导入会在这里继续。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在「完整磁碟取用權」中開啟 cmux。"
+            "value": "在「完整磁碟取用權」中開啟 cmux 小幫手。只有這個小幫手會重新啟動，cmux 不會，匯入會在這裡繼續。"
           }
         }
       }

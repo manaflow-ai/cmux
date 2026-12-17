@@ -72,12 +72,14 @@ final class HelperDragPanel: NSPanel {
     private(set) var followMoves = 0
 
     /// `follower` stands in for the window list, the list reads and the display frames (tests).
-    init(appURL: URL, pane: ComputerUsePermissionPane, onBack: @escaping () -> Void, onDrop: @escaping () -> Void,
-         onLost: @escaping () -> Void = {}, follower: SystemSettingsFollower? = nil) {
+    /// `grant` names a list other than `pane`'s (Full Disk Access, one list docked like Accessibility's);
+    /// `footnote` is a last line under the drag line (what turning it on restarts).
+    init(appURL: URL, pane: ComputerUsePermissionPane, grant: String? = nil, footnote: String? = nil, onBack: @escaping () -> Void,
+         onDrop: @escaping () -> Void, onLost: @escaping () -> Void = {}, follower: SystemSettingsFollower? = nil) {
         self.onBack = onBack
         self.onLost = onLost
         self.pane = pane
-        let grant = OnboardingStrings.computerUseName(pane)
+        let grant = grant ?? OnboardingStrings.computerUseName(pane)
         let pace = LiveSettingsFollowPace()
         self.follower = follower ?? SystemSettingsFollower(reader: LiveSettingsWindowReader(), pace: pace,
                                                            list: pane == .screenRecording ? LiveSettingsListReader() : nil)
@@ -94,7 +96,7 @@ final class HelperDragPanel: NSPanel {
         let padding = Self.padding, gap = Self.gap
         // The text starts where the helper's name starts; the arrow stands over the helper's icon.
         let textWidth = Self.width - 2 * padding - HelperPanelBackButton.side - gap - HelperAppTile.nameInset
-        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(appURL), grant: grant)
+        line.attributedStringValue = Self.dragLine(helper: HelperAppTile.displayName(appURL), grant: grant, footnote: footnote)
         line.preferredMaxLayoutWidth = textWidth
         // A longer translation wraps to a second line and grows the panel; it is never cut.
         line.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -156,10 +158,11 @@ final class HelperDragPanel: NSPanel {
     @objc func backPressed() { onBack() }
 
     /// "Drag **helper** to the list above to allow **grant**": the two names bold. Under it, in
-    /// the secondary color, "Then turn it on.": a helper dropped into the list lands switched off.
-    static func dragLine(helper: String, grant: String) -> NSAttributedString {
+    /// the secondary color, "Then turn it on.": a helper dropped into the list lands switched off;
+    /// then `footnote`, when there is one.
+    static func dragLine(helper: String, grant: String, footnote: String? = nil) -> NSAttributedString {
         let drag = OnboardingStrings.computerUseDragLine(helper: helper, grant: grant)
-        let text = drag + "\n" + OnboardingStrings.computerUseTurnOn
+        let text = drag + "\n" + OnboardingStrings.computerUseTurnOn + (footnote.map { "\n" + $0 } ?? "")
         let result = NSMutableAttributedString(string: text, attributes: [
             .font: Typography.system(size: TypeScale.body), .foregroundColor: Palette.textSecondary,
         ])

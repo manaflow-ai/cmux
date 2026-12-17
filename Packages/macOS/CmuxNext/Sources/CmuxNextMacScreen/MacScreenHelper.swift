@@ -16,13 +16,8 @@ import os
 /// outside the app with responsibility disclaimed (``SignedHelperLaunch``); closing its stdin,
 /// or this app ending, ends it.
 public nonisolated final class MacScreenHelper: Sendable {
-    /// The helper's executable inside its bundle.
-    static let executableName = "cmux-screen-sharing"
-    /// Every channel's helper bundle ends with one of these, preferred first: `cmux NIGHTLY
-    /// Helper.app` (the name macOS permission alerts show), or `cmux NIGHTLY Screen Sharing.app`
-    /// in an app built before the rename. Another bundle may end in " Helper.app": the helper is
-    /// the one carrying ``executableName``.
-    static let bundleSuffixes = [" Helper.app", " Screen Sharing.app"]
+    /// The helper's executable inside its bundle (``ScreenSharingHelperBundle``).
+    static let executableName = ScreenSharingHelperBundle.executableName
 
     /// The bundled helper app (`CMUX_NEXT_SCREEN_HELPER_APP` in development), its name without
     /// `.app` (what System Settings lists), and the launch that stages and starts it.
@@ -49,21 +44,7 @@ public nonisolated final class MacScreenHelper: Sendable {
     /// checks permissions in the app, as before the helper). A disk lookup: call it off the main
     /// actor; ``MacScreenShareHost`` keeps the one it found.
     public static func bundled(_ bundle: Bundle = .main) -> MacScreenHelper? {
-        if let path = ProcessInfo.processInfo.environment["CMUX_NEXT_SCREEN_HELPER_APP"], !path.isEmpty {
-            return MacScreenHelper(app: URL(fileURLWithPath: path))
-        }
-        let library = bundle.bundleURL.appending(path: "Contents/Library", directoryHint: .isDirectory)
-        guard let names = try? FileManager.checked.contentsOfDirectory(atPath: library.path) else { return nil }
-        let sorted = names.sorted()
-        for suffix in bundleSuffixes {
-            for found in sorted where found.hasSuffix(suffix) {
-                let app = library.appending(path: found, directoryHint: .isDirectory)
-                if FileManager.checked.isExecutableFile(atPath: app.appending(path: "Contents/MacOS/\(executableName)").path) {
-                    return MacScreenHelper(app: app)
-                }
-            }
-        }
-        return nil
+        ScreenSharingHelperBundle.bundled(bundle).map { MacScreenHelper(app: $0.app) }
     }
 
     /// The installed apps whose helper a build without one runs Computer Use in, in order (cmux-signed-bundle `INSTALLED_APPS`).

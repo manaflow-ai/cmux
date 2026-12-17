@@ -32,6 +32,10 @@ pub const CHILD_IDENTIFIER_PREFIX: &str = "com.cmuxterm.app";
 #[cfg(all(target_os = "macos", feature = "browser-capture"))]
 pub(crate) use platform::check_audit_token_peer;
 
+/// `__protected-files`' check of the app that started it (src/protected_files.rs), the same rule.
+#[cfg(target_os = "macos")]
+pub(crate) use platform::check_parent_peer;
+
 /// Runs the child to its end; the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some((executable, rest)) = args.split_first().filter(|(path, _)| path.starts_with('/'))
@@ -298,6 +302,16 @@ mod platform {
         // `kSecGuestAttributePid` is the string "pid" (Security/SecCode.h). Made here rather than linked:
         // the fleet's macOS cross SDK does not export the symbol, so linking it broke every fleet app build.
         check_guest(b"pid", &number, team)
+    }
+
+    /// `__protected-files`' parent (src/protected_files.rs): when this helper is signed by a team,
+    /// the running process `pid` satisfies Apple's anchor and that team, signed as a cmux app; an
+    /// ad hoc helper has no team to compare (its grants are its own code hash's, a dev build's alone).
+    pub(crate) fn check_parent_peer(pid: libc::pid_t) -> Result<(), String> {
+        let Some(team) = own_team()? else { return Ok(()) };
+        check_child(pid, &team).map_err(|e| {
+            format!("the app that started this helper is not a cmux app of its team: {e}")
+        })
     }
 
     /// `__browser-capture`'s peer (src/browser_capture.rs): when this helper is signed by a team, the

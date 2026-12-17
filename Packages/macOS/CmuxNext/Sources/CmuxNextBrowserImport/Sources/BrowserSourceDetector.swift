@@ -101,7 +101,7 @@ public struct BrowserSourceDetector: Sendable {
         case .safari:
             guard mayLook else { return nil }
             let cookies = browser.safariCookieFile.map { environment.homeDirectory.appending(path: $0) }.flatMap { environment.mayLook(at: $0) ? $0 : nil }
-            let availability = Self.safariAvailability(directory, cookies: cookies)
+            let availability = Self.safariAvailability(directory, cookies: cookies, access: environment.access)
             let blocked = availability.values.contains(.needsFullDiskAccess)
             let profile = BrowserSourceProfile(browser: browser, directoryName: "Safari", displayName: browser.displayName,
                                                path: directory, availability: availability)
@@ -221,12 +221,13 @@ public struct BrowserSourceDetector: Sendable {
         #endif
     }
 
-    static func safariAvailability(_ directory: URL, cookies: URL?) -> [ImportDataKind: DataAvailability] {
+    static func safariAvailability(_ directory: URL, cookies: URL?,
+                                   access: (URL) -> FileAccess = FileAccess.probe) -> [ImportDataKind: DataAvailability] {
         #if CMUX_NO_BROWSER_DATA_IMPORT
         return [:]
         #else
         func state(_ url: URL) -> DataAvailability {
-            switch FileAccess.probe(url) {
+            switch access(url) {
             case .readable: .available
             case .denied: .needsFullDiskAccess
             case .missing: .absent

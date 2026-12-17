@@ -16,6 +16,9 @@ public struct ImportEnvironment: Sendable {
     /// Whether detection may look inside other apps' containers (Safari's cookies, a sandboxed browser's
     /// folder): never in a `cmux app try` copy (``OtherAppContainers``), so it raises no "Data Access" prompt.
     public var readsOtherAppContainers: Bool
+    /// Safari's files the helper answered for (``resolvingProtectedAccess(_:)``), by path; any other
+    /// file is probed in this process.
+    public var protectedAccess: [String: FileAccess] = [:]
 
     public init(homeDirectory: URL, locateApp: @escaping @Sendable (String) -> URL?,
                 locateAppNamed: @escaping @Sendable (String) -> URL? = { _ in nil },
@@ -31,6 +34,24 @@ public struct ImportEnvironment: Sendable {
     /// Whether detection may look at `url`: outside other apps' containers, or in a build that may read them.
     public func mayLook(at url: URL) -> Bool {
         OtherAppContainers.mayLook(at: url, readsContainers: readsOtherAppContainers)
+    }
+
+    /// How `url` opens: the helper's answer when it gave one, else this process's.
+    public func access(_ url: URL) -> FileAccess { protectedAccess[url.path] ?? FileAccess.probe(url) }
+
+    /// This environment with Safari's files probed through `reader`: a file macOS refuses this app
+    /// (no Full Disk Access for cmux) reads as the helper finds it, so a grant to the helper shows
+    /// Safari's data with cmux still running.
+    @concurrent public func resolvingProtectedAccess(_ reader: ProtectedFileReader = .shared) async -> ImportEnvironment {
+        guard reader.holder != nil, mayLook(at: file("Library/Containers")) else { return self }
+        let safari = ImportBrowser.offered.filter { $0.family == .safari }
+        let files = safari.flatMap { browser -> [URL] in
+            let folder = dataDirectory(browser)
+            return ["Bookmarks.plist", "History.db"].map { folder.appending(path: $0) } + (browser.safariCookieFile.map { [file($0)] } ?? [])
+        }
+        var resolved = self
+        for (url, access) in await reader.probe(files) { resolved.protectedAccess[url.path] = access }
+        return resolved
     }
 
     /// `/Applications/<name>.app` or `~/Applications/<name>.app`.

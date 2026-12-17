@@ -19,7 +19,8 @@ public final class BrowserFolderAccess {
     private var grants: BrowserFolderGrants { BrowserFolderGrants(environment: environment, store: store) }
 
     public func detect() async -> [BrowserSource] {
-        let grants = grants
+        // Safari's files, which need Full Disk Access, as the helper reads them when cmux may not.
+        let grants = BrowserFolderGrants(environment: await environment.resolvingProtectedAccess(), store: store)
         // The scan runs detached; cancelling the caller cancels it too, so it stops between browsers.
         let scan = Task.detached { grants.detect() }
         return await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
