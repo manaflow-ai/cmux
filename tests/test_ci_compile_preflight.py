@@ -778,7 +778,8 @@ class SharedWebArtifact(unittest.TestCase):
 
     def test_outage_is_not_hidden_by_rebuilding_or_switching_transport(self) -> None:
         import yaml
-        for filename, job_name in (("cmux-next-size-budget.yml", "web-head"),
+        for filename, job_name in (("cmux-next-compile-preflight.yml", "web"),
+                                   ("cmux-next-size-budget.yml", "web-head"),
                                    ("pr-pipeline.yml", "web-browser")):
             job = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())["jobs"][job_name]
             transfers = [step for step in job["steps"] if "/r2-artifact/" in step.get("uses", "")]
@@ -789,21 +790,6 @@ class SharedWebArtifact(unittest.TestCase):
         size = job_block((ROOT / ".github/workflows/cmux-next-size-budget.yml").read_text(), "web-head")
         self.assertIn("steps.web-bundle-run.outputs.hit != 'true'", size)
         self.assertIn('if [[ "$WEB_BUNDLE_HIT" != true ]]; then', size)
-
-    def test_compile_preflight_falls_back_only_for_store_outage(self) -> None:
-        import yaml
-        job = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]
-        r2 = next(step for step in job["steps"] if step.get("name") == "Publish this run's web bundles to R2")
-        failure = next(step for step in job["steps"] if step.get("name") == "Fail on a non-infrastructure R2 upload error")
-        github = next(step for step in job["steps"]
-                      if step.get("name") == "Publish this run's web bundles without a fleet identity")
-        self.assertEqual(r2["id"], "r2-upload")
-        self.assertTrue(r2["continue-on-error"])
-        self.assertIn("steps.artifact-transport.outputs.transport == 'r2'", r2["if"])
-        self.assertIn("steps.r2-upload.outcome == 'failure'", failure["if"])
-        self.assertIn("steps.r2-upload.outputs.failure_kind != 'infrastructure'", failure["if"])
-        self.assertIn("steps.artifact-transport.outputs.transport == 'github'", github["if"])
-        self.assertIn("steps.r2-upload.outputs.failure_kind == 'infrastructure'", github["if"])
 
 
     def test_no_consumer_builds_only_the_live_base_and_uploads_nothing(self) -> None:
