@@ -49,9 +49,6 @@
     "cmux-web-layer-fork.yml": {
       "layer": "builds the web bundles from webviews/, schemas/ and scripts/cmux-next; git diff/apply read objects, and the applied change lands in the sparse tree"
     },
-    "nightly-next-train.yml": {
-      "drive": "object-level git only (merge-tree --write-tree, commit-tree, cat-file, diff-tree, push)"
-    },
     "nightly-sim.yml": {
       "simulate": "Simulates workflow YAML graphs and runs scripts/nightly-sim and nightly tests only; reads no cmux-next-ios/verify media."
     },

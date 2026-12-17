@@ -31,7 +31,6 @@
     "nightly.yml:report-nightly-failure": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "nightly.yml:report-visual-gate-nightly": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "nightly.yml:republish-nightly-deltas": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
-    "nightly.yml:wake-nightly-next-tick": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "stable-next.yml:report": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "stable-next.yml:slack-crash-class": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "stable-next.yml:slack-sign": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",

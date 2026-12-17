@@ -30,7 +30,6 @@ BULK = {"cmux-linux", "cmux-has-netem", "self-hosted", "linux", "x64"}
 # (workflow, refs its NIGHTLY runs are on)
 NIGHTLY_RUNS = {
     "nightly.yml": ("refs/heads/main", "refs/heads/nightly-next"),
-    "nightly-next-tick.yml": ("refs/heads/feat-cmux-next", "refs/heads/nightly-next"),
     "nightly-next-feed-watch.yml": ("refs/heads/feat-cmux-next",),
     "cmux-next-iphone-clips.yml": ("refs/heads/nightly-next",),
     "cmux-tui-artifacts.yml": ("refs/heads/feat-cmux-next", "refs/heads/nightly-next"),
