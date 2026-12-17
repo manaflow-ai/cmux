@@ -345,18 +345,20 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// The feed this classic reads: its own, or cmux NEXT's for its channel once the person chose
     /// Try cmux NEXT (``EditionPreference``).
     func editionFeedURL(_ resolved: UpdateFeedResolver.Resolution) -> String {
-        guard EditionPreference.current(editionDefaults) == EditionPreference.nextValue,
-              let next = EditionPreference.nextFeedURL(for: resolved.channel) else { return resolved.url }
+        guard EditionPreference(defaults: editionDefaults).current == EditionPreference.nextValue,
+              let next = resolved.channel.nextEditionFeedURL() else { return resolved.url }
         return next
     }
 
-    /// The end of an update cycle: a `next` choice whose cycle found no cmux NEXT update (none
-    /// published for this Mac, or the feed failed) goes, so classic is never left reading only
-    /// NEXT's feed and getting no update at all. A found one keeps it, so a later check offers it again.
-    func settleEditionChoice() {
+    /// The end of an update cycle: a `next` choice whose cycle read NEXT's feed and found no cmux NEXT
+    /// update (`checkFailed` false: none published for this Mac) goes, so classic is never left reading
+    /// only NEXT's feed and getting no update at all. A found one keeps it, so a later check offers it
+    /// again, and so does a check that failed (offline, a feed error): the next one tries again.
+    func settleEditionChoice(checkFailed: Bool) {
         defer { nextUpdateFoundThisCycle = false }
-        guard EditionPreference.current(editionDefaults) == EditionPreference.nextValue, !nextUpdateFoundThisCycle else { return }
-        editionDefaults.removeObject(forKey: EditionPreference.key)
+        let choice = EditionPreference(defaults: editionDefaults)
+        guard choice.current == EditionPreference.nextValue, !nextUpdateFoundThisCycle, !checkFailed else { return }
+        choice.set(nil)
         log.append("edition: no cmux NEXT update found; back to this classic's own feed")
     }
 
@@ -365,7 +367,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// also lists cmux NEXT never updates classic back into it: nil lets Sparkle pick (no choice,
     /// or nothing but classic items), `.some(nil)` means no item is valid.
     func classicPick(_ versions: [String], newer: (Int, Int) -> Bool) -> Int?? {
-        guard EditionPreference.current(editionDefaults) == EditionPreference.classicValue else { return nil }
+        guard EditionPreference(defaults: editionDefaults).current == EditionPreference.classicValue else { return nil }
         let classic = versions.indices.filter { EditionPreference.isClassic(displayVersion: versions[$0]) }
         guard classic.count != versions.count else { return nil }
         return .some(classic.reduce(nil as Int?) { best, index in best.map { newer(index, $0) ? index : $0 } ?? index })

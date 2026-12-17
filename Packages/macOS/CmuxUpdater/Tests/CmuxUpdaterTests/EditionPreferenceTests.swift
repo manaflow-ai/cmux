@@ -12,7 +12,7 @@ import Testing
         let suite = "EditionPreferenceTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
-        if let choice { defaults.set(choice, forKey: EditionPreference.key) }
+        EditionPreference(defaults: defaults).set(choice)
         return UpdateDriver(model: UpdateStateModel(), log: NoopUpdateLog(), clock: SystemUpdateClock(),
                             editionDefaults: defaults, infoFeedURLProvider: { feed })
     }
@@ -46,29 +46,32 @@ import Testing
     @Test func tryNextReadsNextsFeedForTheChannel() throws {
         let stable = UpdateFeedResolver(hostArchitecture: .arm64).resolve(infoFeedURL: Self.stableFeed)
         #expect(try driver(EditionPreference.nextValue, feed: Self.stableFeed).editionFeedURL(stable)
-            == EditionPreference.nextFeedURL(for: .stable))
-        #expect(EditionPreference.nextFeedURL(for: .nightly, architecture: .arm64) == nil,
+            == UpdateFeedResolver.Channel.stable.nextEditionFeedURL())
+        #expect(UpdateFeedResolver.Channel.nightly.nextEditionFeedURL(architecture: .arm64) == nil,
                 "NEXT NIGHTLY is signed with another key, so classic NIGHTLY could not install it")
     }
 
     /// Try cmux NEXT whose check finds no NEXT update must not leave classic reading only NEXT's feed.
     @Test func aNextChoiceWithNoUpdateFoundGoesAway() throws {
         let driver = try driver(EditionPreference.nextValue, feed: Self.stableFeed)
-        driver.settleEditionChoice()
-        #expect(EditionPreference.current(driver.editionDefaults) == nil)
-        driver.editionDefaults.set(EditionPreference.nextValue, forKey: EditionPreference.key)
+        let choice = EditionPreference(defaults: driver.editionDefaults)
+        driver.settleEditionChoice(checkFailed: true)
+        #expect(choice.current == EditionPreference.nextValue, "an offline check dropped the NEXT choice")
+        driver.settleEditionChoice(checkFailed: false)
+        #expect(choice.current == nil)
+        choice.set(EditionPreference.nextValue)
         driver.nextUpdateFoundThisCycle = true
-        driver.settleEditionChoice()
-        #expect(EditionPreference.current(driver.editionDefaults) == EditionPreference.nextValue)
+        driver.settleEditionChoice(checkFailed: false)
+        #expect(choice.current == EditionPreference.nextValue)
         #expect(!driver.nextUpdateFoundThisCycle)
     }
 
     /// cmux NEXT is Apple silicon only, has no RC for classic, and a fork's feed is not cmux's.
     @Test func tryNextIsOfferedOnlyWhereNextShips() {
-        #expect(EditionPreference.canTryNext(infoFeedURL: Self.stableFeed, architecture: .arm64))
-        #expect(!EditionPreference.canTryNext(infoFeedURL: Self.nightlyFeed, architecture: .arm64))
-        #expect(!EditionPreference.canTryNext(infoFeedURL: Self.stableFeed, architecture: .x86_64))
-        #expect(!EditionPreference.canTryNext(infoFeedURL: "https://files.cmux.com/rc/appcast.xml", architecture: .arm64))
-        #expect(!EditionPreference.canTryNext(infoFeedURL: "https://example.com/fork/appcast.xml", architecture: .arm64))
+        #expect(UpdateFeedResolver(hostArchitecture: .arm64).canTryNext(infoFeedURL: Self.stableFeed))
+        #expect(!UpdateFeedResolver(hostArchitecture: .arm64).canTryNext(infoFeedURL: Self.nightlyFeed))
+        #expect(!UpdateFeedResolver(hostArchitecture: .x86_64).canTryNext(infoFeedURL: Self.stableFeed))
+        #expect(!UpdateFeedResolver(hostArchitecture: .arm64).canTryNext(infoFeedURL: "https://files.cmux.com/rc/appcast.xml"))
+        #expect(!UpdateFeedResolver(hostArchitecture: .arm64).canTryNext(infoFeedURL: "https://example.com/fork/appcast.xml"))
     }
 }

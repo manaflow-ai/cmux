@@ -16,9 +16,9 @@ extension UpdateController {
     }
 
     /// Whether Settings offers Try cmux NEXT: a release build whose channel cmux NEXT ships, on
-    /// Apple silicon (``EditionPreference/canTryNext(infoFeedURL:architecture:)``).
+    /// Apple silicon (``UpdateFeedResolver/canTryNext(infoFeedURL:)``).
     public var canTryCmuxNext: Bool {
-        !isDevLikeBundle && EditionPreference.canTryNext(infoFeedURL: hostBundle.object(forInfoDictionaryKey: "SUFeedURL") as? String)
+        !isDevLikeBundle && UpdateFeedResolver().canTryNext(infoFeedURL: hostBundle.object(forInfoDictionaryKey: "SUFeedURL") as? String)
     }
 
     /// Settings' Try cmux NEXT: records the choice (``EditionPreference``), so this and every later
@@ -26,7 +26,7 @@ extension UpdateController {
     /// does. The found update installs through the usual prompt; NEXT keeps this app's slot and data.
     public func tryCmuxNext() {
         guard canTryCmuxNext else { return }
-        defaults.set(EditionPreference.nextValue, forKey: EditionPreference.key)
+        EditionPreference(defaults: defaults).set(EditionPreference.nextValue)
         log.append("edition: Try cmux NEXT chosen")
         requestUpdateCheck(.manual)
     }
