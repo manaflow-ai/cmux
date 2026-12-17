@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { paidPlanOf, redact, refusedOrigin, renderChecks, sameBilling, verdict, type Check } from "./account-proof.ts"
+import { isTaggedEmail, paidPlanOf, redact, refusedOrigin, renderChecks, sameBilling, verdict, type Check } from "./account-proof.ts"
 
 const c = (id: string, result: Check["result"]): Check => ({ id, what: id, result, detail: "d" })
 
@@ -33,12 +33,26 @@ describe("account proof helpers", () => {
     expect(paidPlanOf("free")).toBeNull()
     expect(paidPlanOf(undefined)).toBeNull()
   })
-  test("production origins are refused; staging and the tailnet dev stack pass", () => {
+  test("only staging-labelled and tailnet hosts pass; production and unknown hosts are refused", () => {
     expect(refusedOrigin(["https://cmux-staging.vercel.app", "https://cloud-api-staging.cmux.dev", null])).toBeNull()
-    expect(refusedOrigin(["https://cmux.com"])).toContain("production")
-    expect(refusedOrigin(["https://www.cmux.com"])).toContain("production")
-    expect(refusedOrigin(["https://cmux-platform-production.example.workers.dev"])).toContain("production")
+    expect(refusedOrigin(["https://cmux-platform-staging.example.workers.dev", "https://box.tailnet.ts.net:4258"])).toBeNull()
+    for (const o of [
+      "https://cmux.com",
+      "https://www.cmux.com",
+      "https://cloud-api.cmux.dev",
+      "https://cmux-platform.example.workers.dev",
+      "https://cmux-platform-production.example.workers.dev",
+      "https://staging-production.example.dev",
+      "https://notstaging.example.dev",
+      "http://cmux-staging.vercel.app",
+    ])
+      expect(refusedOrigin([o])).toContain("not a staging host")
     expect(refusedOrigin(["nope"])).toContain("not a URL")
+  })
+  test("only an email with this run's tag is one of ours", () => {
+    expect(isTaggedEmail("cmux-staging-smoke+migration-test-fable-paid-ab12-cd34@manaflow.dev", "fable")).toBe(true)
+    expect(isTaggedEmail("cmux-staging-smoke+migration-test-other-paid-ab12@manaflow.dev", "fable")).toBe(false)
+    expect(isTaggedEmail("person@example.com", "fable")).toBe(false)
   })
   test("redact removes each secret and leaves short strings alone", () => {
     expect(redact("a secret-value-1 b", ["secret-value-1", "", "ab"])).toBe("a [hidden] b")

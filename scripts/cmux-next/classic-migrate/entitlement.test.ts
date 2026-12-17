@@ -165,8 +165,13 @@ describe("the billing audit of one subject", () => {
     const a = auditBilling(rows)
     expect(a.mirror_source).toBe("unknown")
     expect(a.expected_next_plan).toBeNull()
-    expect(billingBlockers(a)).toEqual([])
-    expect(codes(rows)).toEqual(["warn:sign_in_record_not_in_mirror"])
+    // A paying account with an unknown plan is not applied blind.
+    expect(codes(rows)).toEqual(["blocker:sign_in_record_not_in_mirror"])
+    const idle = await rowsOf((f) => {
+      f.tables.hexclave_users = f.tables.hexclave_users!.filter((u) => u.id !== ALICE)
+      f.tables.stripe_subscriptions = []
+    })
+    expect(codes(idle)).toEqual(["info:sign_in_record_not_in_mirror"])
     expect(renderBillingText(a)).toContain("NEXT plan expected: unknown")
     const live = auditBilling(rows, { cmuxPlan: "pro", cmuxVmPlan: null, cmuxNextPlan: null })
     expect(live.mirror_source).toBe("sign-in-service")
@@ -175,6 +180,32 @@ describe("the billing audit of one subject", () => {
     // The sign-in service showing no plan for a paying account is the real blocker.
     const lost = auditBilling(rows, { cmuxPlan: null, cmuxVmPlan: null, cmuxNextPlan: null })
     expect(billingBlockers(lost).map((f) => f.code)).toEqual(["paid_subscription_not_mirrored"])
+  })
+
+  test("a team-scope subscription in a user's rows is the team's: no double charge, no missing mirror", async () => {
+    const rows = await rowsOf((f) => {
+      const s = f.tables.stripe_subscriptions!.find((r) => r.stack_user_id === ALICE)!
+      f.tables.stripe_subscriptions!.push({ ...s, id: "sub_team_seat", plan: "team", scope: "team" })
+    })
+    const a = auditBilling(rows)
+    expect(a.live_subscriptions).toBe(1)
+    expect(billingBlockers(a)).toEqual([])
+    expect(codes(rows)).toContain("info:team_scope_subscription")
+  })
+
+  test("a subscriber with an operator grant is not a missing mirror; an unknown App Store plan is a blocker", async () => {
+    const granted = await rowsOf((f) => {
+      f.tables.hexclave_users!.find((u) => u.id === ALICE)!.client_read_only_metadata = { cmuxVmPlan: "max" }
+    })
+    expect(billingBlockers(auditBilling(granted))).toEqual([])
+    expect(auditBilling(granted).expected_next_plan).toBe("max")
+    const store = await rowsOf((f) => {
+      f.tables.stripe_subscriptions = []
+      f.tables.apple_subscriptions = [
+        { original_transaction_id: "200000000000002", user_id: ALICE, product_id: "p", plan_id: "legacy_tier", status: "active", expires_at: null },
+      ]
+    })
+    expect(codes(store)).toContain("blocker:unknown_plan_id")
   })
 
   test("a comp grant: the plan shows everywhere, with no subscription and no charge", async () => {

@@ -87,18 +87,20 @@ export const readCohort = async (q: ReadOnlyQuery): Promise<{ fixture: FixtureFi
     ...t.cloud_vms.map((r) => r.owner_team_id),
     ...t.stripe_customers.map((r) => r.stack_team_id),
   ])
+  // Memberships first: a team subject's plan carries every member, with state of their own or not.
+  t.hexclave_team_memberships = (await q(
+    `select team_id, user_id from hexclave_team_memberships
+     where team_id = any($1::text[]) or user_id = any($2::text[]) order by team_id, user_id`,
+    [teams, users],
+  )) as never
+  const people = uniq([...users, ...t.hexclave_team_memberships.map((m) => m.user_id)])
   t.hexclave_users = (await q(
     `select id, null as primary_email, null as display_name,
        jsonb_build_object('cmuxPlan', client_read_only_metadata->'cmuxPlan', 'cmuxVmPlan',
          client_read_only_metadata->'cmuxVmPlan', 'cmuxNextPlan', client_read_only_metadata->'cmuxNextPlan')
          as client_read_only_metadata
      from hexclave_users where id = any($1::text[]) order by id`,
-    [users],
-  )) as never
-  t.hexclave_team_memberships = (await q(
-    `select team_id, user_id from hexclave_team_memberships
-     where team_id = any($1::text[]) or user_id = any($2::text[]) order by team_id, user_id`,
-    [teams, users],
+    [people],
   )) as never
   const allTeams = uniq([...teams, ...t.hexclave_team_memberships.map((m) => m.team_id)])
   t.hexclave_teams = (await q(
@@ -112,9 +114,9 @@ export const readCohort = async (q: ReadOnlyQuery): Promise<{ fixture: FixtureFi
   )) as never
   // jsonb_build_object keeps a missing key as JSON null; the planner reads null as "not set".
   t.runs = (await q(
-    `select min(id::text) as id, user_id, owner_team_id from runs where user_id = any($1::text[])
-     group by user_id, owner_team_id`,
-    [users],
+    `select min(id::text) as id, user_id, owner_team_id from runs
+     where user_id = any($1::text[]) or owner_team_id = any($2::text[]) group by user_id, owner_team_id`,
+    [users, teams],
   )) as never
   t.vault_sessions = (await q(
     `select min(id::text) as id, user_id from vault_sessions where user_id = any($1::text[]) group by user_id`,
@@ -145,7 +147,9 @@ export const cohortSubjects = (fixture: FixtureFile): Subject[] => {
 /**
  * The rows one subject's plan can read, cut out of the cohort through indexes (a cohort is planned in one
  * pass, not one scan of every table per subject). The cut is a superset; fixtureSource then filters it
- * exactly as `plan` filters a database read, so a cohort plan and a single plan of one subject are equal.
+ * exactly as `plan` filters a database read, so a cohort plan and a single plan of one subject are equal,
+ * with two known gaps of the counts-only read: no email is read, so a grant not applied yet is not in any
+ * subject's plan (the report counts those apart), and runs are read as presence, so a `runs` entry says 1.
  */
 export const slicer = (fixture: FixtureFile) => {
   const t = fixture.tables

@@ -159,7 +159,9 @@ export const auditBilling = (rows: SubjectRows, fromSignInService?: PlanMirror):
   const add = (level: FindingLevel, code: string, detail: string) => findings.push({ code, level, detail })
 
   const subs = rows.stripe_subscriptions
-  const live = subs.filter(liveSub)
+  // A user's own plan comes from user-scope subscriptions only: a team-scope one belongs to the team subject.
+  const own_scope = (s: ClassicStripeSubscription) => subject.kind === "team" || s.scope === "user"
+  const live = subs.filter((s) => liveSub(s) && own_scope(s))
   const apple = rows.apple_subscriptions.filter(liveApple)
   const grants = rows.admin_plan_grants.filter((g) => g.revoked_at === null && g.applied_at !== null)
   const openGrants = rows.admin_plan_grants.filter((g) => g.revoked_at === null && g.applied_at === null)
@@ -193,11 +195,12 @@ export const auditBilling = (rows: SubjectRows, fromSignInService?: PlanMirror):
   const livePlans = [...live.map((s) => s.plan), ...apple.map((a) => a.plan_id)]
   if (!known)
     add(
-      livePlans.length > 0 ? "warn" : "info",
+      // A paying subject with an unknown plan must not be applied blind: --read-sign-in-record settles it.
+      livePlans.length > 0 ? "blocker" : "info",
       "sign_in_record_not_in_mirror",
       `classic's database has no copy of this ${subject.kind}'s sign-in record, so the plan NEXT will answer is unknown here${livePlans.length > 0 ? ` (live subscription: ${[...new Set(livePlans)].sort().join(", ")})` : ""}; read it from the sign-in service (plan --read-sign-in-record)`,
     )
-  else if (livePlans.length > 0 && !mirrorPaid)
+  else if (livePlans.length > 0 && !mirrorPaid && expected === null)
     add(
       "blocker",
       "paid_subscription_not_mirrored",
@@ -219,7 +222,7 @@ export const auditBilling = (rows: SubjectRows, fromSignInService?: PlanMirror):
   for (const s of subs) {
     if (!KNOWN_SUBSCRIPTION_STATUSES.has(s.status))
       add("warn", "unknown_subscription_status", `subscription status ${s.status} is not one this tool knows`)
-    if (liveSub(s) && family(s.plan) === null)
+    if (liveSub(s) && own_scope(s) && family(s.plan) === null)
       add("blocker", "unknown_plan_id", `live subscription plan ${s.plan} has no NEXT limits; NEXT would show no plan`)
     if (s.status === "past_due")
       add("warn", "payment_past_due", "a live subscription is past due; classic still counts it, and so does NEXT, until it is cancelled")
@@ -231,6 +234,9 @@ export const auditBilling = (rows: SubjectRows, fromSignInService?: PlanMirror):
       add("warn", "unknown_mirror_value", `the sign-in record holds the plan value ${v}, which has no NEXT limits`)
   if (mirror.cmuxVmPlan !== null && expected === null && mirrorPaid)
     add("warn", "operator_restriction", `the operator value cmuxVmPlan=${mirror.cmuxVmPlan || "(blank)"} hides the paid plan ${mirrored}, on classic and on NEXT alike`)
+  for (const a of apple)
+    if (family(a.plan_id) === null)
+      add("blocker", "unknown_plan_id", `live App Store plan ${a.plan_id} has no NEXT limits; NEXT would show no plan`)
   if (apple.length > 0)
     add("info", "app_store_subscription", "billed by the App Store; it stays there and renews there")
   if (openGrants.length > 0)

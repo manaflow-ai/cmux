@@ -88,7 +88,9 @@ Every step is per subject (`--user` or `--team`), idempotent, resumable, and a d
   sold a second plan for the same thing. The audit reports `holds_classic_and_next_subscription`.
 - Blockers (resolve before `apply`): `double_charge_same_family` (two live subscriptions of one plan family
   today), `paid_subscription_not_mirrored` (a live subscription the sign-in record does not show: NEXT would show
-  no plan), `unknown_plan_id` (a live plan NEXT has no limits for).
+  no plan), `unknown_plan_id` (a live plan NEXT has no limits for), `sign_in_record_not_in_mirror` for a paying
+  subject (classic's database has no copy of its sign-in record, so the plan is unknown: plan it again with
+  `--read-sign-in-record`).
 - Where only operator grants count on NEXT (production today), a subscriber's plan is **not** visible on NEXT yet
   (`needs_billing_plans_on`). Turning that on is the go-live switch of this migration and is an operator
   decision, not part of this tool.

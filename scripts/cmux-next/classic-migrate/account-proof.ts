@@ -161,7 +161,10 @@ const run = (cfg: Config, state: State, save: () => void) => {
   const passwords = new Map<string, string>()
   const stack = (method: string, path: string, body?: unknown) =>
     http(method, `${cfg.stackApi}/api/v1${path}`, body, stackHeaders(cfg.keys, "server"))
-  const check = async (id: string, what: string, fn: () => Promise<string>, skip?: string | null) => {
+  // Every detail is redacted before it is printed or kept: a failed call can quote a URL or a header.
+  const hidden = [cfg.databaseUrl, cfg.internalToken ?? "", cfg.keys.serverKey, cfg.keys.clientKey]
+  const check = async (id: string, what: string, body: () => Promise<string>, skip?: string | null) => {
+    const fn = () => body().then((d) => redact(d, hidden), (e: unknown) => Promise.reject(new Error(redact(message(e), hidden))))
     if (skip) {
       checks.push({ id, what, result: "not-run", detail: skip })
       console.log(`NOT RUN ${id}: ${skip}`)
@@ -195,6 +198,14 @@ const run = (cfg: Config, state: State, save: () => void) => {
     const r = await stack("GET", `/teams?user_id=${encodeURIComponent(userId)}`)
     return r.status === 200 && Array.isArray(r.body?.items) && r.body.items.length === 1 ? String(r.body.items[0].id) : null
   }
+  /** paid.json names an account this tool made: its email must carry this run's tag, or it is refused. */
+  const ownPaidAccount = async (p: Account): Promise<Account> => {
+    const r = await stack("GET", `/users/${encodeURIComponent(String(p.id))}`)
+    const email = String(r.body?.primary_email ?? "")
+    if (r.status !== 200 || !isTaggedEmail(email, cfg.label))
+      throw new Error(`paid.json names an account that is not a migration-test-${cfg.label} account; refusing to use it`)
+    return { role: "paid", id: String(r.body.id), email, team: await personalTeamOf(String(r.body.id)) }
+  }
   const makeAccount = async (role: Account["role"], meta: Record<string, string> | null) => {
     const email = emailFor(role)
     const password = randomBytes(24).toString("base64url")
@@ -209,7 +220,10 @@ const run = (cfg: Config, state: State, save: () => void) => {
     if ((r.status !== 200 && r.status !== 201) || typeof r.body?.id !== "string")
       throw new Error(`create ${role} account: HTTP ${r.status} ${short(r.body?.code ?? r.body)}`)
     passwords.set(r.body.id, password)
-    record({ role, id: r.body.id, email, team: await personalTeamOf(r.body.id) })
+    // Recorded before any other call: an account that exists is always in the state file teardown reads.
+    record({ role, id: r.body.id, email, team: null })
+    account(role).team = await personalTeamOf(r.body.id)
+    save()
     return account(role)
   }
   /** A fresh password for an account another process made (prepare-paid): none is ever stored. */
@@ -326,8 +340,7 @@ const run = (cfg: Config, state: State, save: () => void) => {
       await makeAccount("comp", { cmuxVmPlan: "pro" })
       await makeAccount("free", null)
       if (!paidSkip) {
-        const p = JSON.parse(readFileSync(paidFile, "utf8")) as Account
-        record({ ...p, role: "paid" })
+        record(await ownPaidAccount(JSON.parse(readFileSync(paidFile, "utf8")) as Account))
       }
       return state.accounts.map((a) => `${a.role} ${a.id.slice(0, 8)}`).join(", ")
     })
@@ -501,7 +514,13 @@ const run = (cfg: Config, state: State, save: () => void) => {
   const teardown = async () => {
     const left: string[] = []
     // NEXT gives a new team a machine of its own at first sign-in on staging: delete the ones of the test teams.
+    // The NEXT copies first, by their ledger, whatever this process remembers of the run.
+    if (existsSync(ledger)) {
+      if (cfg.internalToken) await cli(["rollback", "--ledger", ledger]).catch((e: unknown) => left.push(`rollback: ${message(e)}`))
+      else left.push(`rollback of ${ledger}: no INTERNAL_TOKEN`)
+    }
     for (const a of state.accounts) {
+      if (state.proof.users.find((u) => u.id === a.id)?.gone) continue
       try {
         const team = personalTeamIdFor(userIdFor(cfg.keys.project, a.id))
         const list = await nextRead(a, "cloud.machine.list")
@@ -514,8 +533,10 @@ const run = (cfg: Config, state: State, save: () => void) => {
         left.push(`NEXT machines of ${a.role}: ${message(e)}`)
       }
     }
-    if (migrated && cfg.internalToken)
-      await cli(["rollback", "--ledger", ledger]).catch((e: unknown) => left.push(`rollback: ${message(e)}`))
+    // An account is the only way to sign in and delete its NEXT machines: keep every account until those are gone.
+    if (left.length > 0) throw new Error(`left behind (no account or classic machine was deleted; run teardown again): ${left.join(", ")}`)
+    const foreign = state.proof.users.filter((u) => !isTaggedEmail(u.email, cfg.label))
+    if (foreign.length > 0) throw new Error(`the state file lists ${foreign.length} account(s) without this run's tag; refusing to delete anything`)
     try {
       await teardownState(state.proof, { http, ep, keys: cfg.keys, save })
     } catch (e) {
@@ -556,21 +577,34 @@ const config = (out: string, env: NodeJS.ProcessEnv, values: Record<string, stri
   }
 }
 
-/** Production origins this proof refuses: it makes accounts and machines, so it runs on staging only. */
+/** Whether `email` is one this tool made for `label`. */
+export const isTaggedEmail = (email: string, label: string) => email.includes(`+migration-test-${label}-`)
+
+/**
+ * This proof makes accounts and machines, so it runs on staging only. An allowlist, not a blocklist: a host
+ * passes only when it has a `staging` or `dev`/`development` label, or is a tailnet host (a private dev
+ * stack). Anything else, a production host or an unknown one, is refused.
+ */
 export const refusedOrigin = (origins: (string | null)[]): string | null => {
   for (const o of origins) {
     if (o === null) continue
-    let host = ""
+    let url: URL
     try {
-      host = new URL(o).hostname.toLowerCase()
+      url = new URL(o)
     } catch {
       return `not a URL: ${o}`
     }
-    if (host === "cmux.com" || host.endsWith(".cmux.com") || host === "cloud-api.cmux.dev" || host === "vm.cmux.dev" || /(^|[.-])prod(uction)?([.-]|$)/.test(host))
-      return `${host} is a production host; this proof makes accounts and machines and runs on staging only`
+    const host = url.hostname.toLowerCase()
+    const staging = /(^|[.-])(staging|dev|development)([.-]|$)/.test(host) || host.endsWith(".ts.net")
+    const production = /(^|[.-])prod(uction)?([.-]|$)/.test(host)
+    if (url.protocol !== "https:" || !staging || production)
+      return `${host} is not a staging host (no staging or dev label); this proof makes accounts and machines and runs on staging only`
   }
   return null
 }
+
+/** The sign-in service this proof may call: its public API host only (the project id is checked apart). */
+export const SIGN_IN_API = "https://api.stack-auth.com"
 
 const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => {
   const [cmd, ...rest] = argv
@@ -591,10 +625,13 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
   const cfg = config(out, env, values)
   const refused = refusedOrigin([cfg.classic, cfg.classicBilling, cfg.nextApi, cfg.platform])
   if (refused) throw new Error(refused)
+  if (cfg.stackApi !== SIGN_IN_API) throw new Error("STACK_API_URL is not the sign-in service's API; refusing")
   if (!cfg.keys.project.startsWith("454ecd03")) throw new Error("the sign-in project is not the dev/staging one; this proof never runs against production sign-in")
   const statePath = join(out, "state.json")
   const paidPath = join(out, "paid.json")
   const hidden = [cfg.databaseUrl, cfg.internalToken ?? "", cfg.keys.serverKey, cfg.keys.clientKey]
+  /** What a state file still lists as alive: a new run must not overwrite it, or those would be orphans. */
+  const alive = (s: State) => [...s.proof.users.filter((u) => !u.gone).map((u) => `account ${u.email}`), ...s.proof.vms.filter((v) => !v.gone).map((v) => `classic machine ${v.id}`)]
   const fresh = (): State => ({ proof: { tag: randomBytes(4).toString("hex"), users: [], team: null, vms: [], ledgers: [] }, accounts: [], next_machines: [] })
 
   if (cmd === "prepare-paid") {
@@ -615,6 +652,7 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
     const state = existsSync(statePath) ? (JSON.parse(readFileSync(statePath, "utf8")) as State) : fresh()
     if (existsSync(paidPath) && !state.accounts.some((a) => a.role === "paid")) {
       const p = JSON.parse(readFileSync(paidPath, "utf8")) as Account
+      if (!isTaggedEmail(String(p.email), cfg.label)) throw new Error("paid.json names an account without this run's tag; refusing to delete it")
       state.accounts.push(p)
       state.proof.users.push({ id: p.id, email: p.email, role: "member" })
     }
@@ -624,6 +662,10 @@ const main = async (argv: string[], env: NodeJS.ProcessEnv): Promise<number> => 
   }
   if (cmd !== "run") throw new Error("usage: account-proof.ts prepare-paid|run|teardown --label NAME [--out DIR] [--classic-billing-url ORIGIN] [--keep]")
 
+  if (existsSync(statePath)) {
+    const old = alive(JSON.parse(readFileSync(statePath, "utf8")) as State)
+    if (old.length > 0) throw new Error(`${statePath} still lists ${old.length} thing(s) of an earlier run (${old.slice(0, 3).join(", ")}); run teardown --out ${out} first`)
+  }
   const state = fresh()
   const save = () => writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`)
   save()
