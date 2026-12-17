@@ -9,6 +9,48 @@
       "until": "2027-02-09"
     },
     {
+      "key": "focusRing.enabled",
+      "reason": "Pane focus ring was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
+      "key": "focusRing.style",
+      "reason": "Pane focus ring style setting was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
+      "key": "focusRing.contrast",
+      "reason": "Pane focus ring contrast setting was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
+      "key": "focusRing.color",
+      "reason": "Pane focus ring color setting was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
+      "key": "focusRing.width",
+      "reason": "Pane focus ring width setting was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
+      "key": "focusRing.showWhenSinglePane",
+      "reason": "Pane focus ring single pane setting was removed",
+      "why": "The pane focus ring and its Settings section were removed (2026-12-13).",
+      "since": "2026-12-13",
+      "until": "2027-02-11"
+    },
+    {
       "key": "cloud.newWorkspacesInCloud",
       "reason": "Cloud v1 workspace creation settings were removed; Cloud workspaces are created directly via Cloud v2",
       "why": "Cloud v1 was ripped out (2026-12-07), removing v1 workspace-in-cloud toggle.",

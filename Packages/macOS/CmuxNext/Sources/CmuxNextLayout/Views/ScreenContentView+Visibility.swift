@@ -26,25 +26,14 @@ extension ScreenContentView {
         }
         let multiple = paneFrames.count > 1
         let style = context.style
-        let ringAllowed = (multiple || style.focusRing.showsForSinglePane)
-            && style.focusIndicator.marksBorder
-            // Only the person's keys earn the ring: a click, a scroll, Escape or a move nobody keyed
-            // (an agent, the CLI, a new pane) leaves none (`LayoutModel.focusRingEarned`).
-            && context.model.focusRingEarned
         let dim = style.inactiveDim(dimsInactive: dimsInactive)
-        // The flash is the ring's: Focus Ring off (`focusRing.enabled`) turns it off too.
-        let flashes = Self.requestsFocusFlash(enabled: FocusIndicatorTunables.flashOnMove.value && style.focusRing.enabled,
-                                              multiple: multiple,
-                                              source: context.model.lastFocusSource, animated: flashAnimated ?? animated)
         for pane in only.map({ $0.filter { paneFrames[$0] != nil } }) ?? Array(paneFrames.keys) {
             guard let host = context.hosts[pane] else { continue }
             LayoutRootView.paneChromeUpdates &+= 1
             let isFocused = pane == focused
             host.setChrome(
-                showsRing: ringAllowed && isFocused,
                 dim: multiple && !isFocused ? dim.amount : 0, dimFill: dim.fill,
-                focusRing: style.focusRing, accentGlow: style.accentGlow,
-                ringAlphaOverride: style.focusRingAlphaOverride,
+                accentGlow: style.accentGlow,
                 tabEmphasis: .forPane(isFocused: isFocused, paneCount: paneFrames.count, indicator: style.focusIndicator,
                                       style: style.inactiveTabStyle, strength: style.inactiveTabStrength),
                 border: PaneOverlayView.Border(shows: style.showsPaneBorder, width: style.paneBorderWidth, color: style.paneBorderColor),
@@ -54,18 +43,10 @@ extension ScreenContentView {
                 // before the page's focus reaches the layout (cmux#42210), and the set names only
                 // the panes the person went into.
                 readByEntry: context.model.attentionReadByEntry.contains(pane),
-                focused: isFocused, flashesFocus: flashes,
+                focused: isFocused,
                 animated: animated
             )
         }
-    }
-
-    /// Whether a focus change flashes the ring on its pane (`focus.flashOnMove`): only focus nobody
-    /// clicked (a link open, the pane after a close, an agent handoff, all `programmatic`); a
-    /// click, scroll or key already shows where focus went. One pane on screen needs no cue, and a
-    /// window just opening or motion turned off shows none.
-    static func requestsFocusFlash(enabled: Bool, multiple: Bool, source: ColumnFocusSource, animated: Bool) -> Bool {
-        enabled && multiple && animated && source == .programmatic
     }
 
     // MARK: Visibility and hit testing

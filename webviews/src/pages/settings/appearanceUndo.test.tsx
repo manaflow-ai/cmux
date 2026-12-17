@@ -253,7 +253,6 @@ test("the undo stack and Reset to Defaults still cover the look rows that moved 
     "sidebar.style",
     "sidebar.workspaceRow.branch",
     "layout.paneBorder",
-    "focusRing.color",
     "terminal.fontSize",
   ])
     expect(tracksAppearance(key)).toBe(true);

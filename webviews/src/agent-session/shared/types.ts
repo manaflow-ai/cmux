@@ -38,8 +38,6 @@ export type AgentSessionTheme = {
   /// pane's own edges and rings (the composer, menus, code and tool cards). `border` and
   /// `borderStrong` are already transparent then. Absent means default.
   borders?: "default" | "none";
-  /// Whether keyboard focus outlines, including transcript response rows, are shown.
-  focusRingEnabled?: boolean;
   /// appearance.agentSignature (off by default): each agent's dot glyph from its session id before
   /// the running line's words (acpmux conversation/agentSignatureModel.ts). Absent or false draws nothing
   /// and asks acpmux for nothing.

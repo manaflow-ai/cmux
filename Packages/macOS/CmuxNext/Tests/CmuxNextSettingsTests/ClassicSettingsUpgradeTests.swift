@@ -14,7 +14,6 @@ import Testing
     static let classic = """
     {
       "paneBorderColor": "#112233",
-      "activePaneBorderColor": "#445566",
       "app": {
         "globalFontMagnification": 120,
         "newWorkspacePlacement": "end",
@@ -49,7 +48,6 @@ import Testing
 
     static let expected: [([String], JSONValue)] = [
         (["layout", "paneBorderColor"], .string("#112233")),
-        (["focusRing", "color"], .string("#445566")),
         (["notifications", "attention", "color"], .string("#778899")),
         (["notifications", "attention", "flash"], .bool(false)),
         (["notifications", "attention", "flashOnTyping"], .bool(false)),

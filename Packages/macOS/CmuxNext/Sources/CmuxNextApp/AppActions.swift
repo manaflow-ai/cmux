@@ -65,7 +65,6 @@ enum AppActions {
         AppearanceHandlers.bind(into: registry, context: context); laps.lap("AppearanceHandlers.bind")
         PaneBackgroundHandlers(context: context).bind(into: registry); laps.lap("PaneBackgroundHandlers")
         DensityHandlers.bind(into: registry, context: context); laps.lap("DensityHandlers.bind")
-        FocusRingHandlers.bind(into: registry, context: context); laps.lap("FocusRingHandlers.bind")
         HibernationHandlers.bind(into: registry, context: context); laps.lap("HibernationHandlers.bind")
         TabHandlers.bind(into: registry, context: context); laps.lap("TabHandlers.bind")
         TabIconHandlers.bind(into: registry, context: context); laps.lap("TabIconHandlers.bind")

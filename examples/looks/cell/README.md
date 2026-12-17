@@ -48,7 +48,7 @@ text.
 
 | File | What it does |
 | --- | --- |
-| `cmux-setup.json` | Picks the theme file. Sets the chat and the Markdown viewer in the monospace face at 13 px on a 20 px line with code at the same size, a 752 px column (96 cells), no minimap. Diffs and sidebar group colors come from the terminal palette. Sidebar rows under plain section headings with a count, a dot for status, each chat's age at the right. A one-pixel focus ring. A flat 2 px address field. |
+| `cmux-setup.json` | Picks the theme file. Sets the chat and the Markdown viewer in the monospace face at 13 px on a 20 px line with code at the same size, a 752 px column (96 cells), no minimap. Diffs and sidebar group colors come from the terminal palette. Sidebar rows under plain section headings with a count, a dot for status, each chat's age at the right. A flat 2 px address field. |
 | `themes/*.json` | The sixteen terminal colors, background, foreground and the three derived surfaces. A 36 pt title bar and tab strip, a 240 pt sidebar with 28 pt rows, 13 pt chrome text, one-pixel dividers and no gutter. A 4 px pane corner with the selected tab joined flush, a one-pixel pane border, no glass, the fast animation speed. |
 | `agent-pane/theme.css` | Only `cmux.agentPane.style/1` tokens: three ink levels (100%, 72%, 64%, each a solid mix that holds 4.5:1), tool cards as a one-pixel outline on a 2% fill, your prompt as a faint band with a 2 px corner, links in the terminal blue. |
 | `markdown/theme.css` | Headings over a one-pixel rule, code on a faint fill with a 2 px corner, tables and quotes in one-pixel lines, no popover shadow. |

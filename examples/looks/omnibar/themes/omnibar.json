@@ -62,7 +62,6 @@
   "appearance.selection": "neutral",
   "appearance.focusIndicator": "tabs",
   "focus.inactiveTabStyle": "quiet",
-  "focusRing.style": "ring",
   "appearance.density": "cozy",
 
   // The band. One control height, 28 pt (the toolbar button, the address field and the row),
