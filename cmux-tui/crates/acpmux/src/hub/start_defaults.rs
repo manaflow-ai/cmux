@@ -20,10 +20,8 @@
 //!    snapshot), with the config's effort, as raw `codex` does (user
 //!    2026-10-20). The file is read only when the saved default leaves a
 //!    value open;
-//! 3. the curated catalog's `defaultModel` for the harness and that model's
-//!    `defaultEffort` (Claude Code: Opus 5.5, Codex: GPT-6.1 Sol, both
-//!    medium). acpmux sets the start value on every new chat, so what a cmux
-//!    chat runs never depends on a harness default it cannot show.
+//! 3. the model and effort Codex advertises for this profile, falling back
+//!    to the curated catalog when the profile supplies no answer.
 //!
 //! An explicit value in the request, a preset, a folder profile, a
 //! profile's own `model`/`effort` (or a model in its argv or env) and an
@@ -119,7 +117,7 @@ pub(super) enum StartSource {
     Saved,
     /// The profile's own `model`/`effort`.
     Profile,
-    /// The harness CLI's own config (`harness_config`).
+    /// The harness CLI's own config or advertised default.
     Harness,
     /// The curated catalog's default.
     Catalog,
@@ -159,18 +157,6 @@ pub(super) struct UnfitEffort {
 
 fn usable(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_VALUE && value != "default"
-}
-
-/// Whether the curated catalog lists `effort` for `model` (true when the
-/// catalog does not describe the model's efforts: the harness decides).
-fn effort_fits(curated: Option<&CatalogHarness>, model: Option<&str>, effort: &str) -> bool {
-    let Some(entry) = curated.and_then(|c| c.models.iter().find(|m| Some(m.id.as_str()) == model))
-    else {
-        return true;
-    };
-    // Claude Code's Ultracode runs at xhigh.
-    let level = if effort == "ultracode" { "xhigh" } else { effort };
-    entry.efforts.as_ref().is_none_or(|list| list.iter().any(|e| e == level))
 }
 
 impl Hub {
@@ -348,6 +334,8 @@ impl Hub {
         // Codex: a config model the catalog does not list still runs (module docs).
         let family = crate::config::derive_family(agent, profile);
         let codex = family == "codex";
+        let live = if codex { self.live_models_for(agent) } else { None };
+        let live = live.as_deref().unwrap_or_default();
         let own_unlisted =
             || own().model.clone().filter(|m| codex && !m.is_empty() && own_model().is_none());
         let start_model = match model {
@@ -365,6 +353,15 @@ impl Hub {
                     own_unlisted().map(|value| StartValue { value, source: StartSource::Harness })
                 })
                 .or_else(|| {
+                    live.iter()
+                        .find(|m| {
+                            m.is_default
+                                && usable(&m.id)
+                                && !curated.as_ref().is_some_and(|c| c.disabled.contains(&m.id))
+                        })
+                        .map(|m| StartValue { value: m.id.clone(), source: StartSource::Harness })
+                })
+                .or_else(|| {
                     curated
                         .as_ref()
                         .and_then(|c| c.default_model.clone())
@@ -376,24 +373,33 @@ impl Hub {
                 }),
         };
         let runs = model.or(start_model.as_ref().map(|m| m.value.as_str()));
-        // Codex can list a new model before the curated catalog does. Use its advertised
-        // levels for that model, but keep unknown router models on their own defaults.
-        let unlisted =
-            runs.filter(|m| curated.as_ref().is_some_and(|c| !c.models.iter().any(|x| x.id == *m)));
-        let live_levels = unlisted.filter(|_| codex).and_then(|id| {
-            self.live_models_for(agent)?
-                .into_iter()
-                .find(|m| m.id == id && !m.efforts.is_empty())
-                .map(|m| m.efforts)
+        // The same profile can add or withdraw levels on an existing release. Follow the
+        // picker overlay even when the bundled catalog already contains the model.
+        let entry = runs.and_then(|id| {
+            curated
+                .as_ref()?
+                .models
+                .iter()
+                .find(|m| m.id == id || (codex && m.aliases.iter().flatten().any(|a| a == id)))
         });
-        let fits = |e: &String| match &live_levels {
-            Some(levels) => levels.contains(e),
-            None => unlisted.is_none() && effort_fits(curated.as_ref(), runs, e),
+        let advertised = live.iter().find(|m| {
+            Some(m.id.as_str()) == runs
+                || entry.is_some_and(|row| {
+                    row.id == m.id || row.aliases.iter().flatten().any(|a| a == &m.id)
+                })
+        });
+        let live_levels = advertised.map(|m| &m.efforts).filter(|l| !l.is_empty());
+        let levels = live_levels.or_else(|| entry.and_then(|m| m.efforts.as_ref()));
+        let described =
+            runs.is_none() || curated.is_none() || entry.is_some() || live_levels.is_some();
+        let fits = |e: &String| {
+            let level = if !codex && e == "ultracode" { "xhigh" } else { e.as_str() };
+            described && levels.is_none_or(|list| list.iter().any(|v| v == level))
         };
         let unfit =
             chosen.effort.clone().or_else(|| saved.effort.clone()).filter(|e| usable(e)).and_then(
                 |e| {
-                    let m = runs.filter(|_| unlisted.is_none() || live_levels.is_some())?;
+                    let m = runs.filter(|_| described)?;
                     (!fits(&e)).then(|| UnfitEffort { effort: e, model: m.to_owned() })
                 },
             );
@@ -413,14 +419,21 @@ impl Hub {
                 own()
                     .effort
                     .clone()
-                    .filter(|e| own_runs || (paired && fits(e)))
+                    .filter(|e| {
+                        (own_runs && live_levels.is_none()) || ((own_runs || paired) && fits(e))
+                    })
                     .map(|value| StartValue { value, source: StartSource::Harness })
             })
             .or_else(|| {
-                curated
-                    .as_ref()
-                    .and_then(|c| c.models.iter().find(|m| Some(m.id.as_str()) == runs))
+                advertised
                     .and_then(|m| m.default_effort.clone())
+                    .filter(fits)
+                    .map(|value| StartValue { value, source: StartSource::Harness })
+            })
+            .or_else(|| {
+                entry
+                    .and_then(|m| m.default_effort.clone())
+                    .filter(fits)
                     .map(|value| StartValue { value, source: StartSource::Catalog })
             });
         (start_model, start_effort, unfit)
@@ -490,13 +503,22 @@ impl Hub {
         // never becomes New Tab's model. Settings rows and the profile still decide it. Sent only
         // when it differs; the page then asks for it by name.
         if pinned.is_none() && saved.model.is_some() {
-            let own = crate::config::SessionDefaults { model: None, effort: None, ..saved.clone() };
-            let (new_tab, _, _) = self.start_defaults(agent, profile, &own, None);
+            let own = crate::config::SessionDefaults { model: None, ..saved.clone() };
+            let (new_tab, level, mismatch) = self.start_defaults(agent, profile, &own, None);
             let shown = v.get("model").and_then(Value::as_str);
             match new_tab {
                 Some(m) if shown == Some(m.value.as_str()) => {}
                 Some(m) => {
-                    v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
+                    // New Tab changes the model, not the person's effort preference. Resolve it
+                    // against that model just as a request naming that model will.
+                    let mut tab = json!({"model": m.value, "modelSource": m.source.as_str()});
+                    if let Some(e) = profile.effort.clone().or_else(|| level.map(|e| e.value)) {
+                        tab.set("effort", json!(e));
+                    }
+                    if let Some(u) = mismatch.filter(|_| profile.effort.is_none()) {
+                        tab.set("effortUnfit", json!({"effort": u.effort, "model": u.model}));
+                    }
+                    v.set("newTab", tab);
                 }
                 // Nothing below the saved pick names a model: New Tab names none either.
                 None => {

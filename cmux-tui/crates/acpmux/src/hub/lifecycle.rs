@@ -262,7 +262,22 @@ impl Hub {
             Some(c) => Some(c.model.clone()),
             None => model,
         };
+        // A first run may have neither a catalog row nor a live list yet. Recheck only
+        // a preference we passed over, never an explicit request or a pinned profile.
+        let retry_effort = if family == "codex" && !effort_pinned {
+            unfit_effort.as_ref().map(|u| u.effort.clone()).or_else(|| {
+                defaults.effort.clone().filter(|_| {
+                    !start_effort
+                        .as_ref()
+                        .is_some_and(|e| e.source == super::start_defaults::StartSource::Saved)
+                })
+            })
+        } else {
+            None
+        };
         let (effort, effort_soft) = match (effort_pinned, start_effort) {
+            // A level the model rejected must not return as a mandatory request.
+            (false, None) if unfit_effort.is_some() || retry_effort.is_some() => (None, false),
             (true, _) | (false, None) => (effort.or_else(|| defaults.effort.clone()), false),
             (false, Some(start)) => (Some(start.value), true),
         };
@@ -669,7 +684,7 @@ impl Hub {
         // stop meanwhile fails the step and starts nothing again (`REQUEST_STOPS`).
         let request = (session.id.clone(), created_stops);
         let applied: Result<(), RpcError> = REQUEST_STOPS.scope(request, async {
-            self.apply_start_model_and_effort(
+            let restored = self.apply_start_model_and_effort(
                 &session,
                 start_config_fast_path::StartConfig {
                     agent,
@@ -681,12 +696,13 @@ impl Hub {
                     model_soft,
                     effort: effort.as_deref(),
                     effort_soft,
+                    retry_effort: retry_effort.as_deref(),
                 },
             )
             .await?;
             // The person's level the model lacks: the chat names it where it starts, so the
             // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
-            if let Some(u) = &unfit_effort {
+            if let Some(u) = &unfit_effort && !restored {
                 self.append(
                     &session,
                     "mux",
