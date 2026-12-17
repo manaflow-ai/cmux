@@ -203,56 +203,6 @@ jobs:
           python3 -I scripts/ci/ios_beta_testflight.py guard --ref "$REF" --branch "$BRANCH" --version "$VERSION" \
             --rc "$RC"
 
-  # The archive's runner: an Xcode 27 fleet Mac while one is idle, else the signer's Mac
-  # (scripts/ci/ios_internal_runner.py, cmux INTERNAL's picker). No dedicated mini: their admission hook takes only
-  # the continuous builders' archives.
-  pick-archive-runner:
-    name: Pick the archive runner
-    needs: guard
-    if: needs.guard.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      fallback: ${{ steps.pick.outputs.fallback }}
-    steps:
-      - name: Checkout the picker at the workflow commit
-        id: checkout-first
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        continue-on-error: true
-        timeout-minutes: 2
-        with:
-          persist-credentials: false
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
-
-      # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
-      - name: Retry the checkout, so the Lay below never lands in a stale directory
-        id: checkout-retry
-        if: steps.checkout-first.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 2
-        with:
-          persist-credentials: false
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      - name: Pick an idle Xcode 27 fleet Mac, else the signer's Mac
-        id: pick
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          DEDICATED_LABEL: ''
-          # Where the archive goes when no idle runner carries xcode-27.2 (the signer's Mac: its image has Xcode 27).
-          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
-        run: python3 scripts/ci/ios_internal_runner.py
-
   # Version and build number, decided where the App Store Connect key may be (read only), before the archive,
   # which holds no secret.
   stamp:
@@ -386,9 +336,10 @@ jobs:
   archive:
     # Keep the resolved app source in job metadata, where the next notes run can find it by build number.
     name: Archive Beta configuration (unsigned, no secrets) | source ${{ needs.stamp.outputs.build_number }} ${{ needs.guard.outputs.sha }}
-    needs: [guard, pick-archive-runner, stamp]
+    needs: [guard, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
+    # The controller places this resource request on an Xcode 27 fleet Mac.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
     env:
       SHA: ${{ needs.guard.outputs.sha }}
