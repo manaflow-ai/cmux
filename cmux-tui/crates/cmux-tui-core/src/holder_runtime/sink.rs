@@ -31,6 +31,13 @@ struct SinkState {
     /// `bytes` as runs, so each byte's holder offset (or none) is known.
     runs: VecDeque<Run>,
     in_flight: usize,
+    /// Exclusive holder offset up to which numbered bytes are historical
+    /// replay produced before this daemon attached (`HolderService::reattach`).
+    replay_until: u64,
+    /// How many leading bytes of `in_flight` are historical replay (unnumbered
+    /// bytes like a reopen seed or holder prologue, plus numbered bytes
+    /// strictly below `replay_until`).
+    in_flight_replay: usize,
     /// Offset after the newest byte received (the holder's numbering).
     received: u64,
     /// Offset after the last holder byte the parser finished parsing: the
@@ -165,6 +172,7 @@ impl SinkState {
     /// and move the confirmed offset past its last holder byte.
     fn confirm(&mut self) {
         let mut left = std::mem::take(&mut self.in_flight);
+        self.in_flight_replay = 0;
         self.bytes.drain(..left.min(self.bytes.len()));
         while left > 0 {
             let Some(run) = self.runs.front_mut() else { break };
@@ -225,6 +233,27 @@ impl SinkState {
 
     fn has_unnumbered(&self) -> bool {
         self.runs.iter().any(|run| run.offset.is_none())
+    }
+
+    /// How many leading bytes of `self.bytes` are historical replay:
+    /// unnumbered runs (a reopen seed, a holder prologue, a gap CAN) plus
+    /// numbered ring bytes strictly below `self.replay_until`.
+    fn leading_replay_bytes(&self) -> usize {
+        let mut total = 0usize;
+        for run in &self.runs {
+            match run.offset {
+                None => total += run.len,
+                Some(start) if start < self.replay_until => {
+                    let within = (self.replay_until - start).min(run.len as u64) as usize;
+                    total += within;
+                    if within < run.len {
+                        break;
+                    }
+                }
+                Some(_) => break,
+            }
+        }
+        total
     }
 
     fn pending(&self) -> Pending {
@@ -342,6 +371,25 @@ impl HolderSink {
             Some(Run { len, offset: None }) => *len += seed.len(),
             _ => state.runs.push_front(Run { len: seed.len(), offset: None }),
         }
+    }
+
+    /// Mark numbered holder output strictly before `end` (the ring's end at
+    /// reattach) as historical replay so the parser suppresses terminal query
+    /// replies, bells, and notifications for bytes already produced before
+    /// this daemon attached.
+    pub(crate) fn set_replay_until(&self, end: u64) {
+        let mut state = self.state.lock().recover_poison();
+        state.replay_until = state.replay_until.max(end);
+    }
+
+    /// How many leading bytes of the in-flight read are historical replay.
+    pub(crate) fn in_flight_replay(&self) -> usize {
+        self.state.lock().recover_poison().in_flight_replay
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read_for_test(&self, buf: &mut [u8]) -> usize {
+        self.read(buf).0
     }
 
     /// The offset to snapshot the screen at now, if one is due: called by
@@ -483,6 +531,7 @@ impl HolderSink {
             n += take;
         }
         state.in_flight = n;
+        state.in_flight_replay = state.leading_replay_bytes().min(n);
         let unnumbered: usize =
             state.runs.iter().take_while(|run| run.offset.is_none()).map(|run| run.len).sum();
         (n, unnumbered.min(n))
