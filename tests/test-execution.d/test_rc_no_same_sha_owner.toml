@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_rc_no_same_sha_owner.py"
-lane = "linux-guard"

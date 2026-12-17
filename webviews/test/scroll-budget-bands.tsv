@@ -1,4 +1,0 @@
-# metric	unit	budget	k	sigma	n	host	gated	mode
-transcript_scroll.forced_reflows	count	69	3	0	5	cmux-fleet-linux-x64	yes	ratchet
-transcript_scroll.frame_work_p99_ms	ms	8.33	3	1.3052	5	cmux-fleet-linux-x64	no	bound
-transcript_scroll.heap_retained_kb	KB	1024	3	1.0484	5	cmux-fleet-linux-x64	yes	bound

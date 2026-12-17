@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "generate-nightly-deltas",
-  "step": "Build every delta here when the prebuilt ones did not arrive whole",
-  "plumbing": true
-}

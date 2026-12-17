@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_app_pointer_shadow_budget.py"
-lane = "linux-guard"

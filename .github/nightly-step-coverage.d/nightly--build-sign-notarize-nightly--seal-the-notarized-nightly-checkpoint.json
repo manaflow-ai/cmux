@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-sign-notarize-nightly",
-  "step": "Seal the notarized Nightly checkpoint",
-  "nightly_only": "Only the protected signing job holds the checkpoint key and the signed, stapled package."
-}

@@ -1,8 +1,0 @@
-{
-  "cmuxProfile": 1,
-  "name": "nio-guardian",
-  "description": "Hogai's Nio guardian in umber and gold.",
-  "settings": {
-    "appearance.themeFile": "nio-guardian"
-  }
-}

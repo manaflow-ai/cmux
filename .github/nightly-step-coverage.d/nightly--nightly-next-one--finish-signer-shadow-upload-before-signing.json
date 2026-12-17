@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Finish signer shadow upload before signing",
-  "nightly_only": "joins the background fleet signer shadow upload started under the nightly-next OIDC pin (audience cmux-nightly-sign) before signing secrets are touched; pull requests mint no signing OIDC token; continue-on-error"
-}

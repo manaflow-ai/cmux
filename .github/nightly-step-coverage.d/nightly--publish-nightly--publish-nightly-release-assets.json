@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "publish-nightly",
-  "step": "Publish nightly release assets",
-  "nightly_only": "uploads assets to GitHub release"
-}

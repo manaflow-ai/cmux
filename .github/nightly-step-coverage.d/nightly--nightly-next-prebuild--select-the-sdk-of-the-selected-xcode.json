@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-prebuild",
-  "step": "Select the SDK of the selected Xcode",
-  "plumbing": true
-}

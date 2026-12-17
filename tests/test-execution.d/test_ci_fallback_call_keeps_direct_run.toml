@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_fallback_call_keeps_direct_run.py"
-lane = "linux-guard"

@@ -1,8 +1,0 @@
-{
-  "description": "Use your Mac’s terminals and coding agents from your iPhone. Sign in with the same cmux account on both devices. Your Mac needs cmux 2.0.0 or later.\n\n• Open a workspace to run commands or browse a web page.\n• Follow coding agents’ conversations and reply from your phone.\n• Ask Chief to coordinate your agents.\n• Get notified when an agent finishes, asks a question, or needs permission.\n\nYou can require Face ID to open cmux and delete your account in Settings.\n\nTerms of Use: https://cmux.com/terms-of-service\nPrivacy Policy: https://cmux.com/privacy-policy",
-  "keywords": "terminal,AI agent,AI,developer,programming,workspace,remote,shell,mac,harness",
-  "promotionalText": "Check on a task, answer a coding agent, or run a command on your Mac from your iPhone.",
-  "marketingUrl": "https://cmux.com",
-  "supportUrl": "https://cmux.com/support",
-  "whatsNew": "Bug fixes and improvements."
-}

@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_netem_route_owned.py"
-lane = "linux-guard"

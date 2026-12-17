@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly-tag-permission-probe.yml",
-  "job": "probe",
-  "step": "Drop the mirror-borrowing git store",
-  "plumbing": true
-}
