@@ -233,15 +233,31 @@ fn default_on_a_list_with_no_default_row_takes_the_first_models_efforts() {
     assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
     assert_eq!(titles["defaultModel"], json!("Default"));
     assert_eq!(titles["defaultEffort"], json!("Default (Medium)"));
-    // Default runs a model nobody named: the pickers show the menu's first row.
-    let first = titles["models"][0]["value"].clone();
-    assert_eq!(titles["standingModel"], first);
+    // A family sorted first is not evidence of the model that runs.
+    assert_eq!(titles.get("standingModel"), None);
     assert_eq!(titles["standingEffort"], json!("medium"));
     // A model the brain runs but the list lacks keeps the brain's list.
     let mut unknown = snapshot;
     unknown["effective"]["model"] = json!("x-unknown");
     let titles = op("engineTitles", json!({ "snapshot": unknown }));
     assert_eq!(titles["efforts"].as_array().unwrap().len(), 6);
+    assert_eq!(titles["standingModel"], "x-unknown");
+    assert!(titles["models"].as_array().unwrap().iter().any(|row| row["value"] == "x-unknown"));
+}
+
+#[test]
+fn a_live_sonnet_report_supersedes_an_older_opus_file() {
+    let snapshot = op(
+        "snapshotOffering",
+        json!({
+            "snapshot": {"model": "opus", "harness": "claude"},
+            "report": {"choice": {}, "engine": {"model": "claude-sonnet-5-5", "harness": "claude"},
+                       "offered": {"models": claude_models()}}
+        }),
+    );
+    assert!(snapshot.get("model").is_none());
+    let titles = op("engineTitles", json!({"snapshot": snapshot}));
+    assert_eq!(titles["standingModel"], "sonnet");
 }
 
 /// The brain runs a model the menu lists under an alias: the standing row is that release's row.
@@ -293,7 +309,7 @@ fn default_on_a_fresh_codex_is_the_model_codex_runs_not_the_first_row() {
     };
     let before = titles(&models);
     assert_eq!(before["models"][0]["value"], json!("gpt-6.1-sol-healthcare"), "{before}");
-    assert_eq!(before["standingModel"], json!("gpt-6.1-sol-healthcare"), "the bug: the first row");
+    assert_eq!(before.get("standingModel"), None);
     models.push(json!({ "id": "default", "name": "default", "resolvedModel": "gpt-6.2-sol" }));
     let after = titles(&models);
     assert_eq!(after["standingModel"], json!("gpt-6.2-sol"));

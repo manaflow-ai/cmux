@@ -44,7 +44,8 @@ pub enum SkipReason {
     /// recorded as seen ([`baseline`]), none made.
     InUseBefore,
     /// The person cancelled the launch's import preview
-    /// ([`Ledger::declined_at`]); a manual run still imports.
+    /// ([`Ledger::declined_at`]). No longer decided: the launch imports
+    /// without asking, past a recorded No. Kept so older replies still decode.
     Declined,
 }
 
@@ -82,9 +83,14 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if ledger.state == State::InProgress {
         return Decision::Resume;
     }
-    // A No stands until the person imports by hand.
+    // The launch no longer asks: a No an earlier build recorded does not hold
+    // classic's save back, even when it is the save that No was given on.
     if ledger.declined_at.is_some() {
-        return Decision::Skip(SkipReason::Declined);
+        return if classic_running {
+            Decision::Skip(SkipReason::ClassicRunning)
+        } else {
+            Decision::Merge
+        };
     }
     if ledger.source.as_ref().is_some_and(|last| last.is_same_save(source)) {
         return Decision::Skip(SkipReason::Unchanged);
