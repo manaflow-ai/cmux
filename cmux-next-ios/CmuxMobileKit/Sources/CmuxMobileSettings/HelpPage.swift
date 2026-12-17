@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxConnectivityTelemetry
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
@@ -11,31 +12,18 @@ private let theme = CmuxMobileTheme.standard
 /// here (it was a row of the main list), next to the diagnostic code and the Share diagnostics
 /// switch (docs/OBSERVABILITY.md, "Who sends").
 struct HelpPage: View {
-    /// How diagnostics sharing is decided on this build, for the row and its footer.
-    enum Sharing: Equatable {
-        /// The person's own switch (an App Store build, and not a cmux team account).
-        case choice
-        /// Always on: the cmux team's accounts and cmux INTERNAL.
-        case always
-        /// This build sends nothing (Debug, Demo, simulator).
-        case none
-    }
+    /// How diagnostics sharing is decided on this build, for the row and its footer: the rule setup's
+    /// diagnostics page uses too (``DiagnosticsSharingMode``).
+    typealias Sharing = DiagnosticsSharingMode
 
     /// The build's rule. `bundleID` is the app's, `audience` the signed-in account's.
     static func sharing(bundleID: String?, audience: ConnectivityAudience) -> Sharing {
-        switch bundleID {
-        case "com.cmux.app": audience == .team ? .always : .choice
-        case "dev.cmux.app.internal": .always
-        default: .none
-        }
+        DiagnosticsSharingMode.rule(bundleID: bundleID, isTeam: audience == .team)
     }
 
     static var currentSharing: Sharing {
-        #if DEBUG && targetEnvironment(simulator)
-        // UI tests exercise the release switch without enabling uploads on a developer build.
-        if ProcessInfo.processInfo.environment["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE"] == "1" { return .choice }
-        #endif
-        return sharing(bundleID: Bundle.main.bundleIdentifier, audience: ConnectivityTelemetry.shared.audience)
+        // A DEBUG simulator launched with CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1 gets the release switch for UI tests.
+        DiagnosticsSharingMode.current(isTeam: ConnectivityTelemetry.shared.audience == .team)
     }
 
     @State private var codeCopied = false

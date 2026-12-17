@@ -1,0 +1,174 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "onboarding.diagnostics.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share diagnostics with cmux?"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten mit cmux teilen?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partager les diagnostics avec cmux ?"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هل تريد مشاركة بيانات التشخيص مع cmux؟"}},
+        "es": {"stringUnit": {"state": "translated", "value": "¿Compartir diagnósticos con cmux?"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要與 cmux 分享診斷資料嗎？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要与 cmux 共享诊断数据吗？"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux와 진단 정보를 공유하시겠습니까?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux と診断情報を共有しますか？"}}
+      }
+    },
+    "onboarding.diagnostics.intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Diagnostics help us find crashes and fix connection problems. Sharing is optional and stays off unless you turn it on."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten helfen uns, Abstürze zu finden und Verbindungsprobleme zu beheben. Das Teilen ist optional und bleibt aus, solange du es nicht einschaltest."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les diagnostics nous aident à trouver les plantages et à corriger les problèmes de connexion. Le partage est facultatif et reste désactivé tant que vous ne l’activez pas."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تساعدنا بيانات التشخيص على اكتشاف الأعطال وإصلاح مشكلات الاتصال. المشاركة اختيارية وتظل متوقفة ما لم تفعّلها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los diagnósticos nos ayudan a encontrar fallos y a resolver problemas de conexión. Compartirlos es opcional y permanece desactivado a menos que lo actives."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "診斷資料能幫助我們找出當機並修正連線問題。分享為選擇性，除非你開啟，否則會保持關閉。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "诊断数据可帮助我们发现崩溃并修复连接问题。共享是可选的，除非你开启，否则会保持关闭。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보는 충돌을 찾고 연결 문제를 해결하는 데 도움이 됩니다. 공유는 선택 사항이며 직접 켜지 않는 한 꺼진 상태로 유지됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "診断情報は、クラッシュの発見や接続の問題の解決に役立ちます。共有は任意で、オンにしない限りオフのままです。"}}
+      }
+    },
+    "onboarding.diagnostics.sends": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "If you share, cmux sends:"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wenn du teilst, sendet cmux:"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Si vous partagez, cmux envoie :"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إذا شاركت، يرسل cmux:"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Si compartes, cmux envía:"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "如果你分享，cmux 會傳送："}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "如果你共享，cmux 会发送："}},
+        "ko": {"stringUnit": {"state": "translated", "value": "공유하면 cmux가 다음을 보냅니다:"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "共有すると、cmux は次の情報を送信します："}}
+      }
+    },
+    "onboarding.diagnostics.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Usage and performance reports"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nutzungs- und Leistungsberichte"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapports d’utilisation et de performance"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الاستخدام والأداء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informes de uso y rendimiento"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用情況與效能報告"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用情况和性能报告"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용 및 성능 보고서"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "使用状況とパフォーマンスのレポート"}}
+      }
+    },
+    "onboarding.diagnostics.crashes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Crash reports"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Absturzberichte"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapports de plantage"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الأعطال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informes de fallos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "當機報告"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "崩溃报告"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "충돌 보고서"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "クラッシュレポート"}}
+      }
+    },
+    "onboarding.diagnostics.connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connection reports"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindungsberichte"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Rapports de connexion"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تقارير الاتصال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Informes de conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線報告"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接报告"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결 보고서"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続レポート"}}
+      }
+    },
+    "onboarding.diagnostics.location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your IP address, which our crash reporting provider may use to estimate your approximate location"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Deine IP-Adresse, mit der unser Anbieter für Absturzberichte deinen ungefähren Standort schätzen kann"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre adresse IP, que notre service de rapports de plantage peut utiliser pour estimer votre position approximative"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "عنوان IP الخاص بك، الذي قد يستخدمه موفّر خدمة تقارير الأعطال لتقدير موقعك التقريبي"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu dirección IP, que nuestro proveedor de informes de fallos puede usar para estimar tu ubicación aproximada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 IP 位址，當機報告服務供應商可能會用它推估你的大概位置"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 IP 地址，崩溃报告服务提供商可能会用它估算你的大致位置"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "IP 주소(충돌 보고 서비스 제공업체가 대략적인 위치를 추정하는 데 사용할 수 있음)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "IP アドレス（クラッシュレポートのサービス提供者がおおよその位置の推定に使用する場合があります）"}}
+      }
+    },
+    "onboarding.diagnostics.retention": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Usage, performance and connection reports are kept for 30 days under a random installation ID. Reports never include terminal content, messages or files."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nutzungs-, Leistungs- und Verbindungsberichte werden 30 Tage lang unter einer zufälligen Installations-ID gespeichert. Terminalinhalte, Nachrichten und Dateien sind nie enthalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les rapports d’utilisation, de performance et de connexion sont conservés 30 jours avec un identifiant d’installation aléatoire. Ils n’incluent jamais le contenu du terminal, les messages ou les fichiers."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يُحتفظ بتقارير الاستخدام والأداء والاتصال لمدة 30 يومًا باستخدام معرّف تثبيت عشوائي. لا تتضمن التقارير أبدًا محتوى الطرفية أو الرسائل أو الملفات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Los informes de uso, rendimiento y conexión se conservan durante 30 días con un identificador de instalación aleatorio. Nunca incluyen el contenido del terminal, los mensajes ni los archivos."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "使用情況、效能與連線報告會以隨機安裝識別碼保存 30 天。報告絕不包含終端機內容、訊息或檔案。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "使用情况、性能和连接报告会使用随机安装标识符保留 30 天。报告绝不包含终端内容、消息或文件。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "사용, 성능 및 연결 보고서는 임의의 설치 ID로 30일 동안 보관됩니다. 보고서에는 터미널 내용, 메시지 또는 파일이 절대 포함되지 않습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "使用状況、パフォーマンス、接続のレポートはランダムなインストール ID で 30 日間保存されます。ターミナルの内容、メッセージ、ファイルが含まれることはありません。"}}
+      }
+    },
+    "onboarding.diagnostics.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You can change this anytime in Settings."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Du kannst das jederzeit in den Einstellungen ändern."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vous pouvez modifier ce choix à tout moment dans les Réglages."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يمكنك تغيير ذلك في أي وقت من الإعدادات."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Puedes cambiarlo en cualquier momento en Ajustes."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你可以隨時在「設定」中更改。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你可以随时在“设置”中更改。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "언제든지 설정에서 변경할 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この設定はいつでも「設定」で変更できます。"}}
+      }
+    },
+    "onboarding.diagnostics.policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Privacy Policy"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Datenschutzrichtlinie"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Politique de confidentialité"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "سياسة الخصوصية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Política de privacidad"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "隱私權政策"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
+      }
+    },
+    "onboarding.diagnostics.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Share Diagnostics"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Diagnosedaten teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Partager les diagnostics"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مشاركة بيانات التشخيص"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Compartir diagnósticos"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分享診斷資料"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "共享诊断数据"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "진단 정보 공유"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
+      }
+    },
+    "onboarding.diagnostics.decline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Don’t Share"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht teilen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ne pas partager"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "عدم المشاركة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No compartir"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "不要分享"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不共享"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "공유 안 함"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "共有しない"}}
+      }
+    }
+  },
+  "version": "1.0"
+}
