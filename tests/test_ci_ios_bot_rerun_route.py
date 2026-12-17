@@ -10,6 +10,7 @@ that re-run queued on the same minis again: run 43899971589 (PR #44053) attempt 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -46,6 +47,10 @@ def route(expression: str, attempt: int, actor: str, **extra: str) -> object:
 
 
 class IOSBotRerunRoute(unittest.TestCase):
+    def test_next_lane_accepts_canonical_owned_pool_labels(self):
+        script = next(step["run"] for step in jobs()["runner"]["steps"] if step.get("id") == "pool")
+        self.assertRegex(script, r"(?m)^\s+glaeda-\*\|mac-\*\|cmux-mac\*\)$")
+
     def test_the_bot_s_re_run_takes_blacksmith_and_a_person_s_stays_owned(self):
         for name in ("ios-simulator-build",):
             runs_on = jobs()[name]["runs-on"]
