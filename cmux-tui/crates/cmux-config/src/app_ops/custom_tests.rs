@@ -230,7 +230,7 @@ fn retired_new_tab_templates_read_as_minimal() {
         assert!(messages(&answer).is_empty());
     }
     let bad = read("new_tab_template", json!({"tabs": {"newTabTemplate": "nope"}}));
-    assert_eq!(messages(&bad)[0].1, "expected one of \"minimal\", \"classic\", \"terminal\"");
+    assert_eq!(messages(&bad)[0].1, "expected one of \"minimal\", \"terminal\"");
 }
 
 #[test]

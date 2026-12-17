@@ -682,7 +682,7 @@ fn motion_categories(read: &mut Read) {
     read.set("disabled", json!(disabled));
 }
 
-const RETIRED_TEMPLATES: [&str; 5] = ["cards", "default", "composer", "threads", "console"];
+const RETIRED_TEMPLATES: [&str; 6] = ["cards", "default", "composer", "threads", "console", "classic"];
 const ALL_TEMPLATES: [&str; 8] =
     ["minimal", "cards", "default", "composer", "threads", "console", "classic", "terminal"];
 
