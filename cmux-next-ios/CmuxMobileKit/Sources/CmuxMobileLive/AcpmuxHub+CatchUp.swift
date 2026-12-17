@@ -34,17 +34,48 @@ extension AcpmuxHub {
     /// come on scroll. A chat with no open source, or one attached already, is left alone.
     @discardableResult
     func applyCatchUp(chatList: JSONValue?, pages: [(sessionID: String, result: JSONValue)]) async -> Set<String> {
+        await applyCatchUp(chatList: chatList, pendingPages: pages.map {
+            PendingCatchUpPage(sessionID: $0.sessionID, result: $0.result, throughSeq: nil,
+                               hasMore: false, olderBefore: nil, generation: catchUpGeneration)
+        })
+    }
+
+    fileprivate func applyCatchUp(chatList: JSONValue?, pendingPages: [PendingCatchUpPage]) async -> Set<String> {
         if let chatList, !isReady { applyCatchUpList(chatList) }
         var applied: Set<String> = []
-        for page in pages {
-            for source in liveSources.filter({ $0.sessionID == page.sessionID }) where await source.applyCatchUpPage(page.result) {
+        let generation = catchUpGeneration
+        for page in pendingPages {
+            guard page.generation == generation else { continue }
+            let sources = liveSources.filter { $0.sessionID == page.sessionID }
+            let eligible = sources.filter(\.canApplyCatchUpPage)
+            if eligible.isEmpty {
+                if sources.isEmpty || sources.contains(where: \.canRetainCatchUpPage) {
+                    pendingCatchUpPages[page.sessionID] = page
+                }
+                continue
+            }
+            for source in eligible where await source.applyCatchUpPage(page.result) {
                 applied.insert(page.sessionID)
+            }
+            if applied.contains(page.sessionID) {
+                pendingCatchUpPages.removeValue(forKey: page.sessionID)
+            } else {
+                pendingCatchUpPages[page.sessionID] = page
             }
         }
         if !applied.isEmpty {
-            log.info("catch-up applied \(applied.count, privacy: .public) of \(pages.count, privacy: .public) chat pages")
+            log.info("catch-up applied \(applied.count, privacy: .public) of \(pendingPages.count, privacy: .public) chat pages")
         }
         return applied
+    }
+
+    fileprivate func applyPendingCatchUpPages() async -> Set<String> {
+        await applyCatchUp(chatList: nil, pendingPages: Array(pendingCatchUpPages.values))
+    }
+
+    fileprivate func discardPendingCatchUpPage(sessionID: String, generation: Int) {
+        guard pendingCatchUpPages[sessionID]?.generation == generation else { return }
+        pendingCatchUpPages.removeValue(forKey: sessionID)
     }
 
     /// The catch-up's `_acpmux/watch` result into `sessions`.
@@ -87,11 +118,13 @@ extension AcpmuxHub {
     func applyCatchUp(chatListJSON: String?, chats: [CatchUpChatPage], cut: [CatchUpCut] = []) async -> Set<String> {
         let cutNames = Set(cut.map(\.name))
         let list = cutNames.contains("chatList") ? nil : chatListJSON.flatMap(Self.catchUpJSON)
-        let pages = chats.compactMap { page -> (sessionID: String, result: JSONValue)? in
+        let pages = chats.compactMap { page -> PendingCatchUpPage? in
             guard !cutNames.contains("chats:\(page.sessionId)"), let result = Self.catchUpJSON(page.pageJson) else { return nil }
-            return (page.sessionId, result)
+            return PendingCatchUpPage(sessionID: page.sessionId, result: result, throughSeq: page.throughSeq,
+                                      hasMore: page.hasMore, olderBefore: page.olderBefore,
+                                      generation: catchUpGeneration)
         }
-        return await applyCatchUp(chatList: list, pages: pages)
+        return await applyCatchUp(chatList: list, pendingPages: pages)
     }
 
     nonisolated static func catchUpJSON(_ text: String) -> JSONValue? {
