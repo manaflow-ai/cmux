@@ -431,10 +431,12 @@
   .wn-updated:not([data-placement="button"]) :is(.wn-card-head > *, .wn-card-rest > p) {
     text-box: trim-both cap alphabetic;
   }
-  /* The title clips only sideways, so its trimmed descenders still show. The change line wraps and
-     never clips: clipped, its descenders were cut at its trimmed baseline (u51892). */
+  /* Ellipsize a long title without slicing trimmed descenders (same descender room as the note). */
   .wn-updated:not([data-placement="button"]) .wn-card-title {
-    overflow: clip visible;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-bottom: var(--wn-descender);
+    margin-bottom: calc(-1 * var(--wn-descender));
   }
   /* WebKit clips a line it cuts with an ellipsis to its box on both axes, so the trimmed note lost
      its descenders ("Agent" drew its g cut at the baseline). Its box reaches the descenders' depth
@@ -460,9 +462,11 @@
   white-space: nowrap;
 }
 .wn-updated .wn-card-title {
-  /* The title keeps its words (Leo 2026-11-23): never cut short to fit the line. */
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   padding-right: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .wn-updated .wn-card-sep { flex: none; color: var(--page-text-3); }
 .wn-card-link {
@@ -753,6 +757,10 @@
   align-items: baseline;
   padding: 0 var(--ds-space-2) var(--ds-space-2);
   border-bottom: 1px solid var(--page-separator);
+}
+.wn-notes-head:has(+ .wn-goback) {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 .wn-notes-title {
   min-width: 0;

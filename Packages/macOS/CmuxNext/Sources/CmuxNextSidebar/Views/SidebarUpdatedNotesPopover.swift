@@ -161,7 +161,11 @@ final class SidebarUpdatedNotesPopover {
     }
 
     private func pageResized() {
-        guard let island, island.contentHeight > 0 else { return }
+        guard let island else { return }
+        guard island.contentHeight > 0 else {
+            if isShown { hide() }
+            return
+        }
         if !isShown {
             parking.frame.size.height = max(1, island.contentHeight)
             if pendingShow { show(force: pendingForce) }

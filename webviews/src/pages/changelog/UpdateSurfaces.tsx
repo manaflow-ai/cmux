@@ -61,11 +61,24 @@ import { PREVIEW_MAX_PX, UpdatedCardPreview, type PreviewLayout, type PreviewTar
 export type { PreviewLayout } from "./UpdatedCardPreview";
 import { hasCuratedChanges, summarizeHighlights, summarizeUpdate, type SummaryRow } from "./updateSummary";
 
-/** "1.0.0-nightly.3845050428001" reads "nightly 3845050", as the native Update Ready card
- * (UpdateChangelog.cardVersion): every nightly is 1.0.0. Any other version reads as itself. */
+/** The build name in the Updated card and popover title ("Updated to …"): "Nightly" for nightlies,
+ * "2.0.0 RC" for release candidates (`2.0.0-rc.<digits>`), else the version itself. */
+export function cardName(version: string, strings: Strings): string {
+  if (/^[^-]+-nightly\.\d+$/.test(version)) return strings.t("updates.card.nightly");
+  const rc = /^([^-]+)-rc\.\d+$/.exec(version);
+  if (rc) return `${rc[1]} RC`;
+  return version;
+}
+
+/** "1.0.0-nightly.3845050428001" reads "nightly 3845050" and "2.0.0-rc.4981855505301" reads
+ * "2.0.0 rc 4981855", as the native Update Ready card (UpdateChangelog.cardVersion). Any other
+ * version reads as itself. */
 export function cardVersion(version: string): string {
-  const match = /^[^-]+-nightly\.(\d+)$/.exec(version);
-  return match ? `nightly ${match[1]!.slice(0, 7)}` : version;
+  const nightly = /^[^-]+-nightly\.(\d+)$/.exec(version);
+  if (nightly) return `nightly ${nightly[1]!.slice(0, 7)}`;
+  const rc = /^([^-]+)-rc\.(\d+)$/.exec(version);
+  if (rc) return `${rc[1]} rc ${rc[2]!.slice(0, 7)}`;
+  return version;
 }
 
 /** Writes `text` to the clipboard: the Clipboard API, else a hidden textarea and Copy (a page whose
@@ -287,7 +300,7 @@ export function UpdatedCard({
   const mode = previewMode ?? themedMode;
   const summary = span ? summarizeUpdate(span, strings.language) : summarizeHighlights(readableUpdate(data));
   const top = summary.rows[0];
-  const name = /^[^-]+-nightly\.\d+$/.test(data.version) ? strings.t("updates.card.nightly") : data.version;
+  const name = cardName(data.version, strings);
   const titleKey = data.delivery === "background" ? "updates.card.updatedBehind" : "updates.card.updatedTo";
   const [before, after] = strings.format(titleKey, "\u0000").split("\u0000");
   // Every layout opens and closes on the card's curve, with the host's native glass (Leo 2026-11-08).

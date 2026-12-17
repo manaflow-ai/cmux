@@ -128,6 +128,45 @@ struct UpdatedCardNativeTests {
                                      span: [ReleaseNotes.debugFake(version: "1.0.0-nightly.200", changes: 2)], spanLoaded: true)
         #expect(unread.area == nil, "nothing the page would lead with: Maintenance and fixes, as the page says")
         #expect(UpdatedCardText.cardVersion("1.0.0-nightly.3845050428001") == "nightly 3845050")
+        #expect(UpdatedCardText.cardVersion("2.0.0-rc.4981855505301") == "2.0.0 rc 4981855")
+        #expect(UpdatedCardText.cardVersion("2.0.0") == "2.0.0")
         #expect(UpdatedCardText.cardVersion("1.2.3") == "1.2.3")
+    }
+
+    /// RC builds show a concise "2.0.0 RC" title (still copying the full version) instead of a 13-digit
+    /// build number, and the single-line title truncates cleanly with an ellipsis rather than hard-clipping
+    /// mid-character on RC, Stable, or narrow sidebars.
+    @Test func releaseCandidateShortensTitleAndSingleLineTitleEllipsizes() {
+        let rc = UpdateHighlights(version: "2.0.0-rc.4981855505301", build: "4981855505301",
+                                  fromVersion: "2.0.0-rc.4981000000001", fromBuild: "4981000000001",
+                                  notes: nil, appcast: nil)
+        let rcText = UpdatedCardText(rc, background: false, span: [], spanLoaded: true)
+        #expect(rcText.name == "2.0.0 RC")
+        #expect(rcText.headline == "Updated to 2.0.0 RC")
+        #expect(rcText.shortVersion == "2.0.0 rc 4981855")
+        #expect(rcText.version == "2.0.0-rc.4981855505301")
+        #expect(rcText.copyVersion.contains("2.0.0-rc.4981855505301"))
+        #expect(rcText.line == "Maintenance and fixes")
+
+        let stable = UpdateHighlights(version: "2.0.0", build: "117", fromVersion: "1.9.0", fromBuild: "100",
+                                      notes: nil, appcast: nil)
+        let stableText = UpdatedCardText(stable, background: true, span: [], spanLoaded: true)
+        #expect(stableText.name == "2.0.0")
+        #expect(stableText.headline == "Updated to 2.0.0 in the background")
+        #expect(stableText.shortVersion == "2.0.0")
+
+        #expect(UpdatedCardView.style(16, wraps: false).lineBreakMode == .byTruncatingTail,
+                "single-line card titles must ellipsize rather than hard-clipping mid-character")
+        #expect(UpdatedCardView.style(16, wraps: true).lineBreakMode == .byWordWrapping)
+
+        // When an RC/Stable feed has no signed notes index (empty span), real host highlights still show.
+        let rcWithAppcast = UpdateHighlights(
+            version: "2.0.0-rc.4981855505301", build: "4981855505301",
+            fromVersion: "2.0.0-rc.4981000000001", fromBuild: "4981000000001",
+            notes: nil, appcast: UpdateChangelog(version: "2.0.0-rc.4981855505301", date: nil,
+                                                 lines: ["New: Faster sidebar resizing"]))
+        let rcWithNotes = UpdatedCardText(rcWithAppcast, background: false, span: [], spanLoaded: true)
+        #expect(rcWithNotes.area != nil)
+        #expect(rcWithNotes.line == "faster sidebar resizing")
     }
 }

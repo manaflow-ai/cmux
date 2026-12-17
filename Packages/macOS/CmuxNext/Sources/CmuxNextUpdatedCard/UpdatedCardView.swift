@@ -108,12 +108,13 @@ final class UpdatedCardView: NSView {
         return out
     }
 
-    private static func style(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
+    static func style(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
         style.maximumLineHeight = line
-        // `overflow-wrap: anywhere`: a word longer than the line breaks inside it rather than overflowing.
-        style.lineBreakMode = wraps ? .byWordWrapping : .byClipping
+        // `overflow-wrap: anywhere`: a word longer than the line breaks inside it rather than overflowing;
+        // single-line titles truncate cleanly with an ellipsis instead of hard-clipping mid-character.
+        style.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         return style
     }
 
@@ -273,12 +274,14 @@ final class UpdatedCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let text else { return }
         let l = layout(width: bounds.width), fonts = Self.fonts
-        // The title: one line, clipped short of the x.
-        NSGraphicsContext.saveGraphicsState()
-        NSRect(x: l.titleOrigin.x, y: 0, width: l.titleWidth, height: bounds.height).clip()
-        titleString(text).draw(with: NSRect(x: l.titleOrigin.x, y: l.titleOrigin.y, width: 10_000, height: fonts.titleLine),
-                               options: [.usesLineFragmentOrigin])
-        NSGraphicsContext.restoreGraphicsState()
+        // The title: one line, truncated with an ellipsis short of the x rather than hard-clipped mid-glyph.
+        if l.titleWidth > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            NSRect(x: l.titleOrigin.x, y: 0, width: l.titleWidth, height: bounds.height).clip()
+            titleString(text).draw(with: NSRect(x: l.titleOrigin.x, y: l.titleOrigin.y, width: l.titleWidth, height: fonts.titleLine),
+                                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            NSGraphicsContext.restoreGraphicsState()
+        }
         if loading {
             // Three still dots on the note's baseline, 0.24 em wide, 0.2 em apart, in the note's ink at 55%.
             let d = fonts.note.pointSize * 0.24, gap = fonts.note.pointSize * 0.2

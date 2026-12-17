@@ -71,8 +71,11 @@ export function cardTitleMid(root: HTMLElement): number {
   if (!title) return 0;
   const box = (title.closest<HTMLElement>(".wn-card-rest") ?? root).getBoundingClientRect();
   const line = title.getBoundingClientRect();
-  if (line.height <= 0) return 0;
-  return Math.max(0, Math.round((line.top + line.height / 2 - box.top) * 4) / 4);
+  const descender =
+    Number.parseFloat(title.ownerDocument.defaultView?.getComputedStyle(title).paddingBottom ?? "") || 0;
+  const capHeight = Math.max(0, line.height - descender);
+  if (capHeight <= 0) return 0;
+  return Math.max(0, Math.round((line.top + capHeight / 2 - box.top) * 4) / 4);
 }
 
 export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client: PageClient | null): void {
@@ -231,8 +234,13 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     if (!settled()) return;
     const scroller = root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);
     const pop = root.querySelector<HTMLElement>(".wn-pop");
+    const notes = root.querySelector<HTMLElement>(".wn-notes");
     // The whole content: what shows, plus what the scroller hides past its edge.
-    const whole = root.getBoundingClientRect().height + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
+    // While parked at 1 px height, `.wn-notes` has `max-height: 100vh` (1 px), which clamps
+    // `root.getBoundingClientRect().height` to its vertical padding (16 px) and clips the header
+    // and footer; `notes.scrollHeight` recovers their true height even when the list is empty.
+    const baseHeight = Math.max(root.getBoundingClientRect().height, notes?.scrollHeight ?? 0);
+    const whole = baseHeight + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
     // Read through the page's own window: the surface may mount in a document that isn't the global one.
     const style = pop ? root.ownerDocument.defaultView?.getComputedStyle(pop) : undefined;
     const cap = style ? Number.parseFloat(style.getPropertyValue("--wn-pop-max")) : Number.NaN;
