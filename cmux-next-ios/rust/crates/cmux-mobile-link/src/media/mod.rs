@@ -173,6 +173,9 @@ pub struct SenderState {
     pub keyframe_requests: u64,
     pub packets_sent: u64,
     pub nacks_received: u64,
+    /// Frames the lane refused: over its byte budget, or waiting for the
+    /// keyframe that starts the stream again after such a refusal.
+    pub frames_refused: u64,
     /// How long packets sent since the last TWCC feedback have waited for
     /// one (0: none waiting). A working path answers every 25 ms.
     pub feedback_wait_us: u64,
@@ -258,6 +261,7 @@ fn initial_state(config: &SenderConfig) -> SenderState {
         keyframe_requests: 0,
         packets_sent: 0,
         nacks_received: 0,
+        frames_refused: 0,
         feedback_wait_us: 0,
     }
 }
