@@ -228,6 +228,7 @@ const api: MachineApi = {
   },
   reply: (req, body) => send({ op: "ext", ns: req.ns, type: `${req.type}.result`, id: req.id, body }),
   sessions,
+  acpHosts: new Map(Object.entries(acpHosts)) as ReadonlyMap<AcpKind, AcpHost>,
   endSession,
 };
 const exts = new Map(MACHINE_EXTS.map((e) => [e.ns, e]));

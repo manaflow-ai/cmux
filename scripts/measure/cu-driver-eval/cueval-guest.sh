@@ -100,6 +100,14 @@ while IFS= read -r exe; do grants+=("$exe"); done < <({
 } 2>/dev/null | sort -u)
 bash "$here/tcc-grant.sh" "${grants[@]}" || { bash "$here/tcc-grant.sh" --diagnose >"$out/cueval/tcc-diagnose.txt" 2>&1; finish "tcc-grant.sh failed (cueval/tcc-diagnose.txt)"; exit 4; }
 
+# A fresh guest has never finished the app's first-run onboarding, whose full-screen windows (window
+# layers 26-30) cover every app window, the agent cursor's panel too: agent_cursor_visible and
+# agent_cursor_animates read no cursor pixels although the cursor was drawn. A person's Mac finished it
+# long ago; mark it finished (FirstLaunchOnboarding.finishedKey) before the first launch.
+app_id=$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null || echo com.cmuxterm.app.nightly)
+defaults write "$app_id" onboarding.v2.finished -bool true
+echo "$app_id onboarding.v2.finished=$(defaults read "$app_id" onboarding.v2.finished 2>/dev/null || echo unset)"
+
 note "open"
 open -g "$app" || { finish "open $app failed"; exit 4; }
 sock="${TMPDIR:-/tmp}/cmux-tui-$(id -u)/cmux-app-nightly.sock"
@@ -149,6 +157,13 @@ fi
 
 export PATH="$app/Contents/Resources/bin:/opt/homebrew/bin:$PATH" CUEVAL_CMUX_BIN="$cli" CUEVAL_CMUX_TAG=nightly
 export CUEVAL_CMUX_CU_COMMAND="$cu_command" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
+
+note "safari-windows"
+# A web fixture's page must open in a window of its own (multi-agent runs two forms side by side); Safari's
+# default opens a second page as a tab of the first window. TabCreationPolicy 0 is "Never" (always windows).
+safari_pref="$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"
+defaults write "$safari_pref" TabCreationPolicy -int 0 2>/dev/null || defaults write com.apple.Safari TabCreationPolicy -int 0 || true
+echo "safari TabCreationPolicy=$(defaults read "$safari_pref" TabCreationPolicy 2>/dev/null || defaults read com.apple.Safari TabCreationPolicy 2>/dev/null || echo unset)"
 
 note "tiers"
 # No model: the tool tier (each tool against the fixtures, the agent cursor on screen) and the multi-agent
@@ -204,5 +219,17 @@ cp "$work/out/api-errors.jsonl" "$out/cueval/" 2>/dev/null  # trials the model A
 # each trial's agent stream (images already stripped to their sizes), so a failed trial's cause is readable
 [[ -d "$work/out/logs" ]] && cp -R "$work/out/logs" "$out/cueval/logs" 2>/dev/null
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
+# A run that put a permission prompt on the screen is invalid, whatever the trials scored: tccd's log
+# since the run began says which app asked for which service (tcc_prompts.py). Safari's silent
+# preflights are not prompts.
+sudo -n log show --start "$(date -r "$started" '+%Y-%m-%d %H:%M:%S')" --style compact --info --debug \
+  --predicate 'subsystem == "com.apple.TCC"' >"$out/cueval/tcc.log" 2>&1
+tcc_json=$(python3 -I "$here/tcc_prompts.py" "$out/cueval/tcc.log" "$out/cueval/results.jsonl" 2>"$out/cueval/tcc-reason.txt")
+tcc_rc=$?
+printf '%s\n' "$tcc_json" >"$out/cueval/tcc-prompts.json"
+if [[ "$tcc_rc" == 6 ]]; then
+  finish "INVALID RUN: a permission prompt was requested: $(cat "$out/cueval/tcc-reason.txt") (cueval/tcc-prompts.json, cueval/tcc.log)"
+  exit 6
+fi
 finish
 exit $status

@@ -212,7 +212,7 @@ struct ChatComposer: View {
         .onChange(of: collapsedTarget, initial: true) { _, target in
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
-            let onHistory = ChatStackStill.isOn ? store.openedOnHistory : store.lastChangeWasReplay
+            let onHistory = ChatStackStill.composerOpensOnHistory(store)
             var opened = onHistory && placedCollapsible == false && collapsible
             #if DEBUG
             // `CMUX_MOBILE_CHAT_BENCH_COMPOSER_SPRING=1`: the composer collapses on its spring at every open
