@@ -130,8 +130,7 @@ extension AppActions {
     }
 
     /// New workspace (`WorkspaceSpawn` arguments: the New Tab page for a
-    /// person, one terminal for a person who works with Terminals, a script
-    /// or a `command`), shown
+    /// person, one terminal with the Terminals work style, a script or a `command`), shown
     /// in the active window unless `focus` is false (the CLI's default).
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
@@ -139,19 +138,13 @@ extension AppActions {
     private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
         var spawn = WorkspaceSpawn(invocation)
-        let windows = services.windows
-        let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
+        let windows = services.windows, sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        // `machine` (App machine id; the CLI's `--session`): born on that
-        // session's daemon (plans/cmux-next/data-model.md 1.3).
+        // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
         let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
-        // Settings > General > Work style: with Terminals, a person's Cmd-N opens a terminal, not the New Tab page.
-        let terminalFirst = services.settings?.snapshot.newTabTemplate == .terminal
-        // Re-pin bridge: the pinned app FFI predates `NewWorkspaceFacts.terminal_first`, so the spawn asks for no
-        // page here too, which every version of the rule reads the same way. Delete once the FFI re-pin lands.
-        if terminalFirst { spawn.opensNewTabPage = false }
+        let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
@@ -160,9 +153,8 @@ extension AppActions {
             inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
             hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
             targetWindow: pick,
-            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon),
-            terminalFirst: terminalFirst))
-        spawn.opensNewTabPage = decision.opensNewTabPage // only the person's own run opens the New Tab page and its key hold
+            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon), terminalFirst: terminalFirst))
+        spawn.settle(newTabPage: decision.opensNewTabPage, byPerson: decision.byPerson, terminals: terminalFirst)
         let focus = decision.focus
         // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
         // agent chat's exact folder, unless `window-inherit-working-directory = false`.

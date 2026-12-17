@@ -224,7 +224,7 @@ fn motion_categories_list_the_switched_off() {
 
 #[test]
 fn retired_new_tab_templates_read_as_minimal() {
-    for retired in RETIRED_TEMPLATES {
+    for retired in RETIRED {
         let answer = read("new_tab_template", json!({"tabs": {"newTabTemplate": retired}}));
         assert_eq!(answer["values"]["template"], "minimal");
         assert!(messages(&answer).is_empty());

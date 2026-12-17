@@ -10,6 +10,16 @@
         ],
         "groups" : [
           {
+            "key" : "general.0",
+            "rows" : [
+              "tabs.newTabTemplate"
+            ],
+            "title" : {
+              "key" : "settings.pageGroup.workflow",
+              "text" : "Workflow"
+            }
+          },
+          {
             "key" : "settings.group.language",
             "rows" : [
               "app.language"
@@ -2353,7 +2363,6 @@
           {
             "key" : "newTab.0",
             "rows" : [
-              "tabs.newTabTemplate",
               "tabs.newTabClock.show",
               "tabs.newTabClock.font",
               "tabs.newTabClock.weight",

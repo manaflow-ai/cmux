@@ -682,7 +682,7 @@ fn motion_categories(read: &mut Read) {
     read.set("disabled", json!(disabled));
 }
 
-const RETIRED_TEMPLATES: [&str; 6] = ["cards", "default", "composer", "threads", "console", "classic"];
+const RETIRED: [&str; 6] = ["cards", "default", "composer", "threads", "console", "classic"];
 const ALL_TEMPLATES: [&str; 8] =
     ["minimal", "cards", "default", "composer", "threads", "console", "classic", "terminal"];
 
@@ -692,10 +692,10 @@ fn new_tab_template(read: &mut Read) {
     if let Some(raw) = read.at(key) {
         match raw.as_str().filter(|text| ALL_TEMPLATES.contains(text)) {
             // A retired template stays readable so an existing config keeps working; it shows Minimal.
-            Some(text) if RETIRED_TEMPLATES.contains(&text) => value = json!("minimal"),
+            Some(text) if RETIRED.contains(&text) => value = json!("minimal"),
             Some(text) => value = json!(text),
             None => {
-                let live = ALL_TEMPLATES.iter().filter(|t| !RETIRED_TEMPLATES.contains(t));
+                let live = ALL_TEMPLATES.iter().filter(|t| !RETIRED.contains(t));
                 read.refuse(key, &format!("expected one of {}", quoted(live)));
             }
         }
