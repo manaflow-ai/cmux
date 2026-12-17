@@ -147,7 +147,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.coldWake.enabled` | boolean | `false` |  | Batch Wakes of Cold Chats. Messages to an idle chat whose cache expired wait a little and arrive together, so its context is read once. |
 | `agents.coldWake.compact` | boolean | `false` |  | Compact Cold Chats Before Waking. A large chat whose cache expired is compacted before batched messages arrive. |
 | `agents.coldWake.compactAboveTokens` | real | `100000` | 10000 to 500000 | Compact Cold Chats Above (Tokens). Cold chats with less context than this are woken without compacting. |
-| `agents.collate.enabled` | boolean | `true` |  | Share Agents' Repeated Work. Agents asking for the same git fetch get one, and big searches take turns instead of all running at once. |
+| `agents.collate.enabled` | boolean | `false` |  | Share Agents' Repeated Work. Agents asking for the same git fetch get one, and big searches take turns instead of all running at once. |
 | `agents.collate.scanSlots` | real | `0` | 0 to 64 | Big Searches at Once. 0 lets cmux pick from this machine's cores. |
 | `agents.collate.scanCpuSeconds` | real | `1800` | 0 to 86400 | CPU Limit per Search (Seconds). A search that runs past this much CPU time is stopped. 0 is no limit. |
 | `agents.autoSettle.onMerge` | boolean | `false` |  | Settle When Its Pull Request Merges. Moves a chat to Settled once every pull request it opened is merged or closed. Your next message brings it back. |
