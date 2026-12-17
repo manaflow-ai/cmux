@@ -15695,6 +15695,7 @@
         "required": true
       }
     },
+    "request:describe-api": {},
     "request:detach-attached-view": {
       "/lease": {
         "ty": "string",
@@ -18210,7 +18211,7 @@
         "ty": "uint64",
         "nullable": true
       },
-      "/key": {
+      "/input_id": {
         "ty": "string",
         "nullable": true
       },
@@ -23613,6 +23614,12 @@
         "required": true
       }
     },
+    "response:describe-api": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:detach-attached-view": {
       "/data/outcome": {
         "ty": "enum",
@@ -28574,6 +28581,9 @@
     "response:select-tab": {},
     "response:select-workspace": {},
     "response:send": {
+      "/data/duplicate": {
+        "ty": "boolean"
+      },
       "/data/queued": {
         "ty": "boolean"
       }

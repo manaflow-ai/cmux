@@ -45,7 +45,6 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "KnownPersonal": "ListPersonalKnown",
     "list_workspaces_snapshot::SnapshotParam": "ListWorkspacesSnapshot",
     "list_workspaces_delta::DeltaCursor": "ListWorkspacesSince",
-    "list_workspaces_delta::have::Have": "ListWorkspacesHave",
     "frontend_browser_history::FirstTabParams": "WorkspaceFirstTab",
     "crate::command_context::Intent": "TerminalCommandContextIntent",
     "crate::remote_host::AppPermissions": "RemoteHostAppPermissions",

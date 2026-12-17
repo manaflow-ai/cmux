@@ -3822,7 +3822,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - id: run
         env:
-          REF: ${{ github.event.pull_request.head.sha || github.sha }}  # a pull request's own commit: its merge ref moves with the base
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}
           SWIFT_TARGETS: ${{ needs.path_route.outputs.swift_targets }}
           SWIFT_FILTER: ${{ needs.path_route.outputs.swift_filter }}
           SWIFT_PRIORITY_FILTER: ${{ needs.path_route.outputs.swift_priority_filter }}
@@ -3836,7 +3836,7 @@ jobs:
   swift-test:
     needs: [path_route, macos-placement, push-head-preflight, web-bundles, swift-test-fleet]
     # Why: 2026-11-26-swift-test.md
-    if: ${{ ((!(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !(needs.swift-test-fleet.outputs.verdict == 'pass' || needs.swift-test-fleet.outputs.verdict == 'fail') }}
+    if: ${{ ((!(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (!cancelled() && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !(needs.swift-test-fleet.outputs.verdict == 'pass' || needs.swift-test-fleet.outputs.verdict == 'fail') && needs.macos-placement.result != 'failure' }}
     name: cmux-next swift test
     continue-on-error: false
     # Why: note-443

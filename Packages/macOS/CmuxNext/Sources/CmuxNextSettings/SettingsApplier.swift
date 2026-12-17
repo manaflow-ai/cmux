@@ -40,6 +40,8 @@ public final class SettingsApplier {
         if registry.matchesQwertyPositions != qwertyPositions {
             registry.matchesQwertyPositions = qwertyPositions
         }
+        let terminals = snapshot.newTabTemplate == .terminal
+        if registry.terminalsWorkStyle != terminals { registry.terminalsWorkStyle = terminals }
         if design.customDensities != snapshot.customDensities { design.customDensities = snapshot.customDensities }
         let density = snapshot.selectedDensity
         if design.densityTokens != density { design.densityTokens = density }
