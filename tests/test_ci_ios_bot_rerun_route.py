@@ -86,6 +86,10 @@ class IOSBotRerunRoute(unittest.TestCase):
         # Written before the lane's owned override, from the picker's own answer.
         self.assertLess(script.index("bot_retry_runs_on="), script.index('if [ -n "$NEXT_LANE" ]'))
 
+    def test_the_next_lane_override_accepts_plain_owned_pool_labels(self):
+        script = next(step["run"] for step in jobs()["runner"]["steps"] if step.get("id") == "pool")
+        self.assertIn("mac-*|glaeda-*)", script)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

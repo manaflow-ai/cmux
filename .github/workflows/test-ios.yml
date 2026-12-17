@@ -343,7 +343,7 @@ jobs:
           if [ -n "$NEXT_LANE" ]; then
             label="$(printf '%s\n' "$route" | sed -n 's/^label=//p' | tail -n1)"
             case "$label" in
-              glaeda-*)
+              mac-*|glaeda-*)
                 {
                   echo "retry_label=$label"
                   printf 'retry_runs_on=["%s","mac-ios-sim"]\n' "$label"
