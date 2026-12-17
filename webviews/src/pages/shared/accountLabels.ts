@@ -36,6 +36,10 @@ const GENERIC_ACCOUNT_LABELS = new Set([
   "chatgpt plan",
   "chatgpt subscription",
   "claude subscription",
+  // The name a Claude setup token's route gets by default (acpmux `add_claude_token`, the
+  // picker's `picker.addName.token`): the row shows its account's email when one is known.
+  "claude code token",
+  "claude token",
   "antigravity",
   "gemini",
   "gemini cli",
