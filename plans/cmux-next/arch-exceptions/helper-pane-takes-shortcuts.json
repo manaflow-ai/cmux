@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-17",
+  "row": "app_lines",
+  "allow": 44,
+  "why": "A helper app in a pane may take cmux's shortcuts when the person allows it. The logic (the person's choice, the per-key decision, the card, the bar, the control methods) lives in CmuxNextRemoteLayerPane and the fact in CmuxNextFocus. The App keeps only what needs App types: KeyRouter's early hook for the return key (it cancels a pending chord), the small pane protocol the router asks (in the App so CmuxNextAppTests, which cannot import the pane module, can test the router with a stand-in pane), one fact line in KeyRouter.facts, and the page service's makeTopBar.",
+  "author": "claude session for azooz2003-bit (helper pane shortcuts)",
+  "owner": "azooz2003-bit (moves the hook with KeyRouter when the key router leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at cd12a69c55a80688147d0129c94918e10b148395",
+  "expiry": "2027-03-17"
+}
