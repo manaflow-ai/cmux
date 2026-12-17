@@ -511,7 +511,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &glaeda-app-with-2
+        with:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
@@ -5999,7 +5999,7 @@ jobs:
     concurrency:
       group: ${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', 'mac-trusted-signing' || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
-    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith('[\"mac-trusted-signing\"]', '["mac-trusted-signing",') && fromJSON('[\"mac-trusted-signing\"]') || 'mac-trusted-signing' }}
+    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith('["mac-trusted-signing"]', '["mac-trusted-signing",') && fromJSON('["mac-trusted-signing"]') || 'mac-trusted-signing' }}
     timeout-minutes: 360
     permissions:
       contents: write

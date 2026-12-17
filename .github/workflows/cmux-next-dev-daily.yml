@@ -40,15 +40,15 @@ jobs:
     # Blacksmith only (ephemeral), never an owned Mac or the side lane's label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 30
-    permissions: &sign-permissions
+    permissions:
       actions: read
       contents: read
-    outputs: &sign-outputs
+    outputs:
       # owned when the claim gate passed on an owned Mac; the Blacksmith twin signs when it did not.
       claim: ${{ steps.claim-gate.outputs.claim }}
       signed: ${{ steps.package.outputs.signed }}
       source_sha: ${{ steps.package.outputs.source_sha }}
-    env: &sign-env
+    env:
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       RELEASE_TAG: cmux-next-dev
       APP_NAME: cmux NEXT DEV
@@ -60,7 +60,7 @@ jobs:
         cmux NEXT DEV Release compile
         cmux app scheme compile (Debug)
         cmux-next Release compile (Xcode 26)
-    steps: &sign-steps
+    steps:
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
       - name: Hold the signing slot before any credential

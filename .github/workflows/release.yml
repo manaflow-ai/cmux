@@ -1061,7 +1061,7 @@ jobs:
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms
 
   build-sign-notarize:
-    permissions: &build-sign-notarize-permissions
+    permissions:
       contents: write
       attestations: write
       id-token: write
@@ -1070,11 +1070,11 @@ jobs:
     environment: release
     needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, resolve-release-metadata, resolve-variants, build-universal]
     if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.resolve-release-metadata.result == 'success' && needs.resolve-variants.result == 'success' && (needs.build-universal.result == 'success' || needs.build-universal.result == 'skipped') }}
-    strategy: &build-sign-notarize-strategy
+    strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.resolve-variants.outputs.matrix) }}
-    env: &build-sign-notarize-env
+    env:
       PREPARE_TAG: ${{ inputs.prepare_tag }}
       PREPARE_SHA: ${{ inputs.prepare_sha }}
       PREPARE_DRAFT: ${{ inputs.prepare_draft_id }}
@@ -1092,10 +1092,10 @@ jobs:
     # duration. Ten more minutes are the release publisher's rate-limit budget
     # (publish-release-assets.py, RATE_LIMIT_BUDGET_SECONDS), which waits at the end.
     timeout-minutes: 100
-    outputs: &build-sign-notarize-outputs
+    outputs:
       # owned when the claim gate passed on an owned Mac; the Blacksmith twin signs when it did not.
       claim: ${{ steps.claim-gate.outputs.claim }}
-    steps: &build-sign-notarize-steps
+    steps:
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
       - name: Hold the signing slot before any credential
