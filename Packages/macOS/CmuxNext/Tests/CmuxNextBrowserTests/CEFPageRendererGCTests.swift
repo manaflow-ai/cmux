@@ -152,12 +152,14 @@ import Testing
                 renderers.used[browser] = 40 * Self.mb
             },
             quietDelay: .milliseconds(20),
-            maintenanceDelay: .milliseconds(40))
+            maintenanceDelay: .seconds(10))
         gc.pageOpened()
         #expect(gc.hasQuietScheduled)
         #expect(gc.stats["opens"] == 1)
         // Wait for the post-launch quiet check to run and arm periodic maintenance.
-        try? await Task.sleep(for: .milliseconds(70))
+        for _ in 0..<50 where !gc.hasMaintenanceScheduled {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(renderers.collected.count >= 2)
         #expect(gc.stats["quiet_checks", default: 0] >= 1)
         #expect(gc.hasMaintenanceScheduled)
