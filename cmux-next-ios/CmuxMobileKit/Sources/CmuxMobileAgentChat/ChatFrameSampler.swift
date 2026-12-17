@@ -27,9 +27,9 @@ enum ChatFrameSampler {
     /// The main run loop is asleep (between its `beforeWaiting` and `afterWaiting`): idle, not stalled.
     nonisolated(unsafe) private static var mainAsleep = false
 
-    private static let depth = 40
+    private static let depth = 64
     private static let slots = 8192
-    nonisolated(unsafe) private static let addresses = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 8192 * 40)
+    nonisolated(unsafe) private static let addresses = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 8192 * 64)
     nonisolated(unsafe) private static let counts = UnsafeMutablePointer<Int32>.allocate(capacity: 8192)
     nonisolated(unsafe) private static let times = UnsafeMutablePointer<UInt64>.allocate(capacity: 8192)
     nonisolated(unsafe) private static var written = 0
@@ -48,7 +48,7 @@ enum ChatFrameSampler {
             // Async-signal context: the clock and a backtrace into the ring, nothing else.
             let slot = ChatFrameSampler.written % 8192
             ChatFrameSampler.times[slot] = mach_absolute_time()
-            ChatFrameSampler.counts[slot] = backtrace(ChatFrameSampler.addresses + slot * 40, 40)
+            ChatFrameSampler.counts[slot] = backtrace(ChatFrameSampler.addresses + slot * 64, 64)
             ChatFrameSampler.written += 1
         }
         sigemptyset(&action.sa_mask)
@@ -134,6 +134,9 @@ enum ChatFrameSampler {
             return made
         }
         var chains: [String: Int] = [:]
+        // Each function's inclusive count (the samples it was on the stack for): what a frame was made of,
+        // where the chains above split one cost over many leaves (glyphs drawn at commit, a layout's text).
+        var inclusive: [String: Int] = [:]
         var idle = 0
         for addresses in raw.stacks {
             let stack = addresses.map(name)
@@ -141,6 +144,7 @@ enum ChatFrameSampler {
                 idle += 1
                 continue
             }
+            for function in Set(stack.map { short($0.name) }) { inclusive[function, default: 0] += 1 }
             // Under the handler and the trampoline: the first frame that is neither.
             let held = stack.drop { $0.name.contains("ChatFrameSampler.startIfRequested") || $0.name == "_sigtramp" || $0.name == "?" }
             let leaf = held.first { !$0.own }.map { short($0.name) } ?? "-"
@@ -149,7 +153,11 @@ enum ChatFrameSampler {
             chains[([leaf] + own + system).joined(separator: " < "), default: 0] += 1
         }
         let ranked = chains.sorted { $0.value > $1.value }.prefix(top).map { "\($0.value) \($0.key)" }
-        return ["samples": raw.stacks.count, "idle": idle, "top": ranked]
+        let ignored: Set<String> = ["?", "main", "start", "UIApplicationMain", "_sigtramp", "__CFRunLoopRun", "CFRunLoopRunSpecific",
+                                    "GSEventRunModal", "__CFRunLoopDoObservers", "__CFRUNLOOP_IS_CALLING_OUT_TO_AN_OBSERVER_CALLBACK_FUNCTION__"]
+        let heaviest = inclusive.filter { !ignored.contains($0.key) && !$0.key.contains("ChatFrameSampler") }
+            .sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }.prefix(40).map { "\($0.value) \($0.key)" }
+        return ["samples": raw.stacks.count, "idle": idle, "top": ranked, "inclusive": heaviest]
     }
 
     @MainActor private static var names: [UnsafeMutableRawPointer: (name: String, own: Bool)] = [:]

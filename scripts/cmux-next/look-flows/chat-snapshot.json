@@ -4,6 +4,9 @@
   "paths": [
     "webviews/src/agent-session/acpmux/chatSnapshot/**"
   ],
+  "fakeHarness": {
+    "id": "claude"
+  },
   "steps": [
     {
       "cmux": [

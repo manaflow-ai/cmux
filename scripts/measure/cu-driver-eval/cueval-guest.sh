@@ -100,6 +100,14 @@ while IFS= read -r exe; do grants+=("$exe"); done < <({
 } 2>/dev/null | sort -u)
 bash "$here/tcc-grant.sh" "${grants[@]}" || { bash "$here/tcc-grant.sh" --diagnose >"$out/cueval/tcc-diagnose.txt" 2>&1; finish "tcc-grant.sh failed (cueval/tcc-diagnose.txt)"; exit 4; }
 
+# A fresh guest has never finished the app's first-run onboarding, whose full-screen windows (window
+# layers 26-30) cover every app window, the agent cursor's panel too: agent_cursor_visible and
+# agent_cursor_animates read no cursor pixels although the cursor was drawn. A person's Mac finished it
+# long ago; mark it finished (FirstLaunchOnboarding.finishedKey) before the first launch.
+app_id=$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null || echo com.cmuxterm.app.nightly)
+defaults write "$app_id" onboarding.v2.finished -bool true
+echo "$app_id onboarding.v2.finished=$(defaults read "$app_id" onboarding.v2.finished 2>/dev/null || echo unset)"
+
 note "open"
 open -g "$app" || { finish "open $app failed"; exit 4; }
 sock="${TMPDIR:-/tmp}/cmux-tui-$(id -u)/cmux-app-nightly.sock"

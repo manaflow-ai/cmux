@@ -14,12 +14,14 @@ pub(crate) fn par_map<T: Sync, R: Send>(
     items: &[T],
     f: impl Fn(&T) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
-    if items.len() < 2 {
+    // As many threads as a pack may encode on here (`pack::with_encode_workers`): a background
+    // seal's checks and table reads stay on its lowered thread too.
+    let workers = crate::pack::encode_workers(items.len());
+    if items.len() < 2 || workers == 1 {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<Result<R>>>> = Mutex::new(items.iter().map(|_| None).collect());
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(items.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {

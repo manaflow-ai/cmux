@@ -234,6 +234,56 @@ test("the index lists each harness's bigger versions first, harnesses in catalog
   ]);
 });
 
+test("cached results do not cross entry boundaries", () => {
+  const models = [
+    { id: "fable-5", name: "Fable 5" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+  ];
+  const first = new ModelSearchIndex(
+    [{ name: "OpenCode", models }],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5-2", "fable-5"]);
+
+  const split = new ModelSearchIndex(
+    [
+      { name: "OpenCode", models: [models[0]!] },
+      { name: "OpenCode", models: [models[1]!] },
+    ],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(split.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5", "fable-5-2"]);
+});
+
+test("cached rankings invalidate when effort or Fast support changes", () => {
+  const local = { id: "fable-5", name: "Fable 5", efforts: ["medium"], fast: true };
+  const router = { id: "router/fable-5", name: "Fable 5", efforts: ["low"], fast: false };
+  const catalog = [
+    { name: "Local", models: [local] },
+    { name: "Router", models: [router] },
+  ];
+  const query = parseQuery("fable medium fast", effortWords(catalog.flatMap((entry) => entry.models)));
+  const first = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(query).map((row) => row.entry.name)).toEqual(["Local", "Router"]);
+
+  local.efforts = ["low"];
+  router.efforts = ["medium"];
+  local.fast = false;
+  router.fast = true;
+  const swapped = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(swapped.find(query).map((row) => row.entry.name)).toEqual(["Router", "Local"]);
+});
+
 test("SearchIndex filterWithHolds matches holdsWords across typed, fuzzy, typo, and narrowed passes, and search lazily scores identically", async () => {
   const { SearchIndex } = await import("../../search/engine");
   const items = [

@@ -388,7 +388,12 @@ import {
   isBackgroundPane,
   openBackgroundPane,
 } from "./backgroundTasks/backgroundPane";
-import { OpenBackgroundTasks, requestBackgroundFocus, useBackgroundFocus } from "./backgroundTasks/openBackgroundTasks";
+import {
+  OpenBackgroundTasks,
+  requestBackgroundFocus,
+  useBackgroundFocus,
+  type BackgroundTaskTarget,
+} from "./backgroundTasks/openBackgroundTasks";
 import { backgroundGroups, type TaskCache } from "./backgroundTasks/backgroundTasks";
 import { splitSilentTurns, type SilentTurn } from "./conversation/silentTurns";
 import { useListedSubagents } from "./backgroundTasks/useListedSubagents";
@@ -3657,11 +3662,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (!opened) openBackgroundHere();
     });
   }, [ownBackgroundPane, openBackgroundHere, backgroundTabTitle]);
-  // Session Info's Background tasks row opens the panel on that command's card
-  // (openBackgroundTasks.ts), wherever it draws: this page or the chat's Background tasks tab.
+  // Composer hat, Session Info, and summary command rows open the deduped Background tasks panel
+  // directly into that command's Background Task Output view (openBackgroundTasks.ts).
   const openBackgroundTask = useCallback(
-    (toolCallId: string) => {
-      if (panelSession) requestBackgroundFocus(panelSession, toolCallId);
+    (target: BackgroundTaskTarget) => {
+      if (panelSession) requestBackgroundFocus(panelSession, target);
       openBackgroundPanel();
     },
     [panelSession, openBackgroundPanel],
@@ -3757,10 +3762,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
     const keptSubagent = ownSubagentPane
       ? keptPaneSubagent(
-          subagentView ?? requestedSubagent,
+          requestedSubagent ?? subagentView,
           paneSubagentHome.current,
           shownSessionId,
-          subagentView === undefined,
+          requestedSubagent !== undefined || subagentView === undefined,
         )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
@@ -7501,9 +7506,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the split is new on every snapshot; its key is not
     [turnTokens, splitKey, previewChips],
   );
-  // A tray command opens its terminal beside the chat; failing that (a peer's chat, or a command only
-  // the transcript knows), the Bash call that started it; with no call loaded, the summary card, or,
-  // while the Inspector replaces the card, its section listing it (Background tasks, dev servers too).
+  // Explicit "Open in terminal" action inside Background tasks: opens a process terminal tab or
+  // falls back to the starting tool call / section.
   const openTrayCommand = useCallback(
     (command: BackgroundCommand) => {
       const local = opensProcessTerminal(counted.current.summary);
@@ -7519,6 +7523,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       });
     },
     [showToolRow],
+  );
+  // Clicking a background shell command in the composer hat brings the user directly to the single
+  // deduped Background tasks view focused on that command's live output (never spawning duplicate
+  // blank terminal tabs). Quick Chat (no right-hand Background tasks pane) falls back to the call.
+  const openTrayCommandInTasks = useCallback(
+    (command: BackgroundCommand) => {
+      if (!quick && panelSession) {
+        openBackgroundTask({ toolCallId: command.toolCallId, processId: command.processId, id: command.id });
+        return;
+      }
+      if (command.toolCallId && showToolRow(command.toolCallId)) return;
+      const { summaryCard: card, sessionInfo: panel } = counted.current;
+      if (panel.reveal) panel.reveal(backgroundSection([command]));
+      else card.show();
+    },
+    [quick, panelSession, openBackgroundTask, showToolRow],
   );
   // Add new harness (+) opens Settings > Models directly instead of switching the tab to HarnessesScreen.
   // The Quick Composer registers no opener, so its + stays hidden.
@@ -7867,7 +7887,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             working={hatWorking}
             waiting={waitingAgents}
             onOpen={showSubagent}
-            onOpenCommand={openTrayCommand}
+            onOpenCommand={openTrayCommandInTasks}
             canOpenTerminal={opensProcessTerminal(snapshot.summary)}
             canReadTail={
               chatProcessesHere(snapshot.summary) &&
@@ -8739,7 +8759,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // carries its place and turn (a subagent's pane).
       if (now === sessionId) {
         setScrollAnchor(anchor);
-        if (revealAfter) revealRef.current(revealAfter);
+        if (revealAfter) revealRef.current(revealAfter, sessionId);
       }
       // Another chat was picked while the anchor was read (a page action, automation): it stands.
       else setAdoptingSession((current) => (current === sessionId ? undefined : current));
@@ -8753,7 +8773,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setScrollAnchor(anchor);
     await adopt({ sessionId }).then(
       (selected) => {
-        if (selected && revealAfter) revealRef.current(revealAfter);
+        if (selected && revealAfter) revealRef.current(revealAfter, sessionId);
         // A chat the daemon does not list draws why; that is this page's first paint too.
         if (!selected) setAdoptingSession((current) => (current === sessionId ? undefined : current));
       },
@@ -12758,6 +12778,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     switchView,
     handshaken,
     newSession,
+    injectedNewSession: injectedStart?.newSession === true,
     ComposerChips,
     reconnectPeer,
     sessionInfo,

@@ -32,6 +32,9 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+import job_deadline  # noqa: E402  # JOB_END_EPOCH: rate-limit waits stop before the runner deadline
+
 SCHEMA_VERSION = "agent-preflight/v1"
 CHECK_RUN_NAME = "agent-preflight"
 AUTOFIX_WORKFLOW = "pr-format-autofix.yml"
@@ -540,6 +543,7 @@ def check_profanity(
         "--diff", base,
         "--head", head,
         "--commits", f"{base}..{head}",
+        "--first-parent",
         "--json",
     ]
     if pr_title:
@@ -805,6 +809,46 @@ def check_arch_ratchet(repo: Path, scripts_root: Path, base: str, head: str, cha
         "duration_ms": _now_ms() - start,
         "diagnostics": diagnostics[:15],
     }
+
+
+def check_dev_nightly_sites(repo: Path, scripts_root: Path, base: str, changed: list[str]) -> dict[str, Any]:
+    """Swift `#if DEBUG` / Rust `cfg(debug_assertions)` sites this change adds without a `dev-nightly:` reason.
+
+    ci-guards.yml's DEV vs NIGHTLY parity step runs on feat-cmux-next pushes only, so this is where a pull
+    request sees it (2026-12-16: #85527, #85163 and #85157 each added a site and the base went red)."""
+    start = _now_ms()
+    script = scripts_root / "scripts" / "cmux-next" / "dev_nightly_sites.py"
+    relevant = [
+        p for p in changed
+        if (p.endswith(".swift") and p.startswith(("Packages/macOS/", "Packages/Shared/")))
+        or (p.endswith(".rs") and p.startswith("cmux-tui/"))
+        or p == "tests/dev_nightly_parity_allowlist.json"
+    ]
+    if not relevant or not script.is_file() or not (repo / "tests/dev_nightly_parity_allowlist.json").is_file():
+        return {"name": "dev-nightly-sites", "status": "skip", "duration_ms": _now_ms() - start, "diagnostics": []}
+    code, out, err = _run([sys.executable, "-I", str(script), "--root", str(repo), "--base", base, *relevant],
+                          cwd=repo, timeout=20.0)
+    if code == 0:
+        return {"name": "dev-nightly-sites", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
+    diagnostics: list[dict[str, Any]] = []
+    for raw in (out + "\n" + err).splitlines():
+        m = re.match(r"([^:\s]+):(\d+): (.*)", raw.strip())
+        if m:
+            diagnostics.append({
+                "check": "dev-nightly-sites",
+                "severity": "error",
+                "file": m.group(1),
+                "line": max(1, int(m.group(2))),
+                "message": m.group(3)[:300],
+                "fix_hint": "Add `// dev-nightly: <why DEV and NIGHTLY differ>` to the gate line, or gate on a flag.",
+                "autofixable": False,
+            })
+    if not diagnostics:
+        first = next((ln.strip() for ln in (out + "\n" + err).splitlines() if ln.strip()), "dev-nightly-sites failed")
+        diagnostics.append({"check": "dev-nightly-sites", "severity": "error", "file": relevant[0], "line": 1,
+                            "message": first[:300], "fix_hint": "", "autofixable": False})
+    return {"name": "dev-nightly-sites", "status": "fail", "duration_ms": _now_ms() - start,
+            "diagnostics": diagnostics[:15]}
 
 
 def check_acpmux_protocol(repo: Path, scripts_root: Path, changed: list[str]) -> dict[str, Any]:
@@ -1274,6 +1318,7 @@ def run_preflight(
         ("cargo-toml", lambda: check_cargo_toml(repo, changed)),
         ("no-godfiles", lambda: check_no_godfiles(repo, trusted, base, changed)),
         ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),
+        ("dev-nightly-sites", lambda: check_dev_nightly_sites(repo, trusted, base, changed)),
         ("acpmux-protocol", lambda: check_acpmux_protocol(repo, trusted, changed)),
         ("xcstrings", lambda: check_xcstrings(repo, trusted, changed)),
         ("pbxproj", lambda: check_pbxproj(repo, trusted, changed)),
@@ -1517,7 +1562,7 @@ def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             if delay is None or time.monotonic() + delay > deadline:
                 raise
             print(f"::notice::agent-preflight: GitHub API budget exhausted; waiting {delay:.0f}s for its reset", file=sys.stderr)
-            time.sleep(delay)
+            job_deadline.sleep(delay, "agent-preflight: GitHub API budget", reset_at=time.time() + delay)
 
 
 def rate_limit_delay(code: int, headers: Any, now: float) -> float | None:
