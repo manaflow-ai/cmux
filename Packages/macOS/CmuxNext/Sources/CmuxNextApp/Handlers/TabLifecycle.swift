@@ -87,11 +87,11 @@ enum TabLifecycle {
         }
     }
 
-    /// No pane named or focused, in an active workspace with none (still empty, or old with its terminals lost): its first tab through the
+    /// No pane named or focused, in an active workspace with none (still empty, or old with its terminals lost; never Home, HomeService's): its first tab through the
     /// shared first-tab owner (awaiting callers see the pane mount), the New Tab page when `page` and its daemon hosts it, else a terminal.
     static func fillsEmptyWorkspace(_ ctx: AppActionContext, _ invocation: ActionInvocation, page: Bool) -> Bool {
         guard ctx.services.windows.active?.focusedPane == nil, invocation.target == nil, !ctx.namesPane(invocation), let workspace = ctx.scope(invocation).workspace,
-              let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.connection else { return false }
+              !workspace.isAnyHome, workspace.screens.allSatisfy(\.panes.isEmpty), let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.connection else { return false }
         let repair = ctx.services.machines.emptyWorkspaceRepair(daemon.machineID, local: ctx.services.emptyWorkspaces), services = ctx.services, cwd = invocation["cwd"]?.stringValue
         guard repair.states[key] == nil else { return true } // its first tab is in flight
         let page = page && services.agentTabs.opensFirstPage(on: daemon)

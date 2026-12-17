@@ -97,11 +97,15 @@ struct NewTerminalTabFromALoneChatTests {
             // Wide enough for the placement's split beside the chat.
             try #require(services.windows.active?.window).setFrame(NSRect(x: 0, y: 0, width: 1500, height: 800), display: true)
             let lone = try await Self.loneChat(services, connection, session: "chat-lone-split-placement")
+            // Laid out wide enough that the placement splits (PanePlacementRouting.route's `.split`), not a tab here.
+            try await PinnedPageTests.until({ (LinkOpener.width(of: lone.pane) ?? 0) >= 2 * RightColumnPlacement.minimumChatWidth },
+                                            report: { "the chat's pane is not wide enough to split" })
             let before = Set(lone.panes.flatMap(\.tabs).map(\.id))
             @MainActor func added() -> [TabModel] { lone.panes.flatMap(\.tabs).filter { !before.contains($0.id) && !ProvisionalTab.isProvisional($0.id) } }
             #expect(services.registry.perform("newSurface", invocation: ActionInvocation(origin: .user)))
             try await PinnedPageTests.until({ !added().isEmpty }, report: { "New Terminal Tab opened nothing: \(lone.describe())" })
             #expect(added().allSatisfy { $0.kind == .pty }, "New Terminal Tab opened \(added().map { "\($0.kind)" }), not a terminal: \(lone.describe())")
+            #expect(lone.panes.count == 2, "the split placement opened no pane: \(lone.describe())")
         }
     }
 
