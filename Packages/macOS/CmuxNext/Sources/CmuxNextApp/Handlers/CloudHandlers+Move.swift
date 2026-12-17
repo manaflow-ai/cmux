@@ -3,7 +3,6 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import Foundation
 
@@ -35,65 +34,13 @@ extension CloudHandlers {
             return AgentPeerUploads.target(tab: tab, services: services) == nil
                 && services.agentTabs.gitLink?(tab)?.isLocal == true
         }
-        bindCloudMove(into: registry, context: context)
+        CloudMoveActions.bind(into: registry, cli: services.bundledCLI,
+                              tabKey: { invocation in context.daemonTab(invocation).map { services.agentTabs.tabKey(of: $0.tab).key } },
+                              environment: {
+                                  guard let acpmux = QuitAgents.environment(services) else { return nil }
+                                  return CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
+                              }, noMachine: CloudStrings.noMachine, unavailable: SSHChatMoveStrings.failed)
         bindSSHMove(into: registry, context: context)
-    }
-
-    /// Moves a chat through the bundled Rust CLI. Rust owns the transfer, wait and readback; the app only
-    /// supplies the scoped tab and destination and reports the CLI's structured answer to action callers.
-    static func bindCloudMove(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services
-        let move = CloudMoveCLI(cli: services.bundledCLI)
-
-        registry.bindEffect("cloudMove") { invocation in
-            guard let (tab, _) = context.daemonTab(invocation) else { return .done }
-            guard invocation.arguments["path"] == nil else {
-                return .refused("cloudMove no longer accepts a path argument")
-            }
-            guard let rawMachine = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue,
-                  !rawMachine.isEmpty else {
-                return .refused(CloudStrings.noMachine)
-            }
-            let machine = rawMachine.hasPrefix("machine:") ? String(rawMachine.dropFirst("machine:".count)) : rawMachine
-            guard !machine.isEmpty else { return .refused(CloudStrings.noMachine) }
-            guard let acpmux = QuitAgents.environment(services) else { return .refused(SSHChatMoveStrings.failed) }
-            let environment = CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
-            let key = services.agentTabs.tabKey(of: tab)
-            // action-wait-allow: the Rust move owns the transfer and readback in another process; no local tab state can show its result before the CLI answers
-            return .waiting(.externalProcess) {
-                await Self.runCloudMove(move: move, arguments: ["cloud", "move", "--target", "tab:\(key.key)", "--machine", "machine:\(machine)"],
-                                        environment: environment, label: "cloud move")
-            }
-        }
-
-        registry.bindEffect("cloudBringBack") { invocation in
-            guard let (tab, _) = context.daemonTab(invocation) else { return .done }
-            guard invocation.arguments["path"] == nil, invocation.arguments["machine"] == nil else {
-                return .refused("cloudBringBack does not accept path or machine arguments")
-            }
-            guard let acpmux = QuitAgents.environment(services) else { return .refused(SSHChatMoveStrings.failed) }
-            let environment = CloudMachineIO.childEnvironment().merging(acpmux.childEnvironment) { _, value in value }
-            let key = services.agentTabs.tabKey(of: tab)
-            // action-wait-allow: the Rust bring-back owns the transfer and readback in another process; no local tab state can show its result before the CLI answers
-            return .waiting(.externalProcess) {
-                await Self.runCloudMove(move: move, arguments: ["cloud", "bring-back", "--target", "tab:\(key.key)"],
-                                        environment: environment, label: "cloud bring-back")
-            }
-        }
-    }
-
-    private static func runCloudMove(move: CloudMoveCLI, arguments: [String], environment: [String: String]?, label: String) async -> ActionWorkFailure? {
-        do {
-            try await move.run(arguments, environment: environment, label: label)
-            return nil
-        } catch let failure as CloudMoveCLI.Failure {
-            var result = ActionWorkFailure(failure.reason, mayHaveApplied: failure.mayHaveApplied)
-            result.code = failure.code
-            result.details = failure.details
-            return result
-        } catch {
-            return ActionWorkFailure("\(label) failed: \(error)", mayHaveApplied: true)
-        }
     }
 
     /// Move to SSH Machine (`agent.moveToMachine`): a started chat to a machine added over SSH, between
