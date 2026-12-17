@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50079789347",
+  "recorded_at": "2026-12-17T15:02:43Z",
+  "reason": "cmux-tui c68d6e32533d changes the image's cmux-tui (pinned 5fd6b4514ac9)",
+  "dry_run": false,
+  "cmux_tui": "c68d6e32533db997018e8321bdbb4b9bc55bd3c1",
+  "fixes": [
+    {
+      "sha": "3437a05bdcc4bdf5895be4e2eeaa0165232c4da1",
+      "mergedAt": "2026-12-17T14:14:35+00:00",
+      "subject": "cmux-remote: carrier sim keeps seed 479 (a 60 s silent relay) and states the 30 s recovery bound's sum (#39593)"
+    },
+    {
+      "sha": "08ab7ced94ca02d4cdad583402c58cc0db9a57b9",
+      "mergedAt": "2026-12-17T14:10:37+00:00",
+      "subject": "fix(chief): resolve automatic models from live reports (#86133)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T15:02:43Z",
+    "snapshot_id": "sh-5193cf43d9f547589c869cecbe61c602",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50079789347): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "31932a7177bc67dbdeb0358ce6ec75252f41d1f2",
+    "image": "cloud-native-auto-c68d6e32-50079789347-1",
+    "revision": "ci-50079789347-1",
+    "at": "2026-12-17T15:02:43Z"
+  },
+  "rolled_back": false
+}
