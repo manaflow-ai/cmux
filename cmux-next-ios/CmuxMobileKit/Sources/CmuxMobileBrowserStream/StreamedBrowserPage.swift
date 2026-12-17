@@ -154,7 +154,7 @@ public struct StreamedBrowserPage: View {
         }
         // A JavaScript alert, confirm, prompt or leave-page question as a system alert,
         // gone without an answer when the page closes it itself.
-        .alert(model.dialog?.dialog.title ?? "", isPresented: Binding(get: { model.dialog != nil }, set: { _ in }),
+        .alert(StreamedDialogTitle.unhyphenated(model.dialog?.dialog.title ?? ""), isPresented: Binding(get: { model.dialog != nil }, set: { _ in }),
                presenting: model.dialog) { open in
             if open.dialog.kind == .prompt {
                 TextField(String(localized: "Answer"), text: $promptText)
