@@ -43,6 +43,9 @@
 # CMUX_ZIG_SEED_PARALLEL (default 16) downloads run at once, and the whole seed
 # stops after CMUX_ZIG_SEED_TIMEOUT seconds (default 300, or 900 mirror only),
 # leaving the rest to Zig.
+# A single archive uses CMUX_ZIG_SEED_RETRY_MAX_TIME (300),
+# CMUX_ZIG_SEED_CONNECT_TIMEOUT (30), CMUX_ZIG_SEED_SPEED_LIMIT (1024 bytes/s),
+# CMUX_ZIG_SEED_SPEED_TIME (60 seconds), and CMUX_ZIG_SEED_MAX_TIME (600 seconds).
 # Mirror only, the seed is the only route a package has, so a deadline that cuts
 # a download that is still arriving fails the build for certain. Nightly-next job
 # 154323677595 (2026-12-17): on a site Mac behind the shared uplink the cache
@@ -82,6 +85,17 @@ if [[ "${1:-}" == --one ]]; then
   part="$cache/p/.seed-$hash-$$"
   trap 'rm -f "$part" "$part.raw"' EXIT
   trap 'exit 143' TERM
+  # GitHub release assets can spend tens of seconds below 50 KiB/s while still
+  # making progress. Keep a low-speed abort for a dead connection, but let a
+  # large archive use the seed's outer deadline instead of rejecting it early.
+  seed_retry_max_time="${CMUX_ZIG_SEED_RETRY_MAX_TIME:-300}"
+  seed_connect_timeout="${CMUX_ZIG_SEED_CONNECT_TIMEOUT:-30}"
+  seed_speed_limit="${CMUX_ZIG_SEED_SPEED_LIMIT:-1024}"
+  seed_speed_time="${CMUX_ZIG_SEED_SPEED_TIME:-60}"
+  seed_max_time="${CMUX_ZIG_SEED_MAX_TIME:-600}"
+  for value in "$seed_retry_max_time" "$seed_connect_timeout" "$seed_speed_limit" "$seed_speed_time" "$seed_max_time"; do
+    [[ "$value" =~ ^[1-9][0-9]*$ ]] || exit 2
+  done
   IFS='|' read -r -a candidates < <(printf '%s\n' "$urls")
   for url in "${candidates[@]}"; do
     rm -f "$part" "$part.raw"
@@ -90,8 +104,9 @@ if [[ "${1:-}" == --one ]]; then
     # download ("Seeded 0 of 40", run 45776501690), so with a token (GH_TOKEN) a release download
     # goes through the API's asset URL with it (github-release-download.sh), else as before.
     "$here/github-release-download.sh" "$url" "$part.raw" --proto '=http,https' \
-      --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time 60 \
-      --connect-timeout 20 --speed-limit 51200 --speed-time 20 --max-time 120 \
+      --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time "$seed_retry_max_time" \
+      --connect-timeout "$seed_connect_timeout" --speed-limit "$seed_speed_limit" \
+      --speed-time "$seed_speed_time" --max-time "$seed_max_time" \
       2>/dev/null || { echo "seed: could not download $url" >&2; continue; }
     case "$url" in
       *.tar.gz|*.tgz) mv "$part.raw" "$part" ;;
