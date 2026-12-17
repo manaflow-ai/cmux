@@ -227,8 +227,7 @@ await requireBrowserLane("agent-pane-family-pick-keeps-composer.test.ts", async 
     return (await page.locator(CHIP).first().textContent()) ?? null;
   }
   async function pickModel(page: Page, name: string) {
-    await page.locator(MODEL_PICKER).first().waitFor();
-    await page.keyboard.press("Meta+Control+m");
+    await page.locator(MODEL_PICKER).first().click();
     const menu = page.locator(COMPACT_MODEL_MENU).first();
     await menu.waitFor();
     await menu.getByRole("searchbox").fill(name);
