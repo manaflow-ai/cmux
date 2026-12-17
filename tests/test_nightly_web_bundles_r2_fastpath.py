@@ -170,12 +170,14 @@ class NightlyWebBundlesR2FastpathTests(unittest.TestCase):
         self.assertLessEqual(int(notices_dl["timeout-minutes"]), 2)
         self.assertIn("steps.app-web-files.outputs.hit == 'true'", app_steps[build_idx]["env"]["RESTORED"])
 
-        # build-nightly-inputs + nightly-next-{one,prebuild,build,hedge} also use cache-restore-r2 + files.cmux.com.
+        # build-nightly-inputs + nightly-next-{prebuild,build,hedge} also use cache-restore-r2 + files.cmux.com.
         inp_steps = jobs["build-nightly-inputs"]["steps"]
         self.assertTrue(any(s.get("id") == "web-bundle-files" and "restore-published-web-bundles.sh" in str(s.get("run", "")) for s in inp_steps))
-        for jname in ("nightly-next-one", "nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge"):
+        for jname in ("nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge"):
             jsteps = jobs[jname]["steps"]
             self.assertTrue(any(s.get("id") == "app-web-files" for s in jsteps), jname)
+        # RFD 0217: the signer (nightly-next-one) compiles nothing, so it restores no web bundles.
+        self.assertFalse(any(s.get("id") == "app-web-files" for s in jobs["nightly-next-one"]["steps"]))
 
         # generate-nightly-deltas fetches published variant DMG from CDN feed before Azure Blob.
         gen_steps = jobs["generate-nightly-deltas"]["steps"]

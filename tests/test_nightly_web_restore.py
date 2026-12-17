@@ -22,8 +22,10 @@ class NightlyWebRestore(unittest.TestCase):
         action = "./.github/actions/cache-restore-r2"
         original = restore("build-nightly-app")
         self.assertEqual(original["uses"], action)
-        for job in ("nightly-next-one", "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge"):
+        for job in ("nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge"):
             self.assertEqual(restore(job), original)
+        # RFD 0217: the signer compiles nothing, so it restores no web bundles; its builders above do.
+        self.assertFalse(any(step.get("id") == "app-web-r2" for step in jobs["nightly-next-one"]["steps"]))
         inputs_restore = restore("build-nightly-inputs", "web-bundle-r2")
         self.assertEqual(inputs_restore["uses"], action)
         self.assertEqual(original["with"]["backend"], "r2")

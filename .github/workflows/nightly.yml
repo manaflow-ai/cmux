@@ -1642,7 +1642,7 @@ jobs:
           cache-all-crates: true
       - &x18
         name: Fetch the resolved cmux-tui tree companions
-        if: &fetch-tree-companions (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
@@ -6428,7 +6428,7 @@ jobs:
       - *x14
       # Requires a verified app; the standalone runner has no builder job.
       - name: Stop when no prebuilt app arrived (the signer does not compile)
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && !(github.actor == 'nightly-one-mac' && startsWith(runner.name, 'nightly-one-mac-') && needs.nightly-next-build.result == 'skipped')
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: |
           echo "::error title=nightly signer::no verified prebuilt app from nightly-next-build; the signer does not compile. Rerun the failed jobs."
           exit 1
@@ -6504,86 +6504,11 @@ jobs:
         env:
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/prebuild-sign-store.sh
-      - *x15
-      - &one-compile-deps
-        name: Install compilation dependencies
-        if: *same-if-1
-        run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
-      - &pb4
-        name: Start the third-party notices (they need no build output)
-        if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        env:
-          CMUX_NOTICES_ALLOW_CARGO: "1"
-        run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       # The standalone runner brings its own client; only the companion is needed here.
-      - name: Fetch the resolved cmux-tui tree companions
-        if: *fetch-tree-companions
-        timeout-minutes: 5
-        env:
-          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
-          CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
-        run: |
-          set -euo pipefail
-          scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
-          companion="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
-          test -x "$companion"
-          echo "CMUX_NEXT_ACPMUX_BIN=$companion" >> "$GITHUB_ENV"
-      - *x19
-      - name: Prepare in-tree acpmux for the standalone build
-        if: *same-if-26
-        env:
-          CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
-        run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh build
-      - *x22
-      - *x23
-      - *x24
-      - *mobile-host-key
-      - *mobile-host-cache
-      - *x25
       - *one-restore-bun-webview
       - *one-x26-webview
-      - *x26node
-      - *restore-node-web-bundles
-      - *x27
-      - *x28
-      - *x29
-      - *x30
-      - *x30-files
-      - *x31
       - *x32
-      - &one-release-build
-        name: Build nightly app (Release)
-        id: app-release-build
-        if: *same-if-1
-        timeout-minutes: 60
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMPORT_VARIANT: *import-variant
-          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
-          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          BUILD_TRACK: *same-decide-track-4
-          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-        run: bash scripts/ci/nightly-steps/app-build-release.sh
-      - name: Bundle the OptChat Chief and the iPhone host
-        id: chief-bundle
-        if: *shared-if-7
-        run: bash scripts/cmux-next/start-nightly-helpers.sh && bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
-      - *x37
-      - name: Finish the third-party notices
-        if: *same-if-62
-        continue-on-error: true
-        run: |
-          # The next step regenerates notices when the handoff is missing.
-          [[ -f "$RUNNER_TEMP/nightly-helper-builds/notices.pid" ]] || exit 0
-          python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
-      - *x38
-      - *x39
-      - *x40
       - *x44
-      - *x45
       - *x46-mint
       - *x46
       - *x47
@@ -7238,8 +7163,15 @@ jobs:
       - *x14
       - *x15
       - *x16
-      - *one-compile-deps
-      - *pb4
+      - &one-compile-deps
+        name: Install compilation dependencies
+        if: *same-if-1
+        run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
+      - name: Start the third-party notices (they need no build output)
+        if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        env:
+          CMUX_NOTICES_ALLOW_CARGO: "1"
+        run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       - *x18
       - *x19
       - *tree-read-pool
@@ -7263,7 +7195,22 @@ jobs:
       - *x31
       - *x32
       - *x33
-      - *one-release-build
+      - &one-release-build
+        name: Build nightly app (Release)
+        id: app-release-build
+        if: *same-if-1
+        timeout-minutes: 60
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMPORT_VARIANT: *import-variant
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
+          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+        run: bash scripts/ci/nightly-steps/app-build-release.sh
       - *x34
       - *x35
       - *mobile-host-save

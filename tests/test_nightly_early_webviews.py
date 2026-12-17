@@ -18,7 +18,7 @@ EARLY = "early-nightly-webviews"
 RED_ON_BUILT = (f"needs.{EARLY}.outputs.red_sha == '' || needs.{EARLY}.outputs.red_sha != "
                 "needs.resolve-nightly-cmux-tui-client.outputs.build_sha")
 
-# The steps of nightly-next-one that compile this repo's code: a failure there is the tree, not the runner.
+# The steps that compile this repo's code. nightly-next-build runs them; nightly-next-one, the signer, runs none.
 COMPILE_STEPS = ("chief-build", "mobile-host-build", "app-release-build", "chief-bundle")
 
 
@@ -73,19 +73,12 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one-presign.outputs.webview_red != 'true'", cond)
         self.assertIn(RED_ON_BUILT, cond)
 
-    def test_standalone_build_steps_cannot_recompile_on_an_actions_retry(self) -> None:
-        # Actions must fail a missing handoff before any compiler runs. Each step also skips a hit.
+    def test_the_signer_cannot_recompile_on_an_actions_retry(self) -> None:
+        # The signer only signs (RFD 0217): with no handoff it stops, and it holds no compile step to rerun.
         job = self.jobs["nightly-next-one"]
         steps = job["steps"]
-        stop = next(s for s in steps if s.get("name", "").startswith("Stop when no prebuilt app arrived"))
-        for step_id in COMPILE_STEPS:
-            step = next(s for s in steps if s.get("id") == step_id)
-            self.assertLess(steps.index(stop), steps.index(step))
-            condition = one_line(step["if"])
-            self.assertIn("steps.nightly-product.outputs.hit != 'true'", condition)
-            self.assertIn("inputs.nightly_next_unsigned_run == ''", condition)
-            self.assertIn("!env.LEFT_SLOT", condition)
-            self.assertNotRegex(condition, r"(always|failure|cancelled)\(")
+        self.assertTrue(any(s.get("name", "").startswith("Stop when no prebuilt app arrived") for s in steps))
+        self.assertEqual([s.get("id") for s in steps if s.get("id") in COMPILE_STEPS], [])
         self.assertNotIn("compile_red", job.get("outputs") or {})
         self.assertNotIn("needs.nightly-next-one.outputs.compile_red", one_line(self.jobs["retry-nightly-next"]["if"]))
 

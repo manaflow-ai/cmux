@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The one-Mac slot publisher must still produce an app when it runs nightly-next-one on its own.
+"""Every nightly-next-one run signs an app nightly-next-build compiled; the signer job never compiles.
 
-The standalone publisher runs only nightly-next-one (nightly-next-build reads as skipped, no prebuilt app arrives), so
-the job's own Release build is its only source of an app. On 2026-12-13 one pull request dropped that compile from
-nightly-next-one and added an unconditional stop: every slot run stopped at "Stop when no prebuilt app arrived" for
-about 3 hours and every publish fell back to the slower GitHub builder-plus-signer path. A test that only pinned the
-step's `if:` text was edited along with it. This test evaluates every step's `if:` against the contexts the two
-paths really run with, so a change that leaves the slot path without an app goes red here instead of shipping.
+RFD 0217, Leo: "signer only signs, compile anywhere". The one-Mac slot publisher (hq nightly-one-mac.sh) runs
+nightly-next-build and then nightly-next-one, and its take hands the second job the first job's checked archive, as
+the Actions path does. On 2026-12-13 a pull request stopped every slot run at "Stop when no prebuilt app arrived"
+while the slot publisher still ran nightly-next-one alone; a test that only pinned the step's `if:` text was edited
+along with it. These evaluate every step's `if:` against the contexts both paths run with: with the prebuilt app
+both install it and reach no stop, without it both stop, and no step in the job compiles the app.
 """
 from __future__ import annotations
 
@@ -26,9 +26,11 @@ import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 JOB = "nightly-next-one"
 RELEASE_ID = "app-release-build"
+RELEASE_NAME = "Build nightly app (Release)"
+INSTALL = "Install the prebuilt app"
 
-# What nightly-one-mac.sh hands hq's nom_runner.py for a slot run: the actor and runner name it sets, the builder
-# job it never runs, and no prebuilt app.
+# What nightly-one-mac.sh hands hq's nom_runner.py for a slot run: the actor and runner name it sets and the builder
+# job it ran just before.
 SHARED = {
     "inputs.nightly_next_unsigned_run": "",
     "needs.decide.outputs.track": "nightly-next",
@@ -47,9 +49,9 @@ STANDALONE = {
     "github.actor": "nightly-one-mac",
     "runner.name": "nightly-one-mac-ultra1",
     "runner.environment": "self-hosted",
-    "needs.nightly-next-build.result": "skipped",
+    "needs.nightly-next-build.result": "success",
 }
-# The GitHub signer: nightly-next-build ran (its app failed to arrive here), so the signer must stop, not compile.
+# The GitHub signer: nightly-next-build ran on a builder Mac.
 ACTIONS_SIGNER = {
     **SHARED,
     "github.actor": "cmux-release",
@@ -182,22 +184,27 @@ class NightlyStandaloneSignerBuildsAppTest(unittest.TestCase):
             subprocess.run(command, cwd=tmp, env=env, check=True, capture_output=True)
             self.assertEqual(output.read_text(), "commit=" + "a" * 40 + "\nkey=fixture\ntree=exact\n")
 
-    def test_the_slot_publisher_compiles_its_app(self):
-        steps = _steps()
-        ids = [step.get("id") for step in steps]
-        self.assertIn(RELEASE_ID, ids, f"{JOB} lost its Release build: the one-Mac slot publisher has no other app")
-        index = ids.index(RELEASE_ID)
-        self.assertTrue(_runs(steps[index], STANDALONE),
-                        f"{JOB}'s Release build is skipped on the one-Mac slot publisher: it would publish no app")
-        stop = _first_stop_before(steps, index, STANDALONE)
-        self.assertIsNone(stop, f"{stop!r} ends the slot publisher's run before its Release build")
+    def test_the_signer_job_has_no_release_build(self):
+        compiles = [s.get("name") for s in _steps() if s.get("id") == RELEASE_ID or s.get("name") == RELEASE_NAME]
+        self.assertEqual(compiles, [], f"{JOB} compiles the app: the signer only signs (RFD 0217)")
 
-    def test_the_actions_signer_stops_instead_of_compiling(self):
+    def test_both_paths_install_the_prebuilt_app_and_reach_no_stop(self):
         steps = _steps()
-        ids = [step.get("id") for step in steps]
-        index = ids.index(RELEASE_ID) if RELEASE_ID in ids else len(steps)
-        self.assertIsNotNone(_first_stop_before(steps, index, ACTIONS_SIGNER),
-                             "with no prebuilt app the Actions signer must stop before compiling")
+        index = [s.get("name") for s in steps].index(INSTALL)
+        for name, context in (("slot", STANDALONE), ("actions", ACTIONS_SIGNER)):
+            with self.subTest(path=name):
+                took = {**context, "steps.nightly-product.outputs.hit": "true", "env.CMUX_PREBUILT_APP": "1"}
+                self.assertTrue(_runs(steps[index], took), f"the {name} path skips {INSTALL!r}")
+                stop = _first_stop_before(steps, len(steps), took)
+                self.assertIsNone(stop, f"{stop!r} ends the {name} path's run with the prebuilt app in hand")
+
+    def test_both_paths_stop_without_a_prebuilt_app(self):
+        steps = _steps()
+        index = [s.get("name") for s in steps].index(INSTALL)
+        for name, context in (("slot", STANDALONE), ("actions", ACTIONS_SIGNER)):
+            with self.subTest(path=name):
+                self.assertIsNotNone(_first_stop_before(steps, index, context),
+                                     f"with no prebuilt app the {name} path must stop before {INSTALL!r}")
 
 
 if __name__ == "__main__":
