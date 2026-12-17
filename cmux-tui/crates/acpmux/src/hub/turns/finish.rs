@@ -556,8 +556,7 @@ impl Hub {
                                 });
                         }
                     } else {
-                        let mut record =
-                            json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
+                        let mut record = json!({"error": e.message, "code": e.code, "turnId": turn_id, "turnSeq": turn_seq});
                         if let Some(o) = record.as_object_mut() {
                             o.extend(crate::recovery::fields(e));
                         }
