@@ -25,16 +25,22 @@ nonisolated public struct ClassicRelease: Equatable, Sendable {
 
     /// Classic's last build for `architecture` (the digests and sizes are the release's own assets).
     public static func latest(architecture: UpdateHostArchitecture = .current) -> ClassicRelease {
-        let base = "https://github.com/manaflow-ai/cmux/releases/download/\(tag)/"
+        var base = URLComponents()
+        base.scheme = "https"
+        base.host = "github.com"
+        func image(_ name: String) -> URL {
+            base.path = "/manaflow-ai/cmux/releases/download/\(tag)/\(name)"
+            return base.url ?? URL(filePath: "/dev/null")
+        }
         switch architecture {
         case .arm64:
             return ClassicRelease(version: "0.65.2", build: "113",
-                                  diskImage: URL(string: base + "cmux-macos-arm64.dmg")!,
+                                  diskImage: image("cmux-macos-arm64.dmg"),
                                   sha256: "8773e44616fa4e2f0b22f3e6efb9a262817682027dc67b44dc61a3bb23107825",
                                   length: 77_859_900)
         case .x86_64:
             return ClassicRelease(version: "0.65.2", build: "113",
-                                  diskImage: URL(string: base + "cmux-macos-x86_64.dmg")!,
+                                  diskImage: image("cmux-macos-x86_64.dmg"),
                                   sha256: "839ad9f0fc5450ab271f1ed7580e24a45484add18bb3a1710bbf0c109eb4b26d",
                                   length: 91_939_771)
         }
