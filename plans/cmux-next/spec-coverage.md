@@ -379,7 +379,7 @@ Source: spec/backend.md, spec/home-and-agents.md, spec/plan-ios-rewrite.md, spec
 | Dogfood readiness app-receipt | DONE | CmuxiOSAuth/DogfoodReadinessReceipt.swift | - |
 | Install on the phone, sign in, screenshots | IN PROGRESS | L14 a137f79e0edfeef9c | The phone never connected. |
 | Delete the old iOS code (IOS1; step 3) | IN PROGRESS | L14 a137f79e0edfeef9c | Branch 01bf7e0fc8c waits for the phone gate. |
-| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Lawrence's pick pending. |
+| Density and compose prototypes behind a DEV switch (step 4) | DONE | CmuxiOSApp/DevOptions.swift | Choice pending. |
 | CloudHomeSource over cmux.wire/1 (step 5) | IN PROGRESS | L14 a137f79e0edfeef9c | Blocked: Home ops not routed. |
 | Mac local conversations on iOS while the Mac is reachable (D10) | IN PROGRESS | L14 a137f79e0edfeef9c | Needs transport. |
 | Transcript on CmuxHomeRender (IOS3) | IN PROGRESS | L14 a137f79e0edfeef9c | Interim view today. |
@@ -1002,7 +1002,7 @@ Source: spec/enterprise.md, spec/integrations.md, spec/tasks.md, spec/tasks-desi
 | Fork model: template, contract tests, upgrade flow (S4, D17) | IN PROGRESS | coordinator: Tasks lead | Drift test and property suite landed. |
 | Tasks as first-party app cmux/tasks with server block | IN PROGRESS | coordinator: Tasks lead | Schema fixture landed. No manifest. |
 | Tasks web dashboard | IN PROGRESS | coordinator: Tasks lead | Not started. |
-| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md. Lawrence must decide. |
+| Tasks decisions T1-T5 (tasks-design s11) | IN PROGRESS | coordinator: Tasks lead | Not in decisions.md; decide and record them there. |
 
 ## NO OWNER work packages, in priority order
 

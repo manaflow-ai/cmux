@@ -263,7 +263,7 @@ the billing period too (cleaner copy, needs the period in TeamDO).
 - Period boundary: facts carry `at`; Stripe periods are not UTC months; a test-clock test covers it.
 - Currency: USD only; all prices USD.
 - Tax: Stripe Tax is off (no `automatic_tax`). Usage lines follow the subscription's tax settings.
-  Turning it on is Lawrence's decision.
+  Turning it on is a separate step.
 - Test vs live: the Worker never holds a Stripe key; web test key only on the dev backend; meter
   and price ids per mode by lookup key; refuse a `sk_live` key outside production web.
 - Existing subscribers: adding a metered item changes what they may pay. Terms and customer notice
@@ -443,7 +443,7 @@ as part of the price set, per plan, beside the included USD.
   limit), and the team default (change or reset to the cmux default). Members see their own line only.
   React over HTTP against the Worker ops; no Swift. Copy in en and ja, no vendor names.
 - Two designs: `meter` (a progress line, member rows with thin bars) and `ledger` (three figures and a
-  quiet table). Row actions appear on hover or keyboard focus. The page uses `meter` until Lawrence picks;
+  quiet table). Row actions appear on hover or keyboard focus. The page uses `meter` until one is chosen;
   `?ai_view=ledger` shows the other on the real page.
 - Preview with sample data, both designs in six states (billed per team, billed per seat above the
   included amount, unbilled near the stop, unbilled above it with the stop off, stopped, plan not known):

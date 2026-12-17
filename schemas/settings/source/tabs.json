@@ -126,7 +126,7 @@
         {
           "key": "tabs.newTabClock.show",
           "name": "show",
-          "note": "The New Tab clock (webviews newtab/NewTabClock.tsx): a large stylized time over the composer, as the iOS 26 Lock Screen draws it, in the font, weight and color below (Leo 2026-11-16: an aesthetic time thing like the iOS home screen customizer). It never replaces or covers the composer. Off by default until Leo picks the default. Read by the web page only.",
+          "note": "The New Tab clock (webviews newtab/NewTabClock.tsx): a large stylized time over the composer, as the iOS 26 Lock Screen draws it, in the font, weight and color below (Leo 2026-11-16: an aesthetic time thing like the iOS home screen customizer). It never replaces or covers the composer. Off by default. Read by the web page only.",
           "title": {
             "key": "settings.tabs.newTabClock.show",
             "text": "Clock on New Tab"

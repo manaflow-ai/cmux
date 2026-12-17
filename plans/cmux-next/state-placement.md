@@ -281,8 +281,8 @@ per wave.
 1. Wave export (operator, read-only): for the users in the wave, export
    `{stack_user_id, billing_team_id, provider_vm_id, slug, display_name, size, status, created_at,
    snapshots}` as JSONL, encrypted, to a private R2 bucket `cmux-next-migration` (dev/staging/prod
-   prefixes). Who runs it and with which read credential is Lawrence's call (the coordinator is
-   asking). The export never contains secrets.
+   prefixes). Who runs it and with which read credential is
+   still open. The export never contains secrets.
 2. Import (backend admin op `cloud.migration.import {object}`, admin key only): for each user,
    map the Stack user id to the cmux-next user and personal team (same Stack project, so ids map
    1:1), write classic machines into that team's CloudDO as `classic: true` with the provider id
