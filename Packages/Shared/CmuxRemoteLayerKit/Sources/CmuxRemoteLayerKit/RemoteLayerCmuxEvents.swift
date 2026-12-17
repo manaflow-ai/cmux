@@ -48,8 +48,8 @@ extension RemoteLayerCmuxTransport {
         }
     }
 
-    /// Reads the stream until it ends, handing each event to `yield`; returns why it ended.
-    private static func stream(socket path: String, categories: [String], interrupt: Interrupt, yield: (CmuxJSON) -> Void) -> any Error {
+    /// Reads the stream until it ends, handing each event to `emit`; returns why it ended.
+    private static func stream(socket path: String, categories: [String], interrupt: Interrupt, emit: (CmuxJSON) -> Void) -> any Error {
         let fd: Int32
         do {
             fd = try connect(to: path)
@@ -72,7 +72,7 @@ extension RemoteLayerCmuxTransport {
                 guard let frame = CmuxJSON(json: line) else { continue }
                 let acknowledgement = first && frame["type"].stringValue == "ack"
                 first = false
-                if !acknowledgement { yield(frame) }
+                if !acknowledgement { emit(frame) }
             }
         } catch {
             return error
