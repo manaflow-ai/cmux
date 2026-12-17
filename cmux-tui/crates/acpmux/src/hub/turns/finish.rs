@@ -550,7 +550,6 @@ impl Hub {
                             *marker.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(DeferredCodexBusyError {
                                     error: e.clone(),
-                                    prompt_id: prompt_id.to_owned(),
                                     turn_id: turn_id.to_owned(),
                                     turn_seq,
                                 });

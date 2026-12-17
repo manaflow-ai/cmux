@@ -927,7 +927,6 @@ pub struct TurnInfo {
 #[derive(Clone)]
 pub struct DeferredCodexBusyError {
     pub(crate) error: RpcError,
-    pub(crate) prompt_id: String,
     pub(crate) turn_id: String,
     pub(crate) turn_seq: u64,
 }

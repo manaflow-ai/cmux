@@ -2248,6 +2248,7 @@ async fn dispatch_method(
                 on_accepted,
                 resend: flag("resend") == Some(true),
                 retry_new_attempt: false,
+                deferred_codex_busy: None,
                 control: super::remote_guard::control_of(conn.origin, conn.auth, &params),
                 cloud_mobile: params.pointer("/_meta/acpmux/via").and_then(Value::as_str)
                     == Some("cloud-mobile"),
