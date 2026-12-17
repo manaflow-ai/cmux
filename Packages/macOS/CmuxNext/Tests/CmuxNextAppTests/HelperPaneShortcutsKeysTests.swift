@@ -27,13 +27,15 @@ import Testing
     /// A pane as the router sees one: it says whether its app takes the shortcuts, and counts what reaches it.
     final class Pane: NSView, ShortcutsTakingPane {
         var takesShortcuts = false
+        var returned = false
         var returns = 0
         var keys = 0
         override var acceptsFirstResponder: Bool { true }
         func returnShortcuts() -> Bool {
-            guard takesShortcuts else { return false }
+            guard takesShortcuts || returned else { return false }
+            if takesShortcuts { returns += 1 }
             takesShortcuts = false
-            returns += 1
+            returned = true
             return true
         }
         override func keyDown(with event: NSEvent) { keys += 1 }
@@ -90,7 +92,14 @@ import Testing
     /// Quit runs as it does with the hand-over off, and so does every other kept key.
     @Test(arguments: kept) func quitAndTheWindowsOwnStateStayWithCmux(_ key: Key) throws {
         #expect(try Helper.decision(key, facts: Self.taking) == Helper.decision(key), "the hand-over changed what \(key) does")
-        #expect(KeyRouter.helperKeptActions.isSuperset(of: ["quit", "toggleFullScreen"]))
+        #expect(KeyRouter.helperKeptActions == ["quit", "toggleFullScreen", "showHideAllWindows"])
+        // Whatever key each kept action has, the helper pane never takes it; any other action's it does.
+        let focus = Helper.focus(tab: "local-page:remote-layer:A1B2")
+        for id in KeyRouter.helperKeptActions.sorted(by: { $0.rawValue < $1.rawValue }) + ["closeTab"] {
+            let candidate = KeyRouter.Candidate(id: id, tier: .system, source: .registry(argument: nil))
+            let kept = KeyRouter.helperKeptActions.contains(id)
+            #expect(KeyRouter.helperPaneTakes(candidate, focus: focus, facts: Self.taking) == !kept, "the helper app \(kept ? "took" : "did not get") \(id)")
+        }
         guard key.name == "Cmd-Q" else { return }
         guard case .run(let candidate) = try Helper.decision(key, facts: Self.taking) else {
             Issue.record("Cmd-Q went to the helper app")
@@ -117,9 +126,16 @@ import Testing
         #expect(pane.returns == 1)
         #expect(pane.keys == 0)
         #expect(KeyRouter.helperTakingShortcuts(in: window) == nil)
-        // cmux has them: the key is no longer taken here and routes as always.
-        #expect(!router.returnsHelperShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
+        // A second press, or the key's repeat, is still cmux's: it never reaches the app.
+        #expect(router.returnsHelperShortcuts(try PageFirstKeysTests.event(Self.returnKey), in: window))
         #expect(pane.returns == 1)
+        #expect(pane.keys == 0)
+        // The keypad's Enter is the same key.
+        let (other, second) = Self.window(taking: true)
+        let enter = Key(name: "Opt-Cmd-Enter", characters: "\u{3}", keyCode: 76, modifiers: [.command, .option])
+        #expect(router.returnsHelperShortcuts(try PageFirstKeysTests.event(enter), in: other))
+        #expect(second.returns == 1)
+        other.close()
         window.close()
     }
 

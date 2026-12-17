@@ -69,6 +69,7 @@ public struct RemoteLayerControlMethods {
             .async("remoteLayer.helpers.remove") { call in
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
                 guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
+                await panes.shortcutsChanged()
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
                 let stopped = await panes.restartTabs(showing: removed.path)
                 await panes.revokeAtDaemon(removed)

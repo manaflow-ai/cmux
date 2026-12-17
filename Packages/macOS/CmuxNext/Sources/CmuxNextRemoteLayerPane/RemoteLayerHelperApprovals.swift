@@ -158,13 +158,18 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     }
 
     /// Keeps the person's word on whether the added helper with `id` takes cmux's shortcuts (their click on the card, or
-    /// its taking back); the entry as kept, nil when none has that id.
+    /// its taking back); the entry as kept, nil when none has that id. `asked`: the entry the card was about; their
+    /// Allow counts only while the entry is still that code (not removed, added again or moved to a new build since).
     @concurrent @discardableResult
-    public func setTakesShortcuts(_ takes: Bool, id: String) async -> RemoteLayerAddedHelper? {
-        guard var entry = loaded().first(where: { $0.id == id }) else { return nil }
-        entry.takesShortcuts = takes ? true : nil
-        change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
-        return entry
+    public func setTakesShortcuts(_ takes: Bool, id: String, asked: RemoteLayerAddedHelper? = nil) async -> RemoteLayerAddedHelper? {
+        var kept: RemoteLayerAddedHelper?
+        change { list in
+            guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+            if let asked, list[index].teamID != asked.teamID || list[index].builds != asked.builds { return }
+            list[index].takesShortcuts = takes ? true : nil
+            kept = list[index]
+        }
+        return kept
     }
 
     /// Whether the person's word lets `helper`, as a pane's launch read it, take cmux's shortcuts now: the list as it is

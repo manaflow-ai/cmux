@@ -38,6 +38,8 @@ extension RemoteLayerPanes {
         case notSealed(RemoteLayerAddedHelper, why: String)
         /// The person did not click Allow.
         case refused(RemoteLayerAddedHelper, RemoteLayerApprovalAnswer)
+        /// The person clicked Allow, but the helper was removed or became other code while the card showed: nothing kept.
+        case changed(RemoteLayerAddedHelper)
     }
 
     /// Asks the person, on cmux's card, to let the added helper `query` names (its id, name or path) take cmux's
@@ -59,7 +61,8 @@ extension RemoteLayerPanes {
         var request = RemoteLayerApprovalRequest(signer: signer, name: entry.name, changed: false, requester: requester, icon: look.iconPNG)
         request.shortcuts = true
         let answer = await prompt.ask(request)
-        guard answer == .added, let kept = await approvals.setTakesShortcuts(true, id: entry.id) else { return .refused(entry, answer) }
+        guard answer == .added else { return .refused(entry, answer) }
+        guard let kept = await approvals.setTakesShortcuts(true, id: entry.id, asked: entry) else { return .changed(entry) }
         shortcutsChanged()
         return .allowed(kept, already: false)
     }
@@ -121,6 +124,8 @@ extension RemoteLayerControlMethods {
             case .timedOut: "the person did not answer; \(helper.path) does not get cmux's shortcuts"
             }
             return ["error": message, "code": said.code, "allowed": false]
+        case .changed(let helper):
+            return ["error": "\(helper.path) was removed or changed while cmux asked; ask again", "code": "changed", "allowed": false]
         }
     }
 }

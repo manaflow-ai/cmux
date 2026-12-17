@@ -14,14 +14,14 @@ public nonisolated enum RemoteLayerShortcutsState: String, Equatable, Sendable {
 /// a web page in browser focus mode (Toggle Browser Focus Mode, which has nothing to act on in a helper's pane). The
 /// key router reads it before any binding and before the pane's view, so no helper sees it, takes it or rebinds it.
 public nonisolated enum RemoteLayerShortcutsReturnKey {
-    /// Return, on every keyboard layout.
+    /// Return, on every keyboard layout; the keypad's Enter (76) counts as it.
     public static let keyCode: UInt16 = 36
     public static let modifiers: NSEvent.ModifierFlags = [.option, .command]
     /// As the card and the bar name it.
     public static let symbols = "⌥⌘↩"
 
     public static func matches(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
-        keyCode == Self.keyCode
+        (keyCode == Self.keyCode || keyCode == 76)
             && modifiers.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == Self.modifiers
     }
 }
@@ -65,10 +65,12 @@ extension RemoteLayerPaneSession {
     public var takesShortcuts: Bool { shortcutsState == .helper && view.window?.firstResponder === view }
 
     /// The person pressed ``RemoteLayerShortcutsReturnKey``: cmux has its shortcuts in this pane again. Whether the
-    /// helper had them.
+    /// key was this pane's to take: its helper had them, or the person has just taken them back here (a second press
+    /// or a key repeat is cmux's too, never the helper's).
     @discardableResult
     public func returnShortcuts() -> Bool {
-        guard shortcutsState == .helper else { return false }
+        guard shortcutsState != .cmux else { return false }
+        guard !shortcuts.returned else { return true }
         shortcuts.returned = true
         showShortcuts()
         return true
