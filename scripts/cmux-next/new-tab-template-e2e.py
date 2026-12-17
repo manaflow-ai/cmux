@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Live check that every person's new tab and new workspace follows `tabs.newTabTemplate` at once, on a running tagged
-cmux-next build (one resolver: `NewTabKind.personsFirstTab`, Rust `tabs::new_tab_kind`).
+cmux-next build (one gate: `AgentTabStore.opensFirstPage` and Cmd-T's Rust `tabs::new_tab_kind`, both reading
+`AgentTabStore.terminalFirst`).
 
-Reports on cmux next 2.0: with the Terminal template, Cmd-T opened a terminal but Cmd-N, the sidebar's + and double-click,
-New Window and an empty workspace still opened the New Tab page (agent chat), and a workspace made by
-`cmux workspace create` opened another kind on Cmd-T than on the strip's +. Each check presses keys as a person does
-(`debug.key`), so the run is the person's, then asks whether the focused tab is a New Tab page or chat (`debug.new_tab`).
+Reports on cmux next 2.0: with the Terminal template, Cmd-T opened a terminal but Cmd-N (and the sidebar's + and
+double-click, which run the same create) and New Window still opened the New Tab page (agent chat). Checked here: Cmd-N,
+Cmd-T and New Window with the Terminal template, Cmd-T in a workspace a script made (`newTab` run by the socket, as
+`cmux workspace create` does), and Cmd-N back on the page once the template is unset. Each check presses keys as a person
+does (`debug.key`), then asks whether the focused tab is a New Tab page or chat (`debug.new_tab`).
 
 The script attaches to an app already running (a capture slot's `capture-host launch`, or a tagged build) through its
 debug socket. It sets `tabs.newTabTemplate` with `settings.set` (no relaunch: the next press must follow it) and
@@ -79,10 +81,18 @@ def tab_count():
     return sum(len(s.get("tabs") or []) for s in strips())
 
 
+class Unreachable(Exception):
+    pass
+
+
 def agent_tab():
-    """The focused tab's New Tab page or chat state; None when the focused tab is neither (a terminal or a browser)."""
+    """The focused tab's New Tab page or chat state; None when the focused tab is neither (a terminal or a browser).
+    A socket failure raises, so it never reads as "not an agent tab"."""
     reply = rpc("debug.new_tab", {"action": "field"}) or {}
-    return None if "error" in reply else reply
+    error = str(reply.get("error") or "")
+    if error and ("Errno" in error or "timed out" in error or "Connection" in error or "Expecting value" in error):
+        raise Unreachable(error)
+    return None if error else reply
 
 
 def workspace_id():
@@ -150,6 +160,17 @@ def checks():
         print("Cmd-Shift-W:", key("w", "command", "shift"), flush=True)
         wait(lambda: len(windows()) == before, 10)
 
+    # A workspace a script made (as `cmux workspace create`): its first tab is a terminal; a person's Cmd-T there opens
+    # what the strip's + opens. With the Terminal template that is a terminal.
+    before = workspace_id()
+    print("newTab by script:", rpc("action.run", {"action": "newTab", "args": {"name": "cli-made"}, "focus": True}), flush=True)
+    wait(lambda: workspace_id() != before and tab_count() >= 1, 20)
+    settle("the script's workspace")
+    grew = new_tab("Cmd-T in a script's workspace (Terminal)", "t", "command")
+    shown = agent_tab()
+    row("Cmd-T in a script-made workspace with the Terminal template opens a terminal", "one more tab; not a New Tab page or chat",
+        f"grew {bool(grew)}; agent tab {shown}", bool(grew) and shown is None)
+
     # Back to the default without a relaunch: the next Cmd-N shows the New Tab page again.
     set_template(None)
     moved = new_workspace("Cmd-N (default)", "n", "command")
@@ -163,9 +184,13 @@ def main():
     if not wait(windows, 60):
         sys.exit("the app does not answer on " + opts.socket)
     got = rpc("settings.get", {"path": PATH}) or {}
+    if "error" in got or "exists" not in got:
+        sys.exit(f"cannot read {PATH}, so it could not be restored: {got}")
     previous = got.get("value") if got.get("exists") else None
     try:
         checks()
+    except Unreachable as error:
+        row("the app answers", "debug.new_tab replies", str(error), False)
     finally:
         set_template(previous)
 

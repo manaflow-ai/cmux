@@ -121,6 +121,8 @@ public enum ReservedWorkspaceRelease: String, Sendable {
     case unshown
     /// The chat renderer recycle: its page leaves the old renderer, and the reservation comes back in the new one.
     case recycle
+    /// The person's setting makes a new workspace open a terminal (`tabs.newTabTemplate`), so no page waits for Cmd-N.
+    case terminalFirst
 
     public var span: String { "cmdN.reserved.released.\(rawValue)" }
 }

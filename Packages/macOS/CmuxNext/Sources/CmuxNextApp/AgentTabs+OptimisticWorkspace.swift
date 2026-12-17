@@ -98,8 +98,9 @@ extension AgentTabStore {
     /// Reserves `daemon`'s next plain Cmd-N workspace with its New Tab page in `cwd` (the spare, `.idle`: its page draws no frame; else made now); idle work only.
     func reserveWorkspace(on daemon: DaemonService, cwd: String?, targetSize: NSSize? = nil) -> WorkspaceModel? {
         let store = daemon.store
+        guard opensFirstPage(on: daemon) else { releaseReservedWorkspace(on: store, .terminalFirst); return nil }
         if let reserved = store.reservedWorkspace { return reserved.model }
-        guard showsWorkspaceAtOnce(on: daemon), opensFirstPage(on: daemon), let localHost, let made = firstPage(cwd: cwd, token: nil) else { return nil }
+        guard showsWorkspaceAtOnce(on: daemon), let localHost, let made = firstPage(cwd: cwd, token: nil) else { return nil }
         let record = AgentSessionRef(host: localHost, hostName: localHostName, session: nil), tab = ProvisionalTab(), scoped = AgentTabKey(machine: daemon.machineID, key: tab.id)
         newTabPages[scoped] = made
         track(tab.id, in: store, machine: daemon.machineID)

@@ -374,7 +374,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
     /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon), created: firstTabCreated)
+        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon, followsSetting: false), created: firstTabCreated)
     }
 
     /// The local daemon's repair, or the owning Cloud machine's.

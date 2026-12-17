@@ -36,6 +36,8 @@ public struct WorkspaceSpawn: Sendable {
     public var placesFromCurrent = true
     public var onListed: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)?
     public var opensNewTabPage = false
+    /// The page whatever `tabs.newTabTemplate` says (onboarding's New Tab demo); else a terminal-first person's page is a terminal.
+    public var keepsNewTabPage = false
     public var firstChat: AgentPaneSeed?
     public var firstSession: String?
     public var inputToken: String?

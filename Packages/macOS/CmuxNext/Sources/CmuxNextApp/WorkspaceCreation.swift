@@ -76,7 +76,7 @@ enum WorkspaceCreation {
     /// Whether `spawn` opens on the New Tab page (or a first chat), not a terminal.
     static func opensPage(_ spawn: WorkspaceSpawn, on daemon: DaemonService, tabs: AgentTabStore) -> Bool {
         (spawn.opensNewTabPage || spawn.firstChat != nil || spawn.firstSession != nil) && spawn.command == nil
-            && tabs.opensFirstPage(on: daemon, chat: spawn.firstChat != nil || spawn.firstSession != nil)
+            && tabs.opensFirstPage(on: daemon, chat: spawn.firstChat != nil || spawn.firstSession != nil, followsSetting: !spawn.keepsNewTabPage)
     }
 
     /// A person's new workspace on the New Tab page (`opensNewTabPage`),
