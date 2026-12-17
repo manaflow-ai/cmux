@@ -35,6 +35,8 @@ final class TerminalDetachReattachUITests: XCTestCase {
     @MainActor func testSupersededWaitsForRetryDark() throws { try waitsForRetry("superseded", "Opened in another view", "dark") }
     @MainActor func testTypedWhileDetachedIsSentLight() throws { try typedWhileDetached("light") }
     @MainActor func testTypedWhileDetachedIsSentDark() throws { try typedWhileDetached("dark") }
+    @MainActor func testDraftSurvivesLeavingWhileDetachedLight() throws { try draftSurvivesLeaving("light") }
+    @MainActor func testDraftSurvivesLeavingWhileDetachedDark() throws { try draftSurvivesLeaving("dark") }
     @MainActor func testExitedSaysProcessExitedLight() throws { try ends("exit", "Process exited", "light") }
     @MainActor func testExitedSaysProcessExitedDark() throws { try ends("exit", "Process exited", "dark") }
 
@@ -100,6 +102,38 @@ final class TerminalDetachReattachUITests: XCTestCase {
         record("case=typed-while-detached appearance=\(a) notSent=false")
     }
 
+    /// Tim, 2026-12: a draft typed while detached was gone after he left the thread and came back.
+    /// The draft stays in the composer across leaving the tab, coming back, and the reattach.
+    @MainActor
+    private func draftSurvivesLeaving(_ a: String) throws {
+        let app = openZsh(a, script: "\(Self.detachAt):network+9")
+        let toast = toastLine(app)
+        XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "detached\n\(app.debugDescription)")
+        let draft = "draft kept while detached"
+        let field = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
+        field.tap()
+        field.typeText(draft)
+        dismissKeyboard(app)
+        shot(app, "\(a)-draft-typed-while-detached")
+        // Leave the tab and come back while still detached.
+        XCTAssertTrue(page(app, to: "t-strip-solo"), "left the tab")
+        pause(1.0)
+        shot(app, "\(a)-draft-left")
+        XCTAssertTrue(page(app, to: "t-strip-zsh"), "came back")
+        pause(1.0)
+        let back = app.textViews["terminal.composer.field"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.value as? String, draft, "the draft is still in the composer after leaving and coming back")
+        XCTAssertFalse(app.descendants(matching: .any)["terminal.composer.notSent"].exists, "no 'not sent' toast for a draft")
+        shot(app, "\(a)-draft-back")
+        XCTAssertTrue(waitGone(toast, timeout: 15), "attached again")
+        pause(1.0)
+        XCTAssertEqual(app.textViews["terminal.composer.field"].value as? String, draft, "the draft rides out the reattach")
+        shot(app, "\(a)-draft-after-reattach")
+        record("case=draft-survives-leaving appearance=\(a) kept=true")
+    }
+
     /// The terminal's process exited on the Mac: the stream ends, the Mac says it exited, and the
     /// toast says the Mac's own "Process exited", with nothing written into the terminal.
     @MainActor
@@ -145,6 +179,23 @@ final class TerminalDetachReattachUITests: XCTestCase {
         XCTAssertNotNil(waitAttached(app, timeout: 15), "attached before the detach\n\(app.debugDescription)")
         shot(app, "\(appearance)-\(script.split(separator: ":").last.map(String.init) ?? script)-attached")
         return app
+    }
+
+    /// Pages the tab strip to `tab` (one fling per chip). True once it is the active tab.
+    private func page(_ app: XCUIApplication, to tab: String) -> Bool {
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        guard strip.exists else { return false }
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let order = chipIDs(app)
+        var tries = 0
+        while let now = activeID(app), now != tab, tries < 8,
+              let at = order.firstIndex(of: now), let to = order.firstIndex(of: tab) {
+            center.press(forDuration: 0.02, thenDragTo: center.withOffset(CGVector(dx: at < to ? -120 : 120, dy: 0)),
+                         withVelocity: 2000, thenHoldForDuration: 0)
+            pause(0.9)
+            tries += 1
+        }
+        return activeID(app) == tab
     }
 
     private func toastLine(_ app: XCUIApplication) -> XCUIElement {

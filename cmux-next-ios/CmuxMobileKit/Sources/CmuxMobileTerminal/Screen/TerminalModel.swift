@@ -156,6 +156,8 @@ public final class TerminalModel {
     public var attachmentsBlockSend: Bool { !attachments.isEmpty && uploads.blocksSend }
     /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
     public internal(set) var attachmentError: String?
+    /// The session reports its link state (``TerminalSessionEvent/connection(_:)``).
+    @ObservationIgnored private var saysConnection = false
     /// The composer's text was not sent (the Mac is unreachable), or keys
     /// typed meanwhile were dropped: said in the page's top toast (``pageNotice``) until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
@@ -377,7 +379,14 @@ public final class TerminalModel {
     }
 
     func ingest(_ event: TerminalSessionEvent) {
-        var connection = connectionState.applying(event)
+        // A session that says its link state (`.connection`) is the only word on it: bytes are
+        // not "attached" by themselves there. Tim, 2026-12: the phone's own "[Detached: …]" line
+        // reached the page as output while the terminal was detached, the page took it for
+        // attached, and a composer Send then kept no copy: its keys were dropped 10 s later and
+        // the message was gone. A session that never says (a mock shell) is attached by its bytes.
+        if case .connection = event { saysConnection = true }
+        var connection = saysConnection && { if case .output = event { true } else { false } }()
+            ? connectionState : connectionState.applying(event)
         #if DEBUG
         // A demo's link state holds while the mock shell keeps printing.
         if let held = demoHeldConnection { connection = held }

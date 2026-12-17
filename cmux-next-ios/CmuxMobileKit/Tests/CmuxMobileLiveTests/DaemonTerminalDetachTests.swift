@@ -189,6 +189,28 @@ import Testing
         #expect(!notSent, "the composer's draft was handed back")
     }
 
+    /// The terminal turns out to have exited while a composer send waited for it: the send is
+    /// handed back ("not sent"), so the composer gets the message back instead of losing it.
+    @Test(.timeLimit(.minutes(1))) func aComposerSendWaitingForATerminalThatExitedIsHandedBack() async throws {
+        let rig = Rig()
+        rig.daemon.pasteSubmit = true
+        defer { rig.session.stop() }
+        try await rig.start()
+        rig.gate.held = true
+        rig.daemon.exited = ["term_1"]
+        rig.detach(nil)
+        var notSent = false
+        #expect(rig.session.sendPasteAndSubmit("fix the tests") { notSent = true })
+        rig.gate.held = false
+        try await waitUntil("the exit") { rig.exited }
+        #expect(notSent, "the composer's message was dropped without a word")
+        let inputNotSentAt = rig.events.firstIndex { if case .inputNotSent(let bytes) = $0 { bytes > 0 } else { false } }
+        let attachedAt = rig.events.lastIndex(of: .connection(.attached))
+        #expect(inputNotSentAt != nil && attachedAt != nil && inputNotSentAt! < attachedAt!,
+                "said while the page still knows the send was held: \(rig.events)")
+        #expect(!rig.daemon.recorded.contains { $0["cmd"] as? String == "send" })
+    }
+
     // MARK: Disconnected on purpose: no fight
 
     @Test(.timeLimit(.minutes(1)), arguments: ["disconnected-by", "superseded"])

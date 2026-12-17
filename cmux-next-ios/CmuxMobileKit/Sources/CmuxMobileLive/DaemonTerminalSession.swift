@@ -923,6 +923,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         attached = false
         log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? "-", privacy: .public) is no longer on the Mac (exited=\(exited, privacy: .public))")
         if let client { self.client = nil; Task { await client.close() } }
+        handBackQueuedInput()
         // What was held goes first, in stream order; the end is said in the page's top toast
         // ("Process exited", "This terminal is no longer open on the Mac"), never in the terminal.
         releaseReclaimHold()
@@ -1784,6 +1785,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "detached") }
     }
 
+    /// The terminal ended with keys or a composer send still waiting for it: they never go, and
+    /// the page hears so (``TerminalSessionEvent/inputNotSent(bytes:)``, a composer send's
+    /// "not sent"), so the composer gets its text back instead of losing it.
+    private func handBackQueuedInput() {
+        guard input.contains(where: \.typed) else { input.removeAll(); return }
+        dropDetachedInput(reason: "the terminal ended before they reached it")
+    }
+
     /// The person takes back a view someone disconnected (Retry, a key): attach now.
     private func takeBackFromHold() {
         heldForPerson = nil
@@ -1800,6 +1809,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         ended = true
         attached = false
         if let client { self.client = nil; Task { await client.close() } }
+        handBackQueuedInput()
         releaseReclaimHold()
         handler?(.closedOnMac)
     }
