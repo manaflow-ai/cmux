@@ -586,11 +586,12 @@ final class TerminalSurfaceView: UIView {
         return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
     }
 
-    /// One row of Ghostty's viewport as it stands now (0 = its top row), whatever number the
-    /// row has: for telling rows apart across a prune (`TerminalViewController.verifiedPrune`).
-    func viewportRowText(_ y: Int) -> String? {
-        guard y >= 0, y < grid.rows else { return nil }
-        return readRows(tag: GHOSTTY_POINT_VIEWPORT, from: y, through: y)
+    /// Rows `y` and `y + 1` of Ghostty's viewport as it stands now (0 = its top row), whatever
+    /// numbers they have, in one read: for telling rows apart across a prune
+    /// (`TerminalViewController.verifiedPrune`).
+    func viewportPairText(_ y: Int) -> String? {
+        guard y >= 0, y + 1 < grid.rows else { return nil }
+        return readRows(tag: GHOSTTY_POINT_VIEWPORT, from: y, through: y + 1)
     }
 
     /// The grid the terminal itself has now (`ghostty_surface_grid`): the grid its bytes are

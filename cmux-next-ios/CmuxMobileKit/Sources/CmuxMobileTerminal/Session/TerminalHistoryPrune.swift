@@ -16,7 +16,8 @@ struct TerminalHistoryPrune {
     /// gone), a viewport that followed the output, or a viewport that fell
     /// by far more than the history shrank.
     ///
-    /// `appendedLately` (rows the last report without a prune added; nil: do not guess) allows
+    /// `appendedLately` (rows that came since the last report, by the rate of the reports before
+    /// it; nil: do not guess) allows
     /// a prune to be read while a request is out. A page in motion asks for a new viewport
     /// every frame or two, so the last report is seldom the viewport asked for, and a prune
     /// in a fling went unread: Ghostty then took the next request as a row of its new
@@ -50,7 +51,8 @@ struct TerminalHistoryPrune {
             let pruned = previousOffset - offset
             return rowsAppended(with: pruned) == nil ? nil : pruned
         }
-        // A request is out. (Not a clear and reprint: most of the rows went.)
+        // A request is out. (Not a clear and reprint: most of the rows went, and the caller
+        // guesses only for a viewport still pinned.)
         guard let appendedLately, requestedTop >= 0, shrink < total else { return nil }
         let byTheCounts = shrink + min(max(0, appendedLately), shrink)
         if offset == requestedTop { return byTheCounts }

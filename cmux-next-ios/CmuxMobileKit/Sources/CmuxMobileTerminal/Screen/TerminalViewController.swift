@@ -1873,7 +1873,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 reportAcrossReset = true
                 mirrorFull = nil
                 pruneWitnesses = []
-                appendedLately = 0
+                totalsLately = []
                 rebuildAwaitsReport = false
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
@@ -2254,7 +2254,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         viewportTop = max(0, viewportTop - rows)
         viewportTracker.shiftRows(by: -rows)
         recentTops = recentTops.map { max(0, $0 - rows) }
-        pruneWitnesses = pruneWitnesses.filter { $0.row >= rows }.map { (row: $0.row - rows, first: $0.first, second: $0.second) }
+        pruneWitnesses = pruneWitnesses.filter { $0.row >= rows }.map { (row: $0.row - rows, pair: $0.pair) }
+        totalsLately = totalsLately.map { (time: $0.time, total: $0.total - rows) }
         steadyViewport = nil
         restoredMark = nil
         guard let current = document, cell.height > 0 else { return }
@@ -2637,25 +2638,47 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var reportOverdue = false
     /// The mirror was reset and no row count of the new one has been heard (`scrollbarReported`).
     private var reportAcrossReset = false
-    /// Rows the last report without a prune added (`TerminalHistoryPrune.prunedRows`).
-    private var appendedLately = 0
-    /// Rows read as their viewport was asked for, newest last: a row's number and its text with
-    /// the next row's. A prune read while a request is out is checked against them (`verifiedPrune`).
-    private var pruneWitnesses: [(row: Int, first: String, second: String)] = []
+    /// The row counts of the last half second's reports, oldest first, in today's numbering
+    /// (a prune moves them with the rows): how fast rows come, for the rows that came between
+    /// two reports (`TerminalHistoryPrune.prunedRows`).
+    private var totalsLately: [(time: CFTimeInterval, total: Int)] = []
+    /// Rows that came since the last report, by the rate of the last half second.
+    private var appendedSinceLastReport: Int {
+        guard let first = totalsLately.first, let last = totalsLately.last, last.time - first.time >= 0.05 else { return 0 }
+        let rate = Double(last.total - first.total) / (last.time - first.time)
+        return max(0, Int((rate * (CACurrentMediaTime() - last.time)).rounded()))
+    }
+    /// Row pairs read as their viewport was asked for, newest last: the first row's number and
+    /// the two rows' text. A prune read while a request is out is checked against them (`verifiedPrune`).
+    private var pruneWitnesses: [(row: Int, pair: String)] = []
     /// How far from where a witness row should be it is looked for (rows).
     private static let pruneSlackRows = 24
+    /// Fewer rows than any grid's full mirror holds (8 MiB is about sixteen pages, a page of a
+    /// wide grid 215 rows): below it no prune is near and nothing is read for one.
+    private static let pruneWatchRows = 2000
 
-    /// Keeps two rows from the top and two from the bottom of the viewport just asked for
-    /// (the rows a later viewport still holds, whichever way the page moves).
+    /// Keeps a pair of rows from the middle of the viewport just asked for, unless one kept
+    /// earlier is still in its middle half. One short read under Ghostty's lock (a second when
+    /// the pair says too little), and only where a prune can come: a finger's page otherwise
+    /// reads nothing there (`updateDocument`).
     private func keepPruneWitnesses(top: Int) {
         let rows = surface.grid.rows
-        guard rows >= 8, scrollbar.total > rows * 2 else { return }
-        for y in [0, rows - 2] {
-            guard let first = surface.viewportRowText(y), let second = surface.viewportRowText(y + 1),
-                  first.reduce(0, { $0 + ($1.isWhitespace ? 0 : 1) }) >= 8 else { continue }
-            pruneWitnesses.append((row: top + y, first: first, second: second))
+        guard rows >= 8, mirrorIsFull || scrollbar.total >= Self.pruneWatchRows else { return }
+        let middle = (top + rows / 4)...(top + rows - rows / 4 - 2)
+        guard !pruneWitnesses.contains(where: { middle.contains($0.row) }) else { return }
+        for y in [rows / 2 - 1, rows / 2 - 4] {
+            guard let pair = surface.viewportPairText(y), Self.tellsRowsApart(pair) else { continue }
+            pruneWitnesses.append((row: top + y, pair: pair))
+            break
         }
         if pruneWitnesses.count > 6 { pruneWitnesses.removeFirst(pruneWitnesses.count - 6) }
+    }
+
+    /// Whether a pair of rows can place itself: some text, and not one line twice.
+    private static func tellsRowsApart(_ pair: String) -> Bool {
+        let lines = pair.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.count == 2, lines[0] == lines[1] { return false }
+        return pair.reduce(0) { $0 + ($1.isWhitespace ? 0 : 1) } >= 8
     }
 
     /// The rows a prune took, checked against rows read before it. `estimate` comes from the
@@ -2669,13 +2692,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard !pruneWitnesses.isEmpty, last > 0, viewportTop >= estimate else { return estimate }
         let top = viewportTop - estimate
         surface.scroll(toRow: top)
+        // (Each pair of the viewport is read once at most, whatever the witnesses.)
+        var read: [Int: String] = [:]
+        func pair(at y: Int) -> String {
+            if let known = read[y] { return known }
+            let text = surface.viewportPairText(y) ?? "\u{0}"
+            read[y] = text
+            return text
+        }
         for step in 0...(2 * Self.pruneSlackRows) {
             let delta = step % 2 == 0 ? step / 2 : -(step + 1) / 2
             guard estimate - delta >= shrink else { continue }
             for witness in pruneWitnesses.reversed() {
                 let y = witness.row - estimate - top + delta
-                guard y >= 0, y <= last, surface.viewportRowText(y) == witness.first,
-                      surface.viewportRowText(y + 1) == witness.second else { continue }
+                guard y >= 0, y <= last, pair(at: y) == witness.pair else { continue }
                 if delta != 0 { probeNote("a prune of \(estimate) rows by the counts is \(estimate - delta) by the rows read") }
                 return estimate - delta
             }
@@ -3056,16 +3086,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         judgeOlderFetch()
         if !model.isTUI, !replayGate.isReplaying, !rebuildAwaitsReport, !acrossReset {
             let rows = max(1, surfaceRows)
-            // (A reflow's shrink is not a prune: no guess across a change of columns.)
-            if let pruned = TerminalHistoryPrune.prunedRows(previousTotal: previous.total, previousOffset: previous.offset,
-                                                            total: total, offset: offset, requestedTop: viewportTop, rows: rows,
-                                                            appendedLately: reportColumns == surface.grid.columns ? appendedLately : nil,
-                                                            earlierTops: recentTops.filter { $0 >= 0 }) {
-                // Read with a request out (the page in motion, pinned before and after): by the
-                // counts, then by the rows.
-                let guessed = previous.offset != viewportTop && previous.offset < previous.total - rows && offset < total - rows
+            // A prune read with a request out (the page in motion): the viewport pinned before
+            // and after. (After a clear and reprint it is at the end: `ESC[3J` takes the rows a
+            // pinned viewport stood on. A reflow's shrink comes with other columns.)
+            let pinned = previous.offset < previous.total - rows && offset < total - rows
+            let byCounts = TerminalHistoryPrune.prunedRows(previousTotal: previous.total, previousOffset: previous.offset,
+                                                           total: total, offset: offset, requestedTop: viewportTop, rows: rows,
+                                                           appendedLately: pinned && reportColumns == surface.grid.columns ? appendedSinceLastReport : nil,
+                                                           earlierTops: recentTops.filter { $0 >= 0 })
+            let guessed = previous.offset != viewportTop && pinned
+            // The frame on screen stood in the rows that went: there is nothing of it to move
+            // (shifted all the same, the page stood a page of rows above its document's top).
+            let underPage = guessed && (byCounts ?? 0) > max(0, presentedTop)
+            if let pruned = byCounts, !underPage {
+                // By the counts, then by the rows.
                 historyPruned(guessed ? verifiedPrune(pruned, shrink: previous.total - total) : pruned)
-            } else if total < previous.total, offset == 0, previous.offset < previous.total - total, total > max(1, surfaceRows) {
+            } else if total < previous.total, total > rows, underPage || (offset == 0 && previous.offset < previous.total - total) {
                 // The viewport stood in the rows that were pruned (a reader on the mirror's
                 // oldest rows) and is at its first row now: the prune has no count (the rows
                 // written meanwhile are in the total's change), and no row has the number it had.
@@ -3087,7 +3123,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 probeNote("the mirror is not full: \(total) rows (full at \(full.rows), a fetch asked for \(full.asked ?? -1))")
             }
         }
-        if total >= previous.total, previous.total > 0 { appendedLately = total - previous.total }
+        // (Fewer rows than the last count has, with no prune read: a clear, a renumbering. From anew.)
+        let now = CACurrentMediaTime()
+        if let last = totalsLately.last, total < last.total { totalsLately = [] }
+        totalsLately.append((time: now, total: total))
+        totalsLately.removeAll { $0.time < now - 0.5 }
         reportColumns = surface.grid.columns
         let restoring = readingMarkAwaitsReport
         if rebuildAwaitsReport {
