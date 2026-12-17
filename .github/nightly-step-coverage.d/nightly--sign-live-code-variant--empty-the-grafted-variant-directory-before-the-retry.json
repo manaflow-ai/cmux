@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Empty the grafted variant directory before the retry",
+  "plumbing": true
+}

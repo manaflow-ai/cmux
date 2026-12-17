@@ -18,7 +18,7 @@ Usage: idle-renderer-born.py --app PATH.app [--soak 300] [--poll 2] [--window 6]
 """
 from __future__ import annotations
 
-import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 
 
@@ -106,6 +106,10 @@ def main() -> int:
     ap.add_argument("--footprint-every", type=float, default=30)
     ap.add_argument("--out", default="artifacts/idle-renderer-born")
     a = ap.parse_args()
+    if not math.isfinite(a.soak) or a.soak < 0:
+        ap.error("--soak must be finite and nonnegative")
+    if not math.isfinite(a.poll) or a.poll <= 0:
+        ap.error("--poll must be finite and positive")
     os.makedirs(a.out, exist_ok=True)
     profile = tempfile.mkdtemp(prefix="idle-born-")
     home, tmp = os.path.join(profile, "home"), os.path.join(profile, "tmp")
@@ -115,7 +119,7 @@ def main() -> int:
     with open(config, "w") as handle:
         json.dump(update_policy(), handle)
     env = launch_environment(home, tmp, config)
-    exe_dir = os.path.join(a.app, "Contents", "MacOS")
+    exe_dir = os.path.join(a.app, "Contents", "MacOS", "")
     before = set(tree(1))
     start_wall = datetime.now(timezone.utc)
     argv = ["open", "-n", "-g"] + [x for k, v in env.items() for x in ("--env", f"{k}={v}")] + ["-a", a.app]
@@ -136,11 +140,15 @@ def main() -> int:
     events = []
     samples = []
     next_fp = 0.0
-    while time.monotonic() - t0 < a.soak:
+    while True:
         now = time.monotonic() - t0
         cur = tree(app_pid)
-        if not cur:
+        app_gone = app_pid not in cur or not cur[app_pid][2].startswith(exe_dir)
+        if app_gone:
             events.append({"t": round(now, 1), "event": "app-gone", "pid": app_pid})
+            break
+        # Check the app through the last sleep without adding an extra sample to the curve.
+        if now >= a.soak:
             break
         for pid, (ppid, rss, cmd) in cur.items():
             if pid not in seen:
@@ -158,16 +166,21 @@ def main() -> int:
             sample["footprint_mb"] = footprints(cur)
             next_fp = now + a.footprint_every
         samples.append(sample)
-        time.sleep(a.poll)
+        time.sleep(min(a.poll, max(0.0, a.soak - (time.monotonic() - t0))))
+    # Preserve the observations even when the app or the subsequent log query fails.
+    with open(os.path.join(a.out, "result.json"), "w") as report:
+        json.dump({"app_pid": app_pid, "processes": seen, "events": events, "samples": samples}, report, indent=1)
     # the app's own log for the whole run
     log_path = os.path.join(a.out, "app.log")
     start = log_start_arg(start_wall)
     # Query only the app tree. A subsystem-wide predicate also returns records from unrelated cmux processes on the
     # same fleet host, which can make a renderer birth appear to have the wrong cause.
     predicate = log_process_predicate(seen)
-    subprocess.run(["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", predicate],
-                   stdout=open(log_path, "w"), stderr=subprocess.DEVNULL, timeout=300)
-    lines = open(log_path, errors="replace").read().splitlines()
+    with open(log_path, "w") as log:
+        subprocess.run(["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", predicate],
+                       stdout=log, stderr=subprocess.DEVNULL, timeout=300)
+    with open(log_path, errors="replace") as log:
+        lines = log.read().splitlines()
 
     def near(wall: str) -> list:
         at = datetime.fromisoformat(wall).timestamp()
@@ -201,11 +214,15 @@ def main() -> int:
         for hit in near(e["wall"]) if "wall" in e else []:
             print(f"    {hit}")
         print()
-    json.dump({"app_pid": app_pid, "processes": seen, "events": events, "samples": samples},
-              open(os.path.join(a.out, "result.json"), "w"), indent=1)
-    subprocess.run(["kill", "-TERM", str(app_pid)])
-    time.sleep(10)
+    # The log query can take minutes. Check the bundle again before sending a signal.
+    current = None if app_gone else tree(app_pid).get(app_pid)
+    if current and current[2].startswith(exe_dir):
+        subprocess.run(["kill", "-TERM", str(app_pid)])
+        time.sleep(10)
     shutil.rmtree(profile, ignore_errors=True)
+    if app_gone or not samples:
+        print("IDLE-BORN error:", "app exited during sampling" if app_gone else "no samples collected")
+        return 1
     return 0
 
 

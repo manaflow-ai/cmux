@@ -23,7 +23,8 @@ import Foundation
 ///   remote screen, which are history on the Mac but screen rows here;
 /// - `DECSTBM` (`r`) with explicit margins gains `offset`, except the full
 ///   remote screen, which stays a full-screen region so lines that scroll off
-///   the top still reach the scrollback.
+///   the top still reach the scrollback. It homes the cursor, so each one is
+///   followed by a move to the Mac's home (the mirror's row `offset + 1`).
 /// - A region whose top is the remote screen's first row (`1;B`) keeps the
 ///   mirror's first row as its top (`1;B+offset`). On the Mac, a line that
 ///   scrolls out of a region starting at the top of the screen goes to the
@@ -45,6 +46,8 @@ import Foundation
 /// and SOS strings pass through untouched.
 public struct TerminalRowShift: Sendable {
     public private(set) var isAlternate = false
+    /// Origin mode (DECOM, `CSI ? 6 h`): a scroll region's home is its own first row.
+    private var originMode = false
     private var state: State = .ground
     /// Bytes of an escape sequence not yet complete.
     private var held: [UInt8] = []
@@ -81,6 +84,7 @@ public struct TerminalRowShift: Sendable {
                     out += held
                     held = []
                     isAlternate = false
+                    originMode = false
                     if offset > 0 { out += [UInt8](repeating: 0x0A, count: offset) }
                 case 0x20...0x2F:
                     break  // intermediate (ESC ( B and the like): wait for the final byte
@@ -119,6 +123,7 @@ public struct TerminalRowShift: Sendable {
         let text = String(decoding: body, as: UTF8.self)
         if text.hasPrefix("?"), final == UInt8(ascii: "h") || final == UInt8(ascii: "l") {
             let modes = text.dropFirst().split(separator: ";").compactMap { Int($0) }
+            if modes.contains(6) { originMode = final == UInt8(ascii: "h") }
             guard modes.contains(where: { [47, 1047, 1049].contains($0) }) else { return sequence }
             let wasAlternate = isAlternate
             isAlternate = final == UInt8(ascii: "h")
@@ -194,12 +199,21 @@ public struct TerminalRowShift: Sendable {
             // which `3J` keeps; erase them too, cursor kept, so the phone clears as the Mac does.
             return sequence + Self.saved(Self.csi("\(offset);9999", UInt8(ascii: "H")) + Self.csi("1", UInt8(ascii: "J")))
         case UInt8(ascii: "r"):
-            guard !text.isEmpty else { return sequence }
+            // DECSTBM homes the cursor: to the Mac's first row there, which is the mirror's
+            // row `offset + 1`. Left at the mirror's first row, the cursor stood in the rows
+            // above the Mac's screen until the program moved it, and the document's top
+            // followed it there (a page of empty rows above the first one written).
+            let home = Self.csi("\(offset + 1);1", UInt8(ascii: "H"))
+            guard !text.isEmpty else { return sequence + home }
             let top = row(0)
-            let bottom = params.count > 1 ? (params[1] ?? remoteRows) : remoteRows
-            if top == 1, bottom >= remoteRows { return Self.csi("", final) }
-            if top == 1 { return Self.csi("1;\(bottom + offset)", final) }
-            return Self.csi("\(top + offset);\(bottom + offset)", final)
+            // (A bottom of 0 is the last row, as a missing one is.)
+            let bottom = params.count > 1 ? (params[1].flatMap { $0 > 0 ? $0 : nil } ?? remoteRows) : remoteRows
+            // A region the terminal refuses (its top not above its bottom) homes nothing.
+            guard top < bottom else { return Self.csi("\(top + offset);\(bottom + offset)", final) }
+            if top == 1, bottom >= remoteRows { return Self.csi("", final) + home }
+            if top == 1 { return Self.csi("1;\(bottom + offset)", final) + home }
+            // In origin mode home is the region's first row, which the mirror's own home is too.
+            return Self.csi("\(top + offset);\(bottom + offset)", final) + (originMode ? [] : home)
         default:
             return sequence
         }

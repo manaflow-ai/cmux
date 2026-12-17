@@ -160,6 +160,49 @@ class OverlayBins(unittest.TestCase):
             self.assertEqual(code, 0)
 
 
+class SupersededVariant(unittest.TestCase):
+    def test_only_a_newer_feed_retires_the_push_variant(self) -> None:
+        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())["jobs"]
+        job = jobs["nightly-next-one"]
+        upload = next(s for s in job["steps"] if s.get("id") == "one-up-variant")
+        retry = next(s for s in job["steps"] if s.get("name") == "Upload nightly variant artifacts (retry)")
+        for case, changes in {
+            "superseded": {},
+            "equal": {"verdict": {"already_published": "true"}},
+            "no verdict": {"verdict": {}},
+            "manual": {"event": "workflow_dispatch"},
+            "rerun": {"attempt": "2"},
+            "other ref": {"ref": "refs/heads/main"},
+            "RC": {"track": "rc"},
+            "recovered": {"source": "recovered"},
+            "no publish": {"publish": "false"},
+            "feed handoff": {"written": "true"},
+        }.items():
+            with self.subTest(case=case):
+                steps = {
+                    "source": {"outputs": {"source": changes.get("source", "own")}},
+                    "recheck": {"outputs": changes.get("verdict", {"already_published": "true", "superseded": "true"})},
+                    "upload_next_appcasts": {"outputs": {"feed_written": changes.get("written", "")}},
+                }
+                ctx = {
+                    "github": {"event_name": changes.get("event", "push"), "run_attempt": changes.get("attempt", "1"),
+                               "ref": changes.get("ref", "refs/heads/nightly-next")},
+                    "needs": {"decide": {"outputs": {"track": changes.get("track", "nightly-next"),
+                                                     "should_publish": changes.get("publish", "true")}}},
+                    "steps": steps,
+                }
+                ev = expr.Evaluator(ctx, {"cancelled": lambda: False})
+                run = expr.check_condition(upload["if"], ev)
+                self.assertEqual(run, case != "superseded")
+                steps["one-up-variant"] = {"outcome": "failure" if run else "skipped"}
+                self.assertEqual(expr.check_condition(retry["if"], ev), run)
+                if not run:
+                    self.assertTrue(expr.render(job["outputs"]["refused"], ev))
+                    ctx["needs"]["nightly-next-one"] = {"result": "success", "outputs": {"refused": "true"}}
+                    for reader in ("published-build", "nightly-next-variant-from-r2", "nightly-next-deltas-prebuild"):
+                        self.assertFalse(expr.check_condition(jobs[reader]["if"], ev), reader)
+
+
 class RcArtifactDownloadBudget(unittest.TestCase):
     def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
         workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
@@ -331,3 +374,15 @@ class RcInputsLocalSource(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeferDuplicateDmgVerify(unittest.TestCase):
+    def test_notarize_steps_with_verify_final_dmg_defer_mounted_verify(self) -> None:
+        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        for job_name in ("nightly-next-one", "build-sign-notarize-nightly"):
+            with self.subTest(job=job_name):
+                step = next(
+                    s for s in jobs[job_name]["steps"] if s.get("name") == "Notarize app ticket through final DMG"
+                )
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_LAUNCH_SMOKES"), "true")
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_DMG_VERIFY"), "true")
