@@ -14,16 +14,15 @@ final class HomeRoundButtonSurface {
     private weak var button: NSButton?
     /// The glyph in the looks without glass. Leaving the glass bezel drops the button's own glyph until
     /// a later repaint (Glass to Solid or Elevated showed bare discs, the real app, light, 2026-12-17),
-    /// so those looks take the image off the button and draw it here, where no bezel change reaches it.
+    /// so those looks draw it here, where no bezel change reaches it, and keep the button's own glyph
+    /// clear. The button keeps its image: taking it off and back lost Compose's glyph on glass.
     private let glyph = HomeRoundButtonGlyph()
-    private var symbol: NSImage?
     /// Lit: the accent fill (solid, elevated), ring (outline) or glyph (flat); glass tints the glyph.
     var lit = false { didSet { if lit != oldValue { apply() } } }
 
     init(button: NSButton) {
         self.button = button
         button.wantsLayer = true
-        symbol = button.image
         glyph.autoresizingMask = [.width, .height]
         glyph.isHidden = true
         button.addSubview(glyph)
@@ -50,7 +49,6 @@ final class HomeRoundButtonSurface {
             layer.borderWidth = 0
             layer.shadowOpacity = 0
             glyph.isHidden = true
-            if button.image == nil { button.image = symbol }
             // Today's glass lit look, unchanged.
             button.contentTintColor = lit ? .controlAccentColor : nil
             return
@@ -61,11 +59,10 @@ final class HomeRoundButtonSurface {
             button.isBordered = false
             button.bezelStyle = .regularSquare
         }
-        if let image = button.image { symbol = image; button.image = nil }
-        glyph.image = symbol
+        glyph.image = button.image
         glyph.frame = button.bounds
         glyph.isHidden = false
-        button.contentTintColor = nil
+        button.contentTintColor = .clear
         defer { button.needsDisplay = true }
         button.performWithTheme {
             let dark = button.themeTokens.isDark
