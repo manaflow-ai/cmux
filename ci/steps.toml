@@ -130,8 +130,14 @@ ar rcs "$CI_TOOLS/zlib/lib/libz.a" "${objs[@]}"
 # the 1.94.0 coderouter-ci.yml pinned for dtolnay/rust-toolchain (rustup checks each download against its
 # manifest). A runner with no rustup gets it the way setup-cmux-tui-rust does, from a checksummed rustup-init.
 rust = '''
+# setup-cmux-tui-rust uses the same helper. Run it before rustup so a shared Mac
+# gets a private RUSTUP_HOME, while an owned Linux image keeps /opt/cargo.
+if [ -f .github/actions/runner-cargo-home/runner-cargo-home.sh ] && [ -n "${GITHUB_ENV:-}" ] && [ -n "${GITHUB_PATH:-}" ]; then
+  source .github/actions/runner-cargo-home/runner-cargo-home.sh
+fi
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
-if [ ! -x "$cargo_bin/rustup" ]; then
+export PATH="$cargo_bin:$PATH"
+if ! rustup_bin="$(command -v rustup 2>/dev/null)" || [ ! -x "$rustup_bin" ]; then
   # The ios job runs on a Mac: rustup-init for its triple, checked with the shasum macOS ships.
   case "$(uname -s)" in
     Darwin) triple="$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin"; sha256() { shasum -a 256 "$@"; } ;;
@@ -144,14 +150,17 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   chmod +x "$CI_TOOLS/rustup-init"
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
   RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
+  rustup_bin="$(command -v rustup)"
 fi
+rustup_bin="$(command -v rustup)"
+cargo_bin="$(dirname "$rustup_bin")"
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
 # Disable the probe's implicit installation so a cold runner still takes the minimal install below.
-if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
+if ! components="$(RUSTUP_AUTO_INSTALL=0 "$rustup_bin" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  "$rustup_bin" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
 fi
 # A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
 # wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
@@ -160,11 +169,11 @@ fi
 git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
   sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
 done | sort -u | while IFS= read -r ch; do
-  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
-  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$rustup_bin" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$rustup_bin" run "$ch" rustc -V >/dev/null 2>&1 \
     || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
     || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
-    "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+    "$rustup_bin" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
   fi
 done
 mkdir -p "$CI_TOOLS/bin"
