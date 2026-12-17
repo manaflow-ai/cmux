@@ -116,7 +116,7 @@ final class ChatTallParagraphUITests: XCTestCase {
     func testVeryLongCodeIsDrawn() {
         let app = launch(["CMUX_MOBILE_LIST_TALL_CODE": "2000"], dark: true)
         defer { app.terminate() }
-        let showAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Show all")).firstMatch
+        let showAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Show", " lines")).firstMatch
         XCTAssertTrue(showAll.waitForExistence(timeout: 90), "the chat holds the capped code card\n\(app.debugDescription)")
         pause(3)
         let capped = ink(app, "tall-code-2000-dark-1-capped")

@@ -306,7 +306,7 @@ private struct NoLinkYetDialer: MacLinkDialer {
     func session(at place: KeptTerminals.Place, _ daemon: FakeTerminalDaemon, _ channels: ChannelLog,
                  store: KeptTerminals, tab: String) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: place.surface, terminalID: place.terminalID, open: {
+        let session = DaemonTerminalSession.patient(surface: place.surface, terminalID: place.terminalID, tabResourceID: place.tabResourceID, open: {
             DaemonClient(channel: try await channels.open(on: link))
         }, fromKept: place.kept)
         session.reattachBackoff = [0.02, 0.02, 0.02]
@@ -341,6 +341,74 @@ private struct NoLinkYetDialer: MacLinkDialer {
             == KeptTerminals.Entry(account: "a", mac: "m1", tab: "s7", terminal: "term_b", directory: "/tmp/w"))
         fresh.opened(KeptTerminals.Place(surface: 9, terminalID: "term_q", kept: true), tabID: "s9", account: "a", macID: "m1", tree: nil)
         #expect(fresh.entry(account: "a", macID: "m1", tabID: "s9") == nil)
+    }
+
+    /// A Mac that lists no terminal ids (the second slim row, `list-workspaces-slim-v2`) names the
+    /// tab instead.
+    func tabTree(surface: Int, tab resource: String) throws -> DaemonTree {
+        let tab: [String: Any] = ["surface": surface, "kind": "pty", "title": "zsh", "cwd": "/tmp/w", "tab_resource_id": resource]
+        let reply = try JSONSerialization.data(withJSONObject: ["ok": true, "data": ["workspaces": [
+            ["id": 1, "key": "ws1", "name": "w", "screens": [["active": true, "active_pane": 1, "panes": [["id": 1, "active_tab": 0, "tabs": [tab]]]]]],
+        ]]])
+        return try DaemonTree(reply: reply, macID: "m1")
+    }
+
+    /// A list that names no terminal: the tab is kept by its own id, and the next launch has the
+    /// Mac confirm that tab is still on the surface before it attaches, as it does for a terminal id.
+    @Test func aTabListedWithNoTerminalIsKeptByItsTabAndAttachesBeforeTheNextList() async throws {
+        let listed = try tabTree(surface: 7, tab: "tab_a")
+        let store = KeptTerminals.inMemory()
+        let fromList = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: listed))
+        #expect(fromList == KeptTerminals.Place(surface: 7, terminalID: nil, tabResourceID: "tab_a", kept: false))
+        store.opened(fromList, tabID: "s7", account: "a", macID: "m1", tree: listed)
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")
+            == KeptTerminals.Entry(account: "a", mac: "m1", tab: "s7", terminal: nil, tabResource: "tab_a", directory: "/tmp/w"))
+
+        // The next launch, before the list.
+        let place = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil), "a session before the list")
+        #expect(place == KeptTerminals.Place(surface: 7, terminalID: nil, tabResourceID: "tab_a", kept: true))
+        let daemon = FakeTerminalDaemon()
+        daemon.tabs = ["tab_a": 7]
+        let session = session(at: place, daemon, ChannelLog(), store: store, tab: "s7")
+        defer { session.stop() }
+        #expect(session.fromKept)
+        session.start { _ in }
+        try await waitUntil("the kept tab to attach with no list") { session.isAttached }
+        let order = daemon.recorded.compactMap { $0["cmd"] as? String }
+        let asked = try #require(order.firstIndex(of: "resolve-terminal"), "the Mac is asked where the kept tab is")
+        #expect(asked < order.firstIndex(of: "attach-surface")!, "before anything is attached")
+        #expect(daemon.recorded.first { $0["cmd"] as? String == "resolve-terminal" }?["tab"] as? String == "tab_a")
+
+        // The list comes and agrees: nothing reattaches, the guess ends, the tab stays kept.
+        let attaches = order.filter { $0 == "attach-surface" }.count
+        store.listed(listed, account: "a", macID: "m1", sessions: [("s7", session)])
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!session.fromKept)
+        #expect(session.tabResourceID == "tab_a")
+        #expect(daemon.recorded.filter { $0["cmd"] as? String == "attach-surface" }.count == attaches, "no second attach")
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")?.tabResource == "tab_a")
+    }
+
+    /// The kept tab is on another surface now (the Mac's daemon restarted), or the daemon cannot
+    /// say by tab (older than `terminal-by-tab-v1`): surface 7 is never attached by its number.
+    @Test(arguments: [true, false]) func aKeptTabNotConfirmedOnItsSurfaceWaitsForTheList(daemonSaysByTab: Bool) async throws {
+        let store = KeptTerminals.inMemory([KeptTerminals.Entry(account: "a", mac: "m1", tab: "s7", terminal: nil, tabResource: "tab_a", directory: nil)])
+        let place = try #require(store.place(tabID: "s7", account: "a", macID: "m1", tree: nil))
+        let daemon = FakeTerminalDaemon()
+        daemon.tabs = daemonSaysByTab ? ["tab_a": 15, "tab_b": 7] : nil
+        let session = session(at: place, daemon, ChannelLog(), store: store, tab: "s7")
+        defer { session.stop() }
+        session.start { _ in }
+        try await waitUntil("the unconfirmed kept tab to wait for the list", within: .seconds(15)) { session.waitsForList }
+        #expect(!daemon.recorded.contains { $0["cmd"] as? String == "attach-surface" }, "never attached to whatever surface 7 is now")
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7") == nil, "the next launch does not try it again")
+
+        // The list names tab s7 as another tab: the session attaches it and follows that tab from now on.
+        store.listed(try tabTree(surface: 7, tab: "tab_b"), account: "a", macID: "m1", sessions: [("s7", session)])
+        try await waitUntil("the listed tab to attach") { session.isAttached }
+        #expect(session.tabResourceID == "tab_b")
+        #expect(daemon.recorded.last { $0["cmd"] as? String == "attach-surface" }?["surface"] as? Int == 7)
+        #expect(store.entry(account: "a", macID: "m1", tabID: "s7")?.tabResource == "tab_b")
     }
 
     /// The defect: the restored tab attached only once the whole list was in. Here the list never

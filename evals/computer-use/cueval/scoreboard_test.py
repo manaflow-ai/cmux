@@ -25,6 +25,16 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual((e["p50_wall_s"], e["total_wall_s"], e["tokens_p50"], e["tokens_total"]), (15.0, 30.0, 1100, 2200))
         self.assertEqual(e["partial"], round(2.5 / 3, 3))
 
+    def test_board_shows_ran_skipped_and_retired_with_each_retired_case(self):
+        carried = [{"arm": "a", "task": "t2", "ok": 1, "n": 1, "reason": "unchanged"},
+                   {"arm": "a", "task": "t3", "ok": 1, "n": 1, "reason": "retired", "retired_rev": "abcdef1234567890",
+                    "streak": 3}]
+        e = sb.entry_from_rows([row("r", True, 10)], carried, "cueval", "abc")
+        self.assertEqual((e["ran"], e["carried"], e["retired"], e["retired_cases"]),
+                         (1, 2, 1, ["t3 at abcdef123456, 3/3"]))
+        self.assertIn("| 1 / 1 / 1 |", sb.render_table([e]))
+        self.assertIn("| 4 / - / 0 |", sb.render_table([{"ran": 4}]))
+
     def test_tier_rows_leave_skipped_cases_out(self):
         e = sb.entry_from_cases([{"ok": True, "wall_s": 1}, {"ok": False, "wall_s": 2},
                                  {"ok": True, "skipped": True}], "tools", "abc")
@@ -32,20 +42,30 @@ class ScoreboardTest(unittest.TestCase):
 
     def test_page_keeps_hand_text_and_sorts_newest_first(self):
         with tempfile.TemporaryDirectory() as d:
-            sb.append({"at": "2026-12-01T00:00:00+00:00", "suite": "cueval", "ok": 47, "n": 60, "run_id": "old"}, d)
+            sb.append({"at": "2026-12-01T00:00:00+00:00", "suite": "cueval", "ok": 5, "n": 10, "run_id": "old"}, d)
             md = os.path.join(d, "computer-use.md")
             with open(md) as f:
                 page = f.read()
             with open(md, "w") as f:
                 f.write("# Mine\n\nhand text\n\n" + page[page.index(sb.BEGIN):] + "\nfooter\n")
-            sb.append({"at": "2026-12-15T00:00:00+00:00", "suite": "cueval", "ok": 59, "n": 60, "run_id": "new"}, d)
+            sb.append({"at": "2026-12-15T00:00:00+00:00", "suite": "cueval", "ok": 9, "n": 10, "run_id": "new"}, d)
             with open(md) as f:
                 page = f.read()
             self.assertIn("hand text", page)
             self.assertIn("footer", page)
-            self.assertLess(page.index("59/60 (98%)"), page.index("47/60 (78%)"))
+            self.assertLess(page.index("9/10 (90%)"), page.index("5/10 (50%)"))
             with open(os.path.join(d, "computer-use.jsonl")) as f:
                 self.assertEqual(len(f.readlines()), 2)
+
+    def test_entry_for_out_scores_the_tier_its_suite_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "multi-agent.jsonl"), "w") as f:
+                f.write(json.dumps({"case": "m1", "ok": False, "wall_s": 1}) + "\n")
+            with open(os.path.join(d, "tool-tier.jsonl"), "w") as f:
+                f.write(json.dumps({"case": "t1", "ok": True, "wall_s": 1}) + "\n")
+                f.write(json.dumps({"case": "t2", "ok": True, "wall_s": 1}) + "\n")
+            self.assertEqual((sb.entry_for_out(d, "tools", "abc")["ok"], sb.entry_for_out(d, "tools", "abc")["n"]), (2, 2))
+            self.assertEqual((sb.entry_for_out(d, "multi-agent", "abc")["ok"], sb.entry_for_out(d, "multi-agent", "abc")["n"]), (0, 1))
 
     def test_entry_for_out_takes_the_newest_run_with_its_carried_cases(self):
         with tempfile.TemporaryDirectory() as d:

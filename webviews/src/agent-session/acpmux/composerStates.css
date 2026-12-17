@@ -891,7 +891,8 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
    to 26% (CMUX-652; Leo at standup 2026-11-18: the composer's border read thinner than session info's). */
 .acpmux-composer,
 .nt-composer,
-.nt-composer-surface {
+.nt-composer-surface,
+.cv-annotation-editor {
   --acpmux-composer-edge-focus: color-mix(in srgb, var(--agent-text) 26%, var(--agent-page-bg, var(--acpmux-base)));
 }
 /* Under Increase Contrast the resting edge is already the full text color, so 28% would dim it on
@@ -899,14 +900,15 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
 @media (prefers-contrast: more) {
   .acpmux-composer,
   .nt-composer,
-  .nt-composer-surface {
+  .nt-composer-surface,
+  .cv-annotation-editor {
     --acpmux-composer-edge-focus: var(--acpmux-composer-edge);
   }
 }
-:root[data-page-inactive] :is(.acpmux-composer, .nt-composer, .nt-composer-surface) {
+:root[data-page-inactive] :is(.acpmux-composer, .nt-composer, .nt-composer-surface, .cv-annotation-editor) {
   --acpmux-composer-edge-focus: var(--acpmux-composer-edge);
 }
-:root[data-borders="none"] :is(.acpmux-composer, .nt-composer, .nt-composer-surface) {
+:root[data-borders="none"] :is(.acpmux-composer, .nt-composer, .nt-composer-surface, .cv-annotation-editor) {
   --acpmux-composer-edge-focus: transparent;
 }
 /* Focus-visible in a card is the card owner's `data-focused` (ComposerBox.tsx, NewTabScreen.tsx;

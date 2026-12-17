@@ -9,6 +9,8 @@ cmux-tui-build-package.yml's `build` job looks up its key right after checkout. 
 green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
 
 The key is a hash of everything the leg's output depends on:
+- the job (BUILD_RESULT_JOB, github.job): two jobs never share a result, even with the same tree and no matrix
+  to tell them apart;
 - the checked-out commit (BUILD_RESULT_COMMIT), except on a test or check leg (input reuse_by_tree) that ships
   nothing: there the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`, the hash of
   every tree and blob a cmux-tui build reads, the key cmux-tui-artifacts.yml publishes under) takes its place, so a
@@ -17,7 +19,7 @@ The key is a hash of everything the leg's output depends on:
 - the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA) only when it is not the checked-out commit: the build
   workflow and every script it runs are tree inputs, so they are keyed already unless another commit's workflow
   builds this checkout;
-- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts, with the
+- the job's inputs (BUILD_RESULT_INPUTS, toJSON(inputs)) minus the ones that only name or keep artifacts or route a cold leg, with the
   checked-out commit written as "<commit>" (version is "0.0.0-r2.sha-<commit>" on every caller);
 - the matrix leg (BUILD_RESULT_MATRIX, toJSON(matrix)) and the runner's OS, architecture, environment and image;
 - the repository variables compiled into the binaries (BUILD_RESULT_VARS).
@@ -51,12 +53,18 @@ from pathlib import Path, PurePosixPath
 MANIFEST = "manifest.json"
 FILES = "files"
 VERSION = 2
-# Inputs that name or keep the uploaded artifacts but never change their bytes.
-NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
+# Inputs that name or keep the uploaded artifacts, or only route a cold leg to a warm runner, but never change their
+# bytes. The reroute flags differ by caller (feat-cmux-next sets cold_linux_x64_reroute, nightly-next does not), so
+# keying them made the nightly rebuild the Linux legs a feat-cmux-next push had just stored for the same commit.
+# Detector: tests/test_ci_build_result_routing_inputs.py.
+NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days", "cold_darwin_reroute", "cold_linux_x64_reroute"})
 # Inputs whose legs publish the commit itself (package names, attestations): their key keeps the commit.
 COMMIT_BOUND = ("package_npm", "package_pypi", "attest_packages")
 TREE_KEY = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-KEY_ENV = ("BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion")
+KEY_ENV = (
+    "BUILD_RESULT_JOB", "BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS",
+    "ImageVersion",
+)
 
 
 def _is_commit(value: str) -> bool:
@@ -102,12 +110,24 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def _walk(root: Path, given: list[str]) -> list[str]:
     out: list[str] = []
     for rel in given:
         path = root / _safe(rel)
-        if path.is_symlink():
-            raise ValueError(f"{rel} is a symlink")
+        # A named path that is a symlink into the root is stored as what it points at, under its own name:
+        # cargo makes release/<bin>.dSYM a link to deps/<bin>-<hash>.dSYM, and refusing it failed every macOS pack
+        # (cmux run 49098429344: "acpmux-standalone.dSYM is a symlink"), so no Mac leg ever stored a result.
+        # Links inside a stored directory, and links out of the root, are still refused.
+        if path.is_symlink() and not _inside(path, root):
+            raise ValueError(f"{rel} is a symlink out of the root")
         if path.is_file():
             out.append(rel)
         elif path.is_dir():

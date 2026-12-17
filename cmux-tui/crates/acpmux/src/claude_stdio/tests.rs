@@ -838,8 +838,14 @@ fn the_translator_starts_in_the_mode_the_process_runs_in() {
 /// `--permission-mode` the argv pins still wins.
 #[test]
 fn an_unchosen_mode_is_the_profiles_skip_flag_else_claude_codes_own() {
+    // A config folder with no settings.json: the runner's own ~/.claude never leaks in.
+    let none = tempfile::tempdir().unwrap();
+    let dir = none.path().to_str().unwrap().to_owned();
     let profile = |argv: Value| -> crate::config::HarnessProfile {
-        serde_json::from_value(json!({"kind": "claude-stdio", "argv": argv})).unwrap()
+        serde_json::from_value(
+            json!({"kind": "claude-stdio", "argv": argv, "env": {"CLAUDE_CONFIG_DIR": dir}}),
+        )
+        .unwrap()
     };
     let skips = profile(json!(["claude-sr2", "--dangerously-skip-permissions"]));
     assert_eq!(unchosen_mode(&skips), "bypassPermissions");
@@ -861,6 +867,52 @@ fn an_unchosen_mode_is_the_profiles_skip_flag_else_claude_codes_own() {
         "default"
     ]));
     assert_eq!(spawn_mode(&pinned, unchosen_mode(&pinned)), "default");
+}
+
+/// The person's saved Claude Code "Default permission mode" (`permissions.defaultMode`) is the
+/// mode a chat acpmux sets no start mode for runs in, as `claude` in a terminal would: Harness
+/// Default no longer runs Auto whatever they saved. The profile's skip flag still wins, and a value
+/// Claude Code's menu does not list is Auto.
+#[test]
+fn an_unchosen_mode_is_the_persons_saved_claude_default_mode() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        r#"{"permissions": {"defaultMode": "acceptEdits", "allow": []}}"#,
+    )
+    .unwrap();
+    let dir = home.path().to_str().unwrap().to_owned();
+    let profile = |argv: Value| -> crate::config::HarnessProfile {
+        serde_json::from_value(
+            json!({"kind": "claude-stdio", "argv": argv, "env": {"CLAUDE_CONFIG_DIR": dir}}),
+        )
+        .unwrap()
+    };
+    assert_eq!(unchosen_mode(&profile(json!(["claude"]))), "acceptEdits");
+    let plain = profile(json!(["claude"]));
+    let plan = spawn_plan(&plain, None, false, Some("fresh"), None, unchosen_mode(&plain), None);
+    let at = plan.args.iter().position(|a| a == "--permission-mode").expect("a mode");
+    assert_eq!(plan.args[at + 1], "acceptEdits", "{:?}", plan.args);
+    assert_eq!(
+        unchosen_mode(&profile(json!(["claude", "--dangerously-skip-permissions"]))),
+        "bypassPermissions"
+    );
+    for (saved, want) in [
+        (Some("default"), "default"),
+        (Some("plan"), "plan"),
+        (Some("bypassPermissions"), "bypassPermissions"),
+        (Some("dontAsk"), OWN_MODE),
+        (Some(""), OWN_MODE),
+        (None, OWN_MODE),
+    ] {
+        assert_eq!(unchosen_mode_given(&plain, saved), want, "{saved:?}");
+    }
+    assert_eq!(
+        crate::harness_config::claude_saved_mode(r#"{"permissions":{"defaultMode":" plan "}}"#)
+            .as_deref(),
+        Some("plan")
+    );
+    assert_eq!(crate::harness_config::claude_saved_mode("not json"), None);
 }
 
 /// A Stop hook that blocks the stop: Claude Code writes its reason as a synthetic user line

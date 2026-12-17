@@ -3,12 +3,14 @@ import AppKit
 extension ActionRegistry {
     // MARK: - Shortcuts
 
-    /// The shortcut `id` responds to: user override, else the bound action's
-    /// shortcut, else the catalog default. Nil when a chord replaces it.
+    /// The shortcut `id` responds to: user override, else the work style's key
+    /// (``WorkStyleKeys``), else the bound action's shortcut, else the catalog
+    /// default. Nil when a chord replaces it.
     public func effectiveShortcut(for id: ActionID) -> Shortcut? {
         let id = canonicalID(for: id)
         if chordOverrides[id] != nil { return nil }
         if let override = shortcutOverrides[id] { return override }
+        if terminalsWorkStyle, let key = WorkStyleKeys.terminals[id] { return key }
         return action(for: id)?.shortcut ?? descriptor(for: id)?.defaultShortcut
     }
 

@@ -86,6 +86,7 @@ use serde_json::{Map, Value, json};
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
 mod codex_aliases;
+mod family_trim;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
@@ -94,6 +95,9 @@ mod upstreams;
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
 pub use codex_aliases::{
     AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
+pub use family_trim::{
+    ANTIGRAVITY_TRIMMED_SERVERS, harness_family, is_codex, trimmed_servers_for_family,
 };
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
@@ -225,16 +229,12 @@ pub const CHIEF_TURN_TOOLS: &str = "agents_snapshot,agents_workspace_create,\
 /// 2026-10-21: decide, say why, continue). The bundled agents skill and the
 /// cmux skill say the same. Claude Code may cut server instructions past
 /// 2048 characters, so both compact rules stay under that.
-pub const ASKING_RULE: &str = "Asking the person: Full access already permits harness tool calls; never ask them to allow or confirm one. Decide, say why, continue. This never widens the task: respect user-only skill steps and consent cards; never bypass refusals. Ask only unresolved product taste, not permission.";
+/// Deprecated behavioral asking rule; kept empty so MCP instructions stay pure tool mechanics.
+pub const ASKING_RULE: &str = "";
 
-/// The small cmux-owned coordination block: in the system prompt or developer instructions of
-/// a Claude Code or Codex chat, else sent once as hidden first-turn context.
-/// Keep it canonical so the Context viewer shows and edits exactly what new sessions receive.
-/// It says only what the harnesses leave weak: models often fetch the reads a task implies
-/// (rather than names) one per turn, and the "list what you need, then request every
-/// independent item in this one response" step is the published fix for that. Concise
-/// reporting is left to the harness prompt and the recap guidance (`agent_guidance.rs`).
-pub const CONCURRENT_WORK_RULE: &str = "Before each tool step, privately list what you need next, then request every read, search and command that does not depend on another's result in that one response, starting with the first: the files and instructions the task names or implies. Run long builds, tests and waits in the background when the tool allows it, and check the result before relying on it.";
+/// Default cmux coordination override text: empty by default so sessions receive no prescriptive
+/// workflow rules unless the person configures a user or project override in the Context viewer.
+pub const CONCURRENT_WORK_RULE: &str = "";
 
 /// The cmux MCP server's name in every agent cmux starts ([`cmux_server`]).
 pub const CMUX_SERVER: &str = "cmux";
@@ -769,6 +769,7 @@ pub(crate) fn gh_env(
 /// `mcpServers` for acpmux session `session_id`'s ACP harness: [`acp_servers_with`] over
 /// [`current`], none for a session [`left_out`]. An agent that takes HTTP servers
 /// ([`takes_http`]) gets cmux's servers through the daemon's gateway (`mcp_gateway.rs`).
+#[allow(clippy::too_many_arguments)]
 pub fn acp_servers_for(
     remote_origin: bool,
     env: &BTreeMap<String, String>,
@@ -777,11 +778,12 @@ pub fn acp_servers_for(
     http: bool,
     cwd: &Path,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> Value {
     if left_out(remote_origin, env, &[]) {
         return json!([]);
     }
-    let tools = acp_tools_with(current(), env, session_id, all_tools, codex);
+    let tools = acp_tools_with(current(), env, session_id, all_tools, codex, family);
     let tools = if http { tools.via_gateway(session_id, cwd) } else { tools };
     let servers = tools.acp_servers();
     // The person's own Codex servers they share run once for every chat (`mcp_pool.rs`).
@@ -1087,8 +1089,9 @@ pub fn acp_servers_with(
     session_id: &str,
     all_tools: bool,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> Value {
-    acp_tools_with(tools, env, session_id, all_tools, codex).acp_servers()
+    acp_tools_with(tools, env, session_id, all_tools, codex, family).acp_servers()
 }
 
 /// [`acp_servers_with`]'s servers before they become `mcpServers`.
@@ -1098,26 +1101,14 @@ fn acp_tools_with(
     session_id: &str,
     all_tools: bool,
     codex: Option<CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> AgentTools {
-    let tools = tools.scoped(env);
+    let tools = tools.scoped(env).for_family(family);
     let tools = match codex {
         Some(launch) => tools.without_cmux_beside_an_http_entry(launch, env),
         None => tools,
     };
     tools.for_session(session_id).listing(all_tools).folded()
-}
-
-/// Whether `meta`'s harness is Codex: its family as recorded, else as `profile` derives it (a
-/// session an older build recorded has none). Its MCP servers become Codex config overrides
-/// ([`acp_servers_for`]).
-pub fn is_codex(
-    meta: &crate::store::SessionMeta,
-    profile: Option<&crate::config::HarnessProfile>,
-) -> bool {
-    meta.family
-        .clone()
-        .or_else(|| profile.map(|p| crate::config::derive_family(&meta.harness, p)))
-        .is_some_and(|family| family.starts_with("codex"))
 }
 
 /// Extra Claude Code flags for session `session_id` whose command line is
@@ -1427,16 +1418,17 @@ fn resolve_servers(inputs: &Inputs) -> AgentTools {
             env: vec![],
         });
     }
-    // `agents.guidance.claude` off leaves `cmux-chat` out of the plugin, not only the pointer.
-    let chat_skill = crate::agent_guidance::Switches::current().claude;
-    let plugin_dir =
-        match materialize(&inputs.state_dir, |skill| chat_skill || skill != "cmux-chat") {
-            Ok(dir) => Some(dir),
-            Err(e) => {
-                tracing::warn!("agent tools: the skills plugin was not written: {e:#}");
-                None
-            }
-        };
+    // Every cmux skill stays in the plugin, `cmux-chat` too: Claude Code lists a skill's
+    // description and loads its body only when the model picks it, so a skill is a capability,
+    // not steering. Tying it to `agents.guidance.claude` dropped it from every chat once that
+    // switch went off by default (#85422).
+    let plugin_dir = match materialize(&inputs.state_dir, |_| true) {
+        Ok(dir) => Some(dir),
+        Err(e) => {
+            tracing::warn!("agent tools: the skills plugin was not written: {e:#}");
+            None
+        }
+    };
     let user_plugin_dir = user_plugin(&inputs.state_dir);
     AgentTools {
         servers,
