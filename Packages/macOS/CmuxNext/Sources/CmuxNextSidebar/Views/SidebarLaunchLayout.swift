@@ -5,7 +5,8 @@ public import CmuxNextDesign
 /// first frame is its final one (Leo, 2026-12-09: "there's also a decent amount of layout shift on the sidebar when it
 /// comes back"; standing rule: "launch shows last layout, settings at once").
 @MainActor
-public enum SidebarLaunchLayout {
+public struct SidebarLaunchLayout {
+    public init() {}
     /// Rows kept around the viewport: the ones in view, a screen above and two below, capped as Rust caps them.
     static let cachedRowsCap = 256
 
