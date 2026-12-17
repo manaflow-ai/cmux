@@ -39,6 +39,23 @@ runs:
         GIT_CONFIG_COUNT: "0"
       run: |
         soft() { echo "::warning::ci-infra lay: $1: this job runs the checkout's own copy (RFD 0284)"; exit 0; }
+        # macOS runners can have BSD utilities only, before any toolchain setup.
+        if ! command -v timeout >/dev/null 2>&1; then
+          timeout() {
+            perl -e '
+              my $seconds = shift;
+              defined(my $pid = fork) or die "fork: $!";
+              if (!$pid) {
+                setpgrp;
+                exec @ARGV or die "exec $ARGV[0]: $!";
+              }
+              $SIG{$_} = sub { kill "KILL", -$pid, $pid; exit 124 } for qw(ALRM INT TERM HUP);
+              alarm $seconds;
+              waitpid $pid, 0;
+              exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+            ' "$@"
+          }
+        fi
         # One total budget for every network call. Callers give this step timeout-minutes: 2, and the old retries
         # (3 x 50 s fetch + 50 s checkout + sleeps) ran past it silently: the step was cancelled and the job went red
         # before it built anything (cmux runs 49179234213, 49188028199). Each call gets what is left, at most its own cap.

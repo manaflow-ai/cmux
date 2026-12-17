@@ -234,13 +234,27 @@ jobs:
           ref: ${{ steps.ref.outputs.sha }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
           # Full tree: the cmux-tui workspace reaches path crates outside cmux-tui/ (workers/, rust/, vendor/).
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |
@@ -319,10 +333,15 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/verify/screen-parity
             .gitmodules
+            .github/actions/ci-infra-stable
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       # shots.sh fleet runs the client; the packed slot's pool machine has none installed (see build-fleet).
       - uses: ./.github/actions/fleet-client
         with:
@@ -390,12 +409,26 @@ jobs:
         with:
           name: ios-sim-mac-shots
           path: ${{ runner.temp }}/shots
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |

@@ -50,7 +50,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LOCAL_WORKFLOW = "./.github/workflows/"
 KINDS = ("pr", "table", "plumbing", "nightly_only")
 MIN_REASON = 20
-LIVE_REF_OVERLAY_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
 # Checkout, artifact transfer, caches and toolchain setup: no check of their own.
 PLUMBING_ACTIONS = {
     "actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache",
@@ -58,6 +57,17 @@ PLUMBING_ACTIONS = {
     "Swatinem/rust-cache",
 }
 EVENT, BASE = "pull_request", "feat-cmux-next"
+# The step each nightly job runs after each checkout to put cmux-infra's scripts/ci at ci-stable over the tree
+# (cmux#78289, RFD 0284): derived plumbing like the checkout before it, so it needs no entry and a job with two
+# checkouts holds two of it.
+CI_STABLE_STEP_PREFIXES = ("Run cmux-infra's CI scripts at ci-stable", "Lay ci-stable ")
+
+
+def plumbing_step(step: dict) -> bool:
+    return (str(step.get("uses") or "").split("@", 1)[0] in PLUMBING_ACTIONS
+            or str(step.get("name") or "").startswith(CI_STABLE_STEP_PREFIXES))
+
+
 # This job runs ci-guards.yml's groups through guards-local.sh --feat-routes, not `uses:`.
 GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml")
 
@@ -105,12 +115,9 @@ def nightly_steps(workflows: dict, roots: list, problems: list) -> dict:
             elif "uses" in job:
                 problems.append(f"{name} job {job_id!r}: {job['uses']!r} is not a local reusable workflow in "
                                 ".github/workflows; the nightly may call only those, so their steps are covered")
-            for step in [step for step in job.get("steps") or []
-                         if str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]:
+            for step in [step for step in job.get("steps") or [] if not plumbing_step(step)]:
                 key = (name, job_id, step_key(step))
-                # The live-ref overlay is one anchored step laid after every checkout stage (cmux-infra
-                # cmux/scripts/ci/live_ref_steps.py), so a job can hold several identical copies.
-                if key in steps and key[2] != LIVE_REF_OVERLAY_STEP:
+                if key in steps:
                     problems.append(f"{label(key)}: two steps share this name; name each")
                 steps[key] = step
     return steps
@@ -387,7 +394,7 @@ def gating_steps(workflows: dict, gates: dict) -> list:
         return []
     steps = (job.get("steps") or [])[:names.index(gates["until"])]
     return [step_key(step) for step in steps if step.get("continue-on-error") is not True
-            and str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]
+            and not plumbing_step(step)]
 
 
 def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:

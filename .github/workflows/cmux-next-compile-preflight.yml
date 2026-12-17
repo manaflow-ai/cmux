@@ -196,11 +196,11 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      - name: Stage the ci-stable overlay outside the checkout for the live-base merge
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "web-source/scripts/ci"
+          path: "${{ runner.temp }}/ci-infra-overlay"
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -224,13 +224,24 @@ jobs:
 
       # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
-        uses: ./.github/actions/ci-infra-lay
+        if: "steps.touched-early.outputs.web != 'false'"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && steps.touched-early.outputs.web != 'false'"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: web-source/scripts/ci
+
+      - name: Record the early no-web verdict
+        id: no-web
+        if: steps.touched-early.outputs.web == 'false'
+        run: echo 'web=false' >> "$GITHUB_OUTPUT"
 
       - name: Does this change reach a web bundle
         id: touched
+        if: steps.touched-early.outputs.web != 'false'
         env:
           EVENT_NAME: ${{ github.event_name }}
           FORCE_WEB: ${{ inputs.force_web }}
@@ -250,19 +261,19 @@ jobs:
       # turn this build off for a change to it, so a head that reaches a web bundle checks the list against
       # web-bundle-key.py --routed here, in seconds, where such an import first appears.
       - name: No web bundle input is a path the router skips
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         run: python3 -I scripts/ci/compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"
 
       # Only a head that builds needs the reset: a head that reaches no web bundle (about 60% of heads, a 43 s median
       # job) passes after the diff alone (scripts/measure/ci140-pr-segment).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         run: cd "$WEB_SOURCE_ROOT" && scripts/ci/reset-stale-submodules.sh
 
       # Seconds, before any install: the parse-class break (a binding imported twice in one statement) fails here, not
       # after the 2-3 min build.
       - name: Fast fail - no webviews import names a binding twice
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         run: python3 -I tests/test_webviews_no_duplicate_import_names.py
 
       - name: Source key of the web bundles
@@ -274,7 +285,7 @@ jobs:
       # Equal keys share one build. Different keys require separate builds; never relabel their artifacts.
       - name: Compare the live-base web sources with the consumer tree
         id: live-web-key
-        if: steps.touched.outputs.web == 'true' && inputs.source_ref != '' && inputs.validate_live_base
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && inputs.source_ref != '' && inputs.validate_live_base
         env:
           CONSUMER_KEY: ${{ steps.web-bundle-key.outputs.key }}
         run: |
@@ -317,7 +328,7 @@ jobs:
 
       - name: Look up the web bundles in R2
         id: web-bundle-r2
-        if: steps.touched.outputs.web == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true'
         # A miss (or an unreachable bucket) builds; only a hit stands in for the build.
         timeout-minutes: 3
         continue-on-error: true
@@ -347,7 +358,7 @@ jobs:
           enableCrossOsArchive: true
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
         env: { TOOLCHAIN_R2_ALL: "1" }
@@ -361,11 +372,11 @@ jobs:
           no-cache: true
 
       - name: Give this job its own bun
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         run: scripts/cmux-next/private-bun.sh
 
       - name: Restore pinned Node from the CI cache bucket
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
@@ -421,14 +432,14 @@ jobs:
       # Without a consumer (inputs.publish false), a live base whose sources differ is the one build: it is the
       # tree that lands, and nothing reads the consumer tree's bytes.
       - name: Build the web bundles (the build NIGHTLY runs)
-        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true')
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true')
         env:
           CMUX_WEB_SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
           CMUX_STRINGS_BEST_EFFORT: ${{ inputs.strings_best_effort && '1' || '' }}
         run: python3 -I scripts/ci/compile_preflight.py web-build "$WEB_SOURCE_ROOT" "$RUNNER_TEMP/web-bundles-out"
 
       - name: Validate the different live-base web sources
-        if: steps.live-web.outputs.build == 'true'
+        if: steps.touched-early.outputs.web != 'false' && steps.live-web.outputs.build == 'true'
         env:
           CMUX_WEB_SOURCE_KEY: ${{ steps.live-web.outputs.key }}
         run: python3 -I scripts/ci/compile_preflight.py web-build . "$RUNNER_TEMP/live-web-bundles-out"
@@ -464,7 +475,7 @@ jobs:
           if [ -d "$RUNNER_TEMP/consumer-web-bundles-out" ]; then mv "$RUNNER_TEMP/consumer-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"; fi
 
       - name: Bind the artifact to its source key and output bytes
-        if: steps.touched.outputs.web == 'true' && inputs.publish
+        if: steps.touched-early.outputs.web != 'false' && steps.touched.outputs.web == 'true' && inputs.publish
         env:
           KEY: ${{ steps.web-bundle-key.outputs.key }}
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
@@ -505,7 +516,7 @@ jobs:
 
       - name: Verdict
         env:
-          WEB: ${{ steps.touched.outputs.web }}
+          WEB: ${{ steps.touched.outputs.web || steps.no-web.outputs.web }}
           HIT: ${{ steps.web-bundle-r2.outputs.cache-hit }}
           GITHUB_HIT: ${{ steps.web-bundle-cache.outputs.cache-hit }}
         run: |

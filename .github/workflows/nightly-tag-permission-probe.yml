@@ -97,6 +97,19 @@ jobs:
           fi
           echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           echo "probe_tag=nightly-probe-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.mode != 'app-token'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable for github-token probe (RFD 0284)
+        if: "inputs.mode != 'app-token'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Expect github.token to reject the workflow-changing ref
         id: github-token-probe
         if: inputs.mode != 'app-token'
@@ -132,6 +145,18 @@ jobs:
           permission-contents: write
           permission-workflows: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.mode != 'github-token'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable for app-token verification (RFD 0284)
+        if: "inputs.mode != 'github-token'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Verify app token moves the workflow-changing ref
         if: inputs.mode != 'github-token'
         env:

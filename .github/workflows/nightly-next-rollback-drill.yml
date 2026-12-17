@@ -145,6 +145,17 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Pick N and K from the live feed
         id: pick
         run: |
@@ -270,6 +281,17 @@ jobs:
             scripts/ci/nightly_next_rollback_drill.py
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Check this week's publish
         id: check
         run: |
@@ -333,6 +355,17 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Stamp the pull order on the receipt
         id: stamp
         env:
@@ -452,6 +485,19 @@ jobs:
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.rollback.result == 'success' || needs.health.result == 'success'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.rollback.result == 'success' || needs.health.result == 'success'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Wait for files-next.cmux.com to serve the rollback
         id: served
         if: needs.rollback.result == 'success' || needs.health.result == 'success'
@@ -480,6 +526,18 @@ jobs:
             sleep 5
           done
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always()"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always()"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Write the receipt
         if: always()
         env:

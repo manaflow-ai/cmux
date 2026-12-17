@@ -76,6 +76,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Init ghostty-next
         run: git submodule update --init --depth 1 ghostty-next
 
@@ -88,10 +93,6 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # terminal_corpus_snapshots_encode_ready_and_complete compares digests recorded on
       # macOS and fails on Linux; the Mac job below runs it.
       # ZIG: ghostty-vt-sys's build.rs runs $ZIG before the zig on PATH.

@@ -74,6 +74,16 @@ jobs:
         timeout-minutes: 3
         run: git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="9 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Test the speed check
         run: python3 -I tests/test_nightly_speed.py
 
@@ -91,6 +101,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: cmuxterm-hq
           permission-issues: write
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Record the nightlies published since the last record
         env:
           GH_TOKEN: ${{ github.token }}

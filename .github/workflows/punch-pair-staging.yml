@@ -53,6 +53,11 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # acpmux links libghostty-vt: ghostty-vt-sys runs `zig build` in ghostty-next.
       # With no submodule, run 46424760821 panicked at ghostty-vt-sys build.rs:
       # "the ghostty-next submodule is empty". Only that submodule, and its own Zig.
@@ -70,6 +75,7 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

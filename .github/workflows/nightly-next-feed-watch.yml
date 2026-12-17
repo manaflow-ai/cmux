@@ -14,6 +14,7 @@ name: nightly-next feed watch
 # publication when no promotion request is active and the newest tree-ready
 # commit is not already building. Older nightlies keep running beside the new
 # tip. The guard covers classic NIGHTLY too.
+# This scheduled copy is mirrored to main by #81870 because GitHub runs schedules from the default branch.
 on:
   schedule:
     # Five-minute checks keep the 25-minute starvation threshold below the
@@ -77,6 +78,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A nightly-next run stops waiting for Apple and leaves a recovery
       # artifact. Only a continuation run publishes it once Apple accepts, and
       # feat-cmux-next asks for one only after a green Release compile. This
@@ -90,6 +101,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: scripts/cmux-next/continue-nightly-next.sh --repo "$REPOSITORY"
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Check how long feat-cmux-next pushes have waited for the feed
         env:
           GH_TOKEN: ${{ github.token }}

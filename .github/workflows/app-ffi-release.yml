@@ -276,6 +276,7 @@ jobs:
           sparse: |
             scripts/ci
             .gitmodules
+            .github/actions/ci-infra-stable
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -283,8 +284,13 @@ jobs:
           sparse-checkout: |
             scripts/ci
             .gitmodules
+            .github/actions/ci-infra-stable
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Mint the owned-pool read token
         id: route-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -368,6 +374,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -568,9 +578,17 @@ jobs:
           echo "changed=$changed"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -723,6 +741,7 @@ jobs:
             scripts/ci/app_ffi_rescue.py
             scripts/ci/deadline_http.py
             .gitmodules
+            .github/actions/ci-infra-stable
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
@@ -733,7 +752,12 @@ jobs:
             scripts/ci/app_ffi_rescue.py
             scripts/ci/deadline_http.py
             .gitmodules
+            .github/actions/ci-infra-stable
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Watch the build and rescue it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -772,6 +796,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Unit-test the parity verdict
         run: python3 tests/test_ci_macho_parity.py
 
@@ -816,6 +844,10 @@ jobs:
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -1230,6 +1262,10 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       # Latest wins: the re-pin pins the newest release published from a
       # feat-cmux-next commit newer than the current pin, whichever run
       # published it (scripts/cmux-next/newest_app_ffi_release.py). A newer FFI

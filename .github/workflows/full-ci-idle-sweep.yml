@@ -1,4 +1,5 @@
 name: full-ci idle sweep
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 
 # Takes a stale `full-ci` off idle lane pull requests into feat-cmux-next (full_ci_idle_sweep.py, in
 # manaflow-ai/cmux-ci under ops/cmux/scripts/ci, holds the policy): every later head of a pull request carrying it
@@ -95,7 +96,7 @@ jobs:
         if: "steps.job-floor.outputs.held != 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: ".cmux-ci/scripts/ci"
+          path: ".cmux-ci/ops/cmux/scripts/ci"
       - name: Clear stale full-ci
         if: steps.job-floor.outputs.held != 'true'
         env:

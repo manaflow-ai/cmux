@@ -136,6 +136,7 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -167,6 +168,7 @@ jobs:
       # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
       # not the repository's shared job-token hour; github.token only when no pool token has headroom.
       - name: Pick a CI pool token for the artifact wait
+        working-directory: ${{ github.workspace }}
         id: pubkey-wait-token
         continue-on-error: true
         timeout-minutes: 1
@@ -221,6 +223,7 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -301,6 +304,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -310,13 +319,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
       # not the repository's shared job-token hour; github.token only when no pool token has headroom.
       - name: Pick a CI pool token for the artifact wait
+        working-directory: ${{ github.workspace }}
         id: urls-wait-token
         continue-on-error: true
         timeout-minutes: 1

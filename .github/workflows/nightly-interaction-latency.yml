@@ -68,8 +68,29 @@ jobs:
         timeout-minutes: 5
         run: git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
       # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
       # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
@@ -99,6 +120,7 @@ jobs:
             for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
           fi
           if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
+      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
@@ -215,8 +237,29 @@ jobs:
         timeout-minutes: 5
         run: git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The state read drew on github.token, the repository's one Actions pool every workflow shares: on 2026-12-12
       # job 150619212851 (run 48966465992) found it spent (core 0 of 5000) and slept 1047 s for the reset, past the
       # controller's 10 min stall bound for this step, which failed the job. The read now takes a CI pool App token
@@ -246,6 +289,7 @@ jobs:
             for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
           fi
           if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; else echo "no pool App over $POOL_FLOOR calls left; github.token"; fi
+      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
@@ -280,6 +324,18 @@ jobs:
         working-directory: webviews
         run: bun install --frozen-lockfile
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.plan.outputs.count != '0'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "@top/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.plan.outputs.count != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "@top/scripts/ci" 2>/dev/null || true
       - name: Install Playwright browsers
         if: steps.plan.outputs.count != '0'
         working-directory: webviews

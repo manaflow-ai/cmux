@@ -81,7 +81,10 @@ def gaps(workflow_text):
             if sparse is None:
                 continue
             run = str(step.get("run", ""))
-            if "codeload.github.com" in run:
+            if "codeload.github.com" in run or str(step.get("name", "")).startswith((
+                "Run cmux-infra's CI scripts at ci-stable",
+                "Lay ci-stable ",
+            )):
                 # A fetched cmux-infra overlay lays the whole scripts/ci tree over the checkout.
                 sparse = None
                 continue
@@ -244,6 +247,10 @@ class SparseCheckoutCarriesItsScripts(unittest.TestCase):
                          "(or /scripts/ci/) to that checkout's sparse-checkout list")
 
     def test_every_called_ci_script_exists_at_this_commit(self):
+        # cmux tracks no scripts/ci (RFD 0284 step 3): CI lays ci-stable's before this runs; locally
+        # scripts/ci-infra-overlay does. tests/test_ci_scripts_from_overlay.py checks every workflow's lay.
+        if not (ROOT / "scripts" / "ci" / "_vendor").is_dir():
+            self.skipTest("scripts/ci not laid (scripts/ci-infra-overlay)")
         text = NIGHTLY.read_text()
         missing = sorted({c.removeprefix("./") for c in CALL.findall(text)
                           if not (ROOT / c.removeprefix("./")).exists()})

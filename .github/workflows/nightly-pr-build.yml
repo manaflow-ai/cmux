@@ -85,6 +85,18 @@ jobs:
             /scripts/
             /.gitmodules
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      # A pull request diffs its merge commit against the base; a tip push diffs every commit since the last tip this
+      # ran on (the coalesce base; the push's own range when none is recorded).
       - name: Route the change
         id: route
         env:
@@ -203,6 +215,18 @@ jobs:
             echo "::notice title=nightly app compile::$REPORT_CHECK already passed on ${SHA:0:12}; not compiling it again"
             echo "passed=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Compile the app the Nightly's way (fleet job)
         if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true' }}
         id: compile
@@ -361,16 +385,22 @@ jobs:
             /.gitmodules
             .gitignore
           submodules: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.cache.outputs.cache-hit != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.cache.outputs.cache-hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # apt-ensure.sh is cmux-infra's: this job ran cmux's stale copy, whose 80 s bound covered the whole install and
       # killed dpkg mid-unpack, breaking the runner for every later apt job (job 151484925016, 2026-12-14). ci-stable's
       # copy goes through apt-retry.sh, which finishes an interrupted dpkg before every try. Laid before the driver
       # step so the merge ref's nightly_pr_build.py still wins. tests/test_ci_jobs_lay_before_ci_copy.py.
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
-        with:
-          path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_scripts_from_overlay.py"
+lane = "linux-guard"

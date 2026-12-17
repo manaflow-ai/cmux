@@ -87,6 +87,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       # workers/cmux-vm/cli/rust-toolchain.toml is a regular-file copy of
       # cmux-tui/rust-toolchain.toml (the fleet build fingerprint rejects a
       # symlinked dependency file); this step fails when the two drift.
@@ -120,11 +125,6 @@ jobs:
             [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       - name: cargo clippy
         if: ${{ !cancelled() }}
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
