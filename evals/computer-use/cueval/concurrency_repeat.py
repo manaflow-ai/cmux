@@ -75,11 +75,17 @@ def summarize_pairs(pairs):
 
 def load_pairs(paths):
     seen = set()
+    files = set()
     pairs = []
     for left, right in paths:
         resolved = (left.resolve(), right.resolve())
         require(resolved[0] != resolved[1] and not any(path in seen for path in resolved),
                 "receipt path reused across pairs")
+        for path in resolved:
+            info = path.stat()
+            identity = (info.st_dev, info.st_ino)
+            require(identity not in files, "receipt file reused across pairs")
+            files.add(identity)
         seen.update(resolved)
         pairs.append((read_rows(resolved[0]), read_rows(resolved[1])))
     return pairs
