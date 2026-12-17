@@ -6,6 +6,8 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "test": "vitest run",
+    "migration:classic": "bun scripts/classic-cloud-migrate.ts",
+    "migration:classic:e2e": "bun scripts/classic-cloud-migration-e2e.ts",
     "dev": "wrangler dev --env development",
     "deploy:staging": "bash ../../scripts/deploy-worker.sh staging",
     "deploy:development": "bash ../../scripts/deploy-worker.sh development"
