@@ -7307,7 +7307,10 @@ class VersionFreeLabelTests(unittest.TestCase):
     def test_the_fleet_gates_reading_keeps_version_free_labels(self):
         for label in ("glaeda-std-xcode-26.6", "glaeda-ios-sim", "mac-std", "mac-light", "mac-gui", "mac-gateway"):
             self.assertTrue(janitor.fleet_gates_label(label), label)
-        for label in ("mac-xl", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
+        for label in ("mac-root-std", "mac-root-xl", "mac-gui-console", "mac-ios-sim", "mac-small", "mac-nightly-only",
+                      "mac-trusted-signing", "mac-signing-root-trusted-std"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-xl", "mac-root", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
             self.assertFalse(janitor.fleet_gates_label(label), label)
         reading = gates_reading()
         reading["labels"]["mac-std"] = dict(reading["labels"]["glaeda-side-std-xcode-26.6"], listening=7)
@@ -7315,6 +7318,28 @@ class VersionFreeLabelTests(unittest.TestCase):
         self.assertIsNone(why)
         self.assertEqual(gates["labels"]["mac-std"]["listening"], 7)
         self.assertIn("glaeda-std-xcode-26.6", gates["labels"])
+
+    def test_a_plain_label_counts_toward_the_pool_it_stands_for_as_the_glaeda_spelling_does(self):
+        # RFD 0185 phase 2: the picker will hand out mac-std for glaeda-std-xcode-27.2, mac-root-std for the root
+        # pool, so the janitor's reservation counts and the marker's peaks must read the same for both spellings.
+        pairs = {"mac-std": "glaeda-std-xcode-27.2", "mac-light": "glaeda-light-xcode-27.2",
+                 "mac-root-std": "glaeda-root-std-xcode-27.2", "mac-gui": "glaeda-gui-std-xcode-27.2"}
+        for plain, pool in pairs.items():
+            self.assertEqual(janitor.owned_label({"labels": [plain]}), pool, plain)
+            self.assertEqual(janitor.runner_pool({"labels": ["self-hosted", plain]}), pool, plain)
+            self.assertTrue(janitor.is_macos_job({"labels": [plain]}), plain)
+            usage = {spelling: janitor.macos_usage(mac_jobs(queued=3, running=2, label=spelling))
+                     for spelling in (plain, pool)}
+            self.assertEqual(usage[plain].held_by_pool, usage[pool].held_by_pool, plain)
+            self.assertEqual(usage[plain].queued_by_pool, usage[pool].queued_by_pool, plain)
+            self.assertEqual((usage[plain].queued, usage[plain].running), (3, 2), plain)
+        # the peak a marker reserves is the same whichever spelling its jobs asked for
+        marker = ("glaeda-std-xcode-27.2", 5, 1)
+        for jobs in ([{"labels": ["mac-std"]}] * 2, [{"labels": ["glaeda-std-xcode-27.2"]}] * 2):
+            self.assertEqual(janitor.marker_peaks(marker, jobs),
+                             [("glaeda-std-xcode-27.2", 5), ("glaeda-root-std-xcode-27.2", 3)])
+        for label in ("mac-sim", "mac-nightly", "mac-gateway", "mac-trusted-std", "macos-26", ""):
+            self.assertIsNone(janitor.owned_label({"labels": [label]}), label)
 
     def test_a_start_on_a_version_free_label_is_read(self):
         def started(label):
