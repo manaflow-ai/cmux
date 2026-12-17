@@ -65,15 +65,16 @@ import Foundation
 
     public init(link: Link) {
         daemon = Daemon(silent: link == .silent)
+        #if os(iOS)
+        pane = link == .pane ? MockMacPane() : nil
+        #endif
+        // Wired once every member is set (the closure holds `self`).
         if link == .answers, UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-detach") == "on" {
             detaches = true
             daemon.onDetach = { surface, step in
                 Task { @MainActor [weak self] in self?.detach(step, surface: surface) }
             }
         }
-        #if os(iOS)
-        pane = link == .pane ? MockMacPane() : nil
-        #endif
     }
 
     /// The tab's session: a surface number of its own, attached through the mock Mac.
