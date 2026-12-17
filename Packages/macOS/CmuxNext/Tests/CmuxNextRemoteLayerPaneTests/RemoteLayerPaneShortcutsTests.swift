@@ -304,7 +304,8 @@ struct RemoteLayerPaneShortcutsTests {
         #expect(bar.state == .returned)
         #expect(!bar.isHidden)
         #expect(!bar.resume.isHidden)
-        #expect(!session.view.returnShortcuts(), "cmux already has them")
+        #expect(session.view.returnShortcuts(), "a second press is cmux's too, never the helper's")
+        #expect(session.shortcutsState == .returned)
         // Typing and clicking in the pane keeps them with cmux; the person's word is still kept.
         #expect(!session.takesShortcuts)
         #expect(panes.approvals.letsTakeShortcuts(entry))
@@ -404,6 +405,11 @@ struct RemoteLayerPaneShortcutsTests {
         #expect(!approvals.letsTakeShortcuts(first))
         #expect(approvals.letsTakeShortcuts(try #require(await approvals.all().first)))
         #expect(await approvals.setTakesShortcuts(true, id: "no.such.helper") == nil)
+        // A card answered after the helper moved to another build keeps nothing: the Allow was about the build asked.
+        #expect(await approvals.setTakesShortcuts(false, id: moved.id)?.takesShortcuts == nil)
+        #expect(await approvals.setTakesShortcuts(true, id: moved.id, asked: first) == nil)
+        #expect(!approvals.letsTakeShortcuts(try #require(await approvals.all().first)))
+        #expect(await approvals.setTakesShortcuts(true, id: moved.id, asked: moved)?.takesShortcuts == true)
         window.close()
     }
 

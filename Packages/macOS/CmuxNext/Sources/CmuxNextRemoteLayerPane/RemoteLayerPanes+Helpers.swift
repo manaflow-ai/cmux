@@ -77,7 +77,7 @@ extension RemoteLayerPanes {
         let look = await RemoteLayerHelperLook.read(path: signer.path)
         let answer = await prompt.ask(RemoteLayerApprovalRequest(signer: signer, name: look.name, changed: changed, requester: requester,
                                                                  icon: look.iconPNG))
-        if answer == .added { await approvals.add(signer, name: look.name) }
+        if answer == .added { await approvals.add(signer, name: look.name); shortcutsChanged() }
         return answer
     }
 
@@ -172,7 +172,9 @@ extension RemoteLayerPanes {
               event.timestamp - session.previewShownAt >= NSEvent.doubleClickInterval else { return }
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
-            guard let self, await approvals.retrust(build) != nil, let session, session.preview == build else { return }
+            guard let self, await approvals.retrust(build) != nil else { return }
+            shortcutsChanged()
+            guard let session, session.preview == build else { return }
             session.usePreviewedBuild()
         }
     }

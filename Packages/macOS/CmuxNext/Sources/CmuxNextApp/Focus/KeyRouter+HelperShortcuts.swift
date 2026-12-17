@@ -10,7 +10,8 @@ import CmuxNextRemoteLayerPane
 @MainActor protocol ShortcutsTakingPane: NSView {
     /// Whether a key bound to a cmux action goes to the pane's app now instead of running.
     var takesShortcuts: Bool { get }
-    /// cmux has its shortcuts again in this pane; whether the app had them.
+    /// cmux has its shortcuts again in this pane; whether the key that says so was the pane's to take (its app had
+    /// them, or just gave them back).
     func returnShortcuts() -> Bool
 }
 
@@ -33,8 +34,8 @@ extension KeyRouter {
     /// the helper never sees the key and nothing it does keeps the shortcuts. Elsewhere the key routes as always.
     func returnsHelperShortcuts(_ event: NSEvent, in window: NSWindow?) -> Bool {
         guard RemoteLayerShortcutsReturnKey.matches(keyCode: event.keyCode, modifiers: event.modifierFlags),
-              let pane = Self.helperTakingShortcuts(in: window) else { return false }
+              let pane = window?.firstResponder as? any ShortcutsTakingPane, pane.returnShortcuts() else { return false }
         cancelChord()
-        return pane.returnShortcuts()
+        return true
     }
 }

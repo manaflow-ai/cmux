@@ -21,7 +21,7 @@ final class RemoteLayerShortcutsBar: NSView {
         wantsLayer = true
         label.font = Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)
         // A narrow pane wraps the notice (it says how to get the shortcuts back), never cuts it; buttons keep their titles.
-        label.maximumNumberOfLines = 4
+        label.maximumNumberOfLines = 0
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         resume.title = RemoteLayerStrings.shortcutsResume
         stop.title = RemoteLayerStrings.shortcutsStop
