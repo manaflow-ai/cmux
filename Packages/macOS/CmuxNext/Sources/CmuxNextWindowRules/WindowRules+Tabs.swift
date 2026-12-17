@@ -13,15 +13,6 @@ extension WindowRules {
         return (reply.kind, reply.sameKind)
     }
 
-    /// What a person's new tab with nothing beside it opens: a new or empty workspace's first tab (Cmd-N, the sidebar's +
-    /// and double-click, New Window, Cmd-T in an empty workspace, the empty-workspace repair). The same rule as Cmd-T on a
-    /// pane (a person's run that follows the setting), so `tabs.newTabTemplate` `terminal` gives each a terminal; the New
-    /// Tab page needs a pane that hosts agent tabs.
-    public func personsFirstTab(canHostAgent: Bool, terminalFirst: Bool) -> NewTabKind {
-        newTabKind(NewTabFacts(selectedKind: nil, engine: nil, localBrowser: false, agent: false, newTabPage: false, user: true,
-                               followsSetting: true, canHostAgent: canHostAgent, terminalFirst: terminalFirst))?.kind ?? .terminal
-    }
-
     // MARK: Browser
 
     /// `refuse` (with `reason`: `notABrowserTab`, `proxiedTabStaysInChromium`, `chromiumUnavailable`), `same` or `reopen`.

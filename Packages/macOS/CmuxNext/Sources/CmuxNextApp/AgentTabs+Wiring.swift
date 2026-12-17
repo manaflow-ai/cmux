@@ -81,8 +81,8 @@ extension AgentTabStore {
         return response.surface
     }
 
-    /// Whether a new or empty workspace of `daemon` opens with an agent tab: a chat it asked for, else what `WindowRules.personsFirstTab` gives (`tabs.newTabTemplate`) on this Mac.
-    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool { canHost(on: daemon) && (daemon.isLocal || chat) && (chat || WindowRules().personsFirstTab(canHostAgent: true, terminalFirst: terminalFirst()) == .page) }
+    /// Whether a new or empty workspace of `daemon` opens with an agent tab: a chat it asked for, else what `PersonsFirstTab` gives (`tabs.newTabTemplate`) on this Mac.
+    func opensFirstPage(on daemon: DaemonService, chat: Bool = false) -> Bool { canHost(on: daemon) && (daemon.isLocal || chat) && (chat || PersonsFirstTab.kind(canHostAgent: true, terminalFirst: terminalFirst()) == .page) }
 
     /// The chat seed of new `workspace`, held before its tab is known: the
     /// tree can list the tab before new-conversation-tab replies, and a view
