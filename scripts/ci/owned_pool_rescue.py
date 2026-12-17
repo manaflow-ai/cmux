@@ -3825,7 +3825,10 @@ def pool_depth(snapshot: Mapping[str, Any], label: str) -> tuple[int, int] | Non
     gates = snapshot.get("gates")
     labels = gates.get("labels") if isinstance(gates, Mapping) else None
     try:
-        entry = pools.get(label) if isinstance(pools, Mapping) else None
+        # The snapshot's pools are keyed by the owned pool (a job on a plain label counts toward it), the gates by
+        # either spelling: a plain label reads its pool's entry when it has none of its own.
+        entry = next((pools[key] for key in dict.fromkeys((label, pr_runner_pool.pool_form(label)))
+                      if isinstance(pools, Mapping) and key in pools), None)
         if isinstance(entry, Mapping) and "queued" in entry:
             return (max(0, int(entry.get("queued") or 0)),
                     max(0, int(float(entry.get("oldest_queued_minutes") or 0) * 60)))

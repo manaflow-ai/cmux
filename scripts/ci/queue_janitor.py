@@ -268,6 +268,7 @@ from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
 from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
+from pr_runner_pool import PLAIN_POOLS, pool_form  # noqa: E402
 from pr_runner_pool import OWNED_POOL_LEAD_LINUX, OWNED_SIZED_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
@@ -765,8 +766,10 @@ def starved_result(github: "GitHub", runs: Sequence[Mapping[str, Any]],
 
 
 def owned_label(job: Mapping[str, Any]) -> str | None:
-    """The owned Mac pool a job asked for (glaeda-<class>-xcode-<version>), which names no macOS."""
-    return next((str(label) for label in job.get("labels") or () if owned_pool(str(label))), None)
+    """The owned Mac pool a job asked for (glaeda-<class>-xcode-<version>), which names no macOS. A job on a plain label
+    (mac-std, mac-light, mac-root-*, mac-gui) asks for the pool pool_form() maps it to, so both spellings count alike."""
+    return next((pool_form(str(label)) for label in job.get("labels") or ()
+                 if owned_pool(str(label)) or str(label) in PLAIN_POOLS), None)
 
 
 def sim_first_label(job: Mapping[str, Any]) -> str | None:

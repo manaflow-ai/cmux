@@ -7319,6 +7319,28 @@ class VersionFreeLabelTests(unittest.TestCase):
         self.assertEqual(gates["labels"]["mac-std"]["listening"], 7)
         self.assertIn("glaeda-std-xcode-26.6", gates["labels"])
 
+    def test_a_plain_label_counts_toward_the_pool_it_stands_for_as_the_glaeda_spelling_does(self):
+        # RFD 0185 phase 2: the picker will hand out mac-std for glaeda-std-xcode-27.2, mac-root-std for the root
+        # pool, so the janitor's reservation counts and the marker's peaks must read the same for both spellings.
+        pairs = {"mac-std": "glaeda-std-xcode-27.2", "mac-light": "glaeda-light-xcode-27.2",
+                 "mac-root-std": "glaeda-root-std-xcode-27.2", "mac-gui": "glaeda-gui-std-xcode-27.2"}
+        for plain, pool in pairs.items():
+            self.assertEqual(janitor.owned_label({"labels": [plain]}), pool, plain)
+            self.assertEqual(janitor.runner_pool({"labels": ["self-hosted", plain]}), pool, plain)
+            self.assertTrue(janitor.is_macos_job({"labels": [plain]}), plain)
+            usage = {spelling: janitor.macos_usage(mac_jobs(queued=3, running=2, label=spelling))
+                     for spelling in (plain, pool)}
+            self.assertEqual(usage[plain].held_by_pool, usage[pool].held_by_pool, plain)
+            self.assertEqual(usage[plain].queued_by_pool, usage[pool].queued_by_pool, plain)
+            self.assertEqual((usage[plain].queued, usage[plain].running), (3, 2), plain)
+        # the peak a marker reserves is the same whichever spelling its jobs asked for
+        marker = ("glaeda-std-xcode-27.2", 5, 1)
+        for jobs in ([{"labels": ["mac-std"]}] * 2, [{"labels": ["glaeda-std-xcode-27.2"]}] * 2):
+            self.assertEqual(janitor.marker_peaks(marker, jobs),
+                             [("glaeda-std-xcode-27.2", 5), ("glaeda-root-std-xcode-27.2", 3)])
+        for label in ("mac-sim", "mac-nightly", "mac-gateway", "mac-trusted-std", "macos-26", ""):
+            self.assertIsNone(janitor.owned_label({"labels": [label]}), label)
+
     def test_a_start_on_a_version_free_label_is_read(self):
         def started(label):
             return {"labels": [label], "status": "in_progress", "runner_name": "r", "runner_id": 1,

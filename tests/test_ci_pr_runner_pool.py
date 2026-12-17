@@ -4985,6 +4985,24 @@ class LiveIdleRunners(unittest.TestCase):
         self.assertEqual(pool.Routed(owned={MINI: 7, LIGHT: 0}).runs(), {MINI: 1})
 
 
+
+class PlainPoolFormTest(unittest.TestCase):
+    def test_plain_and_pool_forms_round_trip_to_the_same_machines(self):
+        for plain, owned in {"mac-std": "glaeda-std-xcode-27.2", "mac-light": "glaeda-light-xcode-27.2",
+                            "mac-root-std": "glaeda-root-std-xcode-27.2", "mac-root-xl": "glaeda-root-xl-xcode-27.2",
+                            "mac-gui": "glaeda-gui-std-xcode-27.2"}.items():
+            self.assertEqual(pool.pool_form(plain, {}), owned)
+            self.assertEqual(pool.plain_form(owned), plain)
+        self.assertEqual(pool.pool_form("mac-std", {"CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_28.0.app"}),
+                         "glaeda-std-xcode-28.0")
+        for side, plain in {"glaeda-side-std-xcode-27.2": "mac-std", "glaeda-side-xl-xcode-27.2": "mac-std",
+                            "glaeda-xl-xcode-27.2": "mac-std", "glaeda-side-light-xcode-27.2": "mac-light",
+                            "glaeda-gui-light-xcode-27.2": "mac-gui", "glaeda-root-light-xcode-27.2": "mac-root-light"}.items():
+            self.assertEqual(pool.plain_form(side), plain, side)
+        for same in ("glaeda-aws-std-xcode-27.2", "mac-sim", "", "macos-26"):
+            self.assertEqual(pool.plain_form(same), same, same)
+            self.assertEqual(pool.pool_form(same, {}), same, same)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
