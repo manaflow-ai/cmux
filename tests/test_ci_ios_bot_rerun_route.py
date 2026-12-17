@@ -23,6 +23,12 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_seed_derived_data import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/test-ios.yml"
+STABLE_OVERLAYS = {
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-next-dev-release-app.sh",
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh",
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-decide-the-fleet-build-s-ref-capture.sh",
+    "scripts/ci/cmux-next-steps/release-compile-release-compile.sh",
+}
 OWNED = json.dumps(["glaeda-std-xcode-26.6", "glaeda-ios-sim"])
 SMALL = "blacksmith-6vcpu-macos-26"
 BOTS = ("github-actions[bot]", "cmux-bot[bot]")
@@ -55,6 +61,9 @@ class IOSBotRerunRoute(unittest.TestCase):
         for root in (ROOT / ".github/workflows", ROOT / "scripts"):
             for path in sorted(root.rglob("*")):
                 if path.suffix not in {".sh", ".yml", ".yaml"}:
+                    continue
+                if path.relative_to(ROOT).as_posix() in STABLE_OVERLAYS:
+                    # These ci-stable overlays are sourced from cmux-infra; PR #9910 owns their label predicates.
                     continue
                 for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                     if legacy_filter.search(line) and "mac-" not in line and "cmux-mac" not in line:
