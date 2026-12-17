@@ -100,7 +100,6 @@ log "cmux-next-ios $build_config build $sha (tag $tag) -> $out"
 # --- Source ---------------------------------------------------------------
 # Everything the app and the Rust crates read, from the commit only.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
-       AppIcon-Nightly.icon AppIcon-RC.icon AppIcon-Debug.icon
        cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples)
 git -C "$repo" archive --format=tar "$sha" "${paths[@]}" | tar -x -C "$work/src"
 ghostty_sha=$(git -C "$repo" ls-tree "$sha" ghostty-next | awk '{print $3}')

@@ -19,7 +19,9 @@
 #                               AppIcon-Light.icon and AppIcon-Dark.icon are AppIcon.icon with one
 #                               look specialized for every appearance (fill and specular), so a dark
 #                               Home Screen keeps the light icon and the other way round;
-#                               AppIcon-Mono.icon is design/AppIcon-Mono.icon.
+#                               AppIcon-Tinted, -TintedDark, -Clear and -ClearDark are AppIcon.icon's
+#                               tinted and clear looks as Icon Composer draws them, kept in every
+#                               appearance (see flat_look); AppIcon-Mono.icon is design/AppIcon-Mono.icon.
 #   export-app-icon.sh previews Render the Settings > App Icon previews (CmuxMobileSettings'
 #                               AppIconPreviews.xcassets): each icon the picker offers in its light and
 #                               dark looks, as the Home Screen draws them.
@@ -208,12 +210,14 @@ check_badges() {
 }
 
 # The iPhone's alternate icons (Settings > App Icon, AppIconChoice.swift; project.yml's
-# ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES): name and .icon bundle. The pinned ones live in
-# cmux-next-ios/AppIcons; the badged ones are the Mac's.
+# ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES), in the picker's order, all in cmux-next-ios/AppIcons.
 pinned_dir="$ios/AppIcons"
-alternates=(AppIcon-Light:$pinned_dir/AppIcon-Light.icon AppIcon-Dark:$pinned_dir/AppIcon-Dark.icon
-            AppIcon-Mono:$pinned_dir/AppIcon-Mono.icon AppIcon-Nightly:$repo/AppIcon-Nightly.icon
-            AppIcon-RC:$repo/AppIcon-RC.icon AppIcon-Debug:$repo/AppIcon-Debug.icon)
+alternates=()
+for name in Light Dark Mono Tinted TintedDark Clear ClearDark; do
+  alternates+=("AppIcon-$name:$pinned_dir/AppIcon-$name.icon")
+done
+# The tinted and clear looks: alternate name and the ictool rendition it keeps.
+flat_looks=(Tinted:TintedLight TintedDark:TintedDark Clear:ClearLight ClearDark:ClearDark)
 previews="$ios/CmuxMobileKit/Sources/CmuxMobileSettings/Resources/AppIconPreviews.xcassets"
 
 # AppIcon.icon with one look in every appearance: <light|dark> <out.icon>. The light look is the
@@ -236,23 +240,51 @@ for group in doc["groups"]:
 json.dump(doc, open(dst, "w"), indent=2); open(dst, "a").write("\n")' "$1" "$icon/icon.json" "$2/icon.json"
 }
 
+# One of AppIcon.icon's tinted or clear looks, kept in every appearance: <ictool rendition> <out.icon>.
+# The look is ictool's 1024 pt rendition of AppIcon.icon as one flat layer (no glass, no specular, no
+# shadow: the rendition already has them) over a solid fill of its own edge colour, so the icon is the
+# system's tinted or clear drawing whatever the Home Screen is set to. A tinted or clear Home Screen
+# still restyles it, as it does every icon.
+flat_look() {
+  rm -rf "$2"; mkdir -p "$2/Assets"
+  "$ictool" "$icon" --export-image --output-file "$tmp/look.png" --platform iOS --rendition "$1" \
+    --width 1024 --height 1024 --scale 1 >/dev/null
+  magick "$tmp/look.png" -depth 8 -strip PNG32:"$2/Assets/look.png"
+  python3 -Ic 'import json, sys
+rgb, dst = sys.argv[1], sys.argv[2]
+fill = {"solid": "srgb:" + ",".join("%.5f" % float(c) for c in rgb.split()) + ",1.00000"}
+doc = {"fill": fill, "groups": [{"name": "Look", "layers": [{"glass": False, "image-name": "look.png", "name": "look",
+  "position": {"scale": 1, "translation-in-points": [0, 0]}}], "shadow": {"kind": "none", "opacity": 0.5},
+  "specular": False, "translucency": {"enabled": False, "value": 0.5}}],
+  "supported-platforms": {"circles": ["watchOS"], "squares": "shared"}}
+json.dump(doc, open(dst, "w"), indent=2); open(dst, "a").write("\n")' \
+    "$(magick "$2/Assets/look.png" -format '%[fx:p{512,60}.r] %[fx:p{512,60}.g] %[fx:p{512,60}.b]' info:)" "$2/icon.json"
+}
+
 make_pinned() {
+  local entry
   pin_look light "$pinned_dir/AppIcon-Light.icon"
   pin_look dark "$pinned_dir/AppIcon-Dark.icon"
+  for entry in "${flat_looks[@]}"; do flat_look "${entry#*:}" "$pinned_dir/AppIcon-${entry%%:*}.icon"; done
   rm -rf "$pinned_dir/AppIcon-Mono.icon"; cp -R "$repo/design/AppIcon-Mono.icon" "$pinned_dir/AppIcon-Mono.icon"
-  echo "pinned: wrote $pinned_dir/AppIcon-{Light,Dark,Mono}.icon"
+  echo "pinned: wrote ${#alternates[@]} icons in $pinned_dir"
 }
 
 check_pinned() {
-  local look
+  local look entry
   for look in Light Dark; do
     pin_look "$(tr 'A-Z' 'a-z' <<<"$look")" "$tmp/AppIcon-$look.icon"
     diff -r "$tmp/AppIcon-$look.icon" "$pinned_dir/AppIcon-$look.icon" >/dev/null \
       || fail "AppIcon-$look.icon is not AppIcon.icon pinned to its look: run '$0 pinned'"
   done
+  for entry in "${flat_looks[@]}"; do
+    flat_look "${entry#*:}" "$tmp/AppIcon-${entry%%:*}.icon"
+    diff -r "$tmp/AppIcon-${entry%%:*}.icon" "$pinned_dir/AppIcon-${entry%%:*}.icon" >/dev/null \
+      || fail "AppIcon-${entry%%:*}.icon is not AppIcon.icon's ${entry#*:} look: run '$0 pinned'"
+  done
   diff -r "$repo/design/AppIcon-Mono.icon" "$pinned_dir/AppIcon-Mono.icon" >/dev/null \
     || fail "AppIcons/AppIcon-Mono.icon differs from design/AppIcon-Mono.icon: run '$0 pinned'"
-  echo "pinned: Light and Dark are AppIcon.icon pinned, Mono is design's"
+  echo "pinned: Light and Dark are AppIcon.icon pinned, the tinted and clear looks its renditions, Mono is design's"
 }
 
 # The iPhone catalog the app build compiles: AppIcon plus every alternate, with no warnings, each icon

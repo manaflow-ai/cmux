@@ -434,7 +434,7 @@ public enum SettingsRoute: Hashable, Sendable {
     case screenSharing
     /// Appearance → Accent color: the one accent every chrome tint reads.
     case accentColor
-    /// Appearance → App Icon: the Home Screen icon (Automatic, a pinned look, or a channel badge).
+    /// Appearance → App Icon: the Home Screen icon (Automatic or a pinned look).
     case appIcon
     /// Cloud → Cloud Machines (the account's Cloud machines).
     case cloudMachines

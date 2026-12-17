@@ -92,10 +92,6 @@ YOLO_PREFIX = "ios-yolo/"
 STATIC_PREFIXES = (
     "cmux-next-ios/",
     "AppIcon.icon/",
-    # The badged channel icons ride along as alternate icons (Settings > App Icon).
-    "AppIcon-Nightly.icon/",
-    "AppIcon-RC.icon/",
-    "AppIcon-Debug.icon/",
     ".xcode-version",
     "scripts/ci/xcode-pins.txt",
 )

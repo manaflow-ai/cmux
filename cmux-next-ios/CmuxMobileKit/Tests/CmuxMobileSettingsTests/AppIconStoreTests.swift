@@ -31,7 +31,7 @@ import UIKit
         }
         // An icon an older build shipped and this one dropped: iOS shows the primary.
         #expect(AppIconChoice(alternateIconName: "AppIcon-Retired") == .automatic)
-        #expect(AppIconChoice.styles + AppIconChoice.badges == AppIconChoice.allCases)
+        #expect(AppIconChoice(alternateIconName: "AppIcon-Nightly") == .automatic)
     }
 
     @Test func startsFromTheIconIOSKeeps() {
@@ -62,12 +62,12 @@ import UIKit
     }
 
     @Test func aFailureShowsTheIconIOSStillHas() async {
-        let host = FakeHost("AppIcon-Nightly")
+        let host = FakeHost("AppIcon-Clear")
         host.failWith = NSError(domain: NSCocoaErrorDomain, code: 3072,
                                 userInfo: [NSLocalizedDescriptionKey: "The operation was cancelled."])
         let store = AppIconStore(host: host)
         await store.choose(.dark)
-        #expect(store.choice == .nightly)
+        #expect(store.choice == .clear)
         #expect(store.failure?.contains("The operation was cancelled.") == true)
         host.failWith = nil
         await store.choose(.dark)
@@ -78,9 +78,9 @@ import UIKit
     @Test func refreshReadsIOSAgain() {
         let host = FakeHost()
         let store = AppIconStore(host: host)
-        host.alternateIconName = "AppIcon-RC"
+        host.alternateIconName = "AppIcon-TintedDark"
         store.refresh()
-        #expect(store.choice == .rc)
+        #expect(store.choice == .tintedDark)
     }
 
     @Test func everyChoiceHasItsPreview() {

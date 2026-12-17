@@ -6,29 +6,22 @@ private let theme = CmuxMobileTheme.standard
 
 /// Settings → Appearance → App Icon: every Home Screen icon the app ships, each as the Home Screen
 /// draws it, the chosen one ringed in the accent (as Appearance's theme cards are). Automatic is
-/// drawn half light, half dark: it follows the Home Screen's look. The badged icons follow it too,
-/// so their previews take the app's current light or dark look.
+/// drawn half light, half dark: it follows the Home Screen's look.
 struct AppIconPage: View {
     let store: AppIconStore
 
     var body: some View {
         List {
             Section {
-                AppIconGrid(choices: AppIconChoice.styles, store: store)
-            } header: {
-                Text("Style")
+                AppIconGrid(choices: AppIconChoice.allCases, store: store)
             } footer: {
-                Text("Automatic follows your Home Screen: light, dark, tinted or clear. Light, Dark and Mono keep their look; a tinted or clear Home Screen still restyles every icon.")
-            }
-            Section {
-                AppIconGrid(choices: AppIconChoice.badges, store: store)
-            } header: {
-                Text("Channel Badges")
-            } footer: {
-                if let failure = store.failure {
-                    Text(verbatim: failure)
-                        .foregroundStyle(theme.colors.dangerText)
-                        .accessibilityIdentifier("settings.appIcon.failure")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Automatic follows your Home Screen: light, dark, tinted or clear. The others keep their look; a tinted or clear Home Screen still restyles every icon.")
+                    if let failure = store.failure {
+                        Text(verbatim: failure)
+                            .foregroundStyle(theme.colors.dangerText)
+                            .accessibilityIdentifier("settings.appIcon.failure")
+                    }
                 }
             }
         }
@@ -40,7 +33,7 @@ struct AppIconPage: View {
     static func title(_ store: AppIconStore) -> String { store.choice.title }
 }
 
-/// One group of icon tiles: four to a row, or at accessibility text sizes one per row beside its name.
+/// The icon tiles: four to a row, or at accessibility text sizes one per row beside its name.
 private struct AppIconGrid: View {
     let choices: [AppIconChoice]
     let store: AppIconStore

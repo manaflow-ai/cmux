@@ -8,18 +8,21 @@ import UIKit
 /// (`project.yml`'s `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`; `export-app-icon.sh check` and
 /// `tests/test_app_icon_wiring.py` keep the lists equal):
 /// - Light, Dark: the same icon with one look in every appearance, so a dark Home Screen keeps the
-///   light icon and the other way round (`cmux-next-ios/AppIcons`).
+///   light icon and the other way round.
 /// - Mono: the white chevron on black (`design/AppIcon-Mono.icon`).
-/// - Nightly, RC, Dev: the Mac's badged channel icons; they follow the Home Screen like Automatic.
+/// - Tinted, Tinted Dark, Clear, Clear Dark: the icon's own tinted and clear looks, as iOS draws them,
+///   kept on any Home Screen.
+/// All of them are in `cmux-next-ios/AppIcons` (`export-app-icon.sh pinned`).
 /// A tinted or clear Home Screen restyles every icon, alternate ones too: that part is the system's.
 enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     case automatic = "AppIcon"
     case light = "AppIcon-Light"
     case dark = "AppIcon-Dark"
     case mono = "AppIcon-Mono"
-    case nightly = "AppIcon-Nightly"
-    case rc = "AppIcon-RC"
-    case dev = "AppIcon-Debug"
+    case tinted = "AppIcon-Tinted"
+    case tintedDark = "AppIcon-TintedDark"
+    case clear = "AppIcon-Clear"
+    case clearDark = "AppIcon-ClearDark"
 
     var id: String { rawValue }
 
@@ -38,9 +41,10 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
         case .light: String(localized: "Light")
         case .dark: String(localized: "Dark")
         case .mono: String(localized: "Mono")
-        case .nightly: String(localized: "Nightly")
-        case .rc: String(localized: "RC")
-        case .dev: String(localized: "Dev")
+        case .tinted: String(localized: "Tinted")
+        case .tintedDark: String(localized: "Tinted Dark")
+        case .clear: String(localized: "Clear")
+        case .clearDark: String(localized: "Clear Dark")
         }
     }
 
@@ -49,10 +53,6 @@ enum AppIconChoice: String, CaseIterable, Identifiable, Sendable {
     var previewName: String { "AppIconPreview-\(rawValue)" }
     /// The bundle the previews are in.
     static var previewBundle: Bundle { .module }
-
-    /// The page's two groups: the styles, then the channel badges.
-    static let styles: [AppIconChoice] = [.automatic, .light, .dark, .mono]
-    static let badges: [AppIconChoice] = [.nightly, .rc, .dev]
 }
 
 /// What ``AppIconStore`` needs from `UIApplication`, so tests can stand in for it.

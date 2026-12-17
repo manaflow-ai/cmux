@@ -189,9 +189,6 @@ jobs:
         /Packages/
         /vendor/stack-auth-swift-sdk-prerelease/
         /AppIcon.icon/
-        /AppIcon-Nightly.icon/
-        /AppIcon-RC.icon/
-        /AppIcon-Debug.icon/
         /cmux-tui/
         /schemas/
         /backend/catalog/

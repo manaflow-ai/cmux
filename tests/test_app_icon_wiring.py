@@ -128,20 +128,12 @@ class AppIconWiringTests(unittest.TestCase):
         self.assertEqual(cases[0], "AppIcon", "Automatic is the primary icon")
         self.assertEqual(cases[1:], names)
         for name in names:
-            bundle = PINNED / f"{name}.icon" if (PINNED / f"{name}.icon").exists() else ROOT / f"{name}.icon"
-            self.assertTrue((bundle / "icon.json").is_file(), f"{name}.icon is missing")
-            rel = bundle.relative_to(ROOT / "cmux-next-ios") if bundle.is_relative_to(ROOT / "cmux-next-ios") \
-                else Path("..") / bundle.relative_to(ROOT)
-            self.assertRegex(project, rf"- path: {re.escape(str(rel))}\n\s+buildPhase: resources",
+            self.assertTrue((PINNED / f"{name}.icon/icon.json").is_file(), f"AppIcons/{name}.icon is missing")
+            self.assertRegex(project, rf"- path: AppIcons/{re.escape(name)}\.icon\n\s+buildPhase: resources",
                              f"{name}.icon is not in the app's resources")
         for name in ["AppIcon", *names]:
             preview = PREVIEWS / f"AppIconPreview-{name}.imageset"
             self.assertTrue((preview / "light.png").is_file() and (preview / "dark.png").is_file(), name)
-        # Every archive route copies the badged icons the app compiles from the repo root.
-        for script in (ROOT / "cmux-next-ios/scripts/testflight-build.sh", ROOT / "cmux-next-ios/scripts/demo-build.sh"):
-            paths = re.search(r"^paths=\((.*?)\)", script.read_text(), re.S | re.M).group(1).split()
-            for name in BADGED:
-                self.assertIn(f"{name}.icon", paths, script.name)
 
     def test_pinned_icons_hold_one_look_in_every_appearance(self) -> None:
         base = json.loads((ICON / "icon.json").read_text())
@@ -161,6 +153,16 @@ class AppIconWiringTests(unittest.TestCase):
                 self.assertEqual(pinned.read_bytes(), (ICON / "Assets" / layer).read_bytes(), f"{name}: {layer}")
         self.assertEqual((PINNED / "AppIcon-Mono.icon/icon.json").read_bytes(),
                          (ROOT / "design/AppIcon-Mono.icon/icon.json").read_bytes())
+
+    def test_tinted_and_clear_icons_are_one_flat_look(self) -> None:
+        # export-app-icon.sh flat_look: ictool's rendition as one flat layer over its edge colour.
+        for name in ("AppIcon-Tinted", "AppIcon-TintedDark", "AppIcon-Clear", "AppIcon-ClearDark"):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            self.assertIn("solid", doc["fill"], name)
+            (group,) = doc["groups"]
+            (layer,) = group["layers"]
+            self.assertEqual((layer["image-name"], layer["glass"], group["specular"]), ("look.png", False, False), name)
+            self.assertTrue((PINNED / f"{name}.icon/Assets/look.png").is_file(), name)
 
     def test_artwork_readers_point_at_the_flat_artwork(self) -> None:
         self.assertTrue(ARTWORK.is_file())

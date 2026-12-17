@@ -259,19 +259,21 @@ targets:
       - App
       - path: ../AppIcon.icon
         buildPhase: resources
-      # Settings > Appearance > App Icon's alternate icons (AppIconChoice.swift): Light, Dark and Mono
-      # pinned to one look (export-app-icon.sh pinned), and the Mac's badged channel icons.
+      # Settings > Appearance > App Icon's alternate icons (AppIconChoice.swift), each pinned to one
+      # look (export-app-icon.sh pinned).
       - path: AppIcons/AppIcon-Light.icon
         buildPhase: resources
       - path: AppIcons/AppIcon-Dark.icon
         buildPhase: resources
       - path: AppIcons/AppIcon-Mono.icon
         buildPhase: resources
-      - path: ../AppIcon-Nightly.icon
+      - path: AppIcons/AppIcon-Tinted.icon
         buildPhase: resources
-      - path: ../AppIcon-RC.icon
+      - path: AppIcons/AppIcon-TintedDark.icon
         buildPhase: resources
-      - path: ../AppIcon-Debug.icon
+      - path: AppIcons/AppIcon-Clear.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-ClearDark.icon
         buildPhase: resources
       # cmux's own symbols (cmux.buddy, the agent's mark): CmuxSymbol in CmuxMobileDesign.
       - path: Symbols/Symbols.xcassets
@@ -342,7 +344,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The alternates actool compiles into Assets.car and lists in CFBundleAlternateIcons, in
         # AppIconChoice's order (tests/test_app_icon_wiring.py keeps them equal).
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Light AppIcon-Dark AppIcon-Mono AppIcon-Nightly AppIcon-RC AppIcon-Debug
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Light AppIcon-Dark AppIcon-Mono AppIcon-Tinted AppIcon-TintedDark AppIcon-Clear AppIcon-ClearDark
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         # The "Voice purpose strings" phase edits the built Info.plist, which a sandboxed
         # script cannot write without declaring it an output (another task's output).

@@ -7,7 +7,7 @@ final class AppIconPickerUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
     /// The picker's tiles, by their accessibility ids (`settings.appIcon.<alternate name>`), in page order.
-    static let choices = ["AppIcon-Light", "AppIcon-Dark", "AppIcon-Mono", "AppIcon-Nightly", "AppIcon-RC", "AppIcon-Debug", "AppIcon"]
+    static let choices = ["AppIcon-Light", "AppIcon-Dark", "AppIcon-Mono", "AppIcon-Tinted", "AppIcon-TintedDark", "AppIcon-Clear", "AppIcon-ClearDark", "AppIcon"]
 
     @MainActor func testPickEveryIconLight() { pickEvery("light") }
     @MainActor func testPickEveryIconDark() { pickEvery("dark") }
