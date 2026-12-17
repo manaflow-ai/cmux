@@ -594,6 +594,19 @@ class Handoff(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
             self.promote(False)
 
+    def test_next_producer_accepts_exact_branch_not_a_lookalike(self):
+        self.lanes(["universal"])
+        self.run_data["head_branch"] = "feat-cmux-next"
+        for entry in self.api.values():
+            if isinstance(entry, dict) and isinstance(entry.get("workflow_run"), dict):
+                entry["workflow_run"]["head_branch"] = "feat-cmux-next"
+        self.promote(False)
+        self.assertEqual(self.writes, [])
+        self.publish.assert_not_called()
+        self.run_data["head_branch"] = "feat-cmux-next-other"
+        with self.assertRaisesRegex(ValueError, "wrong producer"):
+            self.promote(False)
+
     def test_go_restore_producer_requires_all_four_reviewed_files(self):
         # Independent git ls-tree snapshot. Only release.yml changed from #85365.
         source = "d9bd4e27b6dec56e330138d2b50ab4321372ae3b"

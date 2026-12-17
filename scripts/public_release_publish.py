@@ -196,7 +196,7 @@ def producer(c, read):
     require(run["id"] == int(c["run"]) and run["run_attempt"] == int(c["attempt"])
             and run["workflow_id"] == 227907677 and run["event"] == "workflow_dispatch"
             and run["path"] == PRODUCER and run["head_sha"] == c["source"]
-            and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+            and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
