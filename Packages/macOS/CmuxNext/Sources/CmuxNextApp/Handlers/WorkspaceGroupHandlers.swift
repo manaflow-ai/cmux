@@ -69,7 +69,7 @@ enum WorkspaceGroupHandlers {
         ActionTargetVisibility.hide("removeWorkspaceFromGroup", in: registry) { (try? context.workspace($0).model).map { (try? WorkspaceVerbHandlers.group(of: $0, context)) == nil } ?? false }
         ActionTargetVisibility.hide("groupSelectedWorkspaces", in: registry) { ((try? WindowMembershipHandlers.workspaces($0, context).count) ?? 0) < 2 }
         registry.bind("workspaceGroup.newWorkspace", requires: DaemonCapability.profiles.rawValue, daemon: home, run: { invocation in
-            try newPersonalWorkspace(in: context.group(invocation).id, newTabPage: invocation.origin == .user, context)
+            try newPersonalWorkspace(in: context.group(invocation).id, byPerson: invocation.origin == .user, context)
         })
         registry.bind("workspaceGroup.newSubgroup", run: { invocation in
             // A document group (a nested one too) may have no personal-store row: the target's id is enough.
@@ -185,7 +185,7 @@ enum WorkspaceGroupHandlers {
     /// New workspace in the window's room, made on the machine the group's workspaces run on
     /// (`GroupSpawnHost`: a group in a remote host's section stays on that host), then into
     /// personal group `id`. A remote host that is not connected refuses instead of making it here.
-    private static func newPersonalWorkspace(in id: WorkspaceGroupID, newTabPage: Bool, _ context: AppActionContext) throws {
+    private static func newPersonalWorkspace(in id: WorkspaceGroupID, byPerson: Bool, _ context: AppActionContext) throws {
         let windows = context.services.windows
         let target = windows.targetWindow(preferring: windows.active?.state.id)
         let machines = context.services.machines, local = machines.local
@@ -197,7 +197,6 @@ enum WorkspaceGroupHandlers {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
         }
         var spawn = WorkspaceSpawn()
-        spawn.opensNewTabPage = newTabPage
         // Only the group places it: never the new-workspace setting first (a slot in another group).
         spawn.placesBySetting = false
         // The group's slot, the path a double-click in the group takes: the row shows in the group from the press
@@ -218,15 +217,9 @@ enum WorkspaceGroupHandlers {
                 try await $0.state.placePersonalWorkspace(session: session, key: workspace, resource: resource, group: .set(id))
             }
         }
+        let run = WorkspaceSpawner.start(spawn, wantsNewTabPage: byPerson, byPerson: byPerson, on: daemon, into: target, inheritingCwd: true, services: context.services)
         // The CLI answers after the create, and a palette or menu run shows its failure.
-        context.report {
-            do {
-                _ = try await windows.createWorkspace(spawn, on: daemon, into: target)
-                return nil
-            } catch {
-                return ActionWorkFailure("new workspace", error)
-            }
-        }
+        context.report { do { _ = try await run(); return nil } catch { return ActionWorkFailure("new workspace", error) } }
     }
 
     /// Where New Workspace in Group puts the new workspace in group `shown`. cmux.json

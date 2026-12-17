@@ -2,11 +2,13 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextAppCore
+import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextLayout
 @testable import CmuxNextSettings
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -14,7 +16,7 @@ import Testing
 /// every GUI workspace creation entrypoint, empty-workspace Cmd-T, empty-workspace repair, and
 /// `NewWorkspaceDecision` must open a terminal rather than the New Tab page, while keeping
 /// close-selection, folded-group unfolding, and safe key-hold behavior.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.closesItsWindows, .serialized)
 struct WorkStyleTerminalsEntrypointsTests {
     private nonisolated struct ReadReport: DaemonRequest {
         typealias Response = Report
@@ -119,7 +121,14 @@ struct WorkStyleTerminalsEntrypointsTests {
             if ws_id is None:
                 next_ws += 1
                 ws_id = next_ws
-                workspaces.append({'id': ws_id, 'key': key, 'name': req.get('workspace_name') or key, 'screens': []})
+                workspaces.append({
+                    'id': ws_id, 'key': key, 'name': req.get('workspace_name') or key,
+                    'screens': [{'id': 1, 'layout': {'type': 'leaf', 'pane': next_pane}, 'panes': [{'id': next_pane, 'tabs': []}]}],
+                })
+            else:
+                for ws in workspaces:
+                    if ws['id'] == ws_id and not ws.get('screens'):
+                        ws['screens'] = [{'id': 1, 'layout': {'type': 'leaf', 'pane': next_pane}, 'panes': [{'id': next_pane, 'tabs': []}]}]
             entries.append({'cmd': 'create-terminal', 'key': key})
             answer(req_id, {
                 'surface': next_surface,
@@ -213,6 +222,10 @@ struct WorkStyleTerminalsEntrypointsTests {
             try #require(services.agentTabs.opensFirstPage(on: services.daemon))
 
             services.windows.ordersWindowsIn = false
+            let previousKeepsEmpty = services.emptyWorkspaces.keepsEmpty
+            services.emptyWorkspaces.keepsEmpty = {
+                $0.rawValue == "k-empty" || $0.rawValue == "k-empty-2" || previousKeepsEmpty($0)
+            }
             if openInitialWindow {
                 let opened = try #require(services.windows.openWindow(
                     workspaces: ["k1", "k-empty"],
@@ -240,11 +253,11 @@ struct WorkStyleTerminalsEntrypointsTests {
         }
 
         func stop() {
+            services.daemon.shutdownConnection()
             for c in services.windows.controllers {
                 c.teardown()
                 c.window?.close()
             }
-            services.daemon.shutdownConnection()
             try? FileManager.default.removeItem(at: tempDir)
         }
     }
@@ -381,11 +394,6 @@ struct WorkStyleTerminalsEntrypointsTests {
         let controller = try #require(fixture.controller)
 
         // 1. Empty workspace Cmd-T (`TabLifecycle.newTabOfPaneKind` empty fallback).
-        // Keep `k-empty` from auto-filling on mount so Cmd-T itself fills the empty workspace.
-        let emptyKey = WorkspaceKey(rawValue: "k-empty")
-        let previousKeepsEmpty = services.emptyWorkspaces.keepsEmpty
-        services.emptyWorkspaces.keepsEmpty = { $0 == emptyKey || previousKeepsEmpty($0) }
-        defer { services.emptyWorkspaces.keepsEmpty = previousKeepsEmpty }
         services.windows.select("k-empty", in: controller.state)
         controller.showWorkspace(requested: "k-empty")
         try #require(controller.focusedPane == nil)
@@ -432,5 +440,43 @@ struct WorkStyleTerminalsEntrypointsTests {
         #expect(!decision.opensPage)
         #expect(!decision.holdsPageKeys)
         #expect(decision.holdsTerminalKeys)
+    }
+
+    @Test func newWorkspaceDecisionFallbackAndSpawnWorkStyleHelper() {
+        let fallbackFacts = NewWorkspaceDecision.Facts(
+            origin: ActionOrigin.user.rawValue,
+            runOrigin: nil,
+            focus: nil,
+            activate: nil,
+            hasMachine: false,
+            machineConnected: false,
+            inheritsWindowCwd: true,
+            focusedOnHome: true,
+            hasOpenWindow: true,
+            sourceWindow: "w1",
+            targetWindow: "w1",
+            tabs: NewWorkspaceDecision.TabFacts(),
+            terminalFirst: true
+        )
+        let fallback = NewWorkspaceDecision(fallback: WorkspaceSpawn(newTabPage: true), facts: fallbackFacts)
+        #expect(fallback.byPerson)
+        #expect(!fallback.opensNewTabPage, "FFI fallback must suppress opensNewTabPage when terminalFirst is true")
+
+        var terminalSpawn = WorkspaceSpawn()
+        terminalSpawn.applyWorkStyle(wantsNewTabPage: true, byPerson: true, terminals: true)
+        #expect(!terminalSpawn.opensNewTabPage)
+        #expect(terminalSpawn.personsTerminalWorkspace)
+        #expect(terminalSpawn.closeRelation(setting: NewWorkspaceDefaultSlot(placement: .afterCurrent)) == .task)
+
+        var guiSpawn = WorkspaceSpawn()
+        guiSpawn.applyWorkStyle(wantsNewTabPage: true, byPerson: true, terminals: false)
+        #expect(guiSpawn.opensNewTabPage)
+        #expect(!guiSpawn.personsTerminalWorkspace)
+
+        var cliSpawn = WorkspaceSpawn()
+        cliSpawn.applyWorkStyle(wantsNewTabPage: false, byPerson: false, terminals: true)
+        #expect(!cliSpawn.opensNewTabPage)
+        #expect(!cliSpawn.personsTerminalWorkspace)
+        #expect(cliSpawn.closeRelation(setting: NewWorkspaceDefaultSlot(placement: .afterCurrent)) == .none)
     }
 }

@@ -51,12 +51,9 @@ enum RoomHandlers {
             try context.services.windows.bringSpace(room.id, into: context.window(invocation).state)
         }
         bind("space.newWorkspace") { invocation in
-            let room = try context.room(invocation)
-            let windows = context.services.windows
-            let target = windows.targetWindow(preferring: windows.active?.state.id)
-            var spawn = WorkspaceSpawn(profile: room.id)
-            spawn.opensNewTabPage = invocation.origin == .user
-            Task { _ = try? await windows.createWorkspace(spawn, into: target) }
+            let room = try context.room(invocation), windows = context.services.windows, byPerson = invocation.origin == .user
+            let run = WorkspaceSpawner.start(WorkspaceSpawn(profile: room.id), wantsNewTabPage: byPerson, byPerson: byPerson, into: windows.targetWindow(preferring: windows.active?.state.id), services: context.services)
+            Task { _ = try? await run() }
         }
         bind("space.rename") { invocation in
             let room = try context.room(invocation)
@@ -216,7 +213,7 @@ enum RoomHandlers {
             services.registry.track(Task { do { try await made.value; return nil } catch { return ActionWorkFailure(action.rawValue, error) } })
             // A person's keys typed from the press on go to its page (cx-kql5h); a run without focus permission takes none.
             let keys = ActionRunScope.viewChangeAllowed() ? services.windows.active?.window : nil
-            services.windows.newWindow(space: id, holdingKeysFrom: keys) { try await made.value }
+            services.windows.newWindow(space: id, holdingKeysFrom: keys, byPerson: invocation.origin == .user) { try await made.value }
             return
         }
         services.registry.track(Task {
@@ -258,15 +255,13 @@ enum RoomHandlers {
             if ActionRunScope.viewChangeAllowed() {
                 windows.switchProfile(profile, in: state, opensNewTabPage: newTabPage)
             } else {
-                _ = try await windows.createWorkspace(WorkspaceSpawn(profile: profile, newTabPage: newTabPage), into: windowID)
+                _ = try await windows.createWorkspace(WorkspaceSpawner.spawn(WorkspaceSpawn(profile: profile), wantsNewTabPage: newTabPage, byPerson: newTabPage, services: windows.services), into: windowID)
             }
             return
         }
         let newWindow = UUID().uuidString.lowercased()
         windows.state(for: newWindow).enterProfile(profile)
-        var spawn = WorkspaceSpawn(profile: profile)
-        spawn.opensNewTabPage = newTabPage
-        _ = try await windows.createWorkspace(spawn, into: newWindow)
+        _ = try await windows.createWorkspace(WorkspaceSpawner.spawn(WorkspaceSpawn(profile: profile), wantsNewTabPage: newTabPage, byPerson: newTabPage, services: windows.services), into: newWindow)
     }
 
     /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP): a separate window, as a fresh cmux (Lucas
@@ -277,7 +272,7 @@ enum RoomHandlers {
     static func newWindow(_ invocation: ActionInvocation, _ context: AppActionContext) {
         let services = context.services, local = services.machines.local, windows = services.windows
         guard local.supports(DaemonCapability.profiles.rawValue), local.store.personal.isLoaded else {
-            windows.newWindow(holdingKeysFrom: windows.active?.window)
+            windows.newWindow(holdingKeysFrom: windows.active?.window, byPerson: invocation.origin == .user)
             return
         }
         try? create(invocation: invocation, context, action: "newWindow", inNewWindow: true, newInstance: true) // create only throws for a bad argument; New Window passes none it reads
