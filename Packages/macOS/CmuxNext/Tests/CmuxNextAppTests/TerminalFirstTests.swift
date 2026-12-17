@@ -117,5 +117,8 @@ struct TerminalFirstTests {
         let (set, setURL) = try await Self.settings(#"{"app":{"terminalFirst":false}}"#)
         defer { try? FileManager.default.removeItem(at: setURL.deletingLastPathComponent()) }
         #expect(!WorkStyleAsk.shouldAsk(set.snapshot, launchAsks: true, defaults: defaults), "a value in cmux.json is the person's answer")
+        let (template, templateURL) = try await Self.settings(#"{"tabs":{"newTabTemplate":"terminal"}}"#)
+        defer { try? FileManager.default.removeItem(at: templateURL.deletingLastPathComponent()) }
+        #expect(!WorkStyleAsk.shouldAsk(template.snapshot, launchAsks: true, defaults: defaults), "an earlier terminal-first pick is not asked over")
     }
 }

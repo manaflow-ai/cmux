@@ -207,6 +207,8 @@ public final class ChiefBrainKeeper {
     }
 
     private func watchHost(_ host: HomeBrainHost, pid: pid_t?) {
+        // Chief turned off while this launch ran (`followOff`): the new host does not stay.
+        if isOff() { if let pid { kill(pid, SIGTERM) }; return }
         // Quit came while this start ran: the host must not outlive the quit.
         let stopped = watch?.isStopped == true
         let request = HomeRules.KeeperAfterStartRequest(
@@ -230,7 +232,7 @@ public final class ChiefBrainKeeper {
         }
         let watch = ChiefBrainWatch(home: home, restart: { [weak self] in
             // The owner may have reconnected since: mint on the current connection.
-            guard let self, let connection = connection() else { return nil }
+            guard let self, !isOff(), let connection = connection() else { return nil }
             return await launch(host, connection: connection)
         }, watching: { [weak self] pid in self?.hostChanged?(pid) })
         self.watch = watch

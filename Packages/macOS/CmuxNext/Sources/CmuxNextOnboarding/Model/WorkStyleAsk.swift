@@ -20,9 +20,10 @@ public enum WorkStyleAsk {
 
     /// Whether this launch asks: onboarding runs (`launchAsks`), this install has no answer yet (``TerminalFirstSetting/askedKey``),
     /// and `app.terminalFirst` is not in the settings file (a person's own value is their answer already).
+    /// A `terminal` New Tab template is a terminal-first pick already made (the work-style pick before this setting): no ask.
     public static func shouldAsk(_ snapshot: CmuxConfigSnapshot?, launchAsks: Bool, defaults: UserDefaults) -> Bool {
         guard launchAsks, let snapshot, !defaults.bool(forKey: TerminalFirstSetting.askedKey) else { return false }
-        return snapshot.root.value(at: TerminalFirstSetting.configPath) == nil
+        return snapshot.root.value(at: TerminalFirstSetting.configPath) == nil && snapshot.newTabTemplate != .terminal
     }
 
     /// The dialog: Agent-First (Return keeps today's way) and Terminal-First, each with one line of what it does.
@@ -46,7 +47,8 @@ public enum WorkStyleAsk {
         // Answered, also when the write below fails: the person chose, and Settings says what is set.
         defaults.set(true, forKey: TerminalFirstSetting.askedKey)
         do {
-            try await settings.setSettings(FirstRunChoicesSettingsSource.workStyleWrites(style, template: settings.snapshot.newTabTemplate), by: .user)
+            // The answer is written either way (an explicit false too), so a cmux.json synced to another Mac does not ask again.
+            try await settings.setSettings([(TerminalFirstSetting.configPath, .bool(style == .terminal))], by: .user)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "onboarding")
                 .error("work style not saved: \(String(describing: error), privacy: .public)")
