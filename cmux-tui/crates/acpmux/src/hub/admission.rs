@@ -995,6 +995,10 @@ impl Hub {
             // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
             // a redirected start there fails for lack of gh and wt.
             .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
+            // Nor a person's own machine (`placement::personal`: an owner-only one included):
+            // 2026-12-17 a lane host past its cap moved fleet starts onto the owner-only Mac,
+            // where they ran under that Mac's name with its read-only GitHub rights.
+            .filter(|c| !crate::placement::personal(registry, &c.name))
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);

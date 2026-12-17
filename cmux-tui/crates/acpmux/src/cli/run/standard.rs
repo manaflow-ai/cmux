@@ -499,8 +499,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A lane host with no room starts it on the peer its placement picks
             // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
             // older daemon gets the create it always did.
+            // `args.host`, not `host`: `--machine local` (and `--stay`) resolve to no host, yet
+            // they name this machine, and a start pinned here is never moved off it.
             if asks_place_redirect(
-                host.as_deref(),
+                args.host.as_deref(),
                 placed,
                 interactive,
                 folder_named,
@@ -1613,7 +1615,7 @@ fn keeps_name_suffixed(placed: bool, host: Option<&str>, reuse: bool) -> bool {
 
 /// Whether `new` asks a lane host with no room to start it on a peer
 /// (`_meta.acpmux.placeRedirect`, `hub/admission_redirect.rs`): a start here with no
-/// machine, folder or worktree named, no `--reuse` (which finds the session by name here),
+/// machine (`--machine local` names this one), folder or worktree named, no `--reuse` (which finds the session by name here),
 /// no throwaway run, and never one a person types at a terminal.
 fn asks_place_redirect(
     host: Option<&str>,
