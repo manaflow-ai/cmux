@@ -184,6 +184,7 @@ import {
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
+import { newTabPageShown } from "./newtab/pageShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   chatFolders,
@@ -10682,18 +10683,31 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
+  /// A chat view that went under a New Tab page (Cmd-T here, a host answering after its error) is
+  /// rebuilt as a fresh mount, so no draft or picker state carries over. `shown` is the last render's.
+  const chatViewMount = useRef({ shown: false, key: 0 });
+  // `newTab !== undefined` stays inline: it narrows `newTab` wherever `showNewTab` holds.
   const showNewTab =
     newTab !== undefined &&
-    // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
-    // refusal moved from the New Tab page to the composer (going back would remount the page without it).
-    // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
-    // answers, and the chat view offers Check again.
-    sandboxView === undefined &&
-    !sandboxDraftMoved &&
-    cloudLeftPage !== newTabGeneration &&
-    (newTabStartPage === newTabGeneration ||
-      ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
-    (handshaken || hostError === undefined);
+    newTabPageShown({
+      // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
+      // refusal moved from the New Tab page to the composer (going back would remount the page without it).
+      // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
+      // answers, and the chat view offers Check again.
+      hasSandboxView: sandboxView !== undefined,
+      sandboxDraftMoved,
+      leftCloudPage: cloudLeftPage === newTabGeneration,
+      startedFromPage: newTabStartPage === newTabGeneration,
+      selectionPending: sessionSelection?.state === "pending",
+      sessionId: snapshot.sessionId,
+      rowCount: snapshot.rows.length,
+      // A model of another family picked in the chat: the chat stays on screen while its new session
+      // starts, never the New Tab page (which rebuilt the composer and lost its draft).
+      chatViewShown: chatViewMount.current.shown,
+      shownSwitch: switchView.intent?.shown === true,
+      handshaken,
+      hostError: hostError !== undefined,
+    });
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
@@ -10740,9 +10754,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// building the view in the adopt event was one ~70 ms React pass. The parked view holds the empty
   /// transcript, not a new chat's hero and lists.
   const premountsChatView = showNewTab && !harnessesOpen;
-  /// A chat view that went under a New Tab page (Cmd-T here, a host answering after its error) is
-  /// rebuilt as a fresh mount, so no draft or picker state carries over.
-  const chatViewMount = useRef({ shown: showsChatView, key: 0 });
   if (chatViewMount.current.shown && !showsChatView) chatViewMount.current.key += 1;
   chatViewMount.current.shown = showsChatView;
   /// The parked view is drawn but `visibility: hidden` and `inert`, not `<Activity mode="hidden">`:
