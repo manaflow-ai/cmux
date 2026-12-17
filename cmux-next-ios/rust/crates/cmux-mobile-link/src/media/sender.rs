@@ -134,15 +134,24 @@ const CAP_PROBE: f64 = 1.25;
 /// screen, twice what arrives plus 2 Mbit/s (pair check M4 on B8: 4.1 to 4.9
 /// Mbit/s, not congested, with 1.0 to 1.3 Mbit/s arriving), and the page's
 /// next large frame went out at three times the link. Once a path has shown
-/// that it is slow (the controller cut the target, or the delivery cap came
-/// down), the lane's target is at most [`PROVEN_HEADROOM`] times what the path
+/// that it is slow (the controller cut the target, the delivery cap came
+/// down, or the path got longer), the lane's target is at most [`PROVEN_HEADROOM`] times what the path
 /// has been shown to carry: the most that arrived in one window of the last
 /// [`PROVEN_WINDOW_US`], or the capacity the controller last measured at a
 /// queue, whichever is more, and never under the start rate. A stream that
 /// fills the headroom on a path that carries it raises the ceiling window by
 /// window; a path that never showed a limit (a LAN) has no ceiling.
+///
+/// A path whose delay grew by [`PATH_LONGER_US`] and stayed there (the least
+/// delay of two delivery windows, so not one large frame's own wait) is not
+/// the path the target was raised on: the phone left its Wi-Fi, or a shaper
+/// came on. A page lighter than the new link builds no queue on it, so the
+/// controller never cuts and no cap comes down, and the target earned on the
+/// short path (4.9 Mbit/s) stood on a 1.5 Mbit/s link for good. The longer
+/// path counts as slow from then, and only what arrived on it as proven.
 const PROVEN_HEADROOM: f64 = 1.2;
 const PROVEN_WINDOW_US: u64 = 10_000_000;
+const PATH_LONGER_US: u64 = 150_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SenderConfig {
@@ -276,6 +285,8 @@ pub struct SenderCore {
     slow_path: bool,
     proven: VecDeque<(u64, u64)>,
     measured_capacity_bps: u64,
+    /// The least path delay a delivery window showed on this path.
+    path_least_delay_us: Option<u64>,
 }
 
 impl SenderCore {
@@ -333,6 +344,7 @@ impl SenderCore {
             slow_path: false,
             proven: VecDeque::new(),
             measured_capacity_bps: 0,
+            path_least_delay_us: None,
         }
     }
 
@@ -364,6 +376,21 @@ impl SenderCore {
         if let Some(capacity) = self.cc.capacity_bps() {
             self.measured_capacity_bps = capacity;
         }
+    }
+
+    /// One delivery window's path delay (see [`PATH_LONGER_US`]).
+    fn on_path_delay(&mut self, delay_us: u64) {
+        let least = self.path_least_delay_us.map_or(delay_us, |least| least.min(delay_us));
+        self.path_least_delay_us = Some(least);
+        if self.slow_path || delay_us <= least + PATH_LONGER_US {
+            return;
+        }
+        self.slow_path = true;
+        // What arrived on the short path says nothing of this one: the window
+        // that just ended is the first that counts.
+        let newest = self.proven.pop_back();
+        self.proven.clear();
+        self.proven.extend(newest);
     }
 
     fn drop_cap(&mut self) {
@@ -431,6 +458,7 @@ impl SenderCore {
         // at every frame, which freezes the controller's target for good.
         if window_delay_us.is_some() {
             self.cc.on_path_rtt(path_delay_us);
+            self.on_path_delay(path_delay_us);
         }
         self.cap_strikes = if loss >= CAP_LOSS { self.cap_strikes.saturating_add(1) } else { 0 };
         if self.cap_strikes >= CAP_STRIKES {
@@ -503,6 +531,7 @@ impl SenderCore {
         self.slow_path = false;
         self.proven.clear();
         self.measured_capacity_bps = 0;
+        self.path_least_delay_us = None;
         // What the old path was owed is not the new path's debt.
         self.keyframe_debt = 0.0;
         self.credit = self.config.window_floor_bytes as f64;
@@ -784,6 +813,12 @@ impl SenderCore {
                 let hold = (self.feedback_delay_us + CC_HOLD_MARGIN_US).clamp(CC_HOLD_MIN_US, CC_HOLD_MAX_US);
                 self.cc_hold_until_us = now_us + hold;
             }
+        }
+        // The controller's own target follows the ceiling: left above it, the
+        // controller takes the lane for a quiet screen and neither measures a
+        // queue's capacity nor cuts to it.
+        if let Some(ceiling) = self.proven_ceiling_bps() {
+            self.cc.on_target_limit(ceiling);
         }
         if let Some(delay) = newest_delay {
             self.feedback_delay_us =
