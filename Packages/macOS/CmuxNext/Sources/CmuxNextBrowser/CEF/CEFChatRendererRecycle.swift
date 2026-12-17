@@ -132,6 +132,20 @@ public struct CEFChatRendererRecycle {
     /// A recycle ran at `now`.
     public mutating func recycled(at now: ContinuousClock.Instant) { lastRecycle = now }
 
+    /// Whether a `.skip(reason)` applies only to that renderer so other chat renderers can still be checked.
+    public static func isPerRendererSkip(_ reason: String) -> Bool {
+        reason != "shutting down" && reason != "the person is using the app"
+    }
+
+    /// Picks the newly spawned chat renderer to record as the fresh baseline after a recycle, without
+    /// overwriting the baseline of another chat renderer that stayed alive.
+    public static func settledRenderer(live: [Int32], before: Set<Int32>) -> Int32? {
+        if let fresh = live.first(where: { !before.contains($0) }) { return fresh }
+        // One renderer left and it was the only one before: it is the one that recycled. With other
+        // renderers before, the one left is an old one still holding its own baseline, so none settles.
+        return live.count == 1 && before.count <= 1 ? live.first : nil
+    }
+
     /// The fresh renderer's resident size once its pages were built again: its baseline.
     public mutating func settled(renderer: Int32, resident: Int) { baselines[renderer] = resident }
 }

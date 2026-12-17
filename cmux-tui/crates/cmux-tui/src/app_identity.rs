@@ -263,6 +263,49 @@ impl AppIdentity {
     }
 }
 
+/// The state directory an owner of `session` started by this bundled `cmux`
+/// gets (`server ensure`, `daemon start`, `daemon restart`), when the caller
+/// gives none: the app's own daemon state directory
+/// ([`AppIdentity::daemon_state_dir_in`], CmuxNext `DaemonLauncher.appNames`)
+/// when `session` is the daemon session of the app this `cmux` ships in, else
+/// `None` (cmux-tui's default root, or `CMUX_TUI_STATE_DIR` when set). The app
+/// passes `CMUX_TUI_STATE_DIR` itself; a shell does not, and on 2026-12-14 a
+/// NIGHTLY's `cmux daemon restart --session cmux-app-nightly` from ssh started
+/// its owner in cmux-tui's default root. The app's next ensure was then refused
+/// `server.different_state` on every try, since that owner's registry was
+/// intact, and the window said the background service was not connected
+/// across five builds until the owner was stopped by hand.
+pub(crate) fn app_owner_state_dir_with(
+    env: impl Fn(&str) -> Option<String>,
+    exe: Option<&Path>,
+    home: &Path,
+    session: &str,
+) -> Option<PathBuf> {
+    if env("CMUX_TUI_STATE_DIR").is_some_and(|dir| !dir.trim().is_empty()) {
+        return None;
+    }
+    let identity = AppIdentity::detect(&env, exe)?;
+    if identity.daemon_session_in(home)? != session {
+        return None;
+    }
+    identity.daemon_state_dir_in(home)
+}
+
+/// [`app_owner_state_dir_with`] for this process (macOS); `None` elsewhere.
+pub(crate) fn app_owner_state_dir(session: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok();
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)?;
+        app_owner_state_dir_with(|key| std::env::var(key).ok(), exe.as_deref(), &home, session)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = session;
+        None
+    }
+}
+
 /// Variables of an app terminal or agent that name that app's daemon, Chief
 /// or acpmux, beside `CMUX_SOCKET_PATH`, `CMUX_BUNDLE_ID` and `CMUX_TAG`:
 /// ignored by a `cmux` bundled in another app (per-build isolation S4).

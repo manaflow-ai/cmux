@@ -488,9 +488,9 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             (client, source, PathBuf::from(&about.home), Some(forward))
         }
     };
-    let ids = if args.all_idle { idle_chats(&src).await? } else { args.sessions.clone() };
+    let ids = if args.all_idle { idle_chats(&src).await? } else { target_ask::own(&args.sessions) };
     if ids.is_empty() {
-        bail!("no chat to move: name one or more, or pass --all-idle");
+        bail!("no chat to move: name one or more, run inside a chat, or pass --all-idle");
     }
     let mut holders = Vec::with_capacity(ids.len());
     for key in &ids {
@@ -1042,7 +1042,7 @@ cd -- "$top" || exit 2
 git rev-parse --verify -q HEAD || { echo "it has no commit to carry" >&2; exit 3; }
 s=$(mktemp -d) || exit 2
 trap 'rm -rf -- "$s"' EXIT
-git bundle create "$s/b" --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
+git bundle create "$s/b" HEAD --branches --tags 2>"$s/err" || { cat -- "$s/err" >&2; exit 3; }
 base64 <"$s/b" | tr -d '\n'
 echo"#;
 
@@ -1052,7 +1052,7 @@ echo"#;
 /// new one beside it (never into anything already there). Prints the chat's folder.
 pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
-case "$branch" in ""|-*) exit 2;; esac
+case "$branch" in -*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
   d=$(mktemp -d "$d.moved.XXXXXX") || exit 1
 else
@@ -1062,9 +1062,9 @@ b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
-git -C "$d" symbolic-ref HEAD "refs/heads/$branch" || exit 1
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
-git -C "$d" reset -q --hard || exit 1
+if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && git -C "$d" reset -q --hard || exit 1
+else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
 if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi

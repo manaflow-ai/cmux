@@ -55,3 +55,34 @@ fn every_offered_verb_has_its_own_help() {
     assert_eq!(verb_help("cloud", "new"), None);
     assert_eq!(verb_help("remote", "no-such-verb"), None);
 }
+
+#[test]
+fn compact_catalog_preserves_help_and_argument_metadata_in_source_order() {
+    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).expect("embedded catalog");
+    let original = doc["actions"].as_array().expect("actions");
+    let projected = catalog();
+    assert_eq!(projected.len(), original.len());
+    assert!(std::ptr::eq(projected, catalog()), "projection is reused");
+    for (row, entry) in original.iter().zip(projected) {
+        assert_eq!(entry.id.as_deref(), row["id"].as_str());
+        assert_eq!(entry.cli_name.as_deref(), row["cli_name"].as_str());
+        assert_eq!(entry.offered, row["cli"] == "offered");
+        assert_eq!(entry.title, row["title"].as_str().unwrap_or_default());
+        assert_eq!(entry.usage_suffix, usage_line("", row));
+        let args: Vec<&str> = row["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|arg| arg["name"].as_str())
+            .collect();
+        let required: Vec<&str> = row["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|arg| arg["required"].as_bool() == Some(true))
+            .filter_map(|arg| arg["name"].as_str())
+            .collect();
+        assert_eq!(entry.arguments.iter().map(String::as_str).collect::<Vec<_>>(), args);
+        assert_eq!(entry.required.iter().map(String::as_str).collect::<Vec<_>>(), required);
+    }
+}

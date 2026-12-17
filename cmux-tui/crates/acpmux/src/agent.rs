@@ -16,6 +16,8 @@ use tokio::process::Child;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 mod attach;
+#[cfg(unix)]
+mod browser_host_probe;
 mod command;
 #[cfg(unix)]
 pub(crate) mod copilot_auth;
@@ -27,6 +29,7 @@ pub(crate) mod foreign_login;
 mod host_recovery;
 mod host_state;
 pub(crate) mod leader_exit;
+mod orphans;
 mod process_end;
 mod requests;
 #[cfg(unix)]
@@ -342,9 +345,8 @@ const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Pending {
     map: HashMap<String, oneshot::Sender<Result<Value, RpcError>>>,
-    /// Answers that arrived with nobody waiting (a replayed answer to a
-    /// request of the previous daemon); `await_response` takes them.
-    orphans: std::collections::VecDeque<(String, Result<Value, RpcError>)>,
+    /// Answers that arrived with nobody waiting (a previous daemon's request); see `orphans.rs`.
+    orphans: orphans::Orphans,
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,

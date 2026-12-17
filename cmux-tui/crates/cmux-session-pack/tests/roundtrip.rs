@@ -150,6 +150,28 @@ fn a_bundle_cannot_allocate_from_untrusted_lengths() {
 }
 
 #[test]
+fn reads_do_not_reserve_manifest_reported_raw_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = b"a short session\n";
+    let file = dir.path().join("log.ndjson");
+    std::fs::write(&file, bytes).unwrap();
+    let store = Store::new(dir.path().join("store"));
+    let (mut manifest, _) = pack(&store, "s", &[file], &Params::default(), false).unwrap();
+    for segment in &mut manifest.segments {
+        segment.raw = u64::MAX;
+    }
+    let pack = Pack::with_manifest(&store, manifest);
+
+    let mut range = Vec::new();
+    pack.write_range(0..pack.manifest.lines, &mut range).unwrap();
+    assert_eq!(range, bytes);
+
+    let mut whole = Vec::new();
+    pack.cat(&mut whole).unwrap();
+    assert_eq!(whole, bytes);
+}
+
+#[test]
 fn a_rewritten_log_is_packed_from_the_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut bytes = log(3000);

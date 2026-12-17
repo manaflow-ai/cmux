@@ -15,11 +15,20 @@ both leave nothing running past the step.
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -46,15 +55,17 @@ def case_arm(text: str, arm: str) -> str | None:
     return body[: end.start()] if end else body
 
 
-def step_text(run: str) -> str:
-    """The step's run block, then the body of each nightly-steps script it calls (only the arm it names)."""
+def step_text(run: str, seen: frozenset[tuple[str, str]] = frozenset()) -> str:
+    """The step's run block, then the body of each nightly-steps script it calls (only the arm it names),
+    and so on down: a step script that runs another one (sign-app-bundle-step.sh joins the Chromium fetch
+    in sign-fetch-published-chromium.sh) hides nothing from the fences."""
     parts = [run]
     for script, arm in STEP_SCRIPT.findall(run):
         path = STEPS_DIR / script
-        if not path.is_file():
+        if (script, arm) in seen or not path.is_file():
             continue
         text = path.read_text()
-        parts.append(case_arm(text, arm) or text if arm else text)
+        parts.append(step_text(case_arm(text, arm) or text if arm else text, seen | {(script, arm)}))
     return "\n".join(parts)
 
 
@@ -94,6 +105,34 @@ def unjoined_at_fences(job: dict) -> list[tuple[int, str, set[str]]]:
 
 
 class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
+    def test_shadow_wait_reaps_a_stalled_client_before_the_next_fence(self):
+        # Run 49525869914 timed out the whole action. Its tracked wait client was still
+        # alive at the pre-Sparkle fence despite the client having a five-second deadline.
+        action = yaml.safe_load((ROOT / ".github/actions/nightly-sign-shadow/action.yml").read_text())
+        compare = next(step["run"] for step in action["runs"]["steps"] if "LIVE_APP" in step.get("env", {}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "signer-shadow.json").write_text('{"id":"fixture"}')
+            client = root / "client"
+            client.write_text("""#!/usr/bin/env python3
+import os, signal, sys, time
+from pathlib import Path
+assert sys.argv[1:5] == ["wait", "fixture", "--deadline", "1s"]
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(os.environ["RUNNER_TEMP"], "pid").write_text(str(os.getpid()))
+time.sleep(5)
+sys.exit(1)
+""")
+            client.chmod(0o755)
+            summary = root / "summary"
+            env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=directory, LIVE_APP=directory,
+                       GITHUB_STEP_SUMMARY=str(summary), CMUX_CI_CLIENT=str(client), DEADLINE="1s")
+            result = subprocess.run(["bash", "-c", compare], cwd=ROOT, env=env, timeout=10,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("not finished", summary.read_text())
+            self.assertTrue(process_gone.died(int((root / "pid").read_text())), "the stalled wait client outlived the step")
+
     def test_no_helper_runs_into_a_stray_process_fence(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         fenced = [name for name, job in jobs.items() if FENCE in str(job.get("steps"))]

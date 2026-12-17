@@ -57,6 +57,7 @@ struct Wanted {
     long_side: u32,
     fps: u32,
     generation: u64,
+    stopped: bool,
 }
 
 #[derive(Default)]
@@ -82,8 +83,13 @@ impl PollingPreview {
     /// Connects it to the engine it was given to (the hub exists only once
     /// the engine does). Frames stop when the engine goes.
     pub fn attach(&self, hub: &Arc<PreviewHub>, frames: Weak<dyn FrameSource>) {
-        let _ = self.shared.hub.set(Arc::downgrade(hub));
-        let _ = self.shared.frames.set(frames);
+        {
+            // Publish attachment under the same mutex as the wait predicate
+            // so the notification cannot race the worker entering its wait.
+            let _wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = self.shared.hub.set(Arc::downgrade(hub));
+            let _ = self.shared.frames.set(frames);
+        }
         self.shared.changed.notify_all();
     }
 
@@ -100,11 +106,35 @@ impl PollingPreview {
     }
 }
 
+impl Drop for PollingPreview {
+    fn drop(&mut self) {
+        {
+            let mut wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+            wanted.stopped = true;
+        }
+        // The worker may be sleeping with no windows and no more stream
+        // updates will arrive. Wake it without joining (the last owner can
+        // be released by the polling thread itself).
+        self.shared.changed.notify_all();
+    }
+}
+
 impl PreviewSource for PollingPreview {
     fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64) {
         {
             let mut wanted = self.shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            *wanted = Wanted { windows: windows.to_vec(), long_side, fps, generation };
+            // Hub changes publish stream requests after releasing the hub's
+            // mutex, so concurrent callers can arrive out of generation order.
+            // Compare serial numbers modulo u64, as the hub wraps its counter.
+            // Reject an older (or half-range ambiguous) request before it can
+            // replace a newer window set, including an empty stop request.
+            if generation.wrapping_sub(wanted.generation) >= (1_u64 << 63) {
+                return;
+            }
+            wanted.windows = windows.to_vec();
+            wanted.long_side = long_side;
+            wanted.fps = fps;
+            wanted.generation = generation;
         }
         self.shared.changed.notify_all();
         if !windows.is_empty() {
@@ -113,25 +143,102 @@ impl PreviewSource for PollingPreview {
     }
 }
 
-fn digest(rgba: &[u8]) -> u64 {
+fn digest(width: u16, height: u16, rgba: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut hasher);
+    height.hash(&mut hasher);
     rgba.hash(&mut hasher);
     hasher.finish()
 }
 
 /// A scaled-down JPEG of `frame`, or None when it cannot be encoded.
 pub fn encode(frame: &RawFrame, long_side: u32) -> Option<(u64, Vec<u8>)> {
-    let (width, height, rgba) = crate::frame::downscale(frame, long_side.max(1));
+    encode_if_changed(frame, long_side, None)
+}
+
+fn encode_if_changed(
+    frame: &RawFrame,
+    long_side: u32,
+    previous: Option<u64>,
+) -> Option<(u64, Vec<u8>)> {
+    encode_with(frame, long_side, previous, |w, h, rgba| {
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, QUALITY)
+            .encode(rgba, w, h, jpeg_encoder::ColorType::Rgba)
+            .ok()?;
+        Some(out)
+    })
+}
+
+// Check the fingerprint before allocating a JPEG or invoking the encoder.
+// Include the dimensions: the same bytes can describe differently sized images.
+fn encode_with(
+    frame: &RawFrame,
+    long_side: u32,
+    previous: Option<u64>,
+    encoder: impl FnOnce(u16, u16, &[u8]) -> Option<Vec<u8>>,
+) -> Option<(u64, Vec<u8>)> {
+    let (width, height, rgba) = crate::frame::downscale_pixels(frame, long_side.max(1));
     let (w, h) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
     if w == 0 || h == 0 {
         return None;
     }
-    let hash = digest(&rgba);
-    let mut out = Vec::new();
-    jpeg_encoder::Encoder::new(&mut out, QUALITY)
-        .encode(&rgba, w, h, jpeg_encoder::ColorType::Rgba)
-        .ok()?;
-    Some((hash, out))
+    let hash = digest(w, h, &rgba);
+    if previous == Some(hash) {
+        return None;
+    }
+    Some((hash, encoder(w, h, &rgba)?))
+}
+
+// Poll a snapshot of the requested window set.
+fn poll_windows(
+    shared: &Shared,
+    hub: &PreviewHub,
+    frames: &dyn FrameSource,
+    windows: &[String],
+    long_side: u32,
+    generation: u64,
+    last: &mut HashMap<String, u64>,
+) {
+    let current =
+        || shared.wanted.lock().unwrap_or_else(PoisonError::into_inner).generation == generation;
+    for window in windows {
+        // A newer stream request supersedes every remaining capture in this pass.
+        if !current() {
+            break;
+        }
+        // A done card's later frames are the person's, never shown: only its close counts.
+        if !hub.running(window) {
+            last.remove(window);
+            if !frames.window_open(window) {
+                hub.window_closed_for_generation(window, generation);
+            }
+            continue;
+        }
+        let capture = frames.preview_capture(window);
+        // Capture itself can block. Avoid scaling or encoding a frame from a
+        // pass that was replaced in the meantime. The hub still validates
+        // the generation on publication.
+        if !current() {
+            break;
+        }
+        match capture {
+            Capture::Frame(frame) => {
+                let Some((hash, jpeg)) =
+                    encode_if_changed(&frame, long_side, last.get(window).copied())
+                else {
+                    continue;
+                };
+                last.insert(window.clone(), hash);
+                hub.frame_for_generation(window, generation, &jpeg);
+            }
+            Capture::Closed => {
+                last.remove(window);
+                hub.window_closed_for_generation(window, generation);
+            }
+            Capture::Skip => {}
+        }
+    }
 }
 
 fn run(shared: &Shared) {
@@ -140,11 +247,15 @@ fn run(shared: &Shared) {
     loop {
         let (windows, long_side, fps, generation) = {
             let mut wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            while wanted.windows.is_empty()
-                || shared.hub.get().is_none()
-                || shared.frames.get().is_none()
+            while !wanted.stopped
+                && (wanted.windows.is_empty()
+                    || shared.hub.get().is_none()
+                    || shared.frames.get().is_none())
             {
                 wanted = shared.changed.wait(wanted).unwrap_or_else(PoisonError::into_inner);
+            }
+            if wanted.stopped {
+                return;
             }
             (wanted.windows.clone(), wanted.long_side, wanted.fps, wanted.generation)
         };
@@ -160,41 +271,17 @@ fn run(shared: &Shared) {
             last.clear();
             last_generation = Some(generation);
         }
-        for window in &windows {
-            // A done card's later frames are the person's, never shown: only its close counts.
-            if !hub.running(window) {
-                last.remove(window);
-                if !frames.window_open(window) {
-                    hub.window_closed_for_generation(window, generation);
-                }
-                continue;
-            }
-            match frames.preview_capture(window) {
-                Capture::Frame(frame) => {
-                    let Some((hash, jpeg)) = encode(&frame, long_side) else { continue };
-                    if last.get(window) == Some(&hash) {
-                        continue;
-                    }
-                    last.insert(window.clone(), hash);
-                    hub.frame_for_generation(window, generation, &jpeg);
-                }
-                Capture::Closed => {
-                    last.remove(window);
-                    hub.window_closed_for_generation(window, generation);
-                }
-                Capture::Skip => {}
-            }
-        }
+        poll_windows(shared, &hub, frames.as_ref(), &windows, long_side, generation, &mut last);
         last.retain(|window, _| windows.contains(window));
         drop((hub, frames));
         let period = Duration::from_millis(1000 / u64::from(fps.clamp(1, POLL_FPS)));
         let wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
         let left = period.saturating_sub(started.elapsed());
-        if !left.is_zero() && wanted.generation == generation {
+        if !wanted.stopped && !left.is_zero() && wanted.generation == generation {
             // A new set wakes it early.
             let _ = shared
                 .changed
-                .wait_timeout_while(wanted, left, |w| w.generation == generation)
+                .wait_timeout_while(wanted, left, |w| !w.stopped && w.generation == generation)
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }

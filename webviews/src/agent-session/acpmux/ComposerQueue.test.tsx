@@ -7,6 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue } from "./ComposerQueue";
+import { PendingSteer } from "./conversation/PendingSteer";
+import { publishSentNow, sentNowState } from "./conversation/pendingSteerModel";
 import { shownText } from "./composerQueueModel";
 import { queuedRowsState } from "./queuedRowsState";
 import type { QueueEdit } from "./model";
@@ -14,6 +16,7 @@ import { queueingOn, setQueueing } from "./queueing";
 import { settleReact } from "../../../test/support/domTeardown";
 import { actTurn, until } from "../../../test/support/until";
 
+const initialSends = sentNowState;
 let dom: JSDOM | undefined;
 let root: Root | undefined;
 const scope = globalThis as Record<string, unknown>;
@@ -60,6 +63,7 @@ afterEach(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   root = undefined;
+  publishSentNow(initialSends);
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReact();
   dom?.window.close();
@@ -103,8 +107,8 @@ async function settle() {
 }
 
 /// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
-/// tooltip's words (undefined when none opened).
-async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+/// tooltip's label and wrapping explanation (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<{ label: string | null; detail: string | null } | undefined> {
   const view = dom!.window;
   await act(async () => {
     for (const type of ["pointerover", "pointerenter", "pointermove"])
@@ -117,9 +121,14 @@ async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
       await new Promise((resolve) => setTimeout(resolve, 0));
   });
   const tip = view.document.querySelector('[role="tooltip"]');
-  // The one tooltip look: the glass label.
+  // The shared glass hover card keeps its label and explanation separate.
   if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
-  return tip?.textContent ?? undefined;
+  return tip
+    ? {
+        label: tip.querySelector(".ui-tooltip-text")?.textContent ?? null,
+        detail: tip.querySelector(".ui-tooltip-detail")?.textContent ?? null,
+      }
+    : undefined;
 }
 
 /** A menu item's label, without the key it names (Edit message's ↩). */
@@ -1559,23 +1568,29 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
   expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
   expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
-  const hint = btn!.querySelector("kbd.ui-key-hint");
-  expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
-  expect(hint?.textContent).toBe("⌘↩");
-  // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
+  expect(btn!.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
+  expect(btn!.querySelector("kbd.ui-key-hint")).toBeNull();
+  expect(btn!.textContent?.trim()).toBe("composer.queueStopAndSend");
+  // The action and what it stops are separate parts of the wrapping hover card.
   expect(btn!.hasAttribute("title")).toBe(false);
-  expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
+  expect(await tooltipOn(btn!)).toEqual({
+    label: "composer.queueStopAndSend",
+    detail: "composer.queueStopAndSendTooltip",
+  });
 
   // The pointer still on it: running subagents are named too.
   await draw({ running: true, canSteer: false, hasRunningSubagents: true });
   const [btnWithSubagents] = actions(container, "p-1");
   expect(btnWithSubagents).toBe(btn);
   expect(btnWithSubagents!.hasAttribute("title")).toBe(false);
-  expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
+  expect(await tooltipOn(btnWithSubagents!)).toEqual({
+    label: "composer.queueStopAndSend",
+    detail: "composer.queueStopAndSendSubagentsTooltip",
+  });
   const menuItems = await openMenu(container, "p-1");
   expect(menuItems[0]).toBe("composer.queueStopAndSend");
   const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
-  expect(stopMenuShortcut?.textContent).toBe("⌘↩");
+  expect(stopMenuShortcut?.textContent).toBe("⌘return");
 
   // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
   // tooltip goes at once, and the button stays the same element.
@@ -1733,6 +1748,11 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(imgRow.querySelector(".cv-user__bubble")?.textContent).toContain(
     "this message should look like a normal message",
   );
+  // Stop & send updates the footer in place. The message and attachment must not remount.
+  const image = imgRow.querySelector(".cv-user__inline-image img");
+  await act(async () => imgRow.querySelector<HTMLButtonElement>('[data-action="steer"]')!.click());
+  expect(target.querySelectorAll('[data-prompt-id="q-img"]')).toHaveLength(1);
+  expect(target.querySelector(".cv-user__inline-image img") === image).toBe(true);
   // Annotation-only queued prompt shows its AnnotationChip and keeps its pending footer.
   const annRow = target.querySelector<HTMLElement>('[data-prompt-id="q-ann"]')!;
   expect(annRow.querySelector(".cv-user .cv-annotation-chip")).not.toBeNull();
@@ -1741,10 +1761,13 @@ test("in-transcript queued prompts render as normal UserBubbles with inline atta
   expect(stopBtn.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
   await act(async () => stopBtn.click());
   await settle();
-  expect(edits).toEqual([["q-ann", { op: "steer" }]]);
+  expect(edits).toEqual([
+    ["q-img", { op: "steer" }],
+    ["q-ann", { op: "steer" }],
+  ]);
 });
 
-test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText includes annotation count", async () => {
+test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and shownText reads as the chip label", async () => {
   const { withAnnotations } = await import("./annotations/annotationModel");
   const annOnly = withAnnotations("", [
     {
@@ -1754,7 +1777,7 @@ test("standalone ComposerQueue shows a visible AnnotationChip (never blank) and 
       source: { messageId: "m-1", startOffset: 0, endOffset: 11 },
     },
   ]);
-  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.count.one");
+  expect(shownText({ id: "q-1", prompt: annOnly }, t)).toBe("annotation.label");
   const container = await render(
     async () => true,
     async () => true,
@@ -1801,6 +1824,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
   expect(calls).toBe(1);
   expect(stopBtn()!.disabled).toBe(true);
   expect(stopBtn()!.dataset.pendingState).toBe("sending");
+  expect(stopBtn()!.textContent).toBe("steerQueue.state.sending");
   expect(stopBtn()!.getAttribute("aria-busy")).toBe("true");
   expect(editBtn()!.disabled).toBe(true);
   expect(delBtn()!.disabled).toBe(true);
@@ -1814,6 +1838,7 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
     resolveEdit!(false);
     await Promise.resolve();
   });
+  expect(calls).toBe(1);
   expect(stopBtn()!.disabled).toBe(false);
   expect(stopBtn()!.dataset.pendingState).toBe("queued");
   expect(editBtn()!.disabled).toBe(false);
@@ -1826,4 +1851,80 @@ test("Stop & send disables immediately while in flight, prevents double-send, an
     await Promise.resolve();
   });
   expect(stopBtn()).toBeNull();
+});
+
+test("Stop & send stays pending across the queue-to-transcript handoff before the reply", async () => {
+  const host = installDom();
+  const id = "q-handoff";
+  const prompt = "Check this too";
+  const edits: QueueEdit[] = [];
+  let finish!: (ok: boolean) => void;
+  const send = (_id: string, edit: QueueEdit) => {
+    edits.push(edit);
+    return new Promise<boolean>((resolve) => (finish = resolve));
+  };
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<ComposerQueue queue={[{ id, prompt }]} chat="c" running canSteer={false} t={t} onChange={send} />);
+  });
+  const [button] = actions(host, id);
+  await act(async () => button!.click());
+  expect(button!.textContent).toBe("steerQueue.state.sending");
+  expect(host.querySelector("[data-prompt-id]")!.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(await openMenu(host, id)).toEqual([]);
+  // The daemon publishes the waiting steer while the original queue edit is still in flight.
+  await act(async () => {
+    root!.render(
+      <PendingSteer
+        row={{ id: "user", kind: "user", at: 1, version: 1, text: prompt, steer: "waiting", steerPromptId: id }}
+        send={send}
+      />,
+    );
+  });
+  const action = host.querySelector<HTMLButtonElement>(".cv-user__send-now")!;
+  expect(action.disabled).toBe(true);
+  expect(action.dataset.pendingState).toBe("sending");
+  await act(async () => action.click());
+  expect(edits).toEqual([{ op: "steer" }]);
+  await act(async () => finish(true));
+  expect(host.querySelector(".cv-user__send-now")).toBeNull();
+});
+
+test("transcript-rendered Stop & send omits the clashing steer arrow and uses unified KeyHint text beside copy/edit/delete", async () => {
+  const container = installDom();
+  const target = dom!.window.document.createElement("div");
+  dom!.window.document.body.appendChild(target);
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={[{ id: "p-tx", prompt: "follow up" }]}
+          chat="c"
+          running={true}
+          canSteer={false}
+          transcriptTarget={target}
+          t={t}
+          onChange={async () => true}
+          onCancelEdit={async () => true}
+          onRemove={async () => true}
+        />,
+      );
+    });
+    const stopBtn = target.querySelector<HTMLButtonElement>(".cv-user__stop-send")!;
+    expect(stopBtn).not.toBeNull();
+    expect(stopBtn.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
+    expect(stopBtn.querySelector("kbd.ui-key-hint")).toBeNull();
+    expect(stopBtn.textContent?.trim()).toBe("composer.queueStopAndSend");
+    const hoverIcons = [...target.querySelectorAll<SVGSVGElement>(".cv-user__queued-hover svg[data-icon]")].map(
+      (svg) => [svg.dataset.icon, svg.getAttribute("width")],
+    );
+    expect(hoverIcons).toEqual([
+      ["action.copy", "16"],
+      ["action.edit", "16"],
+      ["action.delete", "16"],
+    ]);
+  } finally {
+    target.remove();
+  }
 });

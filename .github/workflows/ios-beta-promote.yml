@@ -50,7 +50,7 @@ env:
 
 jobs:
   guard:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Guard (a maintainer promotes the build)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
@@ -60,6 +60,7 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -85,7 +86,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
@@ -179,6 +180,7 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
@@ -204,7 +206,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py

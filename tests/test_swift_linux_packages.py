@@ -239,6 +239,8 @@ def check_mac_fallback_args(failures: list[str]) -> None:
     try:
         (scratch / "scripts/ci").mkdir(parents=True)
         shutil.copy(ROOT / "scripts/ci/timeout.sh", scratch / "scripts/ci/timeout.sh")
+        # The step judges each row with mac_fallback_row.py (passed, failed or no-runner); without it every row reads failed.
+        shutil.copy(ROOT / "scripts/ci/mac_fallback_row.py", scratch / "scripts/ci/mac_fallback_row.py")
         # The fetch writes a client that records its arguments, one JSON line per submission.
         (scratch / "scripts/ci/fleet_client_fetch.py").write_text(
             "import pathlib, sys\n"

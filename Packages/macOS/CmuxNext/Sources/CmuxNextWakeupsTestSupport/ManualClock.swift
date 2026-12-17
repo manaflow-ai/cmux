@@ -48,8 +48,8 @@ public final class ManualClock: Clock, Sendable {
         var sleepers: [Sleeper] = []
         /// Sleeps cancelled before they were registered.
         var cancelled: Set<Int> = []
-        /// `waitForSleeper` calls suspended until a sleeper is registered.
-        var watchers: [Int: CheckedContinuation<Bool, Never>] = [:]
+        /// `waitForSleeper` calls suspended until `count` sleepers are registered.
+        var watchers: [Int: (count: Int, continuation: CheckedContinuation<Bool, Never>)] = [:]
         var nextID = 0
     }
 
@@ -74,8 +74,10 @@ public final class ManualClock: Clock, Sendable {
                     if state.cancelled.remove(id) != nil { return (.failure(CancellationError()), []) }
                     if deadline <= state.now { return (.success(()), []) }
                     state.sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
-                    defer { state.watchers.removeAll() }
-                    return (nil, Array(state.watchers.values))
+                    let asleep = state.sleepers.count
+                    let ready = state.watchers.filter { $0.value.count <= asleep }
+                    for id in ready.keys { state.watchers.removeValue(forKey: id) }
+                    return (nil, ready.values.map(\.continuation))
                 }
                 for watcher in watchers { watcher.resume(returning: true) }
                 if let outcome { continuation.resume(with: outcome) }
@@ -96,47 +98,56 @@ public final class ManualClock: Clock, Sendable {
     public var sleeperCount: Int { state.withLock { $0.sleepers.count } }
 
     /// The deadlines of the tasks asleep on the clock now. With several timers on one clock,
-    /// ``waitForSleeper(within:)`` returns once any of them sleeps; a test that advances past one
-    /// timer's deadline first waits until that deadline is here.
+    /// ``waitForSleeper(count:within:)`` with the default count returns once any of them sleeps; a test that
+    /// advances past one timer's deadline first waits until all of them sleep (`count`).
     public var sleeperDeadlines: [Instant] { state.withLock { $0.sleepers.map(\.deadline) } }
 
     /// Returns once a task is asleep on the clock (at once when one already is).
     ///
     /// Code under test usually reads `now` for its deadline when its own task starts; advancing
     /// before then would move that deadline by the advance. This wait is the signal that the
-    /// deadline is set: the sleep registers and resumes it, with no polling. Its only timer is the
-    /// failure deadline, a ``DemandTimer`` on the wall clock.
+    /// deadline is set: the sleep registers and resumes it, with no polling.
     ///
-    /// - Parameter limit: How long to wait (on the wall clock) before failing the test.
-    /// - Throws: ``NoSleeper`` when no task went to sleep within `limit`; `CancellationError`.
-    public func waitForSleeper(within limit: Duration = .milliseconds(2_500)) async throws {
+    /// By default the wait ends only on that registration (or the test's cancel, as its time limit does): no
+    /// wall-clock guess. A loaded runner can take seconds to reach the sleep, and that is still the code under test
+    /// working (tip Swift suite, 2026-12-13: QuitStepLimiterTests and WakeupsStateMachinesTests failed "no timer went
+    /// to sleep on the manual clock within 2.5 seconds" only under the shard's load).
+    ///
+    /// - Parameters:
+    ///   - count: How many tasks must be asleep at once. With several timers on one clock, one sleeper can be a
+    ///     timer the test is not advancing past (UpdateWhenIdleHoldTests, 2026-12-14: the hold's 600 s bound slept
+    ///     first, the test advanced 1 s before the recheck timer read `now`, and the recheck never fired).
+    ///   - limit: A wall-clock limit, for a test that asks whether a sleep comes at all (`try?`); nil waits
+    ///     for the sleep itself.
+    /// - Throws: ``NoSleeper`` when a `limit` was given and no task went to sleep within it; `CancellationError`.
+    public func waitForSleeper(count: Int = 1, within limit: Duration? = nil) async throws {
         let id = state.withLock { state in state.nextID += 1; return state.nextID }
         // A private ledger: the test's failure deadline is not an app wakeup.
         let deadline = DemandTimer(owner: "ManualClock.waitForSleeper", ledger: WakeupLedger())
         let arrived = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 let ready: Bool? = state.withLock { state in
-                    if !state.sleepers.isEmpty { return true }
+                    if state.sleepers.count >= count { return true }
                     if state.cancelled.remove(id) != nil { return false }
-                    state.watchers[id] = continuation
+                    state.watchers[id] = (count, continuation)
                     return nil
                 }
                 if let ready { return continuation.resume(returning: ready) }
-                deadline.schedule(after: limit) { [self] in self.resolveWatcher(id, arrived: false) }
+                if let limit { deadline.schedule(after: limit) { [self] in self.resolveWatcher(id, arrived: false) } }
             }
         } onCancel: {
             resolveWatcher(id, arrived: false, cancelling: true)
         }
         deadline.cancel()
         try Task.checkCancellation()
-        if !arrived { throw NoSleeper(limit: limit) }
+        if !arrived, let limit { throw NoSleeper(limit: limit) }
     }
 
     /// Resumes the `waitForSleeper` call `id` with `arrived` when it still waits; a cancellation
     /// that comes before it registered is kept so the registration returns at once.
     private func resolveWatcher(_ id: Int, arrived: Bool, cancelling: Bool = false) {
         let watcher: CheckedContinuation<Bool, Never>? = state.withLock { state in
-            if let watcher = state.watchers.removeValue(forKey: id) { return watcher }
+            if let watcher = state.watchers.removeValue(forKey: id) { return watcher.continuation }
             if cancelling { state.cancelled.insert(id) }
             return nil
         }

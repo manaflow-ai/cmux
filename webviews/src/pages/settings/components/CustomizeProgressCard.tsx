@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { DismissButton } from "../../../ui/DismissButton";
-import { useSettingsRouter, useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { CHECKLIST_DONE_KEY, CHECKLIST_ENABLED_KEY, checklistFacts, toggledDone } from "../customizeProgress";
 import { Icon } from "../icons";
 import type { Checklist, ChecklistStep } from "../ops";
@@ -39,11 +39,17 @@ const SHOWN = 5;
 export function CustomizeProgressCard() {
   const store = useStore();
   const router = useSettingsRouter();
-  const state = useSettingsState();
+  const { asked, enabledValue, doneValue } = useSettingsSelector(
+    (state) => ({
+      asked: `${state.revision} ${checklistFacts(state).join(" ")}`,
+      enabledValue: state.rows.get(CHECKLIST_ENABLED_KEY)?.value,
+      doneValue: state.rows.get(CHECKLIST_DONE_KEY)?.value,
+    }),
+    shallowEqual,
+  );
   const queryClient = useQueryClient();
   const query = useQuery(checklistQuery(store));
   // A settings change or a connection the page learns of re-asks; the last answer stays drawn meanwhile.
-  const asked = `${state.revision} ${checklistFacts(state).join(" ")}`;
   const last = useRef(asked);
   useEffect(() => {
     if (last.current === asked) return;
@@ -52,11 +58,10 @@ export function CustomizeProgressCard() {
   }, [asked, queryClient]);
   const checklist = query.data ?? null;
   // No CLI in this build, or the person dismissed it: nothing to draw.
-  if (!checklist || state.rows.get(CHECKLIST_ENABLED_KEY)?.value === false) return null;
+  if (!checklist || enabledValue === false) return null;
   const actions: ProgressActions = {
     onOpen: (route) => void router.history.push(route),
-    onCheck: (id, done) =>
-      void store.set(CHECKLIST_DONE_KEY, toggledDone(state.rows.get(CHECKLIST_DONE_KEY)?.value, id, done)),
+    onCheck: (id, done) => void store.set(CHECKLIST_DONE_KEY, toggledDone(doneValue, id, done)),
     onDismiss: () => void store.set(CHECKLIST_ENABLED_KEY, false),
   };
   return <CustomizeProgressView checklist={checklist} layout="card" actions={actions} />;

@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "./model";
 import { ComposerPickers } from "./ComposerPickers";
+import { sessionEntry } from "./sessionList";
 import { rememberStartMode, resetStartModesForTests } from "./startMode";
 import { settleReact } from "../../../test/support/domTeardown";
 
@@ -124,10 +125,13 @@ function snap(
 /// The access chip's text after each snapshot ("-": no chip).
 async function chipFrames(snapshots: AcpmuxSnapshot[]): Promise<string[]> {
   const container = installDom();
-  rememberStartMode(snapshots[0]!.summary!.harness!, FOLDER, {
-    modeId: "bypassPermissions",
-    name: "Bypass permissions",
-  });
+  const harness = snapshots[0]?.summary?.harness;
+  if (harness) {
+    rememberStartMode(harness, FOLDER, {
+      modeId: "bypassPermissions",
+      name: "Bypass permissions",
+    });
+  }
   root = createRoot(container);
   const frames: string[] = [];
   for (const snapshot of snapshots) {
@@ -156,6 +160,44 @@ test("a new Claude chat keeps Bypass permissions while its session attaches befo
     "Bypass permissions",
     "Bypass permissions",
     "Bypass permissions",
+  ]);
+});
+
+test("a remote Codex chat names its own listed mode until live mode details arrive", async () => {
+  const attached = snap({ id: "codex", family: "codex" }, "s1");
+  const other = sessionEntry({ sessionId: "s2", harness: "codex", peer: "peer-mac", currentModeId: "agent" });
+  const selected = sessionEntry({
+    sessionId: "s1",
+    harness: "codex",
+    peer: "peer-mac",
+    currentModeId: "agent-full-access",
+  });
+  const opening: AcpmuxSnapshot = {
+    ...attached,
+    origin: "peer",
+    sessions: [other, { ...selected, currentModeId: undefined }],
+    summary: undefined,
+  };
+  const listed: AcpmuxSnapshot = { ...opening, sessions: [other, selected] };
+  const connected: AcpmuxSnapshot = { ...listed, summary: { ...attached.summary!, turnCount: 1 } };
+  const live: AcpmuxSnapshot = {
+    ...connected,
+    summary: {
+      ...connected.summary!,
+      modes: {
+        currentModeId: "agent",
+        availableModes: [
+          { id: "agent", name: "Ask for approval" },
+          { id: "agent-full-access", name: "Full access" },
+        ],
+      },
+    },
+  };
+  expect(await chipFrames([opening, listed, connected, live])).toEqual([
+    "Mode",
+    "Full access",
+    "Full access",
+    "Ask for approval",
   ]);
 });
 

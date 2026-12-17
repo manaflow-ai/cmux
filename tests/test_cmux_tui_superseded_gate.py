@@ -108,13 +108,15 @@ class SupersededGateTest(unittest.TestCase):
         all_jobs = jobs()
         gate, preflight = all_jobs["push-gate"], all_jobs["tree-preflight"]
         # The one Linux label (scripts/ci/one_linux_label.py), never GitHub-hosted for an own-branch push (its
-        # queue waited hours on 2026-11-18).
+        # queue waited hours on 2026-11-18). The gate's own CI_LINUX_SPLIT label comes first when it is set
+        # (cmux#79936, 2026-12-10: the busiest Linux jobs read a per-job split label), then the overflow switch.
         self.assertEqual(gate["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
                          "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-tui-artifacts/push-gate'] || "
+                         "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertNotIn("environment", gate, "the gate must hold no secret")
         self.assertEqual(gate.get("continue-on-error"), "true", "a failed gate must not fail the run")
         mine, theirs = step(gate, "stale"), step(preflight, "stale")
@@ -158,9 +160,7 @@ class SupersededGateTest(unittest.TestCase):
     def test_an_unasked_branch_push_takes_no_runner(self) -> None:
         all_jobs = jobs()
         gate, preflight = all_jobs["push-gate"]["if"], all_jobs["tree-preflight"]["if"]
-        # The overlay job, while the workflow has one; a job that lays ci-stable itself takes no extra runner.
-        overlay = all_jobs["ci-infra-overlay"]["with"]["enabled"] if "ci-infra-overlay" in all_jobs else None
-        conditions = tuple(c for c in (overlay, gate, preflight) if c is not None)
+        conditions = (gate, preflight)
         for ref in ("refs/heads/lane/fix-thing", "refs/heads/ios/x", "refs/heads/scratch/probe", "refs/heads/leo/y"):
             with self.subTest(ref=ref):
                 for condition in conditions:
@@ -177,31 +177,17 @@ class SupersededGateTest(unittest.TestCase):
                     "refs/heads/release-next", "refs/heads/next-batch/42", "refs/heads/rc/0.70",
                     "refs/heads/feat-cmux-next-cloud-dev-stack"):
             with self.subTest(ref=ref):
-                if overlay is not None:
-                    self.assertTrue(evaluate(overlay, context("push", ref)))
                 self.assertTrue(evaluate(preflight, context("push", ref)))
-        if overlay is not None:
-            self.assertFalse(evaluate(overlay, context("push", "refs/heads/cmux-tui-pin-abc", attempt=2)))
-            self.assertTrue(evaluate(overlay, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         self.assertTrue(evaluate(preflight, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         # A stale answer from the gate still stops the preflight.
         self.assertFalse(evaluate(preflight, context("push", "refs/heads/lane/x", attempt=2,
                                                      **{"needs.push-gate.outputs.stale": "true"})))
 
-    def test_the_disabled_overlay_skips_both_fetch_jobs(self) -> None:
-        overlay_yaml = WORKFLOW.with_name("ci-infra-overlay.yml").read_text(encoding="utf-8")
-        fetch_jobs = yaml.load(overlay_yaml, Loader=yaml.BaseLoader)["jobs"]
-        for name, event in (("fetch", "push"), ("fetch-public", "pull_request")):
-            with self.subTest(name=name):
-                condition = fetch_jobs[name]["if"]
-                self.assertFalse(evaluate(condition, {"github.event_name": event, "inputs.enabled": False}))
-                self.assertTrue(evaluate(condition, {"github.event_name": event, "inputs.enabled": True}))
-
     def test_no_other_job_starts_before_preflight(self) -> None:
         for name, job in jobs().items():
             # The overlay must be ready for the gate. keep-feat-channel can advance the channel to an
             # earlier run's tested tree while this run's publisher builds.
-            if name in ("ci-infra-overlay", "push-gate", "tree-preflight", "reject-untrusted-pin-ref",
+            if name in ("push-gate", "tree-preflight", "reject-untrusted-pin-ref",
                         "keep-feat-channel"):
                 continue
             with self.subTest(job=name):

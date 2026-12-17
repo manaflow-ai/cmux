@@ -23,7 +23,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One `agy usage --json` with `cli`'s program and env: its `usageLimits`, null when agy names
 /// no window. An agy that cannot start, fails or does not answer in time is an error.
-pub(super) async fn read(cli: &Cli, home: &Path) -> Result<Value, RpcError> {
+pub(super) async fn read(
+    cli: &Cli,
+    home: &Path,
+    account_home: Option<&Path>,
+) -> Result<Value, RpcError> {
     let mut cmd = tokio::process::Command::new(&cli.program);
     cmd.args(&cli.globals)
         .args(["usage", "--json"])
@@ -31,6 +35,19 @@ pub(super) async fn read(cli: &Cli, home: &Path) -> Result<Value, RpcError> {
         .current_dir(home)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
+    // `agy usage` has no `--gemini-dir` flag, reads `$HOME/.gemini`, and prefers the person's
+    // keychain: it runs in the account's private home (agent_login/antigravity_home.rs).
+    if let Some(dir) = account_home {
+        let dir = dir.to_owned();
+        let private = tokio::task::spawn_blocking(move || {
+            crate::agent_login::antigravity_home::private_home(&dir)
+        })
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))?
+        .map_err(|e| RpcError::internal(format!("Antigravity usage: account home: {e}")))?;
+        let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
+        cmd.env("HOME", private).env(name, value);
+    }
     let out = tokio::time::timeout(READ_TIMEOUT, cmd.output())
         .await
         .map_err(|_| RpcError::internal("Antigravity usage: agy did not answer in time"))?

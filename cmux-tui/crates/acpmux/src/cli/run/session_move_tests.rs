@@ -441,13 +441,15 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         assert_eq!(outcome.preflight.dirty, Some(true));
         assert!(!outcome.moved);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted work");
+        assert_eq!(outcome.error.is_some(), expected.is_some());
         if detached {
-            assert!(outcome.error.unwrap().contains("detached HEAD"));
-        } else {
-            assert_eq!(outcome.error.is_some(), expected.is_some());
+            assert!(
+                outcome.cwd.is_some(),
+                "detached checkout dry run should plan a target snapshot checkout"
+            );
         }
         server.await.unwrap();
-        if expected.is_none() && !detached {
+        if expected.is_none() {
             target_server.await.expect("the planned dry run asked the target");
         } else {
             // Refused before a plan: the target was never reached.
@@ -1438,3 +1440,6 @@ fn every_push_a_move_makes_for_the_chat_names_its_lane() {
     let lanes: Vec<&str> = lanes.lines().map(|l| l.split('|').next().unwrap_or("")).collect();
     assert_eq!(lanes.iter().filter(|l| **l == "lane-12").count(), 3, "{lanes:?}");
 }
+
+#[path = "session_move_roundtrip_tests.rs"]
+mod roundtrip_tests;

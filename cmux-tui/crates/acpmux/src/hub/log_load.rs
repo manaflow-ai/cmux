@@ -42,11 +42,11 @@ impl Hub {
     /// [`Self::catch_up`] for a log load, whose strict scans read the log next: its read back
     /// makes copies they take (`Store::scan_back_checked`), so a load reads the segment being
     /// written once, not once for the read back and again for each strict scan.
-    pub(super) fn catch_up_for_load(&self, session: &Session) {
+    pub(super) fn catch_up_for_load(&self, session: &Session) -> bool {
         #[cfg(test)]
         catch_up_note(&NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, true);
+        self.catch_up_locked_until(session, true, || self.shutting_down())
     }
 
     /// The logs of the chats whose agent host still runs, before adoption reattaches them.
@@ -268,7 +268,9 @@ impl Hub {
             // crash-allow: debug-build test seam; the test asks for this panic, like a corrupt log
             panic!("ACPMUX_TEST_PANIC_IN_LOAD_LOGS");
         }
-        self.catch_up_for_load(session);
+        if !self.catch_up_for_load(session) || self.shutting_down() {
+            return;
+        }
         if !session.caught_up.load(Ordering::SeqCst) {
             // What an earlier run kept on disk did not read (`take_back_kept`): nothing recovers
             // or rebuilds its queue without it (review of #37284 at 23e76b07, F2). The log stays
@@ -283,6 +285,9 @@ impl Hub {
         // for a journal restore reads the whole log: its recovery runs later, on the records the
         // restore puts back.
         let point = if recover { self.read_restore_point(session) } else { None };
+        if self.shutting_down() {
+            return;
+        }
         let read_to = self.settled_seq(session);
         let epoch = match self.restore_ownership_epoch_after(session, point.as_ref()) {
             Ok(epoch) => Some(epoch),
@@ -302,9 +307,15 @@ impl Hub {
         let hosted =
             self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).hosted.contains(&session.id);
         let quiet = self.recover_log(session, None, point.as_ref());
+        if self.shutting_down() {
+            return;
+        }
         // Read here, off the first prompt's start (`seed_prompt_stops`). Records kept apart from
         // the journal are left to that prompt's read, which reads them too.
         if !Self::keeps_unstored(session) {
+            if self.shutting_down() {
+                return;
+            }
             self.seed_prompt_stops(
                 session,
                 point.as_ref().map_or(0, |p| p.seq),
@@ -322,6 +333,9 @@ impl Hub {
             && self.settled_seq(session) == read_to
             && !Self::keeps_unstored(session)
         {
+            if self.shutting_down() {
+                return;
+            }
             self.save_restore_point(
                 session,
                 super::restore_point::RestorePoint {
@@ -335,9 +349,9 @@ impl Hub {
             );
         }
         loaded.done();
-        // Its inbox, read now in the background, apart from the log load: a god chat's inbox
-        // history is read once, and never ahead of its first prompt (`Session::inbox`).
+        // Warm live chats' inboxes in the background; closed chats stay lazy (`Session::inbox`).
         if session.hub_ref.get().is_some()
+            && session.status() != SessionStatus::Closed
             && !session.inbox_loaded.load(Ordering::Acquire)
             && tokio::runtime::Handle::try_current().is_ok()
         {
@@ -422,6 +436,9 @@ impl Hub {
         // A closed chat's is read too, only to know it ended with none: its restore point then
         // lets the next start skip its log, and a chat reopened later has no turn behind the point.
         let open = self.open_turn(session, after);
+        if self.shutting_down() {
+            return None;
+        }
         let continued = match &open {
             Some(Some(turn))
                 if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
@@ -432,6 +449,9 @@ impl Hub {
         };
         // A subagent retry the restart dropped, hosted or not (`subagent_retry.rs`).
         self.settle_subagent_retries(session);
+        if self.shutting_down() {
+            return None;
+        }
         let carry = if let Some(from_copy) = from_copy {
             self.restore_queue(session);
             self.replace_queue(session, Vec::new(), from_copy);
@@ -445,6 +465,9 @@ impl Hub {
             }
             self.restore_queue_after(session, None, point.map(|p| (p.seq, &p.queue)))
         };
+        if self.shutting_down() {
+            return None;
+        }
         // A change of the queue made meanwhile is rebuilt in (`settle_queue_changes`).
         self.settle_queue_changes(session, from_copy.unwrap_or(&Default::default()));
         // A copy's first start runs none of what waited (`clone_boot.rs`).
@@ -719,9 +742,14 @@ impl Hub {
         // The turns (by id) a `user_message` with a hidden context went into: the prompt that
         // started one is logged before its `turn_started`, a steer after it.
         let mut hidden_turns: std::collections::HashSet<String> = Default::default();
+        let mut cancelled = false;
         let kinds = ["turn_started", "turn_result", "user_message"];
         self.store
             .scan_kinds_after(&session.id, after, &kinds, &mut |e: EventRecord| {
+                if self.shutting_down() {
+                    cancelled = true;
+                    return false;
+                }
                 match e.kind.as_str() {
                     "turn_started" => {
                         open = Some((
@@ -742,6 +770,9 @@ impl Hub {
                 true
             })
             .ok()?;
+        if cancelled || self.shutting_down() {
+            return None;
+        }
         Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
             let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));
             OpenTurn { seq, turn_id, prompt_id, trigger, hidden }
