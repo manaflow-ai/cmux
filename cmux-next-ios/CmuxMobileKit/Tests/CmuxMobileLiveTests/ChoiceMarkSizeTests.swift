@@ -21,7 +21,7 @@ import UIKit
     /// The Feed's release question at the default size and at AX5: the mark grows and the label's width shrinks
     /// by as much, so the two never overlap.
     @Test func theFeedCardsMarkFollowsTheTextSize() throws {
-        let item = try #require(FeedStore.mockItems(now: Date()).first { $0.id == "feed-q-release" })
+        let item = try #require(FeedStore.mockItems(now: Date()).first { $0.id == "f-question" })
         func options(_ category: UIContentSizeCategory) throws -> [FeedRowLayout.OptionRow] {
             let key = FeedRowKey(item: item, state: FeedRowState(), width: 393, textSize: category.rawValue)
             let layout = FeedRowLayout.make(key, styles: NativeTextStyles(category: category), scale: 3)
