@@ -21,6 +21,11 @@ use cmux_migrate::{Plan, Step};
 use serde_json::{Value, json};
 
 use super::cloud_start_chat::{Ran, Runner, SelfRunner, shell_quote, step_result};
+
+/// `cmux import`: from another cmux install on this Mac (moving between
+/// builds is a migration too; kept here so `cli.rs` stays in its budget).
+#[path = "install_import.rs"]
+mod install_import;
 use super::{GlobalArgs, OutputMode};
 
 pub(super) const USAGE: &str = "\
@@ -105,6 +110,9 @@ const HEADLESS_BOUND: Duration = Duration::from_secs(1800);
 
 /// `Some(exit code)` when `args` is `migrate …`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = install_import::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, command_args) = super::parse_globals(args).ok()?;
     let [migrate, rest @ ..] = command_args.as_slice() else { return None };
     if migrate != "migrate" {

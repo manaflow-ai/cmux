@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind};
+use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, NIGHTLY_BUNDLE_ID};
 use serde::Serialize;
 
 use crate::plan::Category;
@@ -233,6 +233,19 @@ impl Install {
 /// cmux NEXT's own shipped bundle.
 pub const NEXT_BUNDLE_ID: &str = "com.cmuxterm.app.nightly.cmux-next";
 
+/// The release build's bundle id: NIGHTLY's without its channel, the prefix
+/// every cmux bundle id starts with (`BuildIdentity`'s kinds).
+pub fn release_bundle_id() -> &'static str {
+    NIGHTLY_BUNDLE_ID.strip_suffix(".nightly").unwrap_or(NIGHTLY_BUNDLE_ID)
+}
+
+/// Whether `bundle_id` is a cmux build's: the release id or one below it.
+pub fn is_cmux_bundle(bundle_id: &str) -> bool {
+    let release = release_bundle_id();
+    bundle_id == release
+        || bundle_id.strip_prefix(release).is_some_and(|rest| rest.starts_with('.'))
+}
+
 fn default_name(build: &BuildIdentity) -> String {
     let tag = build.tag().map(|tag| format!(" {tag}")).unwrap_or_default();
     match build.kind() {
@@ -294,7 +307,7 @@ pub fn read_bundle(app: &Path) -> Option<(String, Option<String>)> {
     let info = plist::Value::from_file(app.join("Contents").join("Info.plist")).ok()?;
     let dictionary = info.as_dictionary()?;
     let bundle_id = dictionary.get("CFBundleIdentifier")?.as_string()?.to_owned();
-    if bundle_id != "com.cmuxterm.app" && !bundle_id.starts_with("com.cmuxterm.app.") {
+    if !is_cmux_bundle(&bundle_id) {
         return None;
     }
     let tag = dictionary
@@ -342,10 +355,7 @@ pub fn detect(env: &Env, this: Option<&BuildIdentity>) -> Vec<Install> {
     if let Ok(entries) = std::fs::read_dir(env.next_support().join("builds")) {
         for entry in entries.flatten() {
             let key = entry.file_name().to_string_lossy().into_owned();
-            if key.contains("--")
-                || !key.starts_with("com.cmuxterm.app")
-                || found.contains_key(&key)
-            {
+            if key.contains("--") || !is_cmux_bundle(&key) || found.contains_key(&key) {
                 continue;
             }
             if !entry.path().join("config").is_dir() {
@@ -358,10 +368,13 @@ pub fn detect(env: &Env, this: Option<&BuildIdentity>) -> Vec<Install> {
         }
     }
     // The shipped channels that keep shared roots, even without an app.
-    for bundle_id in
-        ["com.cmuxterm.app", "com.cmuxterm.app.nightly", NEXT_BUNDLE_ID, "com.cmuxterm.app.rc"]
-    {
-        let build = BuildIdentity::new(Some(bundle_id), None);
+    for bundle_id in [
+        release_bundle_id().to_owned(),
+        NIGHTLY_BUNDLE_ID.into(),
+        NEXT_BUNDLE_ID.into(),
+        format!("{}.rc", release_bundle_id()),
+    ] {
+        let build = BuildIdentity::new(Some(&bundle_id), None);
         if !found.contains_key(build.key()) {
             let install = Install::new(build, None, env);
             if install.has.iter().any(|category| category.is_per_build()) {

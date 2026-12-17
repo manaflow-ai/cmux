@@ -15,10 +15,10 @@ use cmux_install_import::plan::{self, Action, Category, Plan, Step};
 use cmux_install_import::{apply, ghostty, install, ledger, settings, workspaces};
 use serde_json::{Value, json};
 
-use super::cloud_start_chat::{Ran, Runner, SelfRunner};
-use super::{GlobalArgs, OutputMode};
+use crate::cli::cloud_start_chat::{Ran, Runner, SelfRunner};
+use crate::cli::{GlobalArgs, OutputMode};
 
-pub(super) const USAGE: &str = "\
+pub(in crate::cli) const USAGE: &str = "\
 usage: cmux import [list] [--all] [--json]
        cmux import --from INSTALL [--only CATEGORY,...] [--json]
        cmux import --from INSTALL --apply [--replace --yes] [--only CATEGORY,...] [--json]
@@ -48,8 +48,8 @@ automations (come over turned off). Secrets and keys are never copied.
 ";
 
 /// `Some(exit code)` when `args` is `import …`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command_args) = super::parse_globals(args).ok()?;
+pub(in crate::cli) fn run_if_requested(args: &[String]) -> Option<i32> {
+    let (global, command_args) = crate::cli::parse_globals(args).ok()?;
     let [verb, rest @ ..] = command_args.as_slice() else { return None };
     if verb != "import" {
         return None;
@@ -67,7 +67,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let parsed = match parse(&words) {
         Ok(parsed) => parsed,
         Err(message) => {
-            return Some(super::app::failure(
+            return Some(crate::cli::app::failure(
                 "usage.invalid",
                 &format!("cmux: {message}\n{USAGE}"),
                 output,
@@ -77,7 +77,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let env = |key: &str| std::env::var(key).ok().filter(|value| !value.trim().is_empty());
     let Some(user_home) = env("HOME").map(PathBuf::from) else {
-        return Some(super::app::failure("import.failed", "cmux: HOME is not set", output, 1));
+        return Some(crate::cli::app::failure("import.failed", "cmux: HOME is not set", output, 1));
     };
     let context = Context {
         env: install::Env::new(&user_home),
@@ -88,7 +88,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(match execute(&context, &parsed, output, &mut runner) {
         Ok(code) => code,
         Err(message) => {
-            super::app::failure("import.failed", &format!("cmux: {message}"), output, 1)
+            crate::cli::app::failure("import.failed", &format!("cmux: {message}"), output, 1)
         }
     })
 }
@@ -531,8 +531,8 @@ fn run_step(step: &Step, runner: &mut dyn Runner) -> Result<Option<String>, Stri
 /// (`optchat-chief memory import-from chief:<home> write`), which backs the
 /// database up first, drops secrets and brings only what is new.
 fn chief_memory(from: &Path, to: &Path) -> Result<(), String> {
-    let brain =
-        super::chief::brain_binary().ok_or("optchat-chief is not installed beside this cmux")?;
+    let brain = crate::cli::chief::brain_binary()
+        .ok_or("optchat-chief is not installed beside this cmux")?;
     let mut command = cmux_process::Command::new(brain);
     command
         .arg("memory")
