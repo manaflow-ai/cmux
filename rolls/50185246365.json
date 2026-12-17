@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50185246365",
+  "recorded_at": "2026-12-17T23:49:49Z",
+  "reason": "cmux-tui 59f7793f28eb changes the image's cmux-tui (pinned 110e658dfacb)",
+  "dry_run": false,
+  "cmux_tui": "59f7793f28eb35d6e0c3c03fe804424c41c37e3e",
+  "fixes": [
+    {
+      "sha": "59f7793f28eb35d6e0c3c03fe804424c41c37e3e",
+      "mergedAt": "2026-12-17T14:56:10-08:00",
+      "subject": "cmux-config: carry classic notification and link-opener choices; drop three classic mappings (#86305)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T23:49:49Z",
+    "snapshot_id": "sh-9f902dd5234f4c2a88d8c12b419aeb64",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50185246365): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "880b7c66d576a06e0256f4bff4077dcdd0598d82",
+    "image": "cloud-native-auto-59f7793f-50185246365-1",
+    "revision": "ci-50185246365-1",
+    "at": "2026-12-17T23:49:49Z"
+  },
+  "rolled_back": false
+}
