@@ -1482,9 +1482,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // The rows on screen now, top first, and how far each was from its new place on screen.
         var after: [(id: String, cell: UICollectionViewCell, delta: CGFloat?)] = []
         var grew: [String: CGFloat] = [:]
+        // On screen now: laid out inside the list's bounds, its cell shown. UIKit can still list a
+        // row the apply moved off screen among its visible items, with its cell, and hide that
+        // cell a pass later: a slide on it was cut off mid-way and the row was gone from one frame
+        // to the next. Such a row leaves by a copy, as any other row that leaves the screen.
+        let screen = collectionView.bounds
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath),
-                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
+                  !cell.isHidden, frame.intersects(screen) else { continue }
             after.append((id, cell, before[id].map { $0 - (frame.minY - offsetAfter) }))
             if let was = heightBefore[id], abs(was - frame.height) > 0.5 { grew[id] = was - frame.height }
         }
