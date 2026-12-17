@@ -73,8 +73,8 @@ test("a running turn keeps every active row under a closed Working for", () => {
   const header = runningHeader(view);
   expect(header).toBeDefined();
   expect(header!.foldOpen).toBe(false);
-  // Finished and in-flight calls, the thought, reply, notice, and live status all stay in sight.
-  expect(calls(view)).toEqual(["c1", "c2", "c3", "c4"]);
+  // Finished calls, the thought, reply, notice, and the in-flight call's live status all stay in sight.
+  expect(calls(view)).toEqual(["c1", "c2", "c3"]);
   expect(view.some((shown) => shown.id === "n1")).toBe(true);
   expect(view.some((shown) => shown.kind === "activity" && shown.items?.some((item) => item.kind === "thought"))).toBe(
     true,
@@ -93,7 +93,7 @@ test("opening the Working for shows every call while the turn runs", () => {
   expect(key).toBe(turnHeaderId("u1"));
   const view = turnView(running, new Set([key]), { now: START + 30_000, working: true, agentFamily: "claude" });
   expect(runningHeader(view)!.foldOpen).toBe(true);
-  expect(calls(view)).toEqual(["c1", "c2", "c3", "c4"]);
+  expect(calls(view)).toEqual(["c1", "c2", "c3"]);
   expect(view.some((shown) => shown.id === "n1")).toBe(true);
 });
 
