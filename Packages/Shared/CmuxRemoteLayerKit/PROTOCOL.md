@@ -708,6 +708,10 @@ screenshot shows what arrived. It has a text field (input methods work), a butto
 menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
 from the text field when you press Return in it, and at no other time: cmux rolls a tab's title each time it changes.
 
+Its "cmux" row shows the access to cmux the person gave it (see [Using cmux from a helper](#using-cmux-from-a-helper)).
+"List Workspaces" runs `cmux workspace list` through `helper.cmux.run` and logs the first lines, or the refusal as
+`code: message`.
+
 It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
 the other controls:
 
