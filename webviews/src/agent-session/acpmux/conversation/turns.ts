@@ -4337,14 +4337,14 @@ function shapeLiveRows(
   // The Codex-style live line names the call in flight; a command still running in an earlier run
   // (a parallel `cp`) leaves its run for the line too.
   const named = last ? lineCall(drawn, last) : undefined;
-  // Consecutive calls form a run; every commentary paragraph ends it. The default `folded` draws like
-  // `line`, the one live line, under a closed "Working for" that opens it (#50987); `open` keeps each
-  // finished call on its own line, `runs` folds each finished run into a closed line, `line` hides
-  // finished runs (liveTurnWork.experiment.ts). A reader who opened the "Working for" (`workOpen`,
-  // the fold key its "Worked for" will have) sees every call. Only `folded` has the toggle.
+  // Consecutive calls form a run; every commentary paragraph ends it. The default `folded` keeps all
+  // active-turn rows open under a closed "Working for"; `open` keeps each finished call on its own
+  // line, `runs` folds each finished run into a closed line, and `line` hides finished runs
+  // (liveTurnWork.experiment.ts). A reader who opened the "Working for" (`workOpen`, the fold key its
+  // "Worked for" will have) sees every call. Only `folded` has the toggle.
   const picked = experimentArm(liveTurnWork);
   const folds = picked === "folded";
-  const chosen = folds ? (workOpen ? "open" : "line") : picked;
+  const chosen = folds ? "open" : picked;
   // The status ticks on this computer's clock, from the live turn's start moved onto it. A resumed
   // turn can still open with an older prompt, so the prompt's time (`user.at`) is only the fallback.
   // A notice that set the agent going again after it had replied (a background task's end, another
