@@ -11,6 +11,7 @@ import os, pathlib, re, stat, subprocess, tarfile, tempfile, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
+RESULT = ROOT / "scripts/ci/cmux-next-steps/crash-result.sh"
 
 
 def run(mode, tmp, launchctl_ok=True):
@@ -115,19 +116,30 @@ class GateRunnerTests(unittest.TestCase):
 
     def test_a_push_the_gate_is_kept_off_is_no_red(self):
         job = job_text("crash-ends-app")
-        self.assertIn(f"OFF_PUSH: ${{{{ ({OFF_PUSH}) && !({FORK_PR}) }}}}", job)
-        step = job[job.index("- name: Read the crash gate result"):]
-        script = step[step.index("run: |\n") + len("run: |\n"):]
-        lines = []
-        for line in script.splitlines():
-            if line and not line.startswith(" " * 10):
-                break  # the block scalar ends at the next less-indented line
-            lines.append(line[10:])
-        script = "\n".join(lines)
+        self.assertIn("run: bash scripts/ci/cmux-next-steps/crash-result.sh", job)
+        script = RESULT.read_text()
         for off, code in (("false", 0), ("true", 1)):
             env = dict(os.environ, OUTCOME="", COMPILE="success", OFF_PUSH=off)
             done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+
+    def test_result_script_computes_the_push_gate_from_the_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def run_result(event, name="pull_request", full_ci="1"):
+                path = pathlib.Path(directory) / "event.json"
+                path.write_text(__import__("json").dumps(event))
+                env = dict(os.environ, OUTCOME="", COMPILE="success", GITHUB_EVENT_PATH=str(path),
+                           GITHUB_EVENT_NAME=name, GITHUB_REPOSITORY="manaflow-ai/cmux", FULL_CI=full_ci)
+                return subprocess.run(["bash", str(RESULT)], env=env, capture_output=True, text=True, timeout=30)
+
+            regular = {"action": "synchronize", "pull_request": {"base": {"ref": "feat-cmux-next"},
+                       "head": {"repo": {"full_name": "manaflow-ai/cmux"}}, "labels": []}}
+            ready = {**regular, "action": "labeled", "label": {"name": "ready-to-land"}}
+            fork = {"action": "synchronize", "pull_request": {"base": {"ref": "feat-cmux-next"},
+                   "head": {"repo": {"full_name": "other/cmux"}}, "labels": []}}
+            self.assertEqual(run_result(regular).returncode, 0)
+            self.assertEqual(run_result(ready).returncode, 1)
+            self.assertEqual(run_result(fork).returncode, 0)
 
     def test_the_compile_only_packs(self):
         text = WORKFLOW.read_text()

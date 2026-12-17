@@ -6565,10 +6565,9 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-      id-token: write  # the fleet store signs the run-scoped app handoff by OIDC; no store key here
+      id-token: write
     steps:
-      - name: Check out the crash gate
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           sparse-checkout: "scripts/ci\nscripts/cmux-next\n.github/actions/ci-infra-lay\n.github/actions/r2-artifact"
@@ -6580,7 +6579,6 @@ jobs:
         with:
           name: ${{ needs.cmux-scheme-compile.outputs.crash_app }}
           path: ${{ runner.temp }}/crash-gate
-      # Why: note-77
       - name: Crash ends the app
         id: crash-gate
         if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
@@ -6600,32 +6598,9 @@ jobs:
         env:
           OUTCOME: ${{ steps.crash-gate.outcome }}
           COMPILE: ${{ needs.cmux-scheme-compile.result }}
-          OFF_PUSH: ${{ (github.event_name != 'pull_request' || github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' || contains(github.event.pull_request.labels.*.name, 'ready-to-land') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
-        run: |
-          superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verbatim (tests/test_needs_verdict.py)
-            local what=$1 head bound=()
-            [[ "${GITHUB_EVENT_NAME:-}" == push && -n "${GITHUB_SHA:-}" && -n "${GITHUB_REF:-}" ]] || return 1
-            if command -v timeout >/dev/null; then bound=(timeout 20); fi  # a Mac runner may have none
-            head="$(${bound[@]+"${bound[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
-              "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}.git" "$GITHUB_REF" 2>/dev/null \
-              | awk 'NR==1{print $1}')" || head=""
-            [[ -n "$head" && "$head" != "$GITHUB_SHA" ]] || return 1
-            echo "::notice title=$what: superseded::not judged at $GITHUB_SHA: a newer push ($head) replaced its waiting job, and that push's run carries the verdict"
-          }
-          case "$OUTCOME" in
-            success) echo "crash gate: every deliberate crash ended the app in time" ;;
-            failure) echo "::error::crash gate: red; the cause (a crash froze the app, no app to test, or infra/display: no console) is in step Crash ends the app above"; exit 1 ;;
-            *)
-              if [[ "$COMPILE" == success && "$OFF_PUSH" == false ]]; then
-                echo "crash gate: not run on this push: a display suite runs after the merge, on full-ci and on ready-to-land (RFD 0013)"; exit 0
-              fi
-              if [[ "$COMPILE" == success ]]; then
-                echo "::error::crash gate: the scheme compile succeeded but the gate step did not run (outcome '${OUTCOME:-none}'; the compile's Pack/Hand the app steps say why)"; exit 1
-              fi
-              if [[ $COMPILE == cancelled ]] && superseded_push "crash gate"; then exit 0; fi
-              [[ $COMPILE == failure ]] || { echo "::error::no verdict: crash gate: compile ${COMPILE:-none}"; exit 3; }
-              echo "crash gate: not run, the scheme compile ended $COMPILE before it" ;;
-          esac
+          FULL_CI: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
+        run: bash scripts/ci/cmux-next-steps/crash-result.sh
+
   # Why: 2026-11-24-crash-ends-app-1.md, note-80
 
   # Why: note-352

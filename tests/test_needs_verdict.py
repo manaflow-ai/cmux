@@ -261,7 +261,7 @@ class Copies(unittest.TestCase):
         python_head = nv.PYTHON_RULE.splitlines()[0]
         seen = 0
         for workflow, job, st in summary_steps():
-            body = st.get("run") or ""
+            body = nv.expand_run_references(st.get("run") or "")
             for head, rule in ((shell_head, nv.SHELL_RULE), (python_head, nv.PYTHON_RULE)):
                 if head in body:
                     seen += 1
@@ -278,7 +278,7 @@ class Copies(unittest.TestCase):
             if (workflow, job) in NOT_MERGE_GATES:
                 listed.add((workflow, job))
                 continue
-            body = st.get("run") or ""
+            body = nv.expand_run_references(st.get("run") or "")
             with self.subTest(workflow=workflow, job=job, step=st.get("name")):
                 if (workflow, job) in MARKER_STEPS:
                     marked.add((workflow, job))
@@ -523,7 +523,7 @@ class Superseded(unittest.TestCase):
         for workflow, jobs in workflow_inventory(WORKFLOWS).items():
             for job_id, job in jobs.items():
                 for st in job.get("steps") or []:
-                    body = st.get("run") or ""
+                    body = nv.expand_run_references(st.get("run") or "")
                     if SUPERSEDED_CALL.search(body):
                         carrying.add((workflow, job_id, st.get("name")))
                         with self.subTest(job=job_id):
