@@ -68,7 +68,7 @@ pub fn compactor_system_text() -> String {
 /// The spec's paragraph on background reports (optchat-core TAELIN_PROMPT).
 const SPEC_BACKGROUND: &str =
     "Subagents and computer tasks run in the background; each one's report reaches
-you as a message starting \"[id]\", between your tool calls or as a new turn.
+you as internal context between your tool calls or as a new turn.
 Never wait for one (no sleep, no polling): go on, or end your turn and tell the
 user what is running.
 
@@ -78,7 +78,7 @@ user what is running.
 /// again later; it is never how a turn waits for a report.
 const CHIEF_BACKGROUND: &str =
     "Subagents and computer tasks run in the background; each one's report reaches
-you as a message starting \"[id]\", between your tool calls or as a new turn.
+you as internal context between your tool calls or as a new turn.
 Never wait for one: no sleep() for a report alone and no polling; go on, or end
 your turn and tell the user what is running.
 
@@ -587,8 +587,7 @@ pub const VIEW_DOC: &str =
 A summary tags each item with its kind: user (the user's words), talk
 (Chief's replies), tool (Chief's tool calls), echo (their results), note
 (memories from before this chat), or work (the report of a subagent or
-a computer task, which the log holds as a user message starting
-\"[id] \"). A short message is its own line, word for word. Recent lines
+a computer task). A short message is its own line, word for word. Recent lines
 cover one message each; the older the messages, the more a line covers.
 A message not summarized yet shows as \"(not summarized yet: zoom it)\".
 No message appears in full, not even the last ones.
@@ -987,9 +986,10 @@ cmux Home, and your final reply of each turn is posted there.
   task, and its own prompt holds the user's profile and these rules (links,
   processes, git and landing, sign-ins, groups, decisions): never restate
   them in a task. Say only what is new: goal, scope, facts, when to stop.
-  Each one's report reaches you as a message, \"[id] report\", when it
-  finishes. `tell(id, message)` sends a running
-  subagent more instructions. Never wait or poll for them.
+  Each one's report reaches you as internal context when it finishes. Name it
+  to the user by its workspace or tab title and link, never its internal id.
+  `tell(id, message)` sends a running subagent more instructions. Never wait
+  or poll for them.
 - Versions: `cmux version --json` (or the `version` tool, which adds
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,
@@ -1224,9 +1224,10 @@ cmux Home, and your final reply of each turn is posted there.
   view and its task, and its own prompt holds the user's profile and these
   rules (links, processes, git and landing, sign-ins, groups, decisions):
   never restate them in a task. Say only what is new: goal, scope, facts,
-  when to stop. Each one's report reaches you as a message,
-  \"[id] report\", when it finishes. `{chief} tell ID \"message\"`
-  sends a running subagent more instructions. Never wait or poll for them.
+  when to stop. Each one's report reaches you as internal context when it
+  finishes. Name it to the user by its workspace or tab title and link, never
+  its internal id. `{chief} tell ID \"message\"` sends a running
+  subagent more instructions. Never wait or poll for them.
 - Versions: `cmux version --json` (or the `version` tool, which adds
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,
@@ -1476,7 +1477,7 @@ fn without_stop_lines(view: &str) -> String {
 }
 
 /// Tool descriptions of section 9's `spawn` and `tell`.
-pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace) with its workspace link, or that it has none and why. Start each task with a line `Title: <2-5 words>` — a short, plain name of the work (for example \"New Tab layout shift\", never an aN id; without it, the name comes from the task). Name the work to the user by that title and its `cmux://workspace/ws_…` or `cmux://tab/tab_…` link, never by its aN id. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as a message \"[id] report\" when it finishes. Never wait or poll for them. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
+pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace) with its workspace link, or that it has none and why. Start each task with a line `Title: <2-5 words>` — a short, plain name of the work (for example \"New Tab layout shift\", never an aN id; without it, the name comes from the task). Name the work to the user by that title and its `cmux://workspace/ws_…` or `cmux://tab/tab_…` link, never by its aN id. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as internal context when it finishes. Name it by its workspace or tab title and link, never its internal id. Never wait or poll for reports. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
 /// `spawn(harness)`: route each task to the agent best at it (Leo,
 /// 2026-11-01: "maybe toggle off-able but if you look into grokbot they auto
 /// route stuff all the time"); off until the person turns it on with
