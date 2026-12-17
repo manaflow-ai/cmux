@@ -29,7 +29,10 @@ enum TerminalHostActionRoute {
         case .toggleSplitZoom:
             return Route(id: "toggleSplitZoom")
         case .newTab:
-            return Route(id: "newSurface")
+            // Cmd-T's own action, so the kind is the one resolver's (`tabs::new_tab_kind`, `tabs.newTabTemplate`): a Cmd-T
+            // Ghostty took (its default `cmd+t`, a key replayed into a terminal shown cold) opened a plain terminal where
+            // the strip's + opened the New Tab page.
+            return Route(id: "newTab.default")
         case .closeTab(let mode):
             return Route(id: closeTab(mode))
         case .gotoTab(let target):
