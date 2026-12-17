@@ -123,10 +123,12 @@ def publish(client, args, deleted: frozenset = frozenset()) -> None:
     if args.prerelease is not None:
         fields["prerelease"] = args.prerelease == "true"
     # GitHub refuses make_latest on a prerelease or a draft, so settle the
-    # prerelease flag and the metadata first, then publish.
+    # prerelease flag and the metadata first, then publish. Every PATCH on a
+    # draft must repeat tag_name: omitting it causes GitHub to reset the
+    # release's tag_name to untagged-<hash>, publishing an untagged release.
     if fields:
-        patch(client, args.release_id, fields)
-    final: dict = {"draft": False}
+        patch(client, args.release_id, {"tag_name": args.tag, **fields})
+    final: dict = {"tag_name": args.tag, "draft": False}
     if args.make_latest is not None:
         final["make_latest"] = args.make_latest
     patch(client, args.release_id, final)
@@ -204,7 +206,13 @@ def adopt(client, args) -> None:
         args = argparse.Namespace(**{**vars(args), "generate_notes": False})
     # Notes go onto the draft before anything is deleted, so a failure cannot lose them.
     if carried:
-        patch(client, args.release_id, carried)
+        # Repeat tag_name when no published duplicate currently holds it so
+        # GitHub does not reset the draft to untagged-<hash>. When duplicates
+        # still hold the tag, omit tag_name until after they are deleted and
+        # track the returned tag_name so the restore step below always runs.
+        carried_fields = {"tag_name": args.tag, **carried} if (not empty and current == args.tag) else carried
+        patched = patch(client, args.release_id, carried_fields)
+        current = (patched.get("tag_name") or "") if isinstance(patched, dict) else ""
     for release_id in empty:
         try:
             client.request("DELETE", f"{client.api_url}/repos/{client.repo}/releases/{release_id}")

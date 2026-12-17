@@ -108,11 +108,14 @@ class Handoff(unittest.TestCase):
         if method == "PATCH":
             self.assertTrue(url.endswith("/releases/19"))
             fields = json.loads(body)
-            self.assertTrue(fields.keys() <= {"prerelease", "draft", "make_latest"})
-            if not self.release["draft"]:
-                self.assertEqual(fields, {"make_latest": "true"})
+            self.assertTrue(fields.keys() <= {"tag_name", "prerelease", "draft", "make_latest"})
+            was_draft = bool(self.release["draft"])
+            if not was_draft:
+                self.assertEqual(fields, {"tag_name": self.c["tag"], "make_latest": "true"})
             self.writes.append(fields)
             self.release.update(fields)
+            if was_draft and "tag_name" not in fields:
+                self.release["tag_name"] = "untagged-deadbeef"
             if fields.get("make_latest") == "true":
                 self.latest.update(self.release)
         return self.release
@@ -296,8 +299,11 @@ class Handoff(unittest.TestCase):
         self.lanes(["arm64", "x86_64", "universal"])
         report = self.promote()
         self.assertCountEqual(self.writes[:3], p.feeds.NAMES)
-        self.assertEqual(self.writes[3:], [{"prerelease": False}, {"draft": False, "make_latest": "false"},
-                                          {"make_latest": "true"}])
+        self.assertEqual(self.writes[3:], [
+            {"tag_name": "v2.0.1", "prerelease": False},
+            {"tag_name": "v2.0.1", "draft": False, "make_latest": "false"},
+            {"tag_name": "v2.0.1", "make_latest": "true"},
+        ])
         self.assertEqual(report["reused"], len(p.COMMON)+3)
         self.assertEqual(report["feeds_written"], 3)
         self.assertEqual(report["fallback_packages"], [])
@@ -565,8 +571,11 @@ class Handoff(unittest.TestCase):
         self.assertEqual(handoff["tag"], self.c["tag"])
         self.assertFalse(p.missing_assets(self.files, handoff["assets"]))
         self.assertCountEqual(self.writes[:-3], remaining)
-        self.assertEqual(self.writes[-3:], [{"prerelease": False}, {"draft": False, "make_latest": "false"},
-                                           {"make_latest": "true"}])
+        self.assertEqual(self.writes[-3:], [
+            {"tag_name": "v2.0.1", "prerelease": False},
+            {"tag_name": "v2.0.1", "draft": False, "make_latest": "false"},
+            {"tag_name": "v2.0.1", "make_latest": "true"},
+        ])
         self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
         self.publish.assert_called_once()
 
