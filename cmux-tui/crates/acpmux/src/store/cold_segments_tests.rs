@@ -251,7 +251,8 @@ fn results_back(store: &LocalStore) -> (Vec<u64>, u64) {
 fn a_read_back_for_indexed_kinds_reads_cold_segments_copies_not_their_chunks() {
     let (_home, sessions, store) = chat_with_turns(1500);
     let want: Vec<u64> = (1..=1500).rev().filter(|s| s % 50 == 0).collect();
-    // The first indexed read makes the copies before the segments go cold.
+    // These segments are below COPY_AFTER. A forward scan makes their copies before the move.
+    store.scan_kinds(ID, &["turn_result"], &mut |_| true).unwrap();
     assert_eq!(results_back(&store).0, want);
     let moved = move_all(&store);
     assert!(moved > 3, "{moved} segments went cold");
@@ -1297,6 +1298,8 @@ fn a_settle_compresses_the_plain_copies_an_older_store_left_for_cold_segments() 
     let (_home, sessions, store) = chat_of_prompts(1600);
     let want: Vec<EventRecord> =
         (1..=1600).map(prompt_record).filter(|r| r.kind == "user_message").collect();
+    // Give the move plain copies to carry, as an older store would have.
+    assert_eq!(prompts_forward(&store), want);
     super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(true));
     let moved = move_all(&store);
     super::kind_index::COLD_COPIES_PLAIN.with(|p| p.set(false));

@@ -1144,9 +1144,7 @@ fn an_indexed_read_back_makes_the_copies_a_chat_that_ran_on_lacks() {
     store.flush().unwrap();
     let segments = store.segments("c").unwrap();
     assert!(segments.len() >= 4, "{} segments", segments.len());
-    // The appends copied each segment they filled (`store/segment_writer.rs`); a chat written
-    // before that has none.
-    std::fs::remove_dir_all(root.join("c").join(DIR)).unwrap();
+    assert!(!root.join("c").join(DIR).exists(), "rotation wrote copies");
     let log_bytes: u64 = segments.iter().map(|(_, p)| std::fs::metadata(p).unwrap().len()).sum();
 
     let page = |store: &LocalStore| {
@@ -1392,9 +1390,8 @@ fn a_copy_carried_to_a_copied_segment_is_read_and_one_of_other_bytes_is_not() {
 }
 
 /// A chat written but never scanned (a new or seeded chat, one moved in) does not write kind
-/// copies at rotation. Its first strict scan makes copies saying all their lines read, so a first
-/// start's transfer authority reads the copies and the open segment, not the history (a seeded
-/// 1 GB chat read 1.18 GB at its first start).
+/// copies at rotation. Its first strict scan reads the history once and makes checked copies.
+/// The next strict scan can use them even after the store reopens.
 #[test]
 fn a_chat_never_scanned_makes_copies_on_its_first_strict_scan() {
     let root = root();
@@ -1414,18 +1411,25 @@ fn a_chat_never_scanned_makes_copies_on_its_first_strict_scan() {
     let expected: Vec<EventRecord> =
         log.iter().filter(|r| kinds.contains(&r.kind.as_str())).cloned().collect();
     let log_bytes: u64 = segments.iter().map(|(_, p)| std::fs::metadata(p).unwrap().len()).sum();
-    let before = read_bytes();
-    let mut got = Vec::new();
-    store
-        .scan_kinds_strict("c", &kinds, &mut |r| {
-            got.push(r);
-            true
-        })
-        .unwrap();
-    let read = read_bytes() - before;
-    assert_eq!(got, expected);
+    let scan = |store: &LocalStore| {
+        let before = read_bytes();
+        let mut got = Vec::new();
+        store
+            .scan_kinds_strict("c", &kinds, &mut |r| {
+                got.push(r);
+                true
+            })
+            .unwrap();
+        let read = read_bytes() - before;
+        assert_eq!(got, expected);
+        read
+    };
+    let first = scan(&store);
+    let reopened = LocalStore::new(root.clone(), 4096).unwrap();
+    let read = scan(&reopened);
     if cfg!(target_os = "linux") {
-        assert!(read * 2 < log_bytes, "the first strict scan read {read} of {log_bytes} bytes");
+        assert!(first < log_bytes * 2, "the first scan read {first} of {log_bytes} bytes");
+        assert!(read * 2 < log_bytes, "the indexed scan read {read} of {log_bytes} bytes");
     }
     let _ = std::fs::remove_dir_all(&root);
 }
