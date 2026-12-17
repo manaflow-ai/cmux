@@ -39,7 +39,7 @@ const SSRC: u32 = 7;
 /// keyframe (`cmux_rd_engine`: `TAIL_PROBES` + 1 times `TAIL_PROBE_US`).
 const HOST_TAIL_KEYFRAME_US: u64 = 1_000_000;
 /// How long hostd's bridge holds one ack while the lane says `congested`.
-const BRIDGE_HOLD_MAX_US: u64 = u64::MAX;
+const BRIDGE_HOLD_MAX_US: u64 = ACK_HOLD_MAX_US;
 
 /// One direction of the link: a rate, a delay and a tail-drop queue counted
 /// in packets (dummynet's `queue 100`).

@@ -10,7 +10,7 @@
 //! (`cmux-rd-core`). Its target and in-flight window drive the Mac's
 //! encoder and frame skipping.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -25,7 +25,9 @@ use webrtc::rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack;
 use webrtc::rtp::header::Header;
 use webrtc::rtp::packet::Packet;
 
-use super::{MediaCarrier, OutgoingFrame, RTP_PAYLOAD_MTU, RtcpPackets, SenderState, h264, twcc};
+use super::{
+    KeyframeStats, MediaCarrier, OutgoingFrame, RTP_PAYLOAD_MTU, RtcpPackets, SenderState, h264, twcc,
+};
 
 /// Shortest time between two keyframe requests passed to the source.
 pub const MIN_KEYFRAME_INTERVAL_US: u64 = 250_000;
@@ -54,7 +56,21 @@ const BUDGET_FLOOR_BYTES: f64 = 16.0 * 1024.0;
 /// A frame that would leave the lane this much time of the target in debt is
 /// refused (the next frame it takes is a keyframe). The source is told to skip
 /// frames long before (`congested`); this bounds a source that does not.
+///
+/// A keyframe is taken whenever the lane is not in debt, whatever it costs,
+/// and at a low target it alone costs more than this (190 KB at 1 Mbit/s).
+/// The frames behind it are judged by what they add: refused for the
+/// keyframe's debt, the stream could only start again at another keyframe,
+/// which costs the same (pair check M4 on B8, run 6: 50 s of keyframes only,
+/// one every 1.5 s, nothing lost).
 const BUDGET_MAX_DEBT_US: u64 = 1_000_000;
+/// How long the source may be kept from its next frame by a held ack while
+/// the lane says `congested` (hostd's `TrackBridge`). The rd host answers a
+/// frame that stays unacked for a second with a keyframe (its tail probe:
+/// three resends 250 ms apart, then an IDR), the largest frame there is, on
+/// a lane that is still paying for the last one; under a second the hold is
+/// what it is meant to be, the page's damage coalescing at the source.
+pub const ACK_HOLD_MAX_US: u64 = 800_000;
 /// A keyframe asked for again before the last one could arrive and be decoded
 /// is another keyframe on a path that is already behind: two feedback delays
 /// between requests passed to the source, at most this long.
@@ -112,6 +128,21 @@ const CAP_CLEAR_LOSS: f64 = 0.05;
 const CAP_CLEAR_US: u64 = 2_000_000;
 const CAP_CLEAR_MAX_US: u64 = 16_000_000;
 const CAP_PROBE: f64 = 1.25;
+/// The proven ceiling. The controller reads queues: a page that uses less
+/// than the path carries builds none, so on a 1.5 Mbit/s link the controller
+/// forgot the capacity it had measured and probed on to its bound for a quiet
+/// screen, twice what arrives plus 2 Mbit/s (pair check M4 on B8: 4.1 to 4.9
+/// Mbit/s, not congested, with 1.0 to 1.3 Mbit/s arriving), and the page's
+/// next large frame went out at three times the link. Once a path has shown
+/// that it is slow (the controller cut the target, or the delivery cap came
+/// down), the lane's target is at most [`PROVEN_HEADROOM`] times what the path
+/// has been shown to carry: the most that arrived in one window of the last
+/// [`PROVEN_WINDOW_US`], or the capacity the controller last measured at a
+/// queue, whichever is more, and never under the start rate. A stream that
+/// fills the headroom on a path that carries it raises the ceiling window by
+/// window; a path that never showed a limit (a LAN) has no ceiling.
+const PROVEN_HEADROOM: f64 = 1.2;
+const PROVEN_WINDOW_US: u64 = 10_000_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SenderConfig {
@@ -229,10 +260,22 @@ pub struct SenderCore {
     /// [`PACE_FACTOR`]), their bytes, and the bytes that may leave now
     /// (negative: the last packet took more than there was), as of
     /// `pace_at_us`.
-    paced: VecDeque<Packet>,
+    paced: VecDeque<(Packet, bool)>,
     paced_bytes: u64,
     pace_tokens: f64,
     pace_at_us: u64,
+    /// What the last keyframe left the lane in debt, until that is paid.
+    keyframe_debt: f64,
+    /// Keyframe counters for the source's log, and the transport sequence
+    /// numbers of the newest keyframe's packets no feedback reported yet.
+    keyframes: KeyframeStats,
+    keyframe_unreported: HashSet<u16>,
+    /// The path showed that it is slow (see [`PROVEN_HEADROOM`]); what
+    /// arrived per delivery window, newest last; and the capacity the
+    /// controller last measured.
+    slow_path: bool,
+    proven: VecDeque<(u64, u64)>,
+    measured_capacity_bps: u64,
 }
 
 impl SenderCore {
@@ -284,13 +327,43 @@ impl SenderCore {
             paced_bytes: 0,
             pace_tokens: (PACE_BURST_PACKETS * RTP_PAYLOAD_MTU) as f64,
             pace_at_us: 0,
+            keyframe_debt: 0.0,
+            keyframes: KeyframeStats::default(),
+            keyframe_unreported: HashSet::new(),
+            slow_path: false,
+            proven: VecDeque::new(),
+            measured_capacity_bps: 0,
         }
     }
 
     /// What the lane sends at: the controller's target, under the delivery
-    /// cap while one holds.
+    /// cap while one holds and under the proven ceiling on a slow path.
     fn target_bps(&self) -> u64 {
-        self.cap_bps.map_or(self.cc.target_bps(), |cap| cap.min(self.cc.target_bps()))
+        let target = self.cap_bps.map_or(self.cc.target_bps(), |cap| cap.min(self.cc.target_bps()));
+        self.proven_ceiling_bps().map_or(target, |ceiling| ceiling.min(target))
+    }
+
+    /// See [`PROVEN_HEADROOM`].
+    fn proven_ceiling_bps(&self) -> Option<u64> {
+        if !self.slow_path {
+            return None;
+        }
+        let arrived = self.proven.iter().map(|&(_, bps)| bps).max()?;
+        let proven = arrived.max(self.measured_capacity_bps);
+        Some(((PROVEN_HEADROOM * proven as f64) as u64).max(self.config.cc.start_bps))
+    }
+
+    /// One delivery window's rate, for the proven ceiling.
+    fn on_proven(&mut self, delivered_bps: f64, now_us: u64) {
+        self.proven.push_back((now_us, delivered_bps as u64));
+        while self.proven.len() > 1
+            && self.proven.front().is_some_and(|&(at, _)| now_us.saturating_sub(at) > PROVEN_WINDOW_US)
+        {
+            self.proven.pop_front();
+        }
+        if let Some(capacity) = self.cc.capacity_bps() {
+            self.measured_capacity_bps = capacity;
+        }
     }
 
     fn drop_cap(&mut self) {
@@ -339,6 +412,7 @@ impl SenderCore {
         }
         let loss = self.cap_loss_sum / f64::from(self.cap_loss_samples);
         let delivered_bps = self.cap_arrived as f64 * self.packet_bytes * 8e6 / elapsed as f64;
+        self.on_proven(delivered_bps, now_us);
         self.cap_window_us = Some(now_us);
         self.cap_arrived = 0;
         self.cap_loss_sum = 0.0;
@@ -369,6 +443,7 @@ impl SenderCore {
                 self.cap_clear_need_us = (2 * self.cap_clear_need_us).min(CAP_CLEAR_MAX_US);
             }
             self.cap_bps = Some(cap);
+            self.slow_path = true;
             self.cap_clear_since_us = None;
             // A full queue's delay is not the path's.
             self.forget_cap_delay();
@@ -424,7 +499,12 @@ impl SenderCore {
         self.cc_hold_until_us = 0;
         self.cc.on_path_changed(PathKind::DirectWan);
         self.drop_cap();
+        // What the old path carried says nothing of the new one.
+        self.slow_path = false;
+        self.proven.clear();
+        self.measured_capacity_bps = 0;
         // What the old path was owed is not the new path's debt.
+        self.keyframe_debt = 0.0;
         self.credit = self.config.window_floor_bytes as f64;
         self.credit_at_us = now_us;
         // The phone asks too; whichever is first wins the interval.
@@ -454,6 +534,7 @@ impl SenderCore {
             return false;
         }
         self.last_keyframe_us = Some(now_us);
+        self.keyframes.asked += 1;
         // While frames are refused the request repeats until a keyframe goes.
         self.keyframe_wanted = self.awaiting_keyframe;
         true
@@ -466,33 +547,53 @@ impl SenderCore {
         let target = self.target_bps() as f64;
         let bank = (target * BUDGET_BANK_US as f64 / 8e6).max(BUDGET_FLOOR_BYTES);
         // Credit above the bank (the start's) is spent, not refilled.
+        let earned = target * elapsed as f64 / 8e6;
         if self.credit < bank {
-            self.credit = (self.credit + target * elapsed as f64 / 8e6).min(bank);
+            self.credit = (self.credit + earned).min(bank);
         }
+        // The keyframe's debt is paid first: what is left of the debt is what
+        // the frames behind it added.
+        self.keyframe_debt = if self.credit >= 0.0 { 0.0 } else { (self.keyframe_debt - earned).max(0.0) };
     }
 
     /// The RTP packets of one frame, stamped and recorded as sent at `now_us`.
     ///
     /// Empty when the lane refused the frame: it would leave the lane more
-    /// than [`BUDGET_MAX_DEBT_US`] of its target in debt, it is a keyframe
-    /// while the lane is in debt, or an earlier frame was refused and this
-    /// one is not the keyframe that starts the stream again. The lane asks
-    /// the source for that keyframe itself ([`Self::take_keyframe`]).
+    /// than [`BUDGET_MAX_DEBT_US`] of its target in debt on top of what the
+    /// last keyframe left, it is a keyframe while the lane is in debt, or an
+    /// earlier frame was refused and this one is not the keyframe that starts
+    /// the stream again. The lane asks the source for that keyframe itself
+    /// ([`Self::take_keyframe`]).
     pub fn frame(&mut self, frame: &OutgoingFrame, now_us: u64) -> Vec<Packet> {
         self.refill(now_us);
         let keyframe = h264::is_keyframe(&frame.access_unit);
         let max_debt = self.target_bps() as f64 * BUDGET_MAX_DEBT_US as f64 / 8e6;
         let after = self.credit - frame.access_unit.len() as f64;
-        let refused = if keyframe { self.credit < 0.0 } else { self.awaiting_keyframe || after < -max_debt };
+        let refused = if keyframe {
+            self.credit < 0.0
+        } else {
+            self.awaiting_keyframe || after < -(max_debt + self.keyframe_debt)
+        };
         if refused {
             self.awaiting_keyframe = true;
             self.keyframe_wanted = true;
             self.frames_refused += 1;
+            self.keyframes.refused += u64::from(keyframe);
             return Vec::new();
         }
         if keyframe {
             self.awaiting_keyframe = false;
             self.keyframe_wanted = false;
+            // The one before it never arrived whole, as far as feedback said.
+            self.keyframes.incomplete += u64::from(!self.keyframe_unreported.is_empty());
+            self.keyframe_unreported.clear();
+            // Its packets that have not left yet are no longer this keyframe's.
+            for (_, of_keyframe) in &mut self.paced {
+                *of_keyframe = false;
+            }
+            self.keyframes.sent += 1;
+            self.keyframes.last_bytes = frame.access_unit.len() as u64;
+            self.keyframes.max_bytes = self.keyframes.max_bytes.max(self.keyframes.last_bytes);
         }
         let timestamp = super::rtp_timestamp(frame.capture_us);
         let payloads = self.packetizer.payloads(&frame.access_unit, self.payload_mtu);
@@ -516,7 +617,10 @@ impl SenderCore {
             let bytes = wire_bytes(&packet);
             self.credit -= bytes as f64;
             self.paced_bytes += bytes;
-            self.paced.push_back(packet);
+            self.paced.push_back((packet, keyframe));
+        }
+        if keyframe {
+            self.keyframe_debt = (-self.credit).max(0.0);
         }
         self.take_due(now_us)
     }
@@ -535,12 +639,15 @@ impl SenderCore {
         self.pace_tokens = (self.pace_tokens + pace_bps * elapsed as f64 / 8e6).min(burst);
         let mut due = Vec::new();
         while self.pace_tokens >= 0.0
-            && let Some(mut packet) = self.paced.pop_front()
+            && let Some((mut packet, of_keyframe)) = self.paced.pop_front()
         {
             let bytes = wire_bytes(&packet);
             self.pace_tokens -= bytes as f64;
             self.paced_bytes = self.paced_bytes.saturating_sub(bytes);
             self.seq_offset = packet.header.sequence_number.wrapping_sub(self.twcc_seq);
+            if of_keyframe {
+                self.keyframe_unreported.insert(self.twcc_seq);
+            }
             self.record(&mut packet, now_us);
             self.packets_sent += 1;
             due.push(packet);
@@ -654,6 +761,7 @@ impl SenderCore {
                 }
             }
             if let Some(arrival) = result.arrival_us {
+                self.keyframe_unreported.remove(&result.seq);
                 arrivals.push(Arrival { transport_seq: result.seq, arrival_us: arrival as u32 });
             }
         }
@@ -672,6 +780,7 @@ impl SenderCore {
             let before = self.cc.target_bps();
             self.cc.on_feedback(&arrivals, loss, now_us);
             if self.cc.target_bps() < before {
+                self.slow_path = true;
                 let hold = (self.feedback_delay_us + CC_HOLD_MARGIN_US).clamp(CC_HOLD_MIN_US, CC_HOLD_MAX_US);
                 self.cc_hold_until_us = now_us + hold;
             }
@@ -702,6 +811,7 @@ impl SenderCore {
             packets_sent: self.packets_sent,
             nacks_received: self.nacks_received,
             frames_refused: self.frames_refused,
+            keyframes: self.keyframes,
             feedback_wait_us: self.unanswered_since_us.map_or(0, |since| self.now_us.saturating_sub(since)),
         }
     }

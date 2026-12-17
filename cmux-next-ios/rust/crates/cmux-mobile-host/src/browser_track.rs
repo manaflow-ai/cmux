@@ -20,6 +20,8 @@
 //!   lane's in-flight window is full. Then the ack waits, the host's frame
 //!   gate holds, and the page's damage coalesces into the next frame: a
 //!   congested path skips frames at the source instead of queueing them.
+//!   One ack waits at most `ACK_HOLD_MAX_US`: the host takes a frame that
+//!   stays unacked for a second for lost and answers with a keyframe.
 //! - Keyframes: the phone's PLI (or FIR) becomes `need_recovery`, which the
 //!   host answers with an IDR. It is asked again until a keyframe is on the
 //!   track: the host refuses one that comes too soon after its last forced
@@ -28,6 +30,7 @@
 
 use std::collections::VecDeque;
 
+use cmux_mobile_link::media::sender::ACK_HOLD_MAX_US;
 use cmux_rd_core::reassembly::{CompleteFrame, Reassembler};
 use cmux_rd_proto::{
     Arrival, DatagramHeader, DatagramKind, Feedback, HEADER_LEN, MAX_ARRIVALS, STREAM_DATAGRAM,
@@ -56,6 +59,9 @@ pub struct TrackBridge {
     released: u32,
     /// The newest frame acknowledged to the host.
     acked: u32,
+    /// When the newest frame came off the host (the host's tail probe counts
+    /// from its newest frame).
+    released_us: u64,
     /// A keyframe is wanted on the track; asked for until one is there.
     recovery: bool,
     /// When the host was last asked for it.
@@ -63,6 +69,9 @@ pub struct TrackBridge {
     last_feedback_us: u64,
     pub frames: u64,
     pub held_acks: u64,
+    /// Acks that went while the lane was still congested (held as long as
+    /// one may be).
+    pub late_acks: u64,
     /// Host datagrams the bridge took.
     pub datagrams: u64,
 }
@@ -81,12 +90,14 @@ impl TrackBridge {
             queue_free_us: 0.0,
             released: 0,
             acked: 0,
+            released_us: 0,
             // Start the phone's decoder at a keyframe.
             recovery: true,
             recovery_asked_us: None,
             last_feedback_us: 0,
             frames: 0,
             held_acks: 0,
+            late_acks: 0,
             datagrams: 0,
         }
     }
@@ -122,20 +133,21 @@ impl TrackBridge {
             return Vec::new();
         }
         let frames = self.reassembler.push(header, payload, now_us);
-        self.note(&frames);
+        self.note(&frames, now_us);
         frames
     }
 
     /// Advances time: frames past their deadline are dropped.
     pub fn tick(&mut self, now_us: u64) -> Vec<CompleteFrame> {
         let frames = self.reassembler.tick(now_us);
-        self.note(&frames);
+        self.note(&frames, now_us);
         frames
     }
 
-    fn note(&mut self, frames: &[CompleteFrame]) {
+    fn note(&mut self, frames: &[CompleteFrame], now_us: u64) {
         if let Some(last) = frames.last() {
             self.released = last.frame;
+            self.released_us = now_us;
             self.frames += frames.len() as u64;
         }
         if frames.iter().any(|frame| frame.flags & flags::KEYFRAME != 0) {
@@ -157,10 +169,16 @@ impl TrackBridge {
             && self.recovery_asked_us.is_none_or(|at| now_us.saturating_sub(at) >= RECOVERY_RETRY_US)
     }
 
+    /// Whether the newest frame's ack waits: the lane is congested and the
+    /// ack has not waited as long as one may.
+    fn holds(&self, congested: bool, now_us: u64) -> bool {
+        congested && now_us.saturating_sub(self.released_us) < ACK_HOLD_MAX_US
+    }
+
     /// Whether feedback should go now: a frame waits for its ack, recovery
     /// is wanted, or the interval passed with arrivals to report.
     pub fn due(&self, congested: bool, now_us: u64) -> bool {
-        (self.released > self.acked && !congested)
+        (self.released > self.acked && !self.holds(congested, now_us))
             || self.recovery_due(now_us)
             || self.reassembler.need_recovery()
             || (!self.arrivals.is_empty()
@@ -174,10 +192,13 @@ impl TrackBridge {
         if !self.due(congested, now_us) {
             return out;
         }
-        if congested && self.released > self.acked {
-            self.held_acks += 1;
-        } else {
-            self.acked = self.released;
+        if self.released > self.acked {
+            if self.holds(congested, now_us) {
+                self.held_acks += 1;
+            } else {
+                self.late_acks += u64::from(congested);
+                self.acked = self.released;
+            }
         }
         let asked = self.recovery_due(now_us);
         if asked {
@@ -227,7 +248,15 @@ impl TrackBridge {
             Some(at) if self.recovery => at + RECOVERY_RETRY_US,
             _ => u64::MAX,
         };
-        self.reassembler.next_expiry_us().unwrap_or(u64::MAX).min(feedback).min(recovery).max(now_us)
+        // A held ack goes when it has waited as long as one may.
+        let held = if self.released > self.acked { self.released_us + ACK_HOLD_MAX_US } else { u64::MAX };
+        self.reassembler
+            .next_expiry_us()
+            .unwrap_or(u64::MAX)
+            .min(feedback)
+            .min(recovery)
+            .min(held)
+            .max(now_us)
     }
 }
 

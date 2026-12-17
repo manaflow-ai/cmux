@@ -735,6 +735,7 @@ pub(crate) async fn splice(
                 tracing::info!(
                     frames = bridge.frames,
                     held_acks = bridge.held_acks,
+                    late_acks = bridge.late_acks,
                     host_datagrams = bridge.datagrams,
                     target_kbps = state.target_bps / 1000,
                     in_flight = state.in_flight_bytes,
@@ -745,6 +746,12 @@ pub(crate) async fn splice(
                     nacks = state.nacks_received,
                     keyframe_requests = state.keyframe_requests,
                     frames_refused = state.frames_refused,
+                    keyframes_asked = state.keyframes.asked,
+                    keyframes_sent = state.keyframes.sent,
+                    keyframes_refused = state.keyframes.refused,
+                    keyframes_incomplete = state.keyframes.incomplete,
+                    keyframe_bytes = state.keyframes.last_bytes,
+                    keyframe_bytes_max = state.keyframes.max_bytes,
                     "browser: media lane"
                 );
             }
