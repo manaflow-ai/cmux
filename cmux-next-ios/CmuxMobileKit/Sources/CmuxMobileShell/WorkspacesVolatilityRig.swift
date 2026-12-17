@@ -944,8 +944,10 @@ final class WorkspacesVolatilityRig: NSObject {
             // The cell, the model top against the drawn one, the applies since the last frame,
             // and the live animations by rule (`live.slide.N.why`).
             let whys = keys.map { $0.split(separator: ".").last.map(String.init) ?? $0 }
-            let note = String(format: "c%03d m%.1f a%d %@ t%@", ObjectIdentifier(cell).hashValue & 0x3ff,
-                              Double(cell.layer.frame.minY - list.bounds.minY), appliesSinceFrame, whys.joined(separator: ","),
+            // The cell's place against its row's laid-out place (a cell that lags the layout).
+            let lag = (list.layoutAttributesForItem(at: path)?.frame.minY).map { cell.layer.frame.minY - $0 } ?? .nan
+            let note = String(format: "c%03d m%.1f L%.1f a%d %@ t%@", ObjectIdentifier(cell).hashValue & 0x3ff,
+                              Double(cell.layer.frame.minY - list.bounds.minY), Double(lag), appliesSinceFrame, whys.joined(separator: ","),
                               ages.joined(separator: ","))
             rows.append(ListMotionAudit.Row(
                 id: id, top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
@@ -953,6 +955,7 @@ final class WorkspacesVolatilityRig: NSObject {
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
                 fadesAnimated: paths.contains("opacity"), note: note, curve: curve))
         }
+        let appliesThisFrame = appliesSinceFrame
         appliesSinceFrame = 0
         let now = CACurrentMediaTime()
         // Not judged: a frame after a hitch (counted as one), a jump the rig made, the bars moving.
@@ -965,8 +968,25 @@ final class WorkspacesVolatilityRig: NSObject {
             visibleBottom: list.bounds.height - list.adjustedContentInset.bottom, leaving: leavingSinceFrame,
             systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now)
         leavingSinceFrame = []
-        let findings = audit.add(frame)
+        var findings = audit.add(frame)
         guard !findings.isEmpty else { return }
+        // A vanish says where its row went: gone from the list, or laid out where (its top on
+        // screen) with its cell in what state, and the applies since the last frame.
+        for index in findings.indices where findings[index].kind == .vanish {
+            let id = findings[index].id
+            var place = "gone"
+            if let path = source.indexPath(for: id) {
+                let laid = list.layoutAttributesForItem(at: path)?.frame
+                place = String(format: "laid %.1f+%.1f", Double((laid?.minY ?? .nan) - list.bounds.minY), Double(laid?.height ?? .nan))
+                if let cell = list.cellForItem(at: path) {
+                    place += String(format: " cell %.1f%@ keys %@", Double(cell.frame.minY - list.bounds.minY), cell.isHidden ? " hidden" : "",
+                                    (cell.layer.animationKeys() ?? []).joined(separator: ","))
+                } else {
+                    place += " no cell"
+                }
+            }
+            findings[index].note += String(format: " > a%d %@", appliesThisFrame, place)
+        }
         let phase = current?.name ?? "-"
         record { ledger in
             ledger.motionFrames += 1
@@ -974,7 +994,8 @@ final class WorkspacesVolatilityRig: NSObject {
                 let kind = finding.kind.rawValue
                 ledger.motion[kind, default: 0] += 1
                 ledger.motionMax[kind] = max(ledger.motionMax[kind] ?? 0, Double(abs(finding.points)))
-                if ledger.motionExamples.count < 24 {
+                // Vanishes fill at most 24; the other kinds, rarer, up to 48 in all.
+                if ledger.motionExamples.count < (finding.kind == .vanish ? 24 : 48) {
                     let note = finding.note.isEmpty ? "" : " [\(finding.note)]"
                     ledger.motionExamples.append("\(phase) \(kind) \(finding.id) \(round1(Double(finding.points)))pt\(note)")
                 }

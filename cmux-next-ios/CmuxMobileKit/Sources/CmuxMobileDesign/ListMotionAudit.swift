@@ -269,7 +269,7 @@ public struct ListMotionAudit {
         }
         for (id, row) in last where now[id] == nil {
             guard inside(row, top: band.top, bottom: band.bottom), !frame.leaving.contains(id), !frame.systemAnimation else { continue }
-            findings.append(Finding(kind: .vanish, id: id, points: 0))
+            findings.append(Finding(kind: .vanish, id: id, points: 0, note: row.note))
         }
         return findings
     }
