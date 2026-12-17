@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50166590014",
+  "recorded_at": "2026-12-17T22:28:03Z",
+  "reason": "cmux-tui 5ddc0865a27c changes the image's cmux-tui (pinned 6987f610c53e)",
+  "dry_run": false,
+  "cmux_tui": "5ddc0865a27cbb266fcd5c97e60f5f48a64009db",
+  "fixes": [
+    {
+      "sha": "5ddc0865a27cbb266fcd5c97e60f5f48a64009db",
+      "mergedAt": "2026-12-17T21:29:03Z",
+      "subject": "[rfd-0243] acpmux: serve versioned API registry (#85648)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T22:28:03Z",
+    "snapshot_id": "sh-95cdf0d24009492eb992b55108fb7d85",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50166590014): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "14792ca812541965d4a6a31e8979f64d2e9bf348",
+    "image": "cloud-native-auto-5ddc0865-50166590014-1",
+    "revision": "ci-50166590014-1",
+    "at": "2026-12-17T22:28:03Z"
+  },
+  "rolled_back": false
+}
