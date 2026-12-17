@@ -284,8 +284,10 @@ struct RemoteLayerCmuxTests {
         #expect(value.jsonText == #"{"count":3,"list":[1,"two",[3]],"name":"one","none":null,"on":true,"ratio":0.5}"#)
         let again = CmuxJSON(json: Data(value.jsonText.utf8))
         #expect(again == value)
-        let refusal = CmuxJSON(json: Data("ERROR: Access denied".utf8))
-        #expect(refusal == nil)
+        // Not `== nil`: a CmuxJSON can be written `nil` too.
+        if case .some(let parsedRefusal) = CmuxJSON(json: Data("ERROR: Access denied".utf8)) {
+            Issue.record("a plain line parsed as \(parsedRefusal)")
+        }
         // true and 1 stay apart.
         let mixed: CmuxJSON = [true, 1, "1", nil]
         let parsed = CmuxJSON(json: Data("[true,1,\"1\",null]".utf8))
