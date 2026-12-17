@@ -10686,26 +10686,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// A chat view that went under a New Tab page (Cmd-T here, a host answering after its error) is
   /// rebuilt as a fresh mount, so no draft or picker state carries over. `shown` is the last render's.
   const chatViewMount = useRef({ shown: false, key: 0 });
-  const showNewTab = newTabPageShown({
-    hasNewTab: newTab !== undefined,
-    // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
-    // refusal moved from the New Tab page to the composer (going back would remount the page without it).
-    // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
-    // answers, and the chat view offers Check again.
-    hasSandboxView: sandboxView !== undefined,
-    sandboxDraftMoved,
-    leftCloudPage: cloudLeftPage === newTabGeneration,
-    startedFromPage: newTabStartPage === newTabGeneration,
-    selectionPending: sessionSelection?.state === "pending",
-    sessionId: snapshot.sessionId,
-    rowCount: snapshot.rows.length,
-    // A model of another family picked in the chat: the chat stays on screen while its new session
-    // starts, never the New Tab page (which rebuilt the composer and lost its draft).
-    chatViewShown: chatViewMount.current.shown,
-    shownSwitch: switchView.intent?.shown === true,
-    handshaken,
-    hostError: hostError !== undefined,
-  });
+  // `newTab !== undefined` stays inline: it narrows `newTab` wherever `showNewTab` holds.
+  const showNewTab =
+    newTab !== undefined &&
+    newTabPageShown({
+      // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
+      // refusal moved from the New Tab page to the composer (going back would remount the page without it).
+      // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
+      // answers, and the chat view offers Check again.
+      hasSandboxView: sandboxView !== undefined,
+      sandboxDraftMoved,
+      leftCloudPage: cloudLeftPage === newTabGeneration,
+      startedFromPage: newTabStartPage === newTabGeneration,
+      selectionPending: sessionSelection?.state === "pending",
+      sessionId: snapshot.sessionId,
+      rowCount: snapshot.rows.length,
+      // A model of another family picked in the chat: the chat stays on screen while its new session
+      // starts, never the New Tab page (which rebuilt the composer and lost its draft).
+      chatViewShown: chatViewMount.current.shown,
+      shownSwitch: switchView.intent?.shown === true,
+      handshaken,
+      hostError: hostError !== undefined,
+    });
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it

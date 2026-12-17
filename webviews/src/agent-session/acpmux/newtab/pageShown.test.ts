@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { newTabPageShown, type NewTabPageInputs } from "./pageShown";
 
 const chat: NewTabPageInputs = {
-  hasNewTab: true,
   hasSandboxView: false,
   sandboxDraftMoved: false,
   leftCloudPage: false,
