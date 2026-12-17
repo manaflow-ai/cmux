@@ -3,23 +3,34 @@
 
 A pull keeps the bad build from spreading, but Sparkle never moves a Mac
 down, so Macs already on it stay there until a higher, fixed build ships.
-This step records the fix-forward issue after a feed pull:
+This step asks for that build at once (train design, leo-workspace#624, 1.6):
 
   run --repo R --pulled "B1 B2 ..." --serving S --reason TEXT
-      [--dry-run]
+      [--train-ref REF] [--dry-run]
 
 1. Resolve the commits: a nightly-next build number is `<run id><attempt, 2
    digits>`, and that run's head is the build's commit on branch nightly-next.
    The first pulled build (the oldest) is the first bad one.
 2. Name the suspect car: the newest change in the first bad build. Its head
-   commit is a feat-cmux-next commit, or a publisher commit whose second parent
-   is one; the change is that commit's pull request, or the push it came in.
-3. Open or comment on one
+   commit is a feat-cmux-next commit, or a train commit whose second parent is
+   one; the change is that commit's pull request, or the push it came in.
+3. If `.github/workflows/nightly-next-train.yml` on --train-ref (default
+   feat-cmux-next) declares a `pulled_build` dispatch input, dispatch a train
+   with the suspect quarantined. It is given only the inputs it declares, from
+   this contract:
+       pulled_build  first bad build (digits)
+       good_build    the build the feed now serves (digits)
+       quarantine    the suspect commit (40 hex)
+       reason        why the build was pulled
+   The train decides the rest (base = the good build, the quarantine rejoins
+   once a fix lands).
+4. Otherwise (no train yet, or it cannot fix forward), open or comment on one
    `nightly-next fix-forward needed` issue that names the range, the suspect
    and its owner, and how to fix forward by hand.
 
-Prints a JSON summary. Exit 0 when the issue was written, 1 otherwise. Uses
-`gh` with GH_TOKEN (issues: write, contents: read).
+Prints a JSON summary. Exit 0 when the train was dispatched or the issue
+written, 1 otherwise. Uses `gh` with GH_TOKEN (actions: write, issues: write,
+contents: read).
 """
 
 from __future__ import annotations
@@ -31,6 +42,8 @@ import subprocess
 import sys
 from typing import Callable
 
+TRAIN_WORKFLOW = ".github/workflows/nightly-next-train.yml"
+TRAIN_INPUTS = ("pulled_build", "good_build", "quarantine", "reason")
 ISSUE_TITLE = "nightly-next fix-forward needed"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # The events of a nightly.yml run that publishes (find-nightly-next-recovery.py).
@@ -99,7 +112,7 @@ def suspect(api: Api, repo: str, commit: str) -> dict:
     """The newest car in a build: its feat-cmux-next commit, PR and owner."""
     info = api(f"repos/{repo}/commits/{commit}")
     parents = [p["sha"] for p in info.get("parents", [])]  # type: ignore[union-attr]
-    # A publisher commit (two parents) carries feat-cmux-next as its second parent.
+    # A train commit (two parents) carries feat-cmux-next as its second parent.
     car = parents[1] if len(parents) == 2 else commit
     if car != commit:
         info = api(f"repos/{repo}/commits/{car}")
@@ -114,6 +127,49 @@ def suspect(api: Api, repo: str, commit: str) -> dict:
         "pr": pr["number"] if pr else None,
         "owner": (pr["user"]["login"] if pr else author) or "",
     }
+
+
+def declared_inputs(workflow_text: str) -> set[str]:
+    """The workflow_dispatch input names, read by indentation (no YAML lib)."""
+    names: set[str] = set()
+    lines = workflow_text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*workflow_dispatch:\s*$", line):
+            base = len(line) - len(line.lstrip())
+            j = i + 1
+            while j < len(lines):
+                cur = lines[j]
+                if cur.strip() and not cur.lstrip().startswith("#"):
+                    indent = len(cur) - len(cur.lstrip())
+                    if indent <= base:
+                        break
+                    if cur.strip() == "inputs:":
+                        inner = indent
+                        k = j + 1
+                        child = None
+                        while k < len(lines):
+                            sub = lines[k]
+                            if sub.strip() and not sub.lstrip().startswith("#"):
+                                ind = len(sub) - len(sub.lstrip())
+                                if ind <= inner:
+                                    break
+                                child = ind if child is None else child
+                                m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_-]*):", sub)
+                                if ind == child and m:
+                                    names.add(m.group(1))
+                            k += 1
+                        return names
+                j += 1
+    return names
+
+
+def train_inputs(api: Api, repo: str, ref: str) -> set[str] | None:
+    try:
+        meta = api(f"repos/{repo}/contents/{TRAIN_WORKFLOW}?ref={ref}", raw=True)
+    except Exception:  # noqa: BLE001 - no file there
+        return None
+    text = meta if isinstance(meta, str) else ""
+    return declared_inputs(text) if text else None
 
 
 def issue_body(plan: dict, run_url: str, why_no_train: str) -> str:
@@ -131,11 +187,11 @@ def issue_body(plan: dict, run_url: str, why_no_train: str) -> str:
         f"- Newest change (the suspect): {car} {s.get('subject', '')} (owner {who})",
         "",
         f"No fix-forward train started: {why_no_train}.",
-        "Fix forward: revert or fix the suspect on feat-cmux-next; the publisher promotes it and the new, higher build moves every Mac.",
+        "Fix forward: revert or fix the suspect on feat-cmux-next; the tick promotes it and the new, higher build moves every Mac.",
     ])
 
 
-def run(api: Api, repo: str, pulled: list[str], serving: str, reason: str,
+def run(api: Api, repo: str, pulled: list[str], serving: str, reason: str, train_ref: str,
         run_url: str, dry_run: bool) -> dict:
     if not pulled or not all(b.isdigit() for b in pulled) or not serving.isdigit():
         raise ValueError(f"need pulled builds and a serving build, got {pulled!r} / {serving!r}")
@@ -147,10 +203,24 @@ def run(api: Api, repo: str, pulled: list[str], serving: str, reason: str,
     }
     if plan["bad_commit"]:
         plan["suspect"] = suspect(api, repo, plan["bad_commit"])
-    if not plan["suspect"]:
+    declared = train_inputs(api, repo, train_ref)
+    if declared is None:
+        why = f"{TRAIN_WORKFLOW} is not on {train_ref} yet"
+    elif "pulled_build" not in declared:
+        why = f"{TRAIN_WORKFLOW} on {train_ref} has no pulled_build input"
+    elif not plan["suspect"]:
         why = f"build {first_bad} has no nightly-next run here, so no suspect car"
     else:
-        why = "the nightly-next train workflow was deleted; fix-forward is issue-driven"
+        why = ""
+    if not why:
+        values = {"pulled_build": first_bad, "good_build": serving,
+                  "quarantine": plan["suspect"]["sha"], "reason": reason[:900]}
+        fields = {"ref": train_ref, **{f"inputs[{k}]": v for k, v in values.items() if k in declared}}
+        plan["action"] = {"dispatch": TRAIN_WORKFLOW, "ref": train_ref,
+                          "inputs": {k: v for k, v in values.items() if k in declared}}
+        if not dry_run:
+            api(f"repos/{repo}/actions/workflows/nightly-next-train.yml/dispatches", method="POST", fields=fields)
+        return plan
     body = issue_body(plan, run_url, why)
     plan["action"] = {"issue": ISSUE_TITLE, "why": why}
     if dry_run:
@@ -175,12 +245,13 @@ def main(argv: list[str]) -> int:
     r.add_argument("--pulled", required=True, help="space-separated pulled builds")
     r.add_argument("--serving", required=True)
     r.add_argument("--reason", required=True)
+    r.add_argument("--train-ref", default="feat-cmux-next")
     r.add_argument("--run-url", default="")
     r.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
         plan = run(gh_api, args.repo, args.pulled.split(), args.serving, args.reason,
-                   args.run_url, args.dry_run)
+                   args.train_ref or "feat-cmux-next", args.run_url, args.dry_run)
     except (ValueError, subprocess.CalledProcessError) as err:
         detail = getattr(err, "stderr", "") or ""
         print(f"::error title=nightly-next fix-forward::{err} {detail}".strip(), file=sys.stderr)

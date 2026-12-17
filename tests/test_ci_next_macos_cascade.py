@@ -2669,6 +2669,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
         "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
+        "cmux-next-dev-daily.yml sign-blacksmith: runs-on[0]",
         "cmux-next-dev-daily.yml verify: runs-on[0]",
         "cmux-tui-team-signed.yml sign: runs-on[0]",
         # #47936: build-helper runs the commit's code where no signing identity is in reach; sign-helper signs it.

@@ -33,6 +33,16 @@
 //   So without requireApproval, G3 and G4 are skipped ("skipped: no approval
 //   needed"): G4 reads every commit of the range, and on a long range that
 //   alone could run the 10-minute promote job out of time.
+// A train commit (nightly-next-train.yml; docs/ci/nightly-next-train.md) is
+// checked by G1'/G2' in place of G1/G2:
+//   G1' its second parent is on feat-cmux-next, and its tree is that parent
+//       with exactly its `Nightly-Train-Revert:` reverts, which the injected
+//       verifyTrain() rebuilds (scripts/ci/nightly_next_train.py verify);
+//   G2' a nightly-next-train.yml dispatch run of this repository on a
+//       nightly-train/* ref for that exact SHA has a successful
+//       "nightly-next train Release compile" job;
+// and its first parent must be the current nightly-next. G3/G4 are unchanged.
+// Anything it cannot establish is a "refuse" (fail closed).
 //
 // The functions take injected clients so tests drive them with a fake API.
 
@@ -167,6 +177,70 @@ async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSh
     }
   }
   return newest;
+}
+
+// A train commit (scripts/ci/nightly_next_train.py): two parents, the
+// nightly-next head it was made on and a feat-cmux-next tip, and the
+// `Nightly-Train: v1` trailer. Anything else (or an unreadable commit) is not a
+// train commit and goes through G1/G2, which refuse what they cannot place.
+export const TRAIN_TRAILER = 'Nightly-Train: v1';
+export const TRAIN_WORKFLOW = '.github/workflows/nightly-next-train.yml';
+export const TRAIN_GATE_JOB = 'nightly-next train Release compile';
+export const TRAIN_REF_PREFIX = 'nightly-train/';
+
+export async function readTrainCommit(github, owner, repo, sha) {
+  let data;
+  try {
+    ({ data } = await github.rest.git.getCommit({ owner, repo, commit_sha: sha }));
+  } catch {
+    return null;
+  }
+  const lines = String(data?.message || '').split('\n').map((line) => line.trim());
+  if (!lines.includes(TRAIN_TRAILER) || (data.parents || []).length !== 2) return null;
+  return { firstParent: data.parents[0].sha, tip: data.parents[1].sha };
+}
+
+// verifyTrain for decide(): run the train script's `verify --fetch` in the
+// guard's checkout (main's copy of the script) and read its JSON verdict.
+export function trainVerifier(script, { cwd = process.cwd(), spawn } = {}) {
+  return async (sha) => {
+    const run = spawn || (await import('node:child_process')).spawnSync;
+    const proc = run('python3', [script, 'verify', '--fetch', '--commit', sha], { cwd, encoding: 'utf8', timeout: 600000 });
+    let verdict = null;
+    try {
+      verdict = JSON.parse(String(proc.stdout || '').trim().split('\n').pop());
+    } catch {
+      verdict = null;
+    }
+    if (!verdict || typeof verdict.ok !== 'boolean') {
+      throw new Error(`verify exited ${proc.status}: ${String(proc.stderr || '').trim().slice(0, 400)}`);
+    }
+    return { ok: verdict.ok && proc.status === 0, reason: verdict.reason };
+  };
+}
+
+async function admittedTrain(github, owner, repo, sha, { attempts, delayMs, sleep, core }) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+      owner, repo, workflow_id: 'nightly-next-train.yml', event: 'workflow_dispatch', head_sha: sha, per_page: 100,
+    });
+    for (const run of runs) {
+      if (run.head_sha !== sha || run.event !== 'workflow_dispatch') continue;
+      if (run.path !== TRAIN_WORKFLOW || !String(run.head_branch || '').startsWith(TRAIN_REF_PREFIX)) continue;
+      if (run.head_repository?.full_name !== `${owner}/${repo}`) continue;
+      const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+      });
+      if (jobs.some((job) => job.status === 'completed' && job.name === TRAIN_GATE_JOB && job.conclusion === 'success')) {
+        return true;
+      }
+    }
+    if (attempt < attempts) {
+      core?.notice?.(`The ${TRAIN_GATE_JOB} result of ${sha} is not visible yet; retrying (${attempt}/${attempts - 1}).`);
+      await sleep(delayMs);
+    }
+  }
+  return false;
 }
 
 // The compare API returns at most this many commits per page and files only on
@@ -378,7 +452,7 @@ async function landersOf(github, owner, repo, commit, actors) {
 export async function decide({
   github, owner, repo, sha, surfaceText, core, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   debounce = false, minIntervalHours = 0, admissionAttempts = 6, admissionDelayMs = 5000, now = () => Date.now(),
-  requireReleaseCompile = false, requireApproval = false,
+  verifyTrain = null, requireReleaseCompile = false, requireApproval = false,
 }) {
   if (!/^[0-9a-f]{40}$/.test(sha)) return refuse(`promote_nightly_next_sha must be 40 lowercase hex characters, got ${sha}`);
 
@@ -390,25 +464,52 @@ export async function decide({
       return { error: `${commit} cannot be compared with ${SOURCE} (${error.status || error.message})` };
     }
   };
-  // G1: on feat-cmux-next.
-  const onSource = await onSourceStatus(sha);
-  if (onSource?.error) return refuse(onSource.error);
-  if (onSource !== 'ahead' && onSource !== 'identical') {
-    return refuse(`${sha} is not on ${SOURCE} (compare status ${onSource})`);
-  }
-
-  // G2 (requireReleaseCompile only): the trusted gate. If the requested tip
-  // is still compiling, use the newest earlier source commit whose exact
-  // Release compile is already green.
-  if (requireReleaseCompile && !(await admitted(github, owner, repo, sha, { attempts: admissionAttempts, delayMs: admissionDelayMs, sleep, core }))) {
-    const fallback = await newestGreenSourceCommit(github, owner, repo, sha, sha);
-    if (!fallback) {
-      return refuse(`${sha} has no ${GATE_WORKFLOW} push run on ${SOURCE} in ${owner}/${repo} with a successful "${GATE_JOB}" job, and no earlier green source commit was found`);
+  const train = await readTrainCommit(github, owner, repo, sha);
+  let trainFirstParent = null;
+  if (train) {
+    // G1' (docs/ci/nightly-next-train.md): the second parent is on
+    // feat-cmux-next and the tree is that parent with exactly the listed
+    // reverts, which the verifier rebuilds itself (it trusts no list).
+    const status = await onSourceStatus(train.tip);
+    if (status?.error) return refuse(status.error);
+    if (status !== 'ahead' && status !== 'identical') {
+      return refuse(`train commit ${sha}: its second parent ${train.tip} is not on ${SOURCE} (compare status ${status})`);
     }
-    core?.notice?.(`The requested tip ${sha} is not Release-green; promoting the newest green source commit ${fallback}.`);
-    sha = fallback;
-    if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
-      return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
+    if (typeof verifyTrain !== 'function') return refuse(`train commit ${sha}: no train tree verifier in this job; nothing promoted`);
+    let verdict;
+    try {
+      verdict = await verifyTrain(sha);
+    } catch (error) {
+      return refuse(`train commit ${sha}: the tree check failed to run (${error.message})`);
+    }
+    if (!verdict?.ok) return refuse(`train commit ${sha}: ${verdict?.reason || 'its tree is not its second parent minus its listed reverts'}`);
+    // G2': a green Release compile of this exact commit in nightly-next-train.yml.
+    if (!(await admittedTrain(github, owner, repo, sha, { attempts: admissionAttempts, delayMs: admissionDelayMs, sleep, core }))) {
+      return refuse(`train commit ${sha} has no ${TRAIN_WORKFLOW} dispatch run on a ${TRAIN_REF_PREFIX}* ref in ${owner}/${repo} with a successful "${TRAIN_GATE_JOB}" job`);
+    }
+    trainFirstParent = train.firstParent;
+  } else {
+    // G1: on feat-cmux-next.
+    const onSource = await onSourceStatus(sha);
+    if (onSource?.error) return refuse(onSource.error);
+    if (onSource !== 'ahead' && onSource !== 'identical') {
+      return refuse(`${sha} is not on ${SOURCE} (compare status ${onSource})`);
+    }
+
+    // G2 (requireReleaseCompile only): the trusted gate. If the requested tip
+    // is still compiling, use the newest earlier source commit whose exact
+    // Release compile is already green. Off, the tip goes to its own nightly
+    // build, which compiles it and publishes nothing when that fails.
+    if (requireReleaseCompile && !(await admitted(github, owner, repo, sha, { attempts: admissionAttempts, delayMs: admissionDelayMs, sleep, core }))) {
+      const fallback = await newestGreenSourceCommit(github, owner, repo, sha, sha);
+      if (!fallback) {
+        return refuse(`${sha} has no ${GATE_WORKFLOW} push run on ${SOURCE} in ${owner}/${repo} with a successful "${GATE_JOB}" job, and no earlier green source commit was found`);
+      }
+      core?.notice?.(`The requested tip ${sha} is not Release-green; promoting the newest green source commit ${fallback}.`);
+      sha = fallback;
+      if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
+        return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
+      }
     }
   }
 
@@ -437,6 +538,14 @@ export async function decide({
     if (status !== 'behind') return { status };
     return { status, decision: { action: 'skip', reason: `superseded by newer target: ${TARGET} is already at ${current}, which contains ${sha}; nothing promoted`, sha, current } };
   };
+  if (trainFirstParent !== null && trainFirstParent !== current) {
+    // A train already contained by a later nightly-next (a delayed or
+    // duplicate request) is a no-op like any other contained commit.
+    const contained = await supersededBy();
+    if (contained?.decision) return contained.decision;
+    return refuse(`train commit ${sha} was made on ${trainFirstParent}, but ${TARGET} is at ${current || 'nothing'}; the next train starts from the new head`, { sha, current });
+  }
+
   // The current nightly-next must be an ancestor of the target: compare
   // status "ahead". "identical" was handled above. "behind" means nightly-next
   // already contains the target: a request that arrived after a newer one

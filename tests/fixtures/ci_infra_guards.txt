@@ -510,6 +510,7 @@ tests/test_nightly_next_artifact_check.py
 tests/test_nightly_next_build_floor_race.py
 tests/test_nightly_next_build_step_bound.py
 tests/test_nightly_next_canary_mode.py
+tests/test_nightly_next_cancelled_tip.py
 tests/test_nightly_next_deltas_beside_checks.py
 tests/test_nightly_next_deltas_dmg_from_r2.py
 tests/test_nightly_next_dev_ring.py
@@ -531,6 +532,7 @@ tests/test_nightly_next_notary_receipt.py
 tests/test_nightly_next_one_job.py
 tests/test_nightly_next_pkg_in_one.py
 tests/test_nightly_next_promotion_queue.py
+tests/test_nightly_next_push_slot_at_build.py
 tests/test_nightly_next_recovery.py
 tests/test_nightly_next_republish_off_signer.py
 tests/test_nightly_next_retry_exhausted.py
@@ -540,8 +542,11 @@ tests/test_nightly_next_same_sha.py
 tests/test_nightly_next_rolling_dmg_identity.py
 tests/test_nightly_next_signer_admission.py
 tests/test_nightly_next_signer_pick.py
+tests/test_nightly_next_supersede.py
 tests/test_nightly_next_supersede_queued.py
 tests/test_nightly_next_tail_off_push_group.py
+tests/test_nightly_next_train_drive_pin.py
+tests/test_nightly_next_train.py
 tests/test_nightly_next_variant_from_r2.py
 tests/test_nightly_notarization_poll_loop.py
 tests/test_nightly_notarize_channel_matches.py

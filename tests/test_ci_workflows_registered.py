@@ -45,7 +45,7 @@ REGISTERED = frozenset({
     "fleet-test-compile.yml", "gallery-health.yml", "ios-app-store.yml", "ios-appstore-upload.yml",
     "ios-screenshots.yml", "ios-streamed-validate.yml", "iroh-release-gate.yml",
     "machine-vault-e2e.yml", "macos-cross-parity.yml", "main-compile-probe.yml", "nightly-next-rollback.yml",
-    "nightly-tag-permission-probe.yml", "pr-status.yml",
+    "nightly-next-train.yml", "nightly-next-verdict.yml", "nightly-tag-permission-probe.yml", "pr-status.yml",
     "presence.yml", "reload-build.yml", "repair-nightly-appcast-content-types.yml",
     "resume-nightly-notarization.yml", "screen-stream-eval.yml", "sdk-publish-crates.yml", "sdk-publish-go.yml",
     "sdk-publish-java.yml", "sdk-publish-npm.yml", "sdk-publish-python.yml", "stable-next-rollback.yml",

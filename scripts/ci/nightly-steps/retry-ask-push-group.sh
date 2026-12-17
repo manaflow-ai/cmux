@@ -66,10 +66,10 @@ while :; do
       tip=$(ref_sha feat-cmux-next || true)
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
-            gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref main -f promote_nightly_next_sha="$tip"; then
-          echo "feat-cmux-next moved to $tip: asked nightly.yml to promote the newest commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
+            gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+          echo "feat-cmux-next moved to $tip: asked main's tick to promote the newest buildable commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
         else
-          echo "::warning::could not ask nightly.yml to promote the newer tip; retrying $SHA as before"
+          echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
         fi
       fi
     fi
