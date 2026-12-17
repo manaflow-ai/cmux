@@ -3044,8 +3044,8 @@ def host_whys_from(raw):
 
 
 def controller_hosts_feed(url=None, timeout=10):
-    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer): then
-    nothing changes, tip_pin_host pins and give_up_host waits as before."""
+    """The controller's hosts feed answer, or None when it was not read (no route yet, a timeout, a bad answer).
+    Callers keep existing host state on a missing feed; an unpinned controller request may still proceed."""
     try:
         return http_json(url or os.environ.get("PERF_CRON_HOSTS_URL") or CONTROLLER_HOSTS_URL, timeout=timeout)
     except (OSError, ValueError, urllib.error.URLError) as error:
