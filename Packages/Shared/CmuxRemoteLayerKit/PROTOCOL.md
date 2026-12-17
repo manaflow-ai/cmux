@@ -106,6 +106,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none, and so does anything but a PNG no larger than the pane in pixels (see [Limits](#limits)). |
+| `presenting` | `shown` | You have a window of your own over the pane (a popover, a sheet, an alert), or took your last one away. While you have one, cmux reads the pane's place at each display refresh and sends `geometry` and `visibility` as they change, so the window follows the pane when cmux's window moves; with none up it reads them on input only. An older cmux skips it. |
 | `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
@@ -292,9 +293,10 @@ The not-responding rule: when cmux sends input and no check is running, it start
 If the timer ends before an ack for that `seq`, the pane shows "not responding". If the ack arrived but later input
 is still unacknowledged, a new 3-second timer starts for it. Any ack clears the not-responding state.
 
-Before each input message cmux re-reads the pane's place on screen and sends `geometry` first if it changed, so
-anything the helper opens on input lands in the right place. It sends `geometry` when its window moves too, so what
-the helper already has open over the pane follows it.
+Before each input message cmux re-reads the pane's place on screen and sends `geometry` first if it changed (a window
+can move without telling the pane), so anything the helper opens on input lands in the right place. While the helper
+says it has a window of its own over the pane (`presenting`), cmux reads the pane's place at each display refresh
+too, so that window follows the pane as cmux's window moves.
 
 ## Keyboard and text input
 
@@ -352,14 +354,15 @@ What holds for all of them:
   holds what shows over the pane, and `axTree` holds their controls, placed where they are over the pane, so
   VoiceOver and `cmux helper tree` reach them.
 - **No frames lost.** A pointer move costs a clock read; the tooltip's words are looked up once the pointer has rested.
-  The windows are looked for when the run loop is about to wait, and an idle helper does nothing.
+  The windows are looked for when the run loop is about to wait, and an idle helper does nothing. cmux reads a pane's
+  place on a display refresh only while its helper has a window up.
 
 They need a helper built with this SDK. Tooltips, hover, popovers, alerts and sheets work in any cmux that shows
-panes; a cmux that sends `visibility` and `geometry` on a window move adds leaving with a hidden tab, staying clear of
-cmux's cards, and following a moved window at once (with an older cmux they follow at the next input).
+panes; a cmux that sends `visibility` and takes `presenting` adds leaving with a hidden tab, staying clear of
+cmux's cards, and following a moved window at once (with an older cmux they follow at the next input over the pane).
 
 A helper in another language shows such windows itself, by the same rules: place them from `geometry`, above cmux's
-window, ignoring the real pointer, and take them away on `visibility`.
+window, ignoring the real pointer, say `presenting` while one is up, and take them away on `visibility`.
 
 ## States a pane shows
 

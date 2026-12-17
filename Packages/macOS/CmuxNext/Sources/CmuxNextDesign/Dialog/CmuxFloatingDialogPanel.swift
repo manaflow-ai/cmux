@@ -149,7 +149,6 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
             FocusRoute(.system, "a floating dialog redrew its card: keep its keys").moveKeyboard(in: self, to: card)
         }
         orderFrontRegardless()
-        NotificationCenter.default.post(name: Self.shownChanged, object: self)
         if !wasVisible {
             enter()
             if takesKeyboardOnShow, let card = dialogView {
@@ -160,13 +159,8 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
         }
     }
 
-    /// A card of cmux's showed, moved or went: what lies under it reads again whether it is covered (an any-content
-    /// pane tells its helper, which never shows a window of its own over a question of cmux's).
-    public static let shownChanged = Notification.Name("cmux.floating-dialog.shown-changed")
-
     /// Takes the card away at once, with no fade: an answered prompt never lingers to take a second click.
     public func hide() {
-        defer { NotificationCenter.default.post(name: Self.shownChanged, object: self) }
         let wasShown = hosted != nil
         parent?.removeChildWindow(self)
         orderOut(nil)

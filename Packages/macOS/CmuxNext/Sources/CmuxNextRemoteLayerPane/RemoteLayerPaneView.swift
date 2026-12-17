@@ -292,7 +292,7 @@ public final class RemoteLayerPaneView: NSView {
             window?.followKeyFamily(self)
             followedWindow = window
         }
-        visibility.follow(window)
+        visibility.report()
         guard window != nil else { return }
         reportGeometry()
         reportActivation()

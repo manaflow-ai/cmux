@@ -132,7 +132,7 @@ public final class RemoteLayerHelper {
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
-        overlays.onChange = { [weak self] in self?.refreshKeyState() }
+        overlays.onChange = { [weak self] in self?.overlaysChanged() }
         tooltips.present = { [weak self] hit, pointer in
             guard let self else { return }
             if let hit { tooltipPanel.show(hit.text, pointer: pointer) } else { tooltipPanel.hide() }
@@ -238,6 +238,7 @@ public final class RemoteLayerHelper {
         })
         self.channel = channel
         sentContext = 0
+        sentPresenting = false
         lastTextState = nil
         pendingGeometry = nil
         motion = RemoteLayerMotionBurst()
@@ -355,6 +356,7 @@ public final class RemoteLayerHelper {
             window.orderFront(nil)
             window.makeFirstResponder(view.acceptsFirstResponder ? view : window.initialFirstResponder)
             overlays.stateChanged()
+            overlaysChanged()
             contentChanged()
         case .appearance(let appearance):
             apply(appearance)
@@ -405,6 +407,20 @@ public final class RemoteLayerHelper {
         default:
             break
         }
+    }
+
+    /// What cmux was told last about windows of the helper's over the pane (`presenting`).
+    private var sentPresenting = false
+
+    /// A popover, a sheet or an alert opened or closed: the keyboard's window may be another, and cmux hears whether
+    /// any is up (it then follows the pane's place each refresh).
+    private func overlaysChanged() {
+        let presenting = !overlays.windows.isEmpty
+        if presenting != sentPresenting {
+            sentPresenting = presenting
+            send(.presenting(.init(shown: presenting)))
+        }
+        refreshKeyState()
     }
 
     /// The pane lost the keyboard, moved or changed size: a tooltip goes, and so does a popover that closes when the

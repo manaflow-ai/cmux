@@ -42,6 +42,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case picture(Picture)
     /// The helper's context committed: cmux commits its window, so the window server shows the helper's new picture.
     case frame
+    case presenting(Presenting)
 
     case unknown(String)
 }
@@ -80,6 +81,7 @@ extension RemoteLayerMessage {
         case .error: "error"
         case .picture: "picture"
         case .frame: "frame"
+        case .presenting: "presenting"
         case .unknown(let type): type
         }
     }
@@ -615,6 +617,17 @@ extension RemoteLayerMessage {
             self.message = message
             self.fatal = fatal
         }
+    }
+}
+
+extension RemoteLayerMessage {
+    /// The helper has a window of its own over the pane (a popover, a sheet, an alert), or took its last one away.
+    /// While it has one, cmux reads the pane's place at each display refresh and sends ``Geometry`` and
+    /// ``Visibility`` as they change, so the window follows the pane when cmux's window moves and leaves the screen
+    /// when cmux covers the pane; with none up cmux reads them only on input. An older cmux skips it.
+    public struct Presenting: Codable, Equatable, Sendable {
+        public var shown: Bool
+        public init(shown: Bool) { self.shown = shown }
     }
 }
 

@@ -43,6 +43,8 @@ public final class RemoteLayerPanes {
         self.approvals = approvals
         self.ownCode = ownCode
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
+        // The card shows over a pane, or went: that pane's helper takes what it has up over the pane away, or back.
+        prompt.onShownChange = { [weak self] in self?.sessions.values.forEach { $0.view.visibility.report() } }
     }
 
     public var defaultTitle: String { RemoteLayerStrings.tabTitle }

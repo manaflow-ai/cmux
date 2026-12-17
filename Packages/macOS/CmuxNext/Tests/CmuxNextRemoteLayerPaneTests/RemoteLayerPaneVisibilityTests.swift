@@ -4,8 +4,9 @@ import CmuxRemoteLayerWire
 import Testing
 
 /// What a pane tells its helper about being shown and covered, so the helper's own windows over the pane (a tooltip, a
-/// popover, an alert, a sheet) leave the screen with the pane's tab and never lie over a card or sheet of cmux's.
-@MainActor @Suite
+/// popover, an alert, a sheet) leave the screen with the pane's tab and never lie over a card or sheet of cmux's; and
+/// the pane's place while the helper has such a window up, so it follows cmux's window.
+@MainActor @Suite(.serialized)
 struct RemoteLayerPaneVisibilityTests {
     typealias Session = RemoteLayerPaneSessionTests
 
@@ -36,6 +37,10 @@ struct RemoteLayerPaneVisibilityTests {
         helper.messages.compactMap { if case .visibility(let visibility) = $0 { visibility } else { nil } }
     }
 
+    static func geometries(_ helper: Session.StandInHelper) -> [RemoteLayerMessage.Geometry] {
+        helper.messages.compactMap { if case .geometry(let geometry) = $0 { geometry } else { nil } }
+    }
+
     @Test func theHelperHearsWhenItsTabIsHiddenAndShownAgain() async throws {
         let launcher = Session.StandInLauncher()
         let (session, helper, window) = try await Session.running(launcher)
@@ -53,38 +58,55 @@ struct RemoteLayerPaneVisibilityTests {
         let launcher = Session.StandInLauncher()
         let (session, helper, window) = try await Session.running(launcher)
         let pane = window.convertToScreen(session.view.convert(session.view.bounds, to: nil))
-        // A child window that is no card of cmux's (its overlay host is one, the size of the window) covers nothing.
         let cards = Cards()
         session.view.visibility.cards = { cards.rects }
-        NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
-        try await Task.sleep(for: .milliseconds(50)) // test: a turn of the main run loop, for a report that must not come
-        #expect(Self.visibilities(helper).isEmpty)
+        // A card beside the pane covers nothing.
+        cards.rects = [NSRect(x: pane.maxX + 40, y: pane.minY, width: 300, height: 160)]
+        session.view.visibility.report()
         cards.rects = [NSRect(x: pane.maxX - 120, y: pane.maxY - 80, width: 300, height: 160)]
-        NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
+        session.view.visibility.report()
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: true) }
         cards.rects = []
-        NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
+        session.view.visibility.report()
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: false) }
+        #expect(Self.visibilities(helper) == [.init(shown: true, covered: true), .init(shown: true, covered: false)])
         window.close()
     }
 
-    /// A window moves with no view callback: the helper hears where the pane went, so what it has open over the pane
-    /// follows.
-    @Test func aMovedWindowSendsThePanesNewPlace() async throws {
+    /// A window moves with no word to the view. While the helper has a window of its own up, each display refresh
+    /// reads the pane's place; with none up, no refresh is read at all.
+    @Test func whileTheHelperPresentsAMovedWindowSendsThePanesNewPlace() async throws {
         let launcher = Session.StandInLauncher()
         let (session, helper, window) = try await Session.running(launcher)
-        func geometries() -> [RemoteLayerMessage.Geometry] {
-            helper.messages.compactMap { if case .geometry(let geometry) = $0 { geometry } else { nil } }
-        }
-        let before = geometries().count
+        let visibility = session.view.visibility
+        #expect(!visibility.presenting)
+        #expect(!visibility.refreshed())  // nothing up: the refreshes stop
+        #expect(visibility.refreshes == 0)
+        let before = Self.geometries(helper).count
         window.setFrameOrigin(NSPoint(x: window.frame.minX + 37, y: window.frame.minY + 21))
-        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: window)
-        try await Session.until { geometries().count > before }
-        let moved = try #require(geometries().last)
+        #expect(!visibility.refreshed())
+        #expect(Self.geometries(helper).count == before)
+
+        helper.send(.presenting(.init(shown: true)))
+        try await Session.until { visibility.presenting }
+        try await Session.until { Self.geometries(helper).count > before }  // read as it starts presenting
+        let moved = try #require(Self.geometries(helper).last)
         #expect(moved.screenX == window.frame.minX)
         #expect(moved.screenY == window.frame.minY)
         #expect(moved.fence == nil)
-        _ = session
+
+        let count = Self.geometries(helper).count
+        window.setFrameOrigin(NSPoint(x: window.frame.minX - 11, y: window.frame.minY + 5))
+        #expect(visibility.refreshed())  // a refresh: the pane's new place goes, and the refreshes keep coming
+        try await Session.until { Self.geometries(helper).count > count }
+        #expect(Self.geometries(helper).last?.screenX == window.frame.minX)
+        #expect(visibility.refreshed())  // nothing moved: nothing more is sent
+        try await Task.sleep(for: .milliseconds(50)) // test: a turn for a message that must not come
+        #expect(Self.geometries(helper).count == count + 1)
+
+        helper.send(.presenting(.init(shown: false)))
+        try await Session.until { !visibility.presenting }
+        #expect(!visibility.refreshed())
         window.close()
     }
 }

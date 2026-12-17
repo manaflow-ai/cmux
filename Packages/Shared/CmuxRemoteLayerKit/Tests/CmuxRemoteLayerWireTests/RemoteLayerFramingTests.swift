@@ -50,6 +50,7 @@ let everyCase: [RemoteLayerMessage] = {
         .fenceReleased(M.FenceReleased(fence: 12)),
         .frame,
         .visibility(M.Visibility(shown: false, covered: true)),
+        .presenting(M.Presenting(shown: true)),
     ]
 }()
 
@@ -76,7 +77,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 30)
+        #expect(types.count == 31)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -91,7 +92,7 @@ struct RemoteLayerFramingTests {
     @Test("t discriminators are pinned", arguments: [
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
-        ("frame", 28), ("visibility", 29),
+        ("frame", 28), ("visibility", 29), ("presenting", 30),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -104,7 +105,7 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "visibility"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "visibility", "presenting"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)
