@@ -10,7 +10,15 @@
 // 2026-10-21, #22896 grew into "#22896 · cmux-next updates: …" after a hover). Titles and favicons
 // live in the shared link card (LinkHoverCard.tsx) that hovering opens: Open and Open in, and a
 // pull request's title, state, author and checks.
-import { useContext, useLayoutEffect, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type FocusEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { useT } from "../i18n";
 import { callChipHost } from "./host";
 import { useMessageScope } from "./messageScope";
@@ -22,6 +30,7 @@ import { isDeniedPath, pathName } from "./paths";
 import { useReplyFolders } from "./replyFolders";
 import { LinkHoverCard } from "./LinkHoverCard";
 import { githubItemRef } from "./pullRequestCardModel";
+import { askPullRequest } from "./pullRequestStore";
 import { useHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
@@ -172,6 +181,14 @@ export function UrlChip({
   // as any link does: no state colour that turned it purple once a hover read the pull request
   // (Lucas, 2026-11-11: "we'll just keep it blue since its a link"). The card's glyph says its state.
   const pullRequest = githubItemRef(href);
+  const readOnly = useTranscriptReadOnly();
+  // Ask the host for its cached answer as soon as the chip exists. This is local-only: it lets a
+  // card opened later show the cached title and state in its first frame, while a new link's
+  // background registration continues filling the cache. The card's hover intent still owns the
+  // full read, so an inline link never turns every render into a GitHub request.
+  useEffect(() => {
+    if (!readOnly && pullRequest) askPullRequest(pullRequest.url);
+  }, [pullRequest?.url, readOnly]);
   // An agent link (`cmux.com/deeplink/agent?...`) opens the reader's own session's chat
   // (conversation/SessionRef.tsx); its web page otherwise.
   const agent = useAgentLinkClick(href);
