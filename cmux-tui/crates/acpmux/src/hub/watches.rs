@@ -74,6 +74,15 @@ struct Saved {
 /// A peer must stay online this long before an offline notice counts as over: a flap shorter
 /// than this is the same episode, so it makes no second notice.
 const PEER_STABLE_MS: u64 = 60_000;
+impl Saved {
+    /// A watcher with no active watch left owes no episode state: a later watch for it starts
+    /// a fresh episode and is told.
+    fn prune_peer_notes(&mut self) {
+        let live: BTreeSet<&String> =
+            self.watches.values().filter(|w| w.active).map(|w| &w.to).collect();
+        self.peer_notes.retain(|to, _| live.contains(to));
+    }
+}
 #[derive(Default)]
 struct Inner {
     saved: Saved,
@@ -243,6 +252,7 @@ impl Watches {
     pub fn remove(&self, id: &str) -> Result<Option<usize>, RpcError> {
         let removed = self.change(|s| {
             s.watches.remove(id)?;
+            s.prune_peer_notes();
             Some(s.pending.values().filter(|d| watch_of(d) == Some(id)).count())
         })?;
         self.timers.notify_one();
@@ -453,6 +463,7 @@ fn commit(
             let text = format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"));
             saved.pending.insert(id.clone(), timers::delivery(w, id, text, resolved));
         }
+        saved.prune_peer_notes();
     })
 }
 /// The peer answered for one of watch `id`'s sources. Once it has stayed online for
@@ -470,18 +481,16 @@ fn note_online(hub: &Hub, id: &str, peer: &str) -> Result<(), RpcError> {
         }
     };
     hub.watches.change(|saved| {
-        let Some(w) = saved.watches.get(id) else { return };
+        let Some(w) = saved.watches.get(id).filter(|w| w.active) else { return };
         let Some(notes) = saved.peer_notes.get_mut(&w.to) else { return };
         if due {
             notes.remove(peer);
             if notes.is_empty() {
                 saved.peer_notes.remove(&w.to);
             }
-            if w.active {
-                let pid = uuid::Uuid::now_v7().to_string();
-                let text = format!("acpmux watch {}:\nPeer {peer} is back online.", w.id);
-                saved.pending.insert(pid.clone(), timers::delivery(w, pid, text, false));
-            }
+            let pid = uuid::Uuid::now_v7().to_string();
+            let text = format!("acpmux watch {}:\nPeer {peer} is back online.", w.id);
+            saved.pending.insert(pid.clone(), timers::delivery(w, pid, text, false));
         } else if let Some(back) = notes.get_mut(peer) {
             back.get_or_insert(now);
         }

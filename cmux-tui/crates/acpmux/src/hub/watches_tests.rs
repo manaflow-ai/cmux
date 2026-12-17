@@ -89,6 +89,57 @@ async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
     assert_eq!(count("is offline"), 2, "a new episode was not told");
 }
 
+/// Review of #86154: an episode's note outlived its watches, so a watch added after the others
+/// were removed, for the same peer, was never told. With no active watch left, the note goes.
+#[tokio::test]
+async fn a_removed_watch_ends_the_episode_so_a_new_watch_is_told() {
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let hub =
+        Hub::new(config.clone(), store::open(&config.store, Path::new("/nonexistent")).unwrap());
+    let add = |id: &str| {
+        hub.watches
+            .add(Watch {
+                id: id.into(),
+                to: "sink".into(),
+                sessions: vec![format!("peer/{id}")],
+                until: vec!["ready".into()],
+                once: true,
+                active: true,
+                ..Default::default()
+            })
+            .unwrap();
+    };
+    let offline = |id: &str| {
+        let old = snapshot(&hub).into_iter().find(|w| w.id == id).unwrap();
+        let mut next = old.clone();
+        next.offline.insert("peer".into());
+        let key = format!("peer/{id}");
+        let note = Some("Peer peer is offline; x".to_string());
+        commit(&hub, &old, &next, &key, Vec::new(), note, false).unwrap();
+    };
+    let notices = || {
+        let inner = hub.watches.inner.lock().unwrap();
+        inner
+            .saved
+            .pending
+            .values()
+            .filter(|d| d.request.to_string().contains("is offline"))
+            .count()
+    };
+    add("a");
+    offline("a");
+    assert_eq!(notices(), 1);
+    hub.watches.remove("a").unwrap();
+    assert!(
+        hub.watches.inner.lock().unwrap().saved.peer_notes.is_empty(),
+        "note outlived its watch"
+    );
+    add("b");
+    offline("b");
+    assert_eq!(notices(), 2, "a new watch after the old ones went was never told");
+}
+
 /// A panic in the watch loop ended it for the daemon's whole life: no watch resolved and no
 /// owed wake was sent again, with one line in `panics.jsonl` as the only sign. The loop
 /// starts again (`crate::supervise`).
