@@ -323,7 +323,24 @@ final class OmnibarFieldEditor: NSTextView {
 /// Inter at 14 pt the editor's baseline sits 1 pt below the cell's string drawing (-1 to +3 pt
 /// from 12 to 18 pt).
 final class AddressFieldCell: EditorAlignedTextFieldCell {
-    let editor = OmnibarFieldEditor()
+    private var editorStorage: OmnibarFieldEditor?
+    private weak var sink: (any OmnibarFieldEditorSink)?
+    private var probe: ((String) -> Void)?
+
+    /// The browser chrome creates its fields while restoring a window. Keep the
+    /// NSTextView subclass out of that path because AppKit may still hold the
+    /// dyld metadata lock while it builds the first window.
+    var editorIfCreated: OmnibarFieldEditor? { editorStorage }
+
+    func setSink(_ sink: (any OmnibarFieldEditorSink)?) {
+        self.sink = sink
+        editorStorage?.sink = sink
+    }
+
+    func setProbe(_ probe: ((String) -> Void)?) {
+        self.probe = probe
+        editorStorage?.probe = probe
+    }
 
     /// A long address fades out before the star and the toolbar buttons, as a tab's title fades before its edge
     /// (`MarqueeLabel.fadeWidth`); in the tab row over a tab title's own length, beside the tabs.
@@ -333,7 +350,21 @@ final class AddressFieldCell: EditorAlignedTextFieldCell {
     /// the toolbar buttons, off the field's own line, until a click (Lawrence 2026-11-20). The address fades instead.
     override func expansionFrame(withFrame cellFrame: NSRect, in view: NSView) -> NSRect { .zero }
 
-    override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        if editorStorage == nil {
+            let editor = OmnibarFieldEditor()
+            editor.sink = sink
+            editor.probe = probe
+            editorStorage = editor
+        }
+        return editorStorage
+    }
+
+    /// Match the editor's 2 pt padding while it is still deferred. Calling
+    /// `fieldEditor(for:)` from resting layout would defeat the deferral.
+    override func restLinePadding(for controlView: NSView) -> CGFloat? {
+        editorStorage?.textContainer?.lineFragmentPadding ?? 2
+    }
 }
 
 extension OmnibarInput.Disposition {

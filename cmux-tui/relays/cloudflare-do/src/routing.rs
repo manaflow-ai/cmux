@@ -6,7 +6,7 @@ use worker::{Date, Env, Headers, Method, Request, Response, Result};
 
 use crate::auth::{DEFAULT_TICKET_ISSUER, MAX_TICKET_BYTES, verify_ticket_claims};
 use crate::placement::{
-    HOME_HEADER, HOME_PATH, REGION_HEADER, hint_of, is_region, region, slot_object_name,
+    HOME_HEADER, HOME_PATH, REGION_HEADER, hint_of, home_from_lookup, is_region, slot_object_name,
 };
 use crate::wire::{valid_circuit_id, valid_opaque_identifier, websocket_upgrade};
 
@@ -155,10 +155,11 @@ async fn slot_home(
         None => format!("https://relay.internal{HOME_PATH}"),
     };
     let mut response = stub.fetch_with_request(Request::new(&url, Method::Post)?).await?;
-    if response.status_code() != 200 {
-        return Err(worker::Error::RustError(format!("slot home: {}", response.status_code())));
-    }
-    let home = region(response.text().await?.trim());
+    let status = response.status_code();
+    let body = if status == 200 { response.text().await? } else { String::new() };
+    let Some(home) = home_from_lookup(status, &body) else {
+        return Err(worker::Error::RustError(format!("slot home: {status}")));
+    };
     HOMES.with_borrow_mut(|homes| match home {
         Some(home) => {
             if homes.len() >= HOME_CACHE_ENTRIES {

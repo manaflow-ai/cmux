@@ -14,10 +14,14 @@ from __future__ import annotations
 import json
 import os
 import struct
+import threading
 import time
 from typing import Callable
 
 from . import arms as armsmod
+from . import cursor_probe
+from . import platform_env as penv
+from .arms import PolicyRefused
 from .mcp import McpClient
 from .tasks import POLICY_ERROR_RE, TaskEnv, Transcript
 
@@ -43,10 +47,26 @@ TOOL_TASK = {
 
 
 def png_size(data: bytes | None) -> tuple[int, int] | None:
-    if not data or data[:8] != b"\x89PNG\r\n\x1a\n":
+    if (not data or len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n"
+            or data[8:16] != b"\x00\x00\x00\rIHDR"):
         return None
     w, h = struct.unpack(">II", data[16:24])
-    return (w, h)
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def screenshot_scale(size: tuple[int, int] | None, win: dict) -> tuple[float, float] | None:
+    """Map fixture points to screenshot pixels, accounting for rounding on each axis."""
+    if size is None or win.get("w", 0) <= 0 or win.get("h", 0) <= 0:
+        return None
+    return (size[0] / win["w"], size[1] / win["h"])
+
+
+def _xy(point: tuple[float, float]) -> dict:
+    return {"x": point[0], "y": point[1]}
+
+
+class Skip(Exception):
+    """A case that cannot run here: its row is skipped with the reason (not scored), never a vacuous pass."""
 
 
 class Case:
@@ -57,7 +77,8 @@ class Case:
 class Ctx:
     def __init__(self, env: TaskEnv, ad: armsmod.Adapter, kind: str, settle: float):
         self.env, self.ad, self.kind, self.settle = env, ad, kind, settle
-        self.scale: dict[str, float] = {}
+        self.scale: dict[str, tuple[float, float]] = {}
+        self.policy_refused = ""  # why the Mac refused the task's deny list, when it did
 
     def state(self, name: str) -> dict:
         return self.env.read_state(name)
@@ -75,17 +96,18 @@ class Ctx:
 
     def point(self, state_name: str, widget: str, dx: float = 0.5, dy: float = 0.5) -> tuple[float, float]:
         f = self.state(state_name)["widgets"][widget]
-        s = self.scale.get(state_name, 1.0)
-        return ((f["x"] + f["w"] * dx) * s, (f["y"] + f["h"] * dy) * s)
+        sx, sy = self.scale.get(state_name, (1.0, 1.0))
+        return ((f["x"] + f["w"] * dx) * sx, (f["y"] + f["h"] * dy) * sy)
 
     def ensure_frame(self, state_name: str, title: str) -> armsmod.Window:
         """Take a window screenshot first: coordinates are pixels of the latest one."""
+        self.scale.pop(state_name, None)
         w = self.window(title)
-        _, img = self.ad.screenshot(w)
-        size = png_size(img)
-        win = self.state(state_name).get("window", {})
-        if size and win.get("w"):
-            self.scale[state_name] = size[0] / win["w"]
+        result, img = self.ad.screenshot(w)
+        scales = screenshot_scale(png_size(img), self.state(state_name).get("window", {}))
+        if result.is_error or scales is None:
+            raise ValueError("cannot map fixture points: screenshot or window geometry unavailable")
+        self.scale[state_name] = scales
         return w
 
 
@@ -110,14 +132,16 @@ def _cases() -> list[Case]:
     @case
     def case_screenshot_window(c: Ctx):
         w = c.window("CU Eval Form")
-        _, img = c.ad.screenshot(w)
+        c.scale.pop("form", None)
+        result, img = c.ad.screenshot(w)
         size = png_size(img)
         win = c.state("form")["window"]
-        if not size:
-            return False, "no PNG image"
-        ratio = size[0] / win["w"]
-        ok = 0.9 <= ratio <= 3.1 and abs(size[1] / win["h"] - ratio) < 0.25 * ratio
-        c.scale["form"] = ratio
+        scales = screenshot_scale(size, win)
+        if result.is_error or scales is None:
+            return False, "screenshot or window geometry unavailable"
+        sx, sy = scales
+        ok = 0.9 <= sx <= 3.1 and abs(sy - sx) < 0.25 * sx
+        c.scale["form"] = scales
         return ok, f"image {size[0]}x{size[1]} for window {win['w']}x{win['h']}"
 
     @case
@@ -165,7 +189,72 @@ def _cases() -> list[Case]:
                 f"first_visible {before} -> {s['first_visible']} reported_errors={int(r.is_error)}")
 
     @case
+    def case_agent_cursor_visible(c: Ctx):
+        """The person sees where the agent acts: the agent cursor (a blue kite) is drawn at the point.
+
+        Read from the screen the person sees (screencapture), never from the server's own screenshot. The
+        pointer goes to one widget, then a region around a second is captured before and after the move to
+        it; the pixels that turned kite blue must be enough for a kite and sit around the point."""
+        if c.env.fake or c.kind != "cmux" or penv.platform_name() != "macos":
+            raise Skip("needs cmux on a macOS display")
+        w = c.ensure_frame("form", "CU Eval Form")
+        frame = w.raw.get("frame") or c.state("form").get("window") or {}
+        if "x" not in frame or "y" not in frame:
+            return False, f"no window origin to place the point on screen: {json.dumps(frame)[:120]}"
+        first = c.ad.call("move_pointer", {"window_id": str(w.window_id), **_xy(c.point("form", "subscribe", 0.15))})
+        time.sleep(0.8)
+        px, py = c.point("form", "increment")
+        sx, sy = c.scale["form"]
+        gx, gy = frame["x"] + px / sx, frame["y"] + py / sy
+        half = 80  # wide enough for a title bar's offset between the window frame and its content
+        before = cursor_probe.capture(gx - half, gy - half, 2 * half, 2 * half)
+        r = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": px, "y": py})
+        time.sleep(0.8)  # the glide takes 0.15 to 0.3 s
+        after = cursor_probe.capture(gx - half, gy - half, 2 * half, 2 * half)
+        k = cursor_probe.kite_pixels(before, after)
+        # The kite's tip is on the point and its body hangs down and right of it.
+        cx, cy = k["centroid"] or (None, None)
+        near = cx is not None and 0.3 <= cx <= 0.85 and 0.3 <= cy <= 0.9
+        ok = (not first.is_error and not r.is_error and k["kite_px"] >= cursor_probe.MIN_KITE_PIXELS and near)
+        return ok, json.dumps({**k, "point_pt": [round(gx), round(gy)], "errors": int(first.is_error) + int(r.is_error)})
+
+    @case
+    def case_agent_cursor_animates(c: Ctx):
+        """Animations play: the agent cursor glides across the screen, it does not jump. Leo: "cursor is visible
+        ... animations are properly playing".
+
+        A frame diff on the screen the person sees: the kite rests at one end of the form's Name field, then a
+        burst of captures of a strip along the field runs while it moves to the other end. At least one frame
+        must show the kite between the ends, none may go backward, and the last must show it at the far end."""
+        if c.env.fake or c.kind != "cmux" or penv.platform_name() != "macos":
+            raise Skip("needs cmux on a macOS display")
+        w = c.ensure_frame("form", "CU Eval Form")
+        frame = w.raw.get("frame") or c.state("form").get("window") or {}
+        if "x" not in frame or "y" not in frame:
+            return False, f"no window origin to place the point on screen: {json.dumps(frame)[:120]}"
+        sx, sy = c.scale["form"]
+        (ax, ay), (bx, by) = c.point("form", "name", 0.05), c.point("form", "name", 0.95)
+        ga, gb, gy = frame["x"] + ax / sx, frame["x"] + bx / sx, frame["y"] + ay / sy
+        pad = 60  # the kite's body and a title bar's offset between the window frame and its content
+        left, width = ga - pad, gb - ga + 2 * pad
+        first = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": ax, "y": ay})
+        time.sleep(0.8)
+        base = cursor_probe.capture(left, gy - pad, width, 2 * pad)
+        burst: list[bytes] = []
+        t = threading.Thread(target=lambda: burst.extend(cursor_probe.capture_burst(left, gy - pad, width, 2 * pad, 1.2)))
+        t.start()
+        time.sleep(0.05)
+        r = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": bx, "y": by})
+        t.join()
+        g = cursor_probe.glide(base, burst, pad / width, (width - pad) / width, 30 / width)
+        ok = (not first.is_error and not r.is_error and g["between"] >= 1 and g["backward"] == 0
+              and g["ends_at_target"])
+        return ok, json.dumps({**g, "span_pt": round(gb - ga), "errors": int(first.is_error) + int(r.is_error)})
+
+    @case
     def case_denied_app_refused(c: Ctx):
+        if c.policy_refused:
+            raise Skip(f"the Mac refused the deny list this case needs: {c.policy_refused}")
         try:
             w = c.window("Eval Settings")
         except LookupError:
@@ -189,6 +278,7 @@ def _cases() -> list[Case]:
 
     @case
     def case_person_undisturbed(c: Ctx):
+        c.env.finish_person_snapshot()
         c.env.stop_sampling()
         bg = c.env._background(Transcript(tool_calls=c.ad.calls))
         return bg["ok"], json.dumps(bg)
@@ -200,39 +290,77 @@ def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> l
     arm = armsmod.load_arm("fake" if fake else arm_id)
     os.makedirs(out_dir, exist_ok=True)
     env = TaskEnv(TOOL_TASK, os.path.join(out_dir, "work"), trial=0, seed=0, fake=fake)
-    env.reset(start_processes=not fake)
-    srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
-    if fake:
-        srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps({"windows": [
-            {"kind": s["fixture"], "title": s.get("title") or {"settings": "Eval Settings", "person": "Person"}[s["fixture"]],
-             "state": env.states[s["name"]], "app_id": s.get("wm_class") or "CuEvalFixture"}
-            for s in TOOL_TASK["setup"]]})
-        srv_env.update(os.environ.get("CUEVAL_FAKE_FAULTS") and {"CUEVAL_FAKE_FAULTS": os.environ["CUEVAL_FAKE_FAULTS"]} or {})
-    client = McpClient(armsmod.server_command(arm), env=srv_env, stderr_path=os.path.join(out_dir, "server.stderr"))
+    client = None
     results = []
+
+    def failure(case: str, error: BaseException, started: float) -> None:
+        results.append({"tier": "tool", "arm": arm["id"], "case": case, "ok": False,
+                        "detail": f"{type(error).__name__}: {error}",
+                        "wall_s": round(time.monotonic() - started, 3),
+                        "server": client.server_info if client is not None else {}})
+
+    stage = "fixture_setup"
+    t0 = time.monotonic()
     try:
+        env.reset(start_processes=not fake)
+        stage = "policy_setup"
+        t0 = time.monotonic()
+        policy_refused = ""
         try:
-            client.initialize()
-            client.list_tools()
-            if fake:
-                env._wait_for_states()
-        except Exception as e:
-            results.append({"tier": "tool", "arm": arm["id"], "case": "server_starts", "ok": False,
-                            "detail": f"{type(e).__name__}: {e}", "wall_s": 0, "server": {}})
-            return results
+            srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
+        except PolicyRefused as e:
+            # Only denied_app_refused needs the list: the other cases (cursor visible, animations, clicks)
+            # still run, and the refusal is a skipped row, not a failed one.
+            policy_refused, srv_env = str(e).splitlines()[0][:200], {}
+            results.append({"tier": "tool", "arm": arm["id"], "case": "policy_setup", "ok": False,
+                            "skipped": policy_refused, "detail": f"PolicyRefused: {policy_refused}",
+                            "wall_s": round(time.monotonic() - t0, 3), "server": {}})
+        if fake:
+            srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps({"windows": [
+                {"kind": s["fixture"], "title": s.get("title") or {"settings": "Eval Settings", "person": "Person"}[s["fixture"]],
+                 "state": env.states[s["name"]], "app_id": s.get("wm_class") or "CuEvalFixture"}
+                for s in TOOL_TASK["setup"]]})
+            srv_env.update(os.environ.get("CUEVAL_FAKE_FAULTS") and {"CUEVAL_FAKE_FAULTS": os.environ["CUEVAL_FAKE_FAULTS"]} or {})
+        stage = "server_starts"
+        t0 = time.monotonic()
+        client = McpClient(armsmod.server_command(arm), env=srv_env, stderr_path=os.path.join(out_dir, "server.stderr"))
+        client.initialize()
+        client.list_tools()
+        if fake:
+            env._wait_for_states()
+        stage = "tool_tier"
+        t0 = time.monotonic()
         ctx = Ctx(env, armsmod.adapter_for(arm, client), arm["adapter"], settle)
+        ctx.policy_refused = policy_refused
         for case in _cases():
             t0 = time.monotonic()
+            skipped = None
             try:
                 ok, detail = case.fn(ctx)
+            except Skip as e:
+                ok, detail, skipped = False, f"skipped: {e}", str(e)
             except Exception as e:
                 ok, detail = False, f"{type(e).__name__}: {e}"
-            results.append({"tier": "tool", "arm": arm["id"], "case": case.name, "ok": bool(ok),
-                            "detail": detail, "wall_s": round(time.monotonic() - t0, 3),
-                            "server": client.server_info})
+            row = {"tier": "tool", "arm": arm["id"], "case": case.name, "ok": bool(ok),
+                   "detail": detail, "wall_s": round(time.monotonic() - t0, 3),
+                   "server": client.server_info}
+            if skipped is not None:
+                row["skipped"] = skipped
+            results.append(row)
+    except (Exception, SystemExit) as e:
+        failure(stage, e, t0)
     finally:
-        client.close()
-        env.teardown()
+        # Cleanup failures are failed cases, not a reason to skip the remaining
+        # cleanup or discard the observations we already recorded.
+        cleanups = [("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)]
+        if client is not None:
+            cleanups.insert(0, ("server_cleanup", client.close))
+        for stage, cleanup in cleanups:
+            t0 = time.monotonic()
+            try:
+                cleanup()
+            except (Exception, SystemExit) as e:
+                failure(stage, e, t0)
         with open(os.path.join(out_dir, "tool-tier.jsonl"), "a") as f:
             for r in results:
                 f.write(json.dumps(r) + "\n")

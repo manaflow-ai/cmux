@@ -217,24 +217,26 @@ impl Prefill {
     /// (`shell_foreground`), and no input on it (the person typed during the
     /// shell's startup). The text, and Return when it runs. Else none.
     fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
-        let at_empty_prompt = term.prompt_is_marked()
-            && term.latest_input_text(0).is_none_or(|input| input.trim().is_empty());
-        // A restored phase (the terminal was rebuilt from a replay) has no
-        // input marks, so what the person typed since reads as an empty
-        // prompt: a line run with Return first erases the line (^U, the
-        // line kill of readline, zle and the tty), so it never runs joined
-        // to their text.
-        let erase = if self.run && term.prompt_phase_is_restored() { "\u{15}" } else { "" };
-        (shell_foreground && at_empty_prompt)
-            .then(|| if self.run { format!("{erase}{}\r", self.text) } else { self.text.clone() })
+        if !shell_foreground || !live_prompt(term) {
+            return None;
+        }
+        term.latest_input_text(0)
+            .is_none_or(|input| input.trim().is_empty())
+            .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
     }
+}
+
+/// Replay preserves the prompt phase but loses the cells' input marks.
+/// Ctrl-U in Readline can leave the text after the cursor in place.
+fn live_prompt(term: &ghostty_vt::Terminal) -> bool {
+    term.prompt_is_marked() && !term.prompt_phase_is_restored()
 }
 
 /// Why [`Prefill::input`] wrote nothing on `term`.
 fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static str {
     if !shell_foreground {
         "shell_not_foreground"
-    } else if !term.prompt_is_marked() {
+    } else if !live_prompt(term) {
         "no_marked_prompt"
     } else {
         "input_on_prompt"

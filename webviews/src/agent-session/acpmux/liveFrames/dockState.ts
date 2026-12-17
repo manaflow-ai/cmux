@@ -27,7 +27,7 @@ export const initialDock = (pane: Bounds): DockState => {
 export type DockEvent =
   | { type: "move"; dx: number; dy: number; pane: Bounds }
   | { type: "resize"; dw: number; dh: number; pane: Bounds }
-  | { type: "mode"; mode: DockMode }
+  | { type: "mode"; mode: DockMode; pane: Bounds }
   /// The pane changed size: keep the window inside it.
   | { type: "fit"; pane: Bounds };
 
@@ -53,8 +53,10 @@ export function dockReducer(dock: DockState, event: DockEvent): DockState {
       return { ...dock, width, height };
     }
     case "mode":
-      // Expanding twice, or collapsing a pill, returns to the window.
-      return { ...dock, mode: event.mode };
+      // A moved pill or a smaller pane may leave the restored window outside its bounds.
+      return event.mode === "open"
+        ? dockReducer({ ...dock, mode: event.mode }, { type: "fit", pane: event.pane })
+        : { ...dock, mode: event.mode };
     case "fit": {
       const width = clamp(dock.width, MIN_WIDTH, event.pane.width);
       const height = clamp(dock.height, MIN_HEIGHT, event.pane.height);

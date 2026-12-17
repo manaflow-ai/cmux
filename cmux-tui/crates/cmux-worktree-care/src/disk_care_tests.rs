@@ -76,7 +76,7 @@ fn fast_walk_matches_reference_sizes_across_multi_subdir_tree() {
 
 #[test]
 fn activity_walk_detects_mtime_limits_and_sockets() {
-    let root = crate::store::care_tests::scratch("activity_walk");
+    let root = crate::store::care_tests::short_scratch("walk");
     std::fs::create_dir_all(root.join("a/b")).unwrap();
     std::fs::write(root.join("a/b/file.txt"), b"hello").unwrap();
 
@@ -98,6 +98,17 @@ fn activity_walk_detects_mtime_limits_and_sockets() {
         let (allowed, _) = activity_walk(&root, 4, 100, false);
         assert!(allowed.is_some());
     }
+}
+
+#[test]
+fn a_short_scratch_folder_goes_when_its_guard_drops() {
+    let scratch = crate::store::care_tests::short_scratch("drop");
+    let dir = scratch.to_path_buf();
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a/f"), b"x").unwrap();
+    assert!(dir.is_dir());
+    drop(scratch);
+    assert!(!dir.exists(), "{dir:?} left behind");
 }
 
 #[test]

@@ -93,11 +93,12 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     field.current?.select();
   }, [find.focusRequest]);
   const count = find.matches.length;
-  const status = !find.query
-    ? ""
-    : count
-      ? t("find.count", { current: find.active + 1, total: count })
-      : t("find.noResults");
+  const status =
+    !find.query || (find.pending && !count)
+      ? ""
+      : count
+        ? t("find.count", { current: find.active + 1, total: count })
+        : t("find.noResults");
   return (
     <div className="acpmux-find">
       <div className="acpmux-find__bar" ref={bar}>
@@ -105,7 +106,7 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
           query={find.query}
           onQueryChange={find.setQuery}
           status={status}
-          noMatches={Boolean(find.query) && !count}
+          noMatches={Boolean(find.query) && !find.pending && !count}
           canStep={count > 0}
           onNext={find.next}
           onPrevious={find.previous}

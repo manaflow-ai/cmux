@@ -141,6 +141,9 @@ pub(crate) struct DelayWindow {
     /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
     /// round trip among them ([`Self::stuck`]).
     stuck: (u32, Option<Duration>),
+    /// The end of a segment that left with nothing else of the connection's on the wire: its
+    /// round trip met no queue of this connection's ([`Self::acked`]).
+    lone: Option<u32>,
 }
 
 impl Default for DelayWindow {
@@ -158,6 +161,7 @@ impl Default for DelayWindow {
             ack_times: VecDeque::new(),
             round_rate: 0.0,
             stuck: (0, None),
+            lone: None,
         }
     }
 }
@@ -176,6 +180,9 @@ impl DelayWindow {
     /// A fresh segment ending at `end` left at `now`, with `flight` bytes on
     /// the wire after it.
     pub(crate) fn departed(&mut self, end: u32, flight: u32, now: Instant) {
+        if self.departures.is_empty() && flight <= SEGMENT {
+            self.lone = Some(end);
+        }
         if self.departures.len() < MAX_DEPARTURES {
             self.departures.push_back((end, now));
         }
@@ -189,6 +196,7 @@ impl DelayWindow {
     pub(crate) fn resent(&mut self) {
         // Karn: an ACK after a resend may be for either copy.
         self.departures.clear();
+        self.lone = None;
         self.round_min = None;
         self.recent.clear();
         self.round = self.round.map(|round| Round { until: None, ..round });
@@ -205,7 +213,23 @@ impl DelayWindow {
             }
             self.departures.pop_front();
             newest = Some(departed);
+            // A segment that left alone waited behind nothing of ours, so a round trip far
+            // over the base is the path's now (a keystroke, or the first segment of a
+            // transfer, after the path got longer): the base, before a round reads it as a
+            // queue and cuts the window for it. A shorter sample lowers it again as always.
+            if self.lone == Some(end) {
+                let sample = now.saturating_duration_since(departed);
+                let limit = self.target() * OVERSHOOT;
+                if self.base().is_some_and(|base| sample.saturating_sub(base) > limit)
+                    && let Some(&(at, _)) = self.base.back()
+                {
+                    self.base.clear();
+                    self.base.push_back((at, sample));
+                    self.stuck = (0, None);
+                }
+            }
         }
+        self.lone = None;
         let Some(round) = self.round.as_mut() else { return };
         if let Some(departed) = newest {
             let sample = now.saturating_duration_since(departed);

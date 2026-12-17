@@ -14,31 +14,23 @@
       "fallback": "another runner pool",
       "after_minutes": 5
     },
-    "glaeda-promote-side-trusted-std-xcode-27.2": {
+    "mac-promote-side-trusted-std": {
       "fallback": "another runner pool",
       "after_minutes": 5
     },
-    "glaeda-promote-trusted-light-xcode-27.2": {
+    "mac-promote-trusted-light": {
       "fallback": "another runner pool",
       "after_minutes": 5
     },
-    "glaeda-promote-trusted-std-xcode-27.2": {
+    "mac-promote-trusted-std": {
       "fallback": "another runner pool",
       "after_minutes": 5
     },
-    "glaeda-runner-cmux22-nightly-next": {
+    "mac-trusted-nightly": {
       "fallback": "another runner pool",
       "after_minutes": 5
     },
-    "glaeda-runner-cmux23-ios-internal": {
-      "fallback": "another runner pool",
-      "after_minutes": 5
-    },
-    "glaeda-trusted-next-nightly": {
-      "fallback": "another runner pool",
-      "after_minutes": 5
-    },
-    "glaeda-gateway-xcode-27.2": {
+    "mac-gateway": {
       "fallback": "another runner pool",
       "after_minutes": 10
     },
@@ -72,10 +64,8 @@
   ],
   "single_host_prefixes": [
     "glaeda-daemon-",
-    "glaeda-promote-",
-    "glaeda-runner-cmux22",
-    "glaeda-runner-cmux23",
-    "glaeda-trusted-next-nightly"
+    "mac-promote-",
+    "mac-trusted-nightly"
   ],
   "variables": {
     "CMUX_NEXT_PERF_CRON_LINUX_RUNNER": {
@@ -414,11 +404,6 @@
       "after_minutes": 10,
       "served_by": "Kept in the maintainers' notes."
     },
-    "glaeda-gateway-xcode-27.2": {
-      "fallback": "another runner pool",
-      "after_minutes": 10,
-      "served_by": "Kept in the maintainers' notes."
-    },
     "mac-gateway": {
       "fallback": "another runner pool",
       "after_minutes": 10,
@@ -543,13 +528,13 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
-    "glaeda-nightly-only-m4pro": {
+    "mac-nightly-only": {
       "fallback": "another runner pool",
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
-    "glaeda-trusted-next-signing": {
+    "mac-trusted-signing": {
       "fallback": "another runner pool",
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
@@ -591,11 +576,11 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
     },
-    "glaeda-nightly-only-xl-builder": {
+    "mac-nightly-only-xl-builder": {
       "fallback": "another runner pool",
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
-      "note": "Picked only while one of its runners is online and idle (cmux-infra nightly_build_runner.py rc_xl_builder_route), else build-nightly-app keeps glaeda-nightly-only-m4pro (cmux#80376)."
+      "note": "Picked only while one of its runners is online and idle (cmux-infra nightly_build_runner.py rc_xl_builder_route), else build-nightly-app keeps mac-nightly-only (cmux#80376)."
     }
   },
   "nightly_job_outputs": {
@@ -614,7 +599,7 @@
         "glaeda-side-std-xcode-27.2"
       ],
       "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "on nightly-next, build-nightly-app with no current-attempt trusted or owned pick takes vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro. verify-recovered-nightly-next takes vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+      "empty_falls_back_to": "on nightly-next, build-nightly-app with no current-attempt trusted or owned pick takes vars.CI_NIGHTLY_ONLY_RUNNER, then mac-nightly-only. verify-recovered-nightly-next takes vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
     },
     "nightly.yml:pick-nightly-build-runner.helper": {
       "labels": [
@@ -690,11 +675,11 @@
     },
     "nightly.yml:find-nightly-next-recovery.sign_owned": {
       "labels": [
-        "glaeda-trusted-next-signing"
+        "mac-trusted-signing"
       ],
       "array_pin": "glaeda-runner-",
       "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "recover-nightly-next-notarization reads sign_owned only on the current attempt, then falls back to glaeda-trusted-next-signing. verify-recovered-nightly-next reads the build runner picker, then vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+      "empty_falls_back_to": "recover-nightly-next-notarization reads sign_owned only on the current attempt, then falls back to mac-trusted-signing. verify-recovered-nightly-next reads the build runner picker, then vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
     },
     "nightly.yml:runner-preflight.vm_host_0": {
       "labels": [
@@ -770,10 +755,10 @@
     },
     "nightly.yml:pick-nightly-build-runner.rc_xl_builder": {
       "labels": [
-        "glaeda-nightly-only-xl-builder"
+        "mac-nightly-only-xl-builder"
       ],
       "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "build-nightly-app reads rc_xl_builder only on the first attempt of an Intel-bearing rc/* run, and only when it is non-empty; empty (the xl builder busy or offline, its runners unreadable, or cmux-infra's nightly_build_runner.py without the rc-xl mode) leaves the job on vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro, in the same runs-on expression (cmux#80376)."
+      "empty_falls_back_to": "build-nightly-app reads rc_xl_builder only on the first attempt of an Intel-bearing rc/* run, and only when it is non-empty; empty (the xl builder busy or offline, its runners unreadable, or cmux-infra's nightly_build_runner.py without the rc-xl mode) leaves the job on vars.CI_NIGHTLY_ONLY_RUNNER, then mac-nightly-only, in the same runs-on expression (cmux#80376)."
     }
   }
 }

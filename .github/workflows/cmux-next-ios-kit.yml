@@ -430,7 +430,7 @@ jobs:
       sim_uploaded: ${{ steps.sim-products.outputs.ready == 'true' }}
       sim_products: ${{ steps.sim-products.outputs.name }}
     env:
-      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.runner.outputs.label, 'glaeda-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-') || startsWith(needs.runner.outputs.label, 'cmux-mac')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
@@ -714,14 +714,18 @@ jobs:
           if [[ $rc == 3 ]]; then echo "every simulator test bundle stays on the Mac: no pool run"; exit 1; fi
           [[ $rc == 0 ]] || exit "$rc"
           date +%s > "$RUNNER_TEMP/sim-linux/started"
-          CMUX_CI_CONTROLLER="$CONTROLLER" nohup bash -c '
+          # No nohup: on a fleet Mac runner with no console session macOS nohup prints "can't detach from console"
+          # and exits 127 without running the client, so the pool never got a step and "Fleet pool result" waited
+          # its whole bound (job 153703519395, 2026-12-16). A subshell that ignores HUP detaches the same way.
+          ( export CMUX_CI_CONTROLLER="$CONTROLLER"; trap '' HUP; exec bash -c '
             skips=(); while IFS= read -r s; do skips+=("$s"); done < "$1/skips"
             python3 "$0/ci-client.py" run --class simulator --os linux --script scripts/ci/ios-sim-linux-test.sh \
               --ref "$HEAD_SHA" --repo manaflow-ai/cmux --env "CMUX_IOS_PRODUCTS=$PRODUCTS" \
               --arg suite=kit ${skips[@]+"${skips[@]}"} --arg timeout=1800 \
               --artifact artifacts/ios-sim-linux/result.tgz --timeout 2400 --queue-timeout 900
             echo $? > "$1/exit"; date +%s > "$1/finished"
-          ' "$client" "$RUNNER_TEMP/sim-linux" > "$RUNNER_TEMP/sim-linux/step.log" 2>&1 &
+          ' "$client" "$RUNNER_TEMP/sim-linux" ) > "$RUNNER_TEMP/sim-linux/step.log" 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/sim-linux/pid"
           echo "submitted in the background (pid $!)"
 
       # The instant-list bench runs on its own below (no other suite on the cores). So do the tests
@@ -794,8 +798,15 @@ jobs:
             reason="the pool run was not submitted ($STARTED)"
           else
             # The client bounds itself (queue 900 s, run 2400 s); this only outlasts it.
-            for _ in $(seq 1 2700); do [[ -f "$dir/exit" ]] && break; sleep 1; done
+            # A submitter that ended without writing exit never will: stop waiting for it.
+            pid="$(cat "$dir/pid" 2>/dev/null || true)"; gone=""
+            for _ in $(seq 1 2700); do
+              [[ -f "$dir/exit" ]] && break
+              if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then sleep 1; [[ -f "$dir/exit" ]] || gone=1; break; fi
+              sleep 1
+            done
             status="$(cat "$dir/exit" 2>/dev/null || echo unfinished)"
+            [[ -n "$gone" && "$status" == unfinished ]] && status="gone: the submitter ended with no exit status"
             step="$(grep -o -E 'step [0-9a-f]{24}' "$dir/step.log" | head -1 | cut -d' ' -f2 || true)"
             if [[ -n "$step" ]]; then
               python3 "$RUNNER_TEMP/fleet-client/ci-client.py" artifact "$step" "$dir/result.tgz" \

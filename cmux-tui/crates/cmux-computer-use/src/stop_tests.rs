@@ -185,3 +185,33 @@ fn a_stopped_call_keeps_the_focus_report() {
     assert_eq!(out.code.as_deref(), Some(STOPPED_CODE), "{:?}", out.body);
     assert_eq!(out.body["focus"]["restored_from"], "com.apple.Safari", "{:?}", out.body);
 }
+
+#[test]
+fn session_grant_is_scoped_and_revocation_requires_fresh_approval() {
+    let (d, e, _, _) = engine(None);
+    let mut config = e.config();
+    config.mode = crate::policy::Mode::AskEveryTime;
+    e.set_config(config);
+    e.sessions().grant("s1", "com.apple.Safari");
+
+    let args = json!({"window_id": "1", "element_id": "e1", "observe": false});
+    let first = e.call(&ctx("s1", "a"), "click", &args);
+    assert!(!first.is_error, "{:?}", first.body);
+    assert_eq!(d.events().len(), 1);
+
+    // s1 leaves the window (its lease ends), so s2 meets the approval gate,
+    // not the lease: the grant of s1 must not reach it.
+    assert!(e.leases().release("1", "s1"));
+    let peer = e.call(&ctx("s2", "b"), "click", &args);
+    assert_eq!(peer.code.as_deref(), Some("approval_unavailable"), "{:?}", peer.body);
+    assert_eq!(d.events().len(), 1);
+    assert!(!e.sessions().has_grant("s2", "com.apple.Safari"));
+    // A refused call keeps no lease: it never acted on the window.
+    assert!(e.leases().of_session("s2").is_empty());
+
+    e.revoke_sessions();
+    assert!(!e.sessions().has_grant("s1", "com.apple.Safari"));
+    let revoked = e.call(&ctx("s1", "c"), "click", &args);
+    assert_eq!(revoked.code.as_deref(), Some("approval_unavailable"), "{:?}", revoked.body);
+    assert_eq!(d.events().len(), 1);
+}
