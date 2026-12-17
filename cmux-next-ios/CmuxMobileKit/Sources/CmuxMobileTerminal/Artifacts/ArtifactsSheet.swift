@@ -59,10 +59,10 @@ struct ArtifactsSheet: View {
         let chipFilters = Filter.allCases.filter { $0 == .all || $0 == filter || (counts[$0] ?? 0) > 0 }
         return NavigationStack(path: $model.artifactPath) {
             VStack(spacing: 0) {
-                // 8 pt under the Done button (R1-7, R2-7): the bar's bottom
-                // margin is 5 pt deeper than its buttons, so the chips go up by it.
+                // Wholly below the navigation bar: a negative top padding put the chips'
+                // top 5 pt inside the bar, where iOS 27.3 draws the bar's background over them.
                 chips(chipFilters, counts: counts)
-                    .padding(.top, -5)
+                    .padding(.top, 4)
                     .padding(.bottom, 4)
                 List {
                     ForEach(shown) { artifact in
@@ -104,7 +104,10 @@ struct ArtifactsSheet: View {
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                             .padding(.horizontal, 14)
-                            .frame(height: 34)
+                            // At least 34 pt, taller with larger text (a fixed height let the
+                            // text spill out of the capsule at the accessibility sizes).
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 34)
                             .cmuxMobilePressBackground(Color.primary.opacity(selected ? 0.16 : 0.06), in: .capsule)
                             .contentShape(.capsule)
                     }

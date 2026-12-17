@@ -30,8 +30,8 @@ import { chipProbe } from "./chipProbe";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";
 import type { TypingLoadOptions } from "./typingLoadDebug";
-import { startOnboardingReplay, type OnboardingReplayScenario } from "./onboardingReplay";
 import { seedOf } from "./chatSnapshot/dataSeed";
+import type { OnboardingReplayScenario } from "./onboardingReplay";
 
 // `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket method. The first
 // measurement call enables acpmuxPerf; until then it costs nothing. `acpLog`/`acpLogExport`
@@ -123,7 +123,7 @@ export type AcpmuxDebug = {
   /** Pastes a Retina screenshot into the composer and times each step until its chip shows (pasteProbe.ts). */
   pasteProbe(options?: PasteProbeOptions): Promise<Record<string, unknown>>;
   /** Sped-up scripted conversation replay for cmux's immersive onboarding tour. */
-  onboardingReplay(scenario?: OnboardingReplayScenario): Record<string, unknown>;
+  onboardingReplay(scenario?: OnboardingReplayScenario): Promise<Record<string, unknown>>;
 };
 
 const NO_AUTOMATION = { error: "the page has no automation host" };
@@ -165,6 +165,8 @@ export function createAcpmuxDebug(
     rowCount(): number;
     /// Shown transcript row ids (loadDebug.ts `loadTick` separates history from the new turn).
     rowIds?(): string[];
+    /// Places the virtualized transcript cleanly through TanStack (`null` jumps to live edge and engages following).
+    placeTranscript?(rowId: string | null): boolean;
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
     toast?(text: string): void;
@@ -224,7 +226,9 @@ export function createAcpmuxDebug(
         goalSnapshot,
         imageRows,
         videoRows,
+        annotationRows,
       } = await import("./debugFixtures");
+      const sessionId = host.sessionId?.();
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
       const trayOrigin = (count: number) => {
@@ -233,42 +237,44 @@ export function createAcpmuxDebug(
       };
       acpmuxPerf.enable();
       const rows =
-        fixture === "subagents"
-          ? subagentTrayRows(trayStep(count), trayOrigin(count), agents ?? 2)
-          : fixture === "worked-resize"
-            ? workedResizeRows(Math.max(3, Math.floor(count)))
-            : fixture === "worked-turn" || fixture === "goal"
-              ? workedTurnRows(Date.now() - 60_000)
-              : fixture === "worked-turn-page"
-                ? workedTurnPageRows(Date.now() - 60_000)
-                : fixture === "incoming"
-                  ? incomingRows(Date.now() - 120_000)
-                  : fixture === "link" || fixture === "github-link"
-                    ? linkRows(Date.now() - 30_000, fixture === "link" ? undefined : LINKED_GITHUB_PULL_REQUEST)
-                    : fixture === "selection"
-                      ? selectionRows(Date.now() - 60_000)
-                      : fixture === "mermaid"
-                        ? mermaidRows(Date.now() - 60_000)
-                        : fixture === "image"
-                          ? imageViewerRows(Date.now() - 60_000)
-                          : fixture === "organization"
-                            ? organizationRows(Date.now() - 120_000)
-                            : fixture === "tool-summary"
-                              ? toolSummaryRows(Date.now() - 60_000)
-                              : fixture === "shared"
-                                ? sharedRows(Date.now() - 1_020_000)
-                                : fixture === "waiting-steers"
-                                  ? waitingSteersRows(Date.now() - 90_000)
-                                  : fixture === "subagent-report"
-                                    ? subagentReportRows(Date.now() - 5_000_000)
-                                    : fixture === "images"
-                                      ? imageRows(Math.max(3, Math.floor(count)))
-                                      : fixture === "video"
-                                        ? videoRows(Date.now() - 60_000)
-                                        : syntheticRows(
-                                            Math.max(3, Math.floor(count)),
-                                            fixture === "short" ? "short" : "mixed",
-                                          );
+        fixture === "annotations-numbered" || fixture === "annotations-reset" || fixture === "annotation-single-hover"
+          ? annotationRows(fixture, Date.now() - 60_000, sessionId)
+          : fixture === "subagents"
+            ? subagentTrayRows(trayStep(count), trayOrigin(count), agents ?? 2)
+            : fixture === "worked-resize"
+              ? workedResizeRows(Math.max(3, Math.floor(count)))
+              : fixture === "worked-turn" || fixture === "goal"
+                ? workedTurnRows(Date.now() - 60_000)
+                : fixture === "worked-turn-page"
+                  ? workedTurnPageRows(Date.now() - 60_000)
+                  : fixture === "incoming"
+                    ? incomingRows(Date.now() - 120_000)
+                    : fixture === "link" || fixture === "github-link"
+                      ? linkRows(Date.now() - 30_000, fixture === "link" ? undefined : LINKED_GITHUB_PULL_REQUEST)
+                      : fixture === "selection"
+                        ? selectionRows(Date.now() - 60_000)
+                        : fixture === "mermaid"
+                          ? mermaidRows(Date.now() - 60_000)
+                          : fixture === "image"
+                            ? imageViewerRows(Date.now() - 60_000)
+                            : fixture === "organization"
+                              ? organizationRows(Date.now() - 120_000)
+                              : fixture === "tool-summary"
+                                ? toolSummaryRows(Date.now() - 60_000)
+                                : fixture === "shared"
+                                  ? sharedRows(Date.now() - 1_020_000)
+                                  : fixture === "waiting-steers"
+                                    ? waitingSteersRows(Date.now() - 90_000)
+                                    : fixture === "subagent-report"
+                                      ? subagentReportRows(Date.now() - 5_000_000)
+                                      : fixture === "images"
+                                        ? imageRows(Math.max(3, Math.floor(count)))
+                                        : fixture === "video"
+                                          ? videoRows(Date.now() - 60_000)
+                                          : syntheticRows(
+                                              Math.max(3, Math.floor(count)),
+                                              fixture === "short" ? "short" : "mixed",
+                                            );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
@@ -647,8 +653,9 @@ export function createAcpmuxDebug(
     nativePosts() {
       return takeNativePosts();
     },
-    onboardingReplay(scenario) {
-      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario);
+    async onboardingReplay(scenario) {
+      const { startOnboardingReplay } = await import("./onboardingReplay");
+      return startOnboardingReplay((rows, fields) => host.replaceRows(rows, fields), scenario, host.placeTranscript);
     },
   };
 }

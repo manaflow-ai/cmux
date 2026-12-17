@@ -267,8 +267,10 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let served = status(&dir);
-        if served.status.success() {
-            let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        // `status` exits 0 with `"running": false` in the gap between the hung holder's end and the
+        // supervised start binding its socket: that is "not serving yet", not an answer.
+        if served.status.success() && said["running"] != Value::Bool(false) {
             assert_eq!(said["pid"], owner.id().unwrap(), "the supervised start serves: {said}");
             break;
         }
@@ -278,4 +280,37 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     }
     eprintln!("replaced and served in {:?}", began.elapsed());
     shutdown(&dir);
+}
+
+// An ordinary command that dials a stalled holder (an `acpmux bg output` poll loop, 2026-12-13;
+// a `gh-read`, 2026-12-06) never SIGTERMs it: it waits and fails naming it. Only a start the
+// person asked for, or the daemon's own starts, replace a hung holder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bg_output_poll_never_replaces_a_stalled_holder() {
+    let dir = scratch("g");
+    let _ = socket(&dir);
+    let mut holder = hung_holder(&dir, "1").await;
+    let held_by = holder.id().unwrap();
+    let mut cmd = daemon_env::acpmux(&dir);
+    cmd.args(["bg", "output", "bg-000000000000"])
+        .env("ACPMUX_HOME", dir.path())
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .env("ACPMUX_TEST_STALL_MS", STALL_MS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.kill_on_drop(true);
+    let mut poll = cmd.spawn().unwrap();
+    // Sixteen stall bounds with no answer (past the replace's 15 s SIGTERM wait): before the fix the poll replaced the holder after one
+    // (SIGTERM, then SIGKILL).
+    let ended = tokio::time::timeout(Duration::from_millis(24_000), holder.wait()).await;
+    let _ = poll.start_kill();
+    let said = poll.wait_with_output().await.map(|o| o.stderr).unwrap_or_default();
+    assert!(
+        ended.is_err(),
+        "an `acpmux bg output` poll stopped the stalled holder {held_by}: {ended:?}\n{}",
+        String::from_utf8_lossy(&said)
+    );
+    let _ = holder.start_kill();
 }

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextControl
@@ -74,6 +75,7 @@ public struct CmuxNextApp {
         relaunchWake.begin(on: work)
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
         let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }; let debugTunablesRead = DebugSettingsService.startLaunchRead(launch: environment.launch) // and the settings + debug-tunables files: from AppDelegate's init they started ~37 ms later and tunables landed after frame 1
+        let sidebarSnapshotRead = environment.sidebarSnapshotFile?.startLaunchRead(on: work) ?? Task { nil }; let keptChatFacesRead = KeptChatFacesFile.startLaunchRead(beside: environment.sidebarSnapshotFile?.url, on: work)
         DebugTimings.markLaunch("main.reads_started") // DEV and NIGHTLY crash at an exception's throw site (cx-r3q), before NSApp exists.
         CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
         // Instantiate the CEF-ready subclass before anything touches NSApp.
@@ -82,7 +84,7 @@ public struct CmuxNextApp {
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil || UpdateHandoffArrival.current != nil
         let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
-        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell, debugTunablesRead), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
+        let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell, debugTunablesRead, sidebarSnapshotRead, keptChatFacesRead), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
         DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(UpdateHandoffArrival.current == nil ? .regular : .accessory) // a hand-off's new copy: no Dock icon until it shows
         DebugTimings.markLaunch("main.nsapp"); DebugTimings.markLaunch("main.run")
         // NSApplication.delegate is weak; keep the delegate alive for the run.

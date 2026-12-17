@@ -5,6 +5,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shlex
 import types
@@ -140,13 +141,71 @@ class SyntheticSource(unittest.TestCase):
         o.close_app_pane = lambda rec: None
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(o.run_presented())
-        self.assertEqual(len(host_cmds), 1)
+        # The failed pane's evidence reads the host too (its hub row and log): the rig's start is first.
         self.assertTrue(host_cmds[0].startswith(
             shlex.quote("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux")
             + " workspace create --name rd-share-rig -- "), host_cmds[0])
         self.assertEqual(pings[:2], ["ping", "ping"])
         # Past the rig, the leg went on to open the pane (and its error is the leg's reason).
         self.assertIn("stop after the rig", o.presented_source["null"])
+
+    def test_a_pane_with_no_picture_keeps_the_hub_row_and_both_macs_logs(self):
+        # A pane that ends stream_failed with no hub_reason names neither end: the leg keeps the host
+        # app's whole hub row and each Mac's Mac Screen log lines so the cause is in the report.
+        o = orchestrator()
+        o.a.app_viewer = "/Applications/viewer copy.app"
+        o.a.app_host_app = "/Applications/host copy.app"
+        o.a.timeout = 30
+        o.app_release = True
+        o.rig = lambda req, timeout=30: {"ok": True, "pid": 7}
+        o.log = lambda rec: recs.append(rec)
+        recs, calls = [], []
+
+        def remote(side):
+            def run(cmd, timeout=120, stdin=None):
+                calls.append((side, cmd, timeout))
+                if " app logs " in cmd:
+                    return json.dumps({"lines": [f"{side} screen host failed: denied"], "count": 1}) + "\n"
+                if "mac_screen.state" in cmd:
+                    return json.dumps({"hub": {"sharing": True, "last_error": "capture denied"}}) + "\n"
+                return json.dumps({"error": "method_not_found"}) + "\n"
+            return types.SimpleNamespace(run=run)
+
+        o.host, o.viewer = remote("host"), remote("viewer")
+        o.open_app_pane = lambda rec: (_ for _ in ()).throw(RuntimeError("showed no frame"))
+        o.close_app_pane = lambda rec: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(o.run_presented())
+        ev = recs[-1]["evidence"]
+        self.assertEqual(ev["host_hub"]["last_error"], "capture denied")
+        self.assertEqual(ev["viewer_log"]["lines"], ["viewer screen host failed: denied"])
+        self.assertEqual(ev["host_log"]["lines"], ["host screen host failed: denied"])
+        logs = {side: cmd for side, cmd, _ in calls if " app logs " in cmd}
+        # Each Mac reads its own app's log: the host's copy is not the viewer's path.
+        self.assertIn(shlex.quote("/Applications/host copy.app"), logs["host"])
+        self.assertIn(shlex.quote("/Applications/viewer copy.app"), logs["viewer"])
+
+    def test_a_trial_with_no_report_keeps_the_host_stderr(self):
+        # 12-16 ultra pair: the viewer said only "bytes 0"; the host's reason was in serve.err.
+        for synthetic in (True, False):
+            o = orchestrator()
+            o.synthetic = synthetic  # the rig's serve writes the same state/serve.err
+            cmds = []
+            o.host = types.SimpleNamespace(
+                run=lambda cmd, timeout=120: cmds.append(cmd) or "encoder: session create failed -12902\n")
+            viewer = types.SimpleNamespace(poll=lambda: 1, stderr=io.StringIO("no marker within 15 s (bytes 0)"))
+            host = types.SimpleNamespace(poll=lambda: None, stderr=io.StringIO(""))
+            got = o.no_report(viewer, host)
+            self.assertEqual(got["error"], "no marker within 15 s (bytes 0)")
+            self.assertEqual(got["host_error"], "running; stderr: encoder: session create failed -12902")
+            self.assertIn(shlex.quote("/home/u/cmux rd/state/serve.err"), cmds[0])
+
+    def test_the_log_lines_keep_the_newest_and_drop_the_header(self):
+        text = "Timestamp               Ty Process[PID:TID]\n" + "".join(f"line {i}\n" for i in range(5))
+        lines, n = vs.app_diag_lines(text, max_lines=2, line_chars=4)
+        self.assertEqual((lines, n), (["line", "line"], 5))
+        pred = vs.app_diag_predicate(("mac-screen", "device-hub"))
+        self.assertEqual(pred, 'subsystem == "com.cmuxterm.app.next" AND category IN {"mac-screen", "device-hub"}')
 
     def test_a_synthetic_run_emits_the_budget_table_and_compares(self):
         row = {"up": 1.0, "inject": 0.5, "draw": None, "sck": None, "gate": None, "encode": 5.0,

@@ -93,7 +93,12 @@ pub fn parse(rows: &[Value]) -> Vec<LiveModel> {
 }
 
 fn row_model(row: &Value) -> Option<LiveModel> {
-    if row.get("hidden").and_then(Value::as_bool) == Some(true) {
+    if row.get("hidden").and_then(Value::as_bool) == Some(true)
+        || row
+            .get("visibility")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.eq_ignore_ascii_case("hide") || v.eq_ignore_ascii_case("none"))
+    {
         return None;
     }
     let id = text(row, "model").or_else(|| text(row, "slug")).or_else(|| text(row, "id"))?;

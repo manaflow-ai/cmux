@@ -9,6 +9,8 @@ name: shotdiff
 # Then the crate's tests, release profile so they reuse the action's build.
 on:
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/shotdiff.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     paths:
       - cmux-tui/crates/cmux-shotdiff/**
       - .github/actions/shotdiff/**
@@ -45,6 +47,7 @@ jobs:
       FIXTURES: cmux-tui/crates/cmux-shotdiff/tests/fixtures/chrome
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       - name: Same renders pass

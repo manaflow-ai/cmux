@@ -80,6 +80,7 @@ on:
       - "cmux-tui/crates/cmux-daemon-conn-core/**"
       - "cmux-tui/crates/cmux-daemon-launch-core/**"
       - "cmux-tui/crates/cmux-update-handoff-core/**"
+      - "cmux-tui/crates/cmux-deadline/**"
       - "cmux-tui/crates/cmux-update-prewarm-core/**"
       - "cmux-tui/crates/cmux-health-core/**"
       - "cmux-tui/crates/cmux-launch-image/**"
@@ -428,7 +429,7 @@ jobs:
     # stalled or full label. Without one, and for rescue=owned (the switch off), it takes its rescue_pool, another
     # owned pool than the one the earlier build sat on. A rescue never reaches Blacksmith macOS any other way.
     # FFI_POOL: vars.CI_FFI_RELEASE_POOL, when set, is this build's own owned pool (one trusted runner that
-    # refuses PR jobs: glaeda-promote-trusted-light-xcode-26.6), every attempt, push or dispatch. Only this
+    # refuses PR jobs: mac-promote-trusted-light), every attempt, push or dispatch. Only this
     # workflow reads it, so cmux-next.yml's push Release compile keeps vars.CI_NEXT_PROMOTE_POOL. Unset keeps
     # the routes below.
     # RELEASE_FIRST (claude-sr2-coord, 2026-11-16: "release and pin jobs ...
@@ -519,6 +520,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -723,6 +725,7 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -750,7 +753,12 @@ jobs:
     # !cancelled(): the placement is an ancestor, and a failed placement must
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A size label that fits its RAM (2026-12-08, coordinator relaying Leo: "PUT THEM ON LINUX THEN WHY ARE THEY
+    # WAITING"). rustc of cmux-app-ffi peaks past 8 GiB: on cmux-linux an owned light slot (MemoryMax 4 GiB)
+    # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-l is the owned
+    # l pool (8 cores, 32 GiB ceiling, RFD 0106), not the release's reserved cmux-need-xl lane, which a compare-only
+    # job must not take (tests/test_app_ffi_release_linux_route.py); the overflow route takes only its large size.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:
@@ -761,14 +769,19 @@ jobs:
       FFI_SLICE: macos-arm64_x86_64
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
       - name: Unit-test the parity verdict
         run: python3 tests/test_ci_macho_parity.py
 
+      # Owned Linux runners have no sudo (their run user never does) and already carry these packages (the owned-host
+      # manifest, kept by owned-host-converge): an owned runner failed here on "sudo: a password is
+      # required" (job 147212968262). apt runs only for a package that is missing, on a runner that has sudo.
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
+          set -euo pipefail
           need=(clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev)
           if dpkg -s "${need[@]}" >/dev/null 2>&1; then
             echo "${need[*]}: already installed"
@@ -812,7 +825,7 @@ jobs:
         run: rustup target add $XC_TARGETS
 
       - name: Cache the pinned cctools-port ld64
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
@@ -821,7 +834,7 @@ jobs:
           key: macos-cross-cctools-${{ runner.os }}-${{ runner.arch }}-llvm19-${{ hashFiles('scripts/ci/macos-cross.sh') }}
 
       - name: Cache the pinned cctools-port ld64 (restore only off base branches)
-        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
@@ -1209,6 +1222,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: refs/heads/feat-cmux-next

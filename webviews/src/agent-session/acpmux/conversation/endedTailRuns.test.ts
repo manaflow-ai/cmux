@@ -90,8 +90,9 @@ for (const agentFamily of ["claude", "codex", undefined])
 test("the latest background turn's run folds under its Worked for once it ends", () => {
   const running = turnView(transcript("running"), new Set(), { now: 90_000, agentFamily: "claude", working: true });
   const ended = turnView(transcript("ended"), new Set(), { now: 120_000, agentFamily: "claude" });
-  // While it runs, its call in flight is on the live line; once it ends, its work is under one closed line.
-  expect(running.some((entry) => entry.id === "worked-backgroundTurn-bg2")).toBe(false);
+  // While it runs, the same row draws "Working for" over its work (#70501); once it ends, its work is under one closed line.
+  expect(running.find((entry) => entry.id === "worked-backgroundTurn-bg2")).toMatchObject({ turnPhase: "running" });
+  expect(ended.find((entry) => entry.id === "worked-backgroundTurn-bg2")?.turnPhase).not.toBe("running");
   expect(ended.find((entry) => entry.id === "worked-backgroundTurn-bg2")).toMatchObject({ foldOpen: false });
   expect(ended.some((entry) => entry.id === "verify")).toBe(false);
   expect(ended.some((entry) => entry.id === "woken2")).toBe(true);

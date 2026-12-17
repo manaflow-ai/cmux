@@ -104,7 +104,7 @@ permissions: {}
 # of their own and never cancel: their jobs' own groups serialize them (resume per head, requeue, verify per PR).
 concurrency:
   group: cmux-ios-verify-auto-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -112,7 +112,7 @@ env:
 
 jobs:
   request:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
@@ -125,7 +125,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -272,7 +272,7 @@ jobs:
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
     if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
@@ -288,7 +288,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -408,6 +408,7 @@ jobs:
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: ${{ steps.resolve.outputs.go == 'true' }}
         with:
           ref: ${{ github.sha }}
@@ -631,7 +632,7 @@ jobs:
   # failed request of each pull request from the last hours on the bot App's own hour (hq
   # docs/handbook/cron-dispatch-on-job-token.md). Three attempts a run at most, so no request loops.
   catch-up:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: rerun refused ios verify requests
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -643,7 +644,7 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-catch-up
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
-      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
+      cancel-in-progress: ${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token
@@ -699,7 +700,7 @@ jobs:
           done <<< "$runs"
           echo "reran $n refused request(s)" >> "$GITHUB_STEP_SUMMARY"
           # A dispatched verify that went red before it verified anything (a runner refusing at "Set up runner": run
-          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
+          # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, an owned runner short of disk) was rerun by nothing, so
           # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
           # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
           # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.

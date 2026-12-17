@@ -144,13 +144,13 @@ jobs:
       # Detached (the default): the job submits the step, hands its verdict to the controller as the check run
       # REPORT_CHECK on the PR head (cmux-ci run --report-check --detach, report_check.go) and ends in about a
       # minute, so no runner waits on the fleet queue. Run 46030977376 job 140614747339 (11-27): the job held
-      # runner cmux13s-mac-mini-glaeda-18 for 20.8 min while step a15a82e4b0c1617329eb48ec sat queued, then
+      # a cmux13s runner for 20.8 min while step a15a82e4b0c1617329eb48ec sat queued, then
       # "no verdict"; the two arches billed ~20k runner-min/day that way. CI_NIGHTLY_PR_BUILD_DETACH=0 waits
       # here as before (and records the input-key pass); a client or controller without --detach waits too.
       DETACH: ${{ vars.CI_NIGHTLY_PR_BUILD_DETACH || '1' }}
       REPORT_CHECK: nightly app compile ${{ matrix.arch }} fleet verdict (advisory)
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; then the step below waited the whole
-      # compile (2026-11-27 20:49Z job 140732035533 on cmux13s-mac-mini-glaeda-15: 20.1 min, while jobs on
+      # compile (2026-11-27 20:49Z job 140732035533 on a cmux13s runner: 20.1 min, while jobs on
       # current clients ended in 0.2-0.8 min). So when the local client lacks --detach, the step fetches the
       # controller's client (sha256-checked against its manifest, as .github/actions/fleet-client does) and
       # uses it. CI_NIGHTLY_PR_BUILD_LOCAL_CLIENT=1 keeps the runner's own client.
@@ -160,6 +160,7 @@ jobs:
       # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -326,6 +327,7 @@ jobs:
           key: ${{ env.KEY }}
           lookup-only: true
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         with:
           persist-credentials: false
@@ -359,6 +361,16 @@ jobs:
             /.gitmodules
             .gitignore
           submodules: false
+      # apt-ensure.sh is cmux-infra's: this job ran cmux's stale copy, whose 80 s bound covered the whole install and
+      # killed dpkg mid-unpack, breaking the runner for every later apt job (job 151484925016, 2026-12-14). ci-stable's
+      # copy goes through apt-retry.sh, which finishes an interrupted dpkg before every try. Laid before the driver
+      # step so the merge ref's nightly_pr_build.py still wins. tests/test_ci_jobs_lay_before_ci_copy.py.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:

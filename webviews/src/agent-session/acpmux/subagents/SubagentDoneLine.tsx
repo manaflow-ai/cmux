@@ -221,11 +221,10 @@ function DoneLine({
   const preview = report !== undefined && reportLook === "preview";
   const look = failed ? failedLook : undefined;
   const quiet = look === "grid" || look === "quiet";
-  const reason =
-    [
-      ...(phase.kind === "failed" && phase.gaveUp ? [t("retry.retriedOut", { of: phase.gaveUp.of })] : []),
-      ...(error ? [shortReason(error)] : []),
-    ].join(" · ") || t("subagents.state.failed");
+  const reasonParts: string[] = [];
+  if (phase.kind === "failed" && phase.gaveUp) reasonParts.push(t("retry.retriedOut", { of: phase.gaveUp.of }));
+  if (error) reasonParts.push(shortReason(error));
+  const reason = reasonParts.join(" · ") || t("subagents.state.failed");
   // The quiet line opens the subagent's view from anywhere on it, as a tool row opens.
   const quietOpen = quiet ? open : undefined;
   const run = () => {

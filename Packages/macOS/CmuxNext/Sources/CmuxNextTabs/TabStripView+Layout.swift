@@ -34,9 +34,9 @@ extension TabStripView {
     /// tween the tabs move on (open when tabs grow in, else this, else `tabMove`): Chrome moves every
     /// tab from where it is to its slot on one 200 ms ease-out, restarted only by a new target.
     /// `keepsSelectedInView`: the strip scrolls to the selected tab. `keepsClosing`: with no move, a closing tab still
-    /// goes when its own move ends (its pane's width changed while it closed).
+    /// goes when its own move ends (its pane's width changed while it closed). `atSlot`: the `added` tabs are at their slots while the others move.
     func relayout(animated: Bool, added: Set<TabID> = [], growsAdded: Bool = false, token: MotionTween? = nil, keepsSelectedInView: Bool = false,
-                  keepsClosing: Bool = false) {
+                  keepsClosing: Bool = false, atSlot: Bool = false) {
         let grows = growsAdded, previousResult = result
         rowPasses.layouts &+= 1
         result = TabLayoutEngine.layout(
@@ -50,7 +50,7 @@ extension TabStripView {
         // A new tab (Cmd-T, +, a script's tab) with `ui.animations.newTab` off is there at once, at its
         // slot and full width, and the tabs make room for it in the same frame. A drag or a torn-out
         // tab's drop keeps every move in flight as it was.
-        let insertsAtOnce = !added.isEmpty && drag == nil && pendingDrop == nil && !grows
+        let insertsAtOnce = !added.isEmpty && drag == nil && pendingDrop == nil && !grows && !atSlot
         // An opening tab's start is placed with the scroll as it was, so the scroll's change moves it as it moves its neighbours.
         let mappingBefore = scrollMapping, targets = TabStripTargets(self)
         let move = animated && !insertsAtOnce ? stripMove(grows ? .tabOpen : token ?? .tabMove) : nil
@@ -106,7 +106,7 @@ extension TabStripView {
         TabSeparatorVisibility.apply(to: self)
         // An opening tab first shows where it opens from; the move takes it to its slot.
         if !starts.isEmpty { place(starts, mapping: mappingBefore) }
-        applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore)
+        applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore, placesButton: atSlot)
         noteNaturalWidth()
     }
 
@@ -168,11 +168,16 @@ extension TabStripView {
         // The move that ends last carries it (slack for completion's frame); when none remain in flight, retire any left.
         for id in dying where allEnded || (goesAt[id] ?? .infinity) <= now + 0.02 { removeTab(id) }
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
+        // Masks whose path ended come off, or stay exact for what still moves.
         if !occlusionEnds.isEmpty, allEnded || occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
         if allEnded, !stillWaiters.isEmpty {
             let waiting = stillWaiters; stillWaiters.removeAll(); waiting.forEach { $0() }
         }
-        if movesInFlight.isEmpty { reportCornerLead() }
+        if allEnded {
+            reportCornerLead()
+            // A still pointer's hover followed the tab drawn under it while the tabs slid.
+            if hoveredID != nil || buttonReveal.pointerInStrip { geometryDidChange() }
+        }
     }
 
     /// Masks the tabs the selected pill covers now and along every move in flight (`TabOcclusion`).
@@ -269,8 +274,8 @@ extension TabStripView {
     func cellFrame(_ place: TabPlace, isPinned: Bool) -> CGRect { cellFrame(place, isPinned: isPinned, mapping: scrollMapping) }
 
     /// The cell's frame in its layer for `place` at `mapping`'s scroll.
-    func cellFrame(_ place: TabPlace, isPinned: Bool, mapping: TabScrollMapping) -> CGRect {
-        let scale = window?.backingScaleFactor ?? 2
+    func cellFrame(_ place: TabPlace, isPinned: Bool, mapping: TabScrollMapping, scale: CGFloat? = nil) -> CGRect {
+        let scale = scale ?? window?.backingScaleFactor ?? 2
         func pixel(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         let minX = pixel(mapping.viewX(place.x, isPinned: isPinned))
         let maxX = pixel(mapping.viewX(place.x + max(0, place.width), isPinned: isPinned))
@@ -303,7 +308,8 @@ extension TabStripView {
     /// dragged group never animate: they sit exactly under the pointer.
     /// `scrollFrom`: the mapping the layers showed before (its offset); with `move`, the scroll's share
     /// of each move runs under its own key (`TabStripMove.addScroll`), so a wheel ends it alone.
-    func applyFrames(move: TabStripMove? = nil, scrollFrom: TabScrollMapping? = nil) {
+    /// `placesButton`: the + shows again where it goes (it was hidden while a torn-out tab was away), never sliding there.
+    func applyFrames(move: TabStripMove? = nil, scrollFrom: TabScrollMapping? = nil, placesButton: Bool = false) {
         rowPasses.frames &+= 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -333,41 +339,38 @@ extension TabStripView {
             move.addScroll(scrollPart(isPinned: false), to: scrollProbe)
         }
         var trailing: CGFloat = 0
+        let clipMoved = framedCells?.basis.clipOrigin != tabsClip.frame.origin
         for (id, cell) in cells {
             guard let place = placed[id] else { continue }
             let isPinned = cell.item.isPinned
             // A tab pinned or unpinned since it was made moves to its region's layer.
             if let parent = tabsLayer(isPinned: isPinned), cell.layer.superlayer !== parent { parent.addSublayer(cell.layer) }
-            let frame = cellFrame(place, isPinned: isPinned)
+            let frame = cellFrame(place, isPinned: isPinned, mapping: mapping, scale: scale)
             let opacity = Float(min(max(place.alpha, 0), 1))
             var moved = false
-            // A tab still moving from an earlier change joins one that moves a target: it restarts from where it shows on
-            // this change's curve, so every tab of the strip moves on one curve and neighbours stay edge to edge.
             let restarts = move?.restarts(cell.layer) ?? false
-            // A tab the scroll alone moves keeps its place on screen: its scroll part and the rest cancel.
-            if let move, restarts || frame != cell.frame || opacity != cell.layer.opacity || abs(scrollPart(isPinned: isPinned)) > 0.01 {
-                // The root moves; its parts follow its width path (`TabCell.retimeInner`), its mask the pill's (`TabOcclusion`).
+            let frameChanged = frame != cell.frame
+            if let move, restarts || frameChanged || opacity != cell.layer.opacity || abs(scrollPart(isPinned: isPinned)) > 0.01 {
                 let before = TabStripMove.snapshot(cell.layer, depth: 0, masks: false)
                 let resized = frame.size != cell.frame.size
                 cell.setFrame(frame, laysOut: false)
                 cell.layer.opacity = opacity
                 moved = move.animate(from: before, closing: dying.contains(id), scroll: scrollPart(isPinned: isPinned), restarts: restarts)
-                // A new width path (a resize, or a restart that replaced the one in flight): the parts follow it.
                 if resized || restarts { cell.layoutLayers() }
             } else {
-                cell.frame = frame
-                cell.layer.opacity = opacity
+                if frameChanged { cell.frame = frame }
+                if opacity != cell.layer.opacity { cell.layer.opacity = opacity }
             }
-            // The dragged tab and a dragged group's members sit exactly under the pointer (their width still moves).
             if drag?.id == id || groups.isDragged(id) { TabStripMove.cancelPosition(cell.layer) }
             if let move { noteClosing(id, moved: moved, move: move) }
-            cell.accessibility.setAccessibilityFrameInParentSpace(tabsClip.convert(cell.frame, to: self))
-            // The lifted tab can slide past the last slot (`dragTrailingLimit`): the + stays after the slots.
+            if frameChanged || clipMoved || move != nil {
+                cell.accessibility.setAccessibilityFrameInParentSpace(tabsClip.convert(cell.frame, to: self))
+            }
             let liftedSlotEnd = drag?.id == id ? result.slot(id).map(\.maxX) : nil
             trailing = max(trailing, liftedSlotEnd ?? place.maxX)
         }
         updateCornerFlush(tabY: tabY, tabHeight: tabHeight)
-        updateOcclusion()
+        if move != nil || !movesInFlight.isEmpty || !occlusionEnds.isEmpty || drag != nil || groups.drag != nil { updateOcclusion() }
         layoutPinnedDivider(mapping: mapping, tabY: tabY, tabHeight: tabHeight, pixel: pixel, move: move, scroll: scrollPart(isPinned: true))
         for group in groups.chips.keys {
             guard let place = placed[.groupChip(group)] else { continue }
@@ -382,14 +385,13 @@ extension TabStripView {
         let buttonFrame = CGRect(x: pixel(buttonX), y: pixel(tabY + (tabHeight - buttonHeight) / 2), width: buttonWidth, height: buttonHeight)
         let buttonFrom = newTabButton.frame.origin
         newTabButton.frame = buttonFrame
-        newTabMenuButton.frame = CGRect(x: buttonFrame.maxX, y: buttonFrame.minY,
-                                       width: newTabControlsWidth - buttonWidth, height: buttonFrame.height)
+        newTabMenuButton.frame = NewTabChooserInPlus.frame(beside: buttonFrame, in: self)
         // The scroll moves it only where it follows the last tab both before and now (not held at the strip's end).
         let buttonEnd = pixel(tabsClip.frame.minX + viewportWidth) - 0.5
         let scroll = buttonFrame.minX < buttonEnd && buttonFrom.x < buttonEnd ? scrollPart(isPinned: false) : 0
         let buttonLayers = [newTabButton.layer, newTabMenuButton.layer].compactMap { $0 }
         let buttonRestarts = move.map { move in buttonLayers.contains { move.restarts($0) } } ?? false
-        if let move, buttonRestarts || buttonFrom != buttonFrame.origin || abs(scroll) > 0.01 {
+        if let move, !placesButton, buttonRestarts || buttonFrom != buttonFrame.origin || abs(scroll) > 0.01 {
             // Both controls follow the same move and scroll, staying adjacent throughout the transition; one still
             // moving restarts from where it shows on this change's curve, with the tabs.
             let delta = CGPoint(x: buttonFrom.x - buttonFrame.minX - scroll, y: buttonFrom.y - buttonFrame.minY)

@@ -80,6 +80,7 @@ jobs:
             scripts/ci
             scripts/cmux-next
             cmux-tui
+            .github/actions/ci-infra-lay
           keep-git: true
           persist-credentials: false
       - name: Drop a partial mirror checkout before falling back
@@ -88,6 +89,7 @@ jobs:
         run: |
           if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        timeout-minutes: 20
         if: steps.mirror.outputs.served != 'true'
         with:
           ref: feat-cmux-next
@@ -131,6 +133,7 @@ jobs:
           # The CDN read below is free and runs every 20 s; the run status read spends the shared API hour, so it
           # runs at most once every STATUS_EVERY_S (it was every 20 s, about 240 calls in an 80 min pass).
           STATUS_EVERY_S: 300
+          WARM_INTEL: ${{ vars.CMUX_TUI_TREE_LOOP_INTEL != 'off' && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -139,6 +142,19 @@ jobs:
           git checkout -q --detach "$tip"
           key="$(python3 scripts/ci/cmux_tui_tree_key.py "$tip")"
           base=https://files.cmux.com/cmux-tui/tree/$key
+          universal_published() {
+            [[ "${WARM_INTEL:-1}" == "1" ]] || return 0
+            curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+              "$base/universal.json?loop=$GITHUB_RUN_ID-$(date +%s)" -o "$RUNNER_TEMP/cmux-tui-loop-universal.json" \
+            && python3 - "$key" "$RUNNER_TEMP/cmux-tui-loop-universal.json" <<'PY'
+          import json, re, sys
+          key, path = sys.argv[1:]
+          doc = json.load(open(path, encoding="utf-8"))
+          ok = (doc.get("key") == key
+                and bool(re.fullmatch(r"[0-9a-f]{40}", str(doc.get("commit", "")))))
+          sys.exit(0 if ok else 1)
+          PY
+          }
           # publish-cmux-tui-tree.py writes source.json first and completion.json last. A cancelled publisher can
           # leave source.json behind, so the source marker alone is not a published tree.
           tree_published() {
@@ -163,15 +179,20 @@ jobs:
           PY
           }
           if tree_published; then
-            echo "tip ${tip:0:12}: tree $key is published; nothing to build"
-            echo "### tree loop: ${tip:0:12} tree \`$key\` already published" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            if universal_published; then
+              echo "tip ${tip:0:12}: tree $key (and universal marker) is published; nothing to build"
+              echo "### tree loop: ${tip:0:12} tree \`$key\` already published (universal warm)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "tip ${tip:0:12}: arm64 tree $key is published; warming x86_64 universal marker"
           fi
           since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           pools="${GH_TOKEN:-} ${GH_TOKEN_SPARES:-}"
+          intel_args=()
+          [[ "${WARM_INTEL:-1}" == "1" ]] && intel_args=(-f include_intel=true)
           out="$(GH_TOKEN="$DISPATCH_TOKEN" GH_TOKEN_SPARES="$pools" \
             gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
-            -f daemon_tests=false)"
+            -f daemon_tests=false ${intel_args[@]+"${intel_args[@]}"})"
           echo "$out"
           # gh prints the new run's URL when GitHub returns it; else look it up (pool only). A pool token's
           # dispatch is its App's [bot], not github-actions[bot].
@@ -191,8 +212,8 @@ jobs:
           last_status=$start
           while :; do
             sleep 20
-            tree_published && {
-              echo "tree $key published $(( $(date +%s) - start )) s after dispatch"; break; }
+            tree_published && universal_published && {
+              echo "tree $key (universal) published $(( $(date +%s) - start )) s after dispatch"; break; }
             st=unknown; [[ "$run" == none ]] || (( $(date +%s) - last_status < STATUS_EVERY_S )) || { last_status=$(date +%s); st="$(gh api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null || echo unknown)"; }
             [[ "$st" == completed ]] && { echo "::warning::run $run ended without publishing tree $key"; break; }
             (( $(date +%s) - start < 80 * 60 )) || { echo "::warning::tree $key not published in 80 min"; break; }

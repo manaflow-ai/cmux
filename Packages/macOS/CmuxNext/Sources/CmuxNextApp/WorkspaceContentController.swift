@@ -171,12 +171,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         _ = contentView
         let fallbackCreate = emptyWorkspaceRepair.create
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
-            guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }
+            guard let services, let daemon, let workspace = daemon.store.workspace(key: key) else { throw DaemonError.notConnected }
             // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
-            if services.agentTabs.opensFirstPage(on: daemon) {
-                return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
-            }
-            return try await fallbackCreate(key)
+            guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
+            return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
         }
         themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
         contentView.backgroundMenu = { [weak services, weak self] in
@@ -354,8 +352,12 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     private func updateEmptyState() {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
-        if shows, services.windows.controller(for: state.id)?.holdsDock(workspace.id) == true {
+        if shows, let window = services.windows.controller(for: state.id), window.holdsDock(workspace.id) {
             dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
+            let edge = window.dockState.pending[workspace.id]?.edge ?? state.docks.edge(of: workspace.id)
+            dockEmptyView.configureChief(title: edge == .right && daemon.isLocal ? HomeStrings.chiefName : nil,
+                conversation: { [weak services] in services.flatMap { TopHomePageView.chief($0.home) } },
+                open: { [weak self] in self?.newFromEmptyState(conversation: $0) })
             return contentView.showEmpty(dockEmptyView)
         }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
@@ -363,26 +365,19 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         contentView.showEmpty(shows ? emptyView : nil)
     }
 
-    private func newFromEmptyState(terminal: Bool = false) {
-        guard let key = workspace.key else {
-            services.windows.newWorkspace(in: state)
-            return
-        }
-        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal) { [weak self] surface in
-            guard let self else { return }
-            expectFocus(on: surface)
-            applyCurrent()
-        }
+    private func newFromEmptyState(terminal: Bool = false, conversation: String? = nil) {
+        guard let key = workspace.key else { services.windows.newWorkspace(in: state); return }
+        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal, conversation: conversation, created: firstTabCreated)
+    }
+
+    private var firstTabCreated: @MainActor (SurfaceID) -> Void {
+        { [weak self] surface in self?.expectFocus(on: surface); self?.applyCurrent() }
     }
 
     /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
     /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon)) { [weak self] surface in
-            guard let self else { return }
-            self.expectFocus(on: surface)
-            self.applyCurrent()
-        }
+        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon), created: firstTabCreated)
     }
 
     /// The local daemon's repair, or the owning Cloud machine's.

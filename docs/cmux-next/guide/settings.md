@@ -12,4 +12,4 @@ Open Settings with Cmd+, or edit ~/.config/cmux/cmux-next.json. The key below is
 
 This page is generated from the settings schema, so it matches the app.
 
-The full table is generated from the app's own catalog. In a cmux terminal, `cmux settings get` print it.
+Run `cmux settings list` to read effective values and defaults from the running session, or `cmux settings list --keys` to enumerate the installed build's setting keys without an app connection. `cmux settings schema` prints the JSON Schema without an app connection.

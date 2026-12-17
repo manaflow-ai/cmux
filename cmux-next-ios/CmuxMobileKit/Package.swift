@@ -367,6 +367,8 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // ChiefAttachmentDiskTests: the kept files Chief's pictures are among.
+            "CmuxMobileArtifacts",
             // ChiefTabTests: the design module the Chief screens draw with.
             "CmuxMobileDesign",
             // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
@@ -382,6 +384,13 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+// A test filter still compiles unrelated suites. Only the Instant list bench
+// selects its test targets here. A regular kit run keeps every test target.
+if let only = ProcessInfo.processInfo.environment["CMUX_MOBILE_KIT_TEST_TARGETS"], !only.isEmpty {
+    let kept = Set(only.split(separator: ",").map { String($0) })
+    package.targets.removeAll { $0.type == .test && !kept.contains($0.name) }
+}
 
 #if os(Linux)
 // The Linux package job (swift-linux-packages.yml, group ios-kit) builds and tests the modules that need no

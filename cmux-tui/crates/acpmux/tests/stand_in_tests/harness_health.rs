@@ -312,14 +312,29 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let gemini = root.join("brew/bin/gemini");
     program(&root.join("brew/Cellar/gemini-cli/0.9.0/bin/gemini"), &gemini, "0.9.0");
     profile(&user, "gemini", &format!("command = \"{}\"\n", gemini.display()));
-    // bun.
+    // Bun: the ACP adapter launches its companion Pi CLI from the profile PATH.
+    // Give the adapter a different version and keep the host's Pi out of this fixture.
     let pi = home.join(".bun/bin/pi-acp");
+    let pi_cli = home.join(".bun/bin/pi");
     program(
         &home.join(".bun/install/global/node_modules/pi-acp/dist/index.js"),
         &pi,
-        "pi-acp v1.0.0",
+        "pi-acp v0.2.0",
     );
-    profile(&user, "pi", &format!("command = \"{}\"\n", pi.display()));
+    program(
+        &home.join(".bun/install/global/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
+        &pi_cli,
+        "1.0.0",
+    );
+    profile(
+        &user,
+        "pi",
+        &format!(
+            "command = \"{}\"\n[env]\nPATH = \"{}\"\n",
+            pi.display(),
+            home.join(".bun/bin").display()
+        ),
+    );
     // Claude's native installer, signed in by its profile's check.
     let claude = home.join(".local/bin/claude");
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
@@ -351,7 +366,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let (port, asked) = latest_server(vec![
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
         ("/npm/opencode-ai/latest", json!({"version": "0.15.0"})),
-        ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
+        ("/npm/@earendil-works%2Fpi-coding-agent/latest", json!({"version": "1.0.0"})),
         // A native Claude install reads its installer's release bucket (see claude_native_latest).
         ("/claude/latest", json!("2.0.9")),
         ("/claude/stable", json!("2.0.9")),
@@ -386,10 +401,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ..Settings::default()
     });
     // The model probe found codex signed out.
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex", "Not signed in: run `codex login`");
 
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
@@ -450,6 +462,10 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     assert_eq!(r["update"]["argv"], json!(["brew", "upgrade", "gemini-cli"]), "{r}");
 
     let r = row(&reply, "pi");
+    assert_eq!(r["program"], json!(pi), "{r}");
+    assert_eq!(r["path"], json!(pi_cli), "{r}");
+    assert_eq!(r["package"], "@earendil-works/pi-coding-agent", "{r}");
+    assert_eq!(r["latest"], "1.0.0", "{r}");
     assert_eq!(
         (r["channel"].as_str(), r["version"].as_str(), r["outdated"].as_bool()),
         (Some("bun"), Some("1.0.0"), Some(false)),
@@ -466,7 +482,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             "bun",
             "add",
             "-g",
-            "pi-acp@latest"
+            "@earendil-works/pi-coding-agent@latest"
         ]),
         "{r}"
     );
@@ -514,6 +530,11 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let first = asked.lock().unwrap().clone();
     assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
+    assert!(
+        first.iter().any(|p| p == "/npm/@earendil-works%2Fpi-coding-agent/latest"),
+        "{first:?}"
+    );
+    assert!(!first.iter().any(|p| p == "/npm/pi-acp/latest"), "{first:?}");
     // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
     let saved = async {
         loop {
@@ -631,11 +652,8 @@ async fn health_reads_node_formulas_wrappers_and_signin_evidence() {
     profile(&user, "other", &format!("command = \"{}\"\n", tool.display()));
 
     let hub = hub_for(&root, &user, &home);
-    {
-        let mut errors = hub.probe_errors.lock().unwrap();
-        errors.insert("fresh".into(), "Please log in again".into());
-        errors.insert("other".into(), "failed to read catalog in /x: EACCES".into());
-    }
+    hub.seed_probe_error("fresh", "Please log in again");
+    hub.seed_probe_error("other", "failed to read catalog in /x: EACCES");
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
 
@@ -1128,15 +1146,9 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     }
 
     let hub = hub_for(&root, &user, &home);
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex-back".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex-back", "Not signed in: run `codex login`");
     for id in ["codex-sr", "codex-keyless"] {
-        hub.probe_errors
-            .lock()
-            .unwrap()
-            .insert(id.into(), "Not signed in: run `codex login`".into());
+        hub.seed_probe_error(id, "Not signed in: run `codex login`");
     }
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");

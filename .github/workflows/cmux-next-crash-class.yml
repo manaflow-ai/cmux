@@ -12,11 +12,13 @@ name: cmux-next crash-class rules
 # at runtime (2026-10-20, `-[PageWKWebView draggingEnded:]`).
 on:
   pull_request:
+    branches-ignore: [feat-cmux-next]
     paths:
       - "Packages/macOS/CmuxNext/Sources/**"
       - "Packages/macOS/CmuxNext/Package.swift"
       - "scripts/cmux-next/check-concurrency.sh"
       - "scripts/cmux-next/check-main-actor-work.py"
+      - "scripts/cmux-next/main-actor-exemptions.toml"
       - "scripts/cmux-next/check-bridge-on-main.py"
       - "scripts/cmux-next/bridge-on-main-baseline.json"
       - "tests/test_check_bridge_on_main.py"
@@ -43,6 +45,7 @@ on:
       - "Packages/macOS/CmuxNext/Package.swift"
       - "scripts/cmux-next/check-concurrency.sh"
       - "scripts/cmux-next/check-main-actor-work.py"
+      - "scripts/cmux-next/main-actor-exemptions.toml"
       - "scripts/cmux-next/check-bridge-on-main.py"
       - "scripts/cmux-next/bridge-on-main-baseline.json"
       - "tests/test_check_bridge_on_main.py"

@@ -44,6 +44,31 @@ extension CEFSparePageSuites {
             for _ in 0..<20 { await Task.yield() }
         }
 
+        /// Hibernating one of several live web pages releases the two spare renderers immediately. A later
+        /// CEF page registration is the rewarm edge; the close event for the hibernated page cannot undo it.
+        @Test func hibernatingOneLivePageDropsTheSpareUntilAnotherPageRegisters() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            _ = try Rig.liveHost(runtime)
+            let page = try Rig.spareWithPage(runtime)
+            let needed = Count()
+            runtime.spareWindow.onNeeded = { needed.value += 1 }
+
+            runtime.spareWindow.webPageHibernated(runtime: runtime)
+            #expect(SpareSpy.closed.contains(page), "the spare page renderer closes")
+            #expect(SpareSpy.closed.contains(20), "the spare window renderer closes")
+            #expect(runtime.spareWindow.releaseState == "released")
+            #expect(!runtime.spareWindow.prepare(runtime: runtime), "hibernation release suppresses idle rewarming")
+            #expect(needed.value == 0)
+
+            let target = runtime.host(for: CEFPaneKey(
+                pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default))
+            target.endOfTurn = { $0() }
+            _ = try Self.showBuildingItsWindow(runtime, target, browser: 12, window: 4)
+            #expect(runtime.spareWindow.releaseState == "held", "a new CEF page registration rewarms the lifecycle")
+            #expect(needed.value >= 1, "a new CEF page registration asks for the released spare")
+        }
+
         /// (1) Every web page hibernates: the quiet period starts, and when it ends the spare window's
         /// placeholder and the spare page close, and no idle moment makes them again.
         @Test func afterTheQuietPeriodWithEveryWebPageAsleepTheSpareWindowAndPageClose() async throws {

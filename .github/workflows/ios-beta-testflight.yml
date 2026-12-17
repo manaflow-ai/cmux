@@ -75,16 +75,9 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ios-beta-testflight
-      public: true
-
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Guard (a maintainer cuts the RC, from feat-cmux-next)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
@@ -93,13 +86,13 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.guard.outputs.sha }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
@@ -122,7 +115,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
@@ -130,14 +123,11 @@ jobs:
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -195,10 +185,8 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: The people who started the run, the inputs and the commit
         id: guard
@@ -236,7 +224,7 @@ jobs:
         timeout-minutes: 2
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never lands in a stale directory
@@ -247,14 +235,12 @@ jobs:
         timeout-minutes: 2
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Pick an idle Xcode 27 fleet Mac, else the signer's Mac
         id: pick
@@ -286,9 +272,10 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
@@ -311,7 +298,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
@@ -319,14 +306,11 @@ jobs:
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -367,10 +351,8 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
@@ -594,7 +576,7 @@ jobs:
 
   # What to Test (no secrets): the person's text, or the changes since the last cmux β build.
   notes:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: What to Test (no secrets)
     needs: [guard, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
@@ -616,7 +598,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
@@ -639,7 +621,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/fetch_branch_history.sh
             scripts/ci/ios_beta_testflight.py
@@ -648,14 +630,11 @@ jobs:
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -696,10 +675,8 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Write the note
         timeout-minutes: 10
@@ -774,6 +751,7 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted signing script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -784,6 +762,7 @@ jobs:
             /scripts/
             /cmux-next-ios/
             !/cmux-next-ios/verify/
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
@@ -807,7 +786,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
@@ -816,14 +795,11 @@ jobs:
             scripts/select-ci-xcode.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -863,10 +839,8 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
@@ -1079,9 +1053,10 @@ jobs:
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
       # scripts/ci/ios_beta_testflight.py; run 47609659356's guard found it spent). Read only, this repository
@@ -1104,7 +1079,7 @@ jobs:
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
+            scripts/ci/deadline_http.py
             /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
@@ -1112,14 +1087,11 @@ jobs:
             scripts/ci/job_deadline.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -1159,10 +1131,8 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt

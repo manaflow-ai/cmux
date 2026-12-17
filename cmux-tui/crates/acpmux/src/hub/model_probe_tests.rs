@@ -8,7 +8,6 @@ fn hub(argv: &[&str]) -> Arc<Hub> {
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
 }
-
 fn listed(ids: &[&str]) -> Value {
     json!({"availableModels": ids.iter().map(|id| json!({"modelId": id, "name": id.to_uppercase()})).collect::<Vec<_>>()})
 }
@@ -320,6 +319,27 @@ async fn a_fallback_keeps_each_id_selectable_with_or_without_an_effort_option() 
         let efforts = first.model_lists.acp_list("acme").unwrap().efforts;
         assert!(!efforts.contains_key("foo"), "{options}");
     }
+}
+
+#[tokio::test]
+async fn new_codex_model_keeps_a_saved_effort_only_when_advertised() {
+    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex-acp"]}}));
+    let profile = hub.config.read().await.harnesses["codex"].clone();
+    let id = "gpt-new-before-catalog";
+    let model = serde_json::from_value(json!({
+        "id": id, "name": "New model", "efforts": ["low", "xhigh"]
+    }))
+    .unwrap();
+    hub.model_lists.put_live("codex", vec![model], None, hub.model_lists.stamp());
+    let start = |level: &str| {
+        let saved =
+            crate::config::SessionDefaults { effort: Some(level.to_owned()), ..Default::default() };
+        hub.start_defaults_with_settings("codex", &profile, &saved, Some(id), Default::default())
+    };
+    let (_, effort, unfit) = start("xhigh");
+    assert_eq!(effort.unwrap().value, "xhigh");
+    assert!(unfit.is_none());
+    assert_eq!(start("unsupported").2.unwrap().effort, "unsupported");
 }
 
 #[test]
@@ -752,7 +772,8 @@ async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
         "antigravity": {"argv": [bin, "acp"]},
     }));
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "never probed");
-    hub.probed_binaries
+    hub.probe_stamps
+        .binaries
         .lock()
         .unwrap()
         .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
@@ -822,6 +843,112 @@ async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
     std::fs::write(&token, b"account-two-ultra-token-longer").unwrap();
     let changed = hub.changed_acp_fingerprints().await;
     assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+}
+
+/// Routine OAuth access-token refreshes in `antigravity-oauth-token` (new token/writer_id/mtime,
+/// same `auth_method` and `id_token_email`) must not mark the model list stale or re-probe, while
+/// switching accounts, null `id_token` + `/token/id_token` JWT switches, identity-less JSON
+/// swaps, and signing out still trigger an immediate re-probe.
+#[tokio::test]
+async fn antigravity_oauth_token_refresh_does_not_reprobe_but_account_switch_and_logout_do() {
+    use base64::Engine as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.20").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    let token = cli_dir.join("antigravity-oauth-token");
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-1"},"writer_id":"w1"}"#,
+    )
+    .unwrap();
+    let read_auth = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    let read_binary = crate::live_models::CacheKey::of(&bin);
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: vec![("gemini-4-neon".into(), "Gemini 4 Neon".into())],
+            ..Default::default()
+        },
+        Some((read_binary, read_auth)),
+        1,
+        true,
+        stamp,
+    );
+
+    // Access-token refresh with different payload length and writer_id for the same account.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"alice@example.com","token":{"access_token":"tok-2-much-longer-refreshed-access-token"},"writer_id":"w2"}"#,
+    )
+    .unwrap();
+    assert!(
+        hub.changed_acp_fingerprints().await.is_empty(),
+        "OAuth token refresh for the same account must not trigger a model re-probe"
+    );
+
+    // Switching to another Google account must still trigger a re-probe immediately.
+    std::fs::write(
+        &token,
+        r#"{"auth_method":"oauth","id_token_email":"bob@example.com","token":{"access_token":"tok-3"},"writer_id":"w3"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+
+    // Null top-level `id_token` must still fall through to `/token/id_token` JWT `sub` claim.
+    let jwt_for = |claims: &str| {
+        let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.as_bytes());
+        format!("hdr.{p}.sig")
+    };
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"a","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    let fp_sub1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(
+        &token,
+        format!(
+            r#"{{"auth_method":"oauth","id_token":null,"token":{{"access_token":"refreshed-longer-token","id_token":"{}"}}}}"#,
+            jwt_for(r#"{"sub":"user-123"}"#)
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::harness_health::agent_files::auth_fingerprint("antigravity", &env),
+        fp_sub1,
+        "JWT sub identity must stay stable across access-token refreshes even when top-level id_token is null"
+    );
+
+    // JSON without email/sub falls back to file metadata so in-place credential swaps are detected.
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-1"}"#).unwrap();
+    let fp_no_id_1 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    std::fs::write(&token, r#"{"auth_method":"api_key","token":"key-2-longer"}"#).unwrap();
+    let fp_no_id_2 = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    assert_ne!(fp_no_id_1, fp_no_id_2, "identity-less JSON must fall back to metadata");
+
+    // Signing out (removing the token file) must trigger a re-probe immediately.
+    std::fs::remove_file(&token).unwrap();
+    assert_eq!(
+        hub.changed_acp_fingerprints().await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
 }
 
 /// An ACP model list older than `LIVE_MAX_AGE` is due for a background re-probe (catching
@@ -1149,3 +1276,182 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
 }
+
+#[tokio::test]
+async fn grok_reasoning_follows_the_current_acp_model_without_a_model_option() {
+    let hub = hub(&["grok", "agent", "stdio"]);
+    let options = json!([effort_option("reasoning", &["low", "high"])]);
+    let mut available = listed(&["grok-build-0.1", "grok-4.7"]);
+    available["currentModelId"] = json!("grok-4.7");
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("acme", Some(&options), Some(&available), now));
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(efforts["grok-4.7"], ["low", "high"]);
+    assert!(!efforts.contains_key("grok-build-0.1"));
+}
+
+/// OpenCode 1.19 lists every model in one `model` option and names a model's reasoning levels
+/// (option `effort`, category `thought_level`) only once that model is selected: its default
+/// (`opencode/big-pickle`) has none, so a probe that read only `session/new` left every OpenCode
+/// model with no levels in the picker. The probe selects each listed model on its own session
+/// and keeps the levels the agent answers with (shape captured from `opencode acp` 1.19.6).
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opencode_probe_learns_each_models_levels_by_selecting_it() {
+    let script = r#"
+import json, sys
+models = {"opencode/big-pickle": None, "openrouter/anthropic/claude-opus-5.5": ["low", "medium", "high", "xhigh", "max", "default"], "openrouter/openai/gpt-5.5": ["none", "low", "medium", "high", "xhigh", "default"]}
+current = "opencode/big-pickle"
+def options():
+    out = [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current, "options": [{"value": m, "name": m} for m in models]}]
+    if models[current]:
+        out.append({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": models[current][0], "options": [{"value": l, "name": l} for l in models[current]]})
+    out.append({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "build", "options": [{"value": "build", "name": "build"}, {"value": "plan", "name": "plan"}]})
+    return out
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": [], "agentInfo": {"name": "OpenCode", "version": "1.19.6"}}
+    elif m == "session/new":
+        result = {"sessionId": "ses_1", "configOptions": options()}
+    elif m == "session/set_config_option" and msg["params"]["configId"] == "model":
+        current = msg["params"]["value"]
+        result = {"configOptions": options()}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+"#;
+    let mut cfg: Config = serde_json::from_value(json!({"harnesses": {"acme": {
+        "argv": ["python3", "-c", script], "family": "opencode",
+    }}}))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let profile = hub.config.read().await.harnesses["acme"].clone();
+    hub.probe_one("acme", &profile).await.unwrap();
+    let efforts = hub.model_lists.acp_list("acme").unwrap().efforts;
+    assert_eq!(
+        efforts.get("openrouter/anthropic/claude-opus-5.5").map(Vec::as_slice),
+        Some(&["low", "medium", "high", "xhigh", "max", "default"].map(str::to_owned)[..])
+    );
+    assert_eq!(
+        efforts.get("openrouter/openai/gpt-5.5").map(Vec::as_slice),
+        Some(&["none", "low", "medium", "high", "xhigh", "default"].map(str::to_owned)[..])
+    );
+    assert!(efforts.get("opencode/big-pickle").is_none_or(Vec::is_empty), "{efforts:?}");
+}
+
+/// A signed-out Grok's probe fails and records no list. Before, only its binary stood in, so a
+/// `grok login` (its `auth.json` written) was seen only after Refresh models or the next minute's
+/// read ("for grok i have to press refresh model for the models to load", 2026-12-13). The auth
+/// files that probe saw stand in too: the next read after the sign-in probes it again, once.
+#[tokio::test]
+async fn a_signed_out_grok_whose_probe_failed_is_probed_again_after_its_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("grok");
+    std::fs::write(&bin, b"grok-2.0.15").unwrap();
+    let home = dir.path().join("grok-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hub = hub_with_harnesses(json!({
+        "grok": {"argv": [bin, "agent", "stdio"], "env": {"GROK_HOME": home}},
+    }));
+    let env =
+        std::collections::BTreeMap::from([("GROK_HOME".to_owned(), home.display().to_string())]);
+    let signed_out = crate::harness_health::agent_files::auth_fingerprint("grok", &env).unwrap();
+    hub.probe_stamps
+        .binaries
+        .lock()
+        .unwrap()
+        .insert("grok".into(), crate::live_models::CacheKey::of(&bin).unwrap());
+    hub.probe_stamps.auths.lock().unwrap().insert("grok".into(), signed_out);
+    assert_eq!(hub.model_lists.acp("grok"), None, "the signed-out probe listed nothing");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "nothing changed");
+
+    std::fs::write(home.join("auth.json"), br#"{"token":"fixture"}"#).unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["grok".to_owned()]), "its login");
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per login");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gemini_background_probe_with_stale_oauth_never_launches_browser_or_retries() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    // Stale cached OAuth file so `setup_owed_refusal` lets the background probe spawn `gemini`.
+    std::fs::write(home.join(".gemini/oauth_creds.json"), r#"{"refresh_token":"stale"}"#).unwrap();
+
+    let browser_opened = dir.path().join("browser-opened");
+    let spawns = dir.path().join("spawns");
+    let fake_gemini = dir.path().join("gemini");
+    let script = format!(
+        r#"#!/bin/sh
+echo "spawned" >> "{spawns}"
+if [ "${{NO_BROWSER:-}}" != "true" ] || [ "${{NO_OPEN_BROWSER:-}}" != "1" ]; then
+    echo "unsolicited-oauth" > "{browser_opened}"
+    exit 1
+fi
+while IFS= read -r line; do
+    case "$line" in
+        *'"initialize"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1}}}}\n' "$id"
+            ;;
+        *'"session/new"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+            printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"Manual authorization is required but the current session is non-interactive. Please run the Gemini CLI in an interactive terminal to log in, provide a GEMINI_API_KEY, or ensure Application Default Credentials are configured."}}}}\n' "$id"
+            exit 0
+            ;;
+    esac
+done
+"#,
+        spawns = spawns.display(),
+        browser_opened = browser_opened.display(),
+    );
+    std::fs::write(&fake_gemini, script).unwrap();
+    std::fs::set_permissions(&fake_gemini, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let hub = hub_with_harnesses(json!({
+        "gemini": {
+            "argv": [fake_gemini, "--experimental-acp"],
+            "family": "gemini",
+            "env": {"HOME": home, "GEMINI_CLI_HOME": home}
+        }
+    }));
+    let only = std::collections::BTreeSet::from(["gemini".to_owned()]);
+    hub.probe_models_with(true, true, Some(only)).await;
+
+    assert!(
+        !browser_opened.exists(),
+        "background gemini model probe must set NO_BROWSER=true and never launch a browser"
+    );
+    let spawn_count = std::fs::read_to_string(&spawns).unwrap_or_default().lines().count();
+    assert_eq!(spawn_count, 1, "stale-auth gemini probe should run once without retrying");
+
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "gemini")
+        .cloned()
+        .expect("gemini row in models catalog");
+    let err = row["probeError"].as_str().unwrap_or("");
+    assert!(err.contains("Gemini CLI is not signed in"), "{row}");
+    assert_eq!(row["probeSignIn"].as_bool(), Some(true), "{row}");
+    assert_ne!(row["probeStatus"].as_str(), Some("checking"), "{row}");
+}
+
+#[path = "model_probe_grok_tests.rs"]
+mod grok;
+#[path = "probe_omp_kiro_tests.rs"]
+mod omp_kiro;
+#[path = "probe_sign_in_tests.rs"]
+mod sign_in;
+#[path = "probe_signed_out_tests.rs"]
+mod signed_out;
