@@ -2,7 +2,6 @@ import CoreGraphics
 @testable import CmuxNextRemoteBrowser
 import Testing
 
-#if DEBUG
 /// Remote browser pane 120 Hz negotiation: viewport captures the screen refresh rate
 /// (clamped to 1...120, defaulting to 60), `RbScreen` carries it into `rb.open` / `rb.screen`,
 /// and `RemoteBrowserOpenGate` emits a resize step when moving between 60 Hz and 120 Hz displays.
@@ -38,4 +37,3 @@ struct RemoteBrowserRefreshRateTests {
         }
     }
 }
-#endif

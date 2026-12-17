@@ -213,18 +213,21 @@ pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
     overloaded && used_fraction < 0.90
 }
 
-/// What a running automatic pass asks before each worktree it reads: whether it gives way to
-/// the host now. `None` outside an automatic pass (a clean someone asked for never waits).
+/// What a running automatic pass asks before each git it runs: whether it gives way to the host
+/// now. `None` outside an automatic pass (a clean someone asked for never waits).
 type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
-static GIVE_WAY: std::sync::Mutex<Option<GiveWay>> = std::sync::Mutex::new(None);
+/// The running pass's hook and the instant past which it never gives way.
+static GIVE_WAY: std::sync::Mutex<Option<(GiveWay, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
 
 /// How long a pass that gives way sleeps before it asks again.
 const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// While held, every worktree read of the pass first waits while `gives_way` says so (never
-/// past the pass's deadline). [`waits_for_load`] gated only a pass's start: one started on a
-/// quiet host kept reading every worktree for hours while the load climbed past the cores,
-/// git the host's top system-time user, and it freed nothing.
+/// While held, every git the pass runs first waits while `gives_way` says so, never past the
+/// pass's [`crate::pass::BUDGET`] from now (one wall-clock end that all of the pass's workers
+/// share). [`waits_for_load`] gated only a pass's start: one started on a quiet host kept reading
+/// every worktree for hours while the load climbed past the cores, git the host's top
+/// system-time user, and it freed nothing.
 #[must_use = "the pass stops giving way when the guard is dropped"]
 pub struct GivingWay(());
 
@@ -236,22 +239,50 @@ impl Drop for GivingWay {
 
 /// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
 pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
+    give_way_until(gives_way, std::time::Instant::now() + crate::pass::BUDGET)
+}
+
+fn give_way_until(
+    gives_way: impl Fn() -> bool + Send + Sync + 'static,
+    until: std::time::Instant,
+) -> GivingWay {
     *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(std::sync::Arc::new(gives_way));
+        Some((std::sync::Arc::new(gives_way), until));
     GivingWay(())
 }
 
-/// Waits while the running pass gives way, never past `deadline`. Returns how many naps it took.
-pub(crate) fn give_way(deadline: std::time::Instant) -> u32 {
-    let gives_way = GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    let Some(gives_way) = gives_way else { return 0 };
+/// Held by every test that installs or reads the process-wide hook, so they never overlap.
+#[cfg(test)]
+pub(crate) static HOOK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn current_hook() -> Option<(GiveWay, std::time::Instant)> {
+    GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Waits while the running pass gives way, never past its end or after its guard drops. Returns
+/// how many naps it took.
+pub(crate) fn give_way() -> u32 {
+    let Some((gives_way, until)) = current_hook() else { return 0 };
+    let still_held = || {
+        current_hook().is_some_and(|(now_held, _)| std::sync::Arc::ptr_eq(&now_held, &gives_way))
+    };
+    wait_while(&*gives_way, &still_held, until, GIVE_WAY_NAP)
+}
+
+/// Naps `nap` at a time while the guard is `still_held`, `gives_way` says so and `until` is ahead.
+fn wait_while(
+    gives_way: &dyn Fn() -> bool,
+    still_held: &dyn Fn() -> bool,
+    until: std::time::Instant,
+    nap: std::time::Duration,
+) -> u32 {
     let mut naps = 0;
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() || !gives_way() {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !still_held() || !gives_way() {
             return naps;
         }
-        std::thread::sleep(GIVE_WAY_NAP.min(left));
+        std::thread::sleep(nap.min(left));
         naps += 1;
     }
 }

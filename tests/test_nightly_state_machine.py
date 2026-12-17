@@ -9,6 +9,7 @@ and every CLI subcommand extracted from nightly.yml.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -31,6 +32,52 @@ SHA_D = "d" * 40
 DIG_1 = "1" * 64
 DIG_2 = "2" * 64
 DIG_3 = "3" * 64
+
+
+class WorkflowGateParityTests(unittest.TestCase):
+    def test_derived_outputs_match_nightly_sim(self) -> None:
+        # Use the simulator's expression semantics against the checked-in workflow.
+        sys.path.insert(0, str(ROOT / "scripts" / "nightly-sim"))
+        try:
+            import sim
+        finally:
+            sys.path.pop(0)
+        outputs = sim.load_yaml(sim.DEFAULT_WORKFLOW)["jobs"]["decide"]["outputs"]
+        names = ("should_build", "decision_reason", "should_publish", "no_publish",
+                 "manual_source_admission", "push_like", "optional_variants")
+        github = {"repository": "manaflow-ai/cmux", "ref": "refs/heads/nightly-next",
+                  "event_name": "workflow_dispatch"}
+        defaults = {"track": "nightly-next", "should_build": "true", "should_publish": "true",
+                    "decision_reason": "build ✓", "optional_variants": '["arm64","x86_64"]'}
+
+        def check(context=github, inputs=None, decide=defaults, skip="", outcome="", pin=""):
+            inputs = inputs or {}
+            steps = {"decide": {"outputs": decide}, "saved-data": {"outcome": outcome},
+                     "app-input-digest": {"outputs": {"skip_unchanged": skip}},
+                     "prepare": {"outputs": {"pin": pin}}}
+            ev = sim.expr.Evaluator({"github": context, "inputs": inputs, "steps": steps})
+            expected = {key: sim.expr.to_string(sim.expr.render(outputs[key], ev)) for key in names}
+            actual = nsm.decide_output_strings(
+                github=context, inputs=inputs, decide=decide, skip_unchanged=skip,
+                saved_data_outcome=outcome, rc_prepare_pin=pin)
+            self.assertEqual(actual, expected, (context, inputs, steps))
+
+        check(decide={})
+        for key in github:
+            check(context={**github, key: "other"})
+        check(context={**github, "event_name": "push"})
+        check(context={**github, "repository": "Manaflow-AI/cmux"})
+        for key in ("nightly_next_loop_retry", "nightly_next_unsigned_run"):
+            check(inputs={key: "123"})
+        for key in ("one_job", "fast_build", "build_only", "continue_only", "republish_run", "track"):
+            check(decide={**defaults, key: "true"})
+        for build, publish, no_publish in itertools.product(("", "true", "false", "TRUE"), repeat=3):
+            for skip, failed, dry, rc, pin in itertools.product((False, True), repeat=5):
+                check(inputs={"rc_dry": "prepare" if dry else ""},
+                      decide={**defaults, "should_build": build, "should_publish": publish,
+                              "no_publish": no_publish, "rc_dry_run": str(rc).lower()},
+                      skip=str(skip).lower(), outcome="failure" if failed else "success",
+                      pin=SHA_A if pin else "")
 
 
 class TransitionTableTests(unittest.TestCase):

@@ -794,6 +794,45 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
+    def test_computer_use_macos_check_routes_the_screen_helper_sources(self) -> None:
+        # #85807 broke cmux-computer-use's macOS compile with no check reading it; the nightly shipped without
+        # its Screen Sharing helper. The landing head now checks the crate for aarch64-apple-darwin.
+        table = ci_steps.load()
+        name = "computer-use-macos-check"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo check --locked -p cmux-computer-use --lib --target aarch64-apple-darwin", step.run)
+        for path in ("cmux-tui/crates/cmux-computer-use/src/platform/macos/actions/hand_back.rs",
+                     "cmux-tui/crates/cmux-computer-use/src/platform/macos/mod.rs",
+                     "cmux-tui/crates/cmux-computer-use/Cargo.toml",
+                     "cmux-tui/Cargo.lock", "ci/steps.d/computer-use-macos-check.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+    def test_computer_use_lib_gate_routes_its_crate_and_build_inputs(self) -> None:
+        # No PR or base job ran the cmux-computer-use library tests on Linux, so five went red on base unseen.
+        table = ci_steps.load()
+        name = "cmux-computer-use-lib"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p cmux-computer-use --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-computer-use/src/engine.rs",
+                     "cmux-tui/crates/cmux-computer-use/src/engine_tests.rs",
+                     "cmux-tui/crates/cmux-computer-use/Cargo.toml",
+                     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
+                     "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
+                     ".cargo/config.toml", "ci/steps.d/cmux-computer-use-lib.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
     def test_a_landing_head_runs_only_the_nightly_steps_it_routes(self) -> None:
         start, why, (jobs, only) = self.landing(["cmux-tui/Cargo.lock", "web/app/page.tsx"])
         self.assertIn("pr-pipeline.yml", start)
@@ -807,7 +846,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -940,7 +979,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-view-rows-unit", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)

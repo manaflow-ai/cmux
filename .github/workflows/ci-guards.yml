@@ -1667,6 +1667,11 @@ jobs:
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
+      - name: Validate that no tool states a load figure or decides on a load average
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # Leo, 2026-12-16: "load " is meaningless we cant keep doing load (verbatim). CPU % idle, RAM GB unused, swap GB used, disk GB free.
+        run: python3 tests/test_ci_no_load_wording.py
+
       - name: Validate that every workflow git fetch aborts a stalled transfer and retries
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # A fetch at 1000 B/s for 60 s, or an unbounded pool-mirror fetch, was the second-largest false-red
@@ -2457,6 +2462,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_nightly_deltas_variant_from_feed.py
+          python3 tests/test_nightly_go_cache_restore.py
           python3 tests/test_nightly_web_bundles_r2_fastpath.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
@@ -2563,11 +2569,12 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
-          python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
+          python3 tests/test_rc_tui_provenance.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_from_feat.py
           python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
           python3 tests/test_release_one_command_helper.py
@@ -2634,6 +2641,7 @@ jobs:
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_release_signed_checkpoint.py || status=1
           python3 tests/test_release_presign_checkpoint.py || status=1
+          python3 tests/test_release_compile_once_thin.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1

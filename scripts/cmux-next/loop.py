@@ -86,6 +86,7 @@ import json
 import os
 import re
 import shlex
+import platform
 import shutil
 import signal
 import stat
@@ -1103,6 +1104,108 @@ def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
     return "no free slot: " + "; ".join(parts)
 
 
+LOST_LEASE_READS = 4  # reads of a host's own lease record after the lease call's ssh died
+LOST_LEASE_READ_GAP_S = 15.0
+LOST_LEASE_ABSENT_READS = 2  # answered reads in a row without the lease before it counts as never taken
+LOST_LEASE_BUILD_WAIT_S = 3600.0  # the lease's build on the host: a rebuild is 5-40 min
+
+
+def host_lease_record(host: str, slot: str, lease_id: str, reads: int = LOST_LEASE_READS,
+                      gap: float = LOST_LEASE_READ_GAP_S, build_wait: float | None = None,
+                      absent_reads: int = LOST_LEASE_ABSENT_READS, sha: str | None = None,
+                      sleep=None, clock=None) -> dict | None:
+    """The host's own word on a lease whose call lost its ssh: SLOT's status row once its lease.json holds LEASE_ID
+    and the lease's own build ended (lease_build_ended; read again until then, up to BUILD_WAIT), {} when
+    ABSENT_READS answered reads in a row lacked that lease (never taken: one read can come before the host's write),
+    None when READS reads in a row went unanswered. SHA: the asked commit, for a host whose lease has no build
+    marker yet. SLEEP and CLOCK are read at the call, so a patch of time.sleep holds."""
+    build_wait = LOST_LEASE_BUILD_WAIT_S if build_wait is None else build_wait
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    misses, absent, deadline = 0, 0, clock() + build_wait
+    while True:
+        try:
+            got = remote_json(host, ["status", "--fast"], timeout=60)
+        except (subprocess.SubprocessError, OSError) as e:
+            got = {"error": str(e)}
+        rows = got.get("slots") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            misses += 1
+            absent = 0  # an unread host breaks a run of absent reads: the lease may have landed in the gap
+            if misses >= reads:
+                return None
+            sleep(gap)
+            continue
+        misses = 0
+        row = next((r for r in rows if r.get("slot") == slot), None) or {}
+        if ((row.get("lease") or {}).get("id")) != lease_id:
+            absent += 1
+            if absent >= absent_reads:
+                return {}
+            sleep(gap)
+            continue
+        absent = 0
+        if not lease_build_ended(row, sha) and clock() < deadline:
+            sleep(gap)
+            continue
+        return row
+
+
+def same_sha(a: str | None, b: str | None) -> bool:
+    """Whether two commit names are one commit: equal, or one a 7+ character prefix of the other (a short --sha)."""
+    a, b = (a or "").lower(), (b or "").lower()
+    return bool(a and b) and (a == b or (min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))))
+
+
+def lease_want_sha(lease: dict, sha: str | None) -> str | None:
+    """The commit a lease is judged by: the host's resolved full sha (lease.sha) when it is the asked one or none was
+    asked (--pr/--branch), else the asked sha."""
+    resolved = lease.get("sha")
+    return resolved if resolved and (not sha or same_sha(resolved, sha)) else sha
+
+
+def lease_build_ended(row: dict, sha: str | None) -> bool:
+    """Whether the row's lease has had its own build: the host's marker (lease.built, written when its apply
+    returned), else, for a host from before the marker, the slot idle with its last build at the lease's commit.
+    Never the build that was there before the lease's own started (adopted with an older app)."""
+    lease = row.get("lease") if isinstance(row.get("lease"), dict) else {}
+    if isinstance(lease.get("built"), dict):
+        return True
+    last = row.get("last") if isinstance(row.get("last"), dict) else {}
+    want = lease_want_sha(lease, sha)
+    return not row.get("busy") and bool(want) and same_sha(last.get("sha") or row.get("built_sha"), want)
+
+
+def adopted_lease(host: str, slot: str, lease_id: str, row: dict, sha: str | None) -> dict:
+    """A lease answer from the host's record, for a lease call whose ssh died after the host took it. Applied means
+    the slot's last build is the lease's own commit: the asked sha, else the one the host resolved for --pr or
+    --branch and wrote into the lease (never an older build that was there before), and that build ended ok."""
+    last = row.get("last") if isinstance(row.get("last"), dict) else {}
+    lease = row.get("lease") if isinstance(row.get("lease"), dict) else {}
+    marker = lease.get("built") if isinstance(lease.get("built"), dict) else None
+    built = (marker or {}).get("sha") or last.get("sha") or row.get("built_sha")
+    want = lease_want_sha(lease, sha)
+    errors = []
+    if not lease_build_ended(row, sha):
+        errors.append("the lease's build is still running on the host" if row.get("busy") or want
+                      else "the host had not resolved the lease's commit yet")
+    if want and not same_sha(built, want):
+        errors.append(f"the slot's last build is {built}, not the lease's {want}")
+    failed = (marker or {}).get("ok") is False or (not marker and last.get("ok") is False)
+    if failed:
+        errors.append(str((marker or last).get("error") or "the lease's build failed"))
+    out = {"ok": not errors, "host": host, "slot": slot, "lease": row.get("lease"),
+           "adopted": "the lease call lost its ssh; this is the host's lease record",
+           "sha": built, "want_sha": want, "shows_sha": same_sha(built, want), "rung": last.get("rung"),
+           "busy": bool(row.get("busy"))}
+    if errors:
+        out["error"] = "; ".join(errors)
+    here = "scripts/cmux-next/loop"
+    out["edit"] = f"{here} push --host {host} --slot {slot} --lease {lease_id}"
+    out["renew"] = f"{here} renew --lease {lease_id}"
+    out["release"] = f"{here} release --lease {lease_id}"
+    return out
+
+
 def cmd_lease(args) -> int:
     """Take a free slot at the asked commit. The remote side takes the lease under a lock, so two callers racing for
     one slot get one lease and one exit 4 (the loser tries the next free slot)."""
@@ -1139,7 +1242,18 @@ def cmd_lease(args) -> int:
             op += ["--idle-release", str(args.idle_release)]
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
         if res.returncode == UNREACHABLE and not res.stdout:
-            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:], "slots": last.get("slots")}
+            # The ssh died, not necessarily the lease: the host may have taken it and be building for it
+            # (2026-12-16, hosted#5527: exit 255 read "no free slot" while the host had taken the lease and built for it).
+            # The host's own lease record decides; only a host that answers without this lease means not taken.
+            row = host_lease_record(host, slot, lease_id, sha=args.sha)
+            if row:
+                adopted = adopted_lease(host, slot, lease_id, row, args.sha)
+                print(json.dumps(adopted) if args.json else json.dumps(adopted, indent=2))
+                return 0 if adopted["ok"] else 1
+            note = "" if row == {} else (f"; its lease record is unread too, so {lease_id} may be held there: "
+                                         f"`loop release --lease {lease_id}` frees it")
+            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:] + note, "slots": last.get("slots"),
+                    **({"maybe_lease": lease_id} if note else {})}
             continue
         try:
             out = json.loads(res.stdout.strip().splitlines()[-1])
@@ -3144,7 +3258,33 @@ def end_lease(p, lease: dict, why: str) -> dict:
 
 
 def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -> bool:
-    return not lease or (bool(lease_id) and lease_id == lease.get("id")) or (bool(holder) and holder == lease.get("holder"))
+    """Whether a change may run on a slot whose live lease is LEASE. A change that names a lease runs only under that
+    lease, live on this slot's own record: a lapsed or unknown id may mean another holder has the slot now
+    (2026-12-16: a push under a lease id that had lapsed minutes before, rebuilt the slot unrefused)."""
+    if lease_id:
+        return bool(lease) and lease_id == lease.get("id")
+    return not lease or (bool(holder) and holder == lease.get("holder"))
+
+
+def lease_refusal(p, slot: str, lease_id: str | None, verb: str) -> tuple[str, dict | None]:
+    """Why lease_allows said no, and the live lease it names, both from one read of the slot's record: classifying the
+    id from one read and naming the holder (or returning the lease) from an earlier one could say "not leased" while a
+    new holder had just taken the slot, or name holder y beside x's lease."""
+    held = read_lease(p)
+    live = held if held and (held.get("expires_at") or 0) > time.time() else None
+    return _lease_refusal_words(slot, held, live, lease_id, verb), live
+
+
+def _lease_refusal_words(slot: str, held: dict | None, live: dict | None, lease_id: str | None, verb: str) -> str:
+    if lease_id and not (live and live.get("id") == lease_id):
+        why = ("lapsed at " + time.strftime("%H:%M:%SZ", time.gmtime(held.get("expires_at") or 0))
+               if held and held.get("id") == lease_id else "unknown on this slot")
+        return (f"lease {lease_id} is {why}; slot-{slot} is "
+                + (f"leased to {live.get('holder')}" if live else "not leased") + "; lease it again")
+    if not live:  # the lease that refused this lapsed or was released since: nothing holds the slot now
+        return f"slot-{slot} was leased when checked and is not now; {verb} again"
+    until = time.strftime("%H:%M:%SZ", time.gmtime(live.get("expires_at") or 0))
+    return f"slot-{slot} is leased to {live.get('holder')} until {until}; {verb} with --lease ID"
 
 
 def is_remote_prebuild(cmd: str, owner: str) -> bool:
@@ -3434,6 +3574,26 @@ def needs_clean(files: list[str]) -> list[str]:
 
 
 def remote_apply(args) -> int:
+    """A push's apply. A lease holder's push (`push --lease ID`) keeps that lease alive while it builds: its holder
+    waits on this build and cannot renew meanwhile, so a rebuild longer than the TTL lapsed the lease mid-push and
+    the slot read free to everyone else (2026-12-16: a lease with a 600 s TTL lapsed at 17:16:42Z in its holder's
+    rebuild that began 17:12:25Z). The lease's own setup (owner "lease ...") already beats in remote_lease."""
+    p = slot_paths(args.slot)
+    lease = live_lease(p) if getattr(args, "lease", None) else None
+    if not (lease and lease.get("id") == args.lease and not str(getattr(args, "owner", "") or "").startswith("lease ")):
+        return _remote_apply(args)
+    stop = threading.Event()
+    ttl = float(lease.get("ttl") or 600)
+    beat = threading.Thread(target=keep_initial_lease, args=(p, dict(lease), ttl, stop), name="push-lease-beat",
+                            daemon=True)
+    beat.start()
+    try:
+        return _remote_apply(args)
+    finally:
+        stop.set()
+
+
+def _remote_apply(args) -> int:
     # Read the pusher's bundle first, before any wait: ssh writes all of stdin before it reads our output.
     bundle_data = base64.b64decode(sys.stdin.read()) if getattr(args, "bundle_stdin", False) else None
     p = slot_paths(args.slot)
@@ -3445,9 +3605,8 @@ def remote_apply(args) -> int:
     out: dict = {"slot": args.slot, "ok": False, "phases": phases}
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
-        out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
-                   lease=lease)
+        error, now_held = lease_refusal(p, args.slot, getattr(args, "lease", None), "push")
+        out.update(error=error, lease=now_held)
         print(json.dumps(out))
         return EXIT_LEASED
     if lease:
@@ -4673,6 +4832,37 @@ def product_missing(state: dict) -> str | None:
     return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
 
 
+MIN_PYTHON = (3, 10)
+
+
+def build_tools_unmet(which=shutil.which, run=subprocess.run, system: str | None = None) -> list[str]:
+    """What the slot's build needs on this Mac and it lacks: python3 >= 3.10 (the wire-types plugins) and, on a Mac,
+    a working Xcode. 2026-12-16: a slot read free, then failed after 7 minutes of cargo work on Python 3.9."""
+    unmet = []
+    py = which("python3")
+    if not py:
+        unmet.append("no python3 on PATH (the build's wire-types plugins need 3.10+)")
+    else:
+        try:
+            got = run([py, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True,
+                      timeout=20)
+            ver = tuple(int(x) for x in got.stdout.strip().split(".")[:2])
+            if got.returncode or ver < MIN_PYTHON:
+                unmet.append(f"python3 is {'.'.join(map(str, ver)) if got.returncode == 0 else 'unreadable'}; the "
+                             f"build's wire-types plugins need {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ ({py})")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            unmet.append(f"python3 does not answer ({type(e).__name__}) at {py}")
+    if (system or platform.system()) == "Darwin":
+        try:
+            got = run(["xcodebuild", "-version"], capture_output=True, text=True, timeout=30)
+            if got.returncode:
+                unmet.append(f"xcodebuild -version exits {got.returncode}: "
+                             f"{(got.stderr or got.stdout).strip()[-120:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            unmet.append(f"xcodebuild does not run ({type(e).__name__})")
+    return unmet
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
@@ -4688,6 +4878,7 @@ def slot_unmet(p, state: dict) -> list[str]:
     hung = windowserver_unmet()
     if hung:
         unmet.append(hung)
+    unmet.extend(build_tools_unmet())
     return unmet
 
 
@@ -4813,7 +5004,8 @@ def remote_side(args) -> int:
     if args.op == "rollback":
         lease = live_lease(p)
         if not lease_allows(lease, args.lease, args.holder):
-            out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')}; roll back with --lease ID", lease=lease)
+            error, now_held = lease_refusal(p, args.slot, args.lease, "roll back")
+            out.update(error=error, lease=now_held)
             print(json.dumps(out), flush=True)
             return 5
     t = time.monotonic()
@@ -5093,12 +5285,17 @@ def _remote_lease(args, claimed: dict) -> int:
         return EXIT_NONE_FREE
     finally:
         sys.stdout = real
-    with LeaseLock(p):
-        require_initial_lease(p, claimed)
     try:
         applied = json.loads(buf.getvalue().strip().splitlines()[-1])
     except (ValueError, IndexError):
         applied = {"ok": False, "error": f"apply exited {code}"}
+    with LeaseLock(p):
+        # The lease's own build ended: a client whose lease call lost its ssh adopts the lease from this marker,
+        # never from the slot's earlier build (host_lease_record).
+        held = require_initial_lease(p, claimed)
+        held["built"] = {"at": time.time(), "sha": applied.get("sha") or sha, "ok": bool(applied.get("ok")),
+                         "error": (str(applied.get("error"))[-400:] if applied.get("error") else None)}
+        write_lease(p, held)
     out["apply"] = applied
     out["rung"] = applied.get("rung")
     if applied.get("disk_refused"):
