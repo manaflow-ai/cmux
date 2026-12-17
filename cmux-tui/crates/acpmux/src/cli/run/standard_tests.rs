@@ -23,6 +23,16 @@ fn only_a_plain_agent_start_here_asks_to_be_placed() {
     assert!(!asks(None, false, false, false, false, true), "--reuse finds it here");
 }
 
+/// `--machine local` and `--stay` (its compatibility spelling) keep a start here: never asked
+/// to be placed on a peer, even by a lane host over its cap.
+#[test]
+fn a_start_pinned_here_never_asks_to_be_placed() {
+    assert!(super::pinned_here(Some("local")));
+    assert!(!super::pinned_here(None));
+    assert!(!super::pinned_here(Some("auto")));
+    assert!(!super::pinned_here(Some("far-host")));
+}
+
 /// An old daemon's answer (no `placedOn`) runs here; a new one's runs on its `peer`.
 #[test]
 fn an_answer_runs_where_it_says_and_an_old_one_here() {
