@@ -151,7 +151,7 @@ struct MarkdownListView: View {
                 .font(.subheadline)
                 .foregroundStyle(checked ? Color.cmuxMobileSuccess : .secondary)
         } else if let ordinal = item.ordinal {
-            Text("\(ordinal).").font(.body.monospacedDigit()).foregroundStyle(.secondary)
+            Text(verbatim: "\(ordinal).").font(.body.monospacedDigit()).foregroundStyle(.secondary)
         } else {
             Text(item.depth == 0 ? "•" : "◦").font(.body).foregroundStyle(.secondary)
         }

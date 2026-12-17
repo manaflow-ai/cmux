@@ -59,7 +59,7 @@ public struct CodeCard: View {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.cmuxMobileCodeBackground.opacity(0), .cmuxMobileCodeBackground], startPoint: .top, endPoint: .bottom)
                             .frame(height: 48)
-                        Button("Show all \(lineCount) lines") {
+                        Button(String(localized: "mobile.markdown.showAllLines", defaultValue: "Show all \(lineCount) lines", bundle: .module)) {
                             withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { expanded = true }
                         }
                         .font(.subheadline.weight(.semibold))
@@ -99,7 +99,7 @@ public struct CodeCard: View {
                     .padding(-6)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(copied ? "Copied" : "Copy code")
+            .accessibilityLabel(copied ? Text(String(localized: "mobile.markdown.copied", defaultValue: "Copied", bundle: .module)) : Text(String(localized: "mobile.markdown.copyCode", defaultValue: "Copy code", bundle: .module)))
         }
         .foregroundStyle(.secondary)
         .padding(.leading, 16)
