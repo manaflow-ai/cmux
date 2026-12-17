@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 extension TabStripView {
     var newTabControlsWidth: CGFloat {
