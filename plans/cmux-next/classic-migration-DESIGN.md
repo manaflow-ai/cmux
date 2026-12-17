@@ -17,7 +17,7 @@ upgrade again never duplicate or lose anything.
 | Import action | `workspace.importClassic` (palette, `cmux workspace import-classic`), `AppOnboardingServices+ClassicSessions.swift` | Manual only, never at launch (cx-rwlb). All workspaces into one window. No marker: a second run duplicated everything. |
 | Live move | `session.transfer.pull` / `classic-to-next-live.py` | Moves running classic terminals; ends the classic process. Unchanged. |
 | Script | `scripts/cmux-next/classic-to-next.py` | Agent-driven selection; unchanged. |
-| Settings | `CmuxConfigFile.prepareDefaultURL`, `ClassicSettingsMigration`, `ClassicShortcutImport`, `ClassicPreferenceImport` | Already one-time at launch: `cmux.json` → `cmux-next.json`, renamed keys, shortcuts (`classicShortcutsImported`), link routing. Unchanged. |
+| Settings | `CmuxConfigFile.prepareDefaultURL`, `ClassicSettingsMigration`, `ClassicShortcutImport`, `ClassicPreferenceImport` | Already one-time at launch: `cmux.json` → `cmux-next.json`, renamed keys, shortcuts (`classicShortcutsImported`), link routing. Since 2026-12-16 the renames and the preference table are Rust's and cover every classic Settings window choice with a same-effect next setting. |
 | Tests | `ClassicImportTests` (13, live daemon) | Not run by any CI job: `swift-test` has no cmux-tui; `daemon-test` filter left it out; fleet suite lane never fetched cmux-tui. |
 
 ### Classic on-disk state (origin/main)
@@ -63,7 +63,7 @@ upgrade again never duplicate or lose anything.
 | SSH workspace | Workspace on the SSH host's daemon | 20 s connect limit per host. |
 | Cloud VM workspace | Not migrated | Recorded as skipped; toast says so. |
 | Markdown / file preview / canvas | Dropped / tabs in one pane | Toast names dropped tabs. |
-| `cmux.json`, shortcuts, link prefs | `cmux-next.json`, bindings, prefs | Existing one-time imports. |
+| `cmux.json`, shortcuts, Settings window preferences | `cmux-next.json`, bindings | One-time imports after the person accepts. Every classic Settings choice with a next setting of the same effect comes over (Rust `migrations/classic.rs`: `RENAMES` for `cmux.json` keys, `PREFERENCES` for UserDefaults): appearance, language, placement, splits, titlebar, history scope, quit and close warnings, global hotkey, menu bar icon, Claude path, agent session resume, search engine (custom with its template), suggestions, hibernation, notification sound, dock badge, pane ring/flash/color, desktop suppression, pane border colors, sidebar row details, indicator style, predictive echo, Markdown font size, file editor options. Not carried: telemetry consent (next asks); settings whose next namesake differs in effect (classic's AI workspace naming, its editor shell command, its resume after errors); settings with no next setting (font magnification, accent, sidebar tint, classic-only betas). |
 | Selected workspace per window | Revealed in window 1 | |
 
 ## 3. The migration (implemented)
