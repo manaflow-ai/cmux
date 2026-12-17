@@ -862,11 +862,9 @@ impl State {
         }
     }
     fn row(&mut self, kind: RowKind, out: &mut input::Output<'_>) -> Result<OwnedRow, Error> {
-        // A stretch of thought ends where any other row starts: its words, a call, a prompt, a
-        // notice. Summarized thoughts carry no message id or segment (claude_stdio inbound.rs), so
-        // their key never changes and nothing else closed the slot: one open row at the turn's top
-        // took every thought of the turn (cmux#86064). A thought's own continuation rows are
-        // made while its stream is out of the slot (`text`), so they never close it.
+        // A thought ends where any other row starts: summarized thoughts carry no message id or
+        // segment, so their key never changes (cmux#86064). Its own continuations are made while
+        // its stream is out of the slot (`text`).
         if kind != RowKind::Thinking {
             Self::close_stream(&mut self.thought, out);
         }
@@ -1681,8 +1679,7 @@ impl State {
         }
         bounded(key)?;
         bounded(message)?;
-        // Words end the stretch of thought before them, also when they go on in a row of their own
-        // that is still open (`row` closes it for any new row).
+        // Words end the thought before them, also going on in a row still open.
         if !thinking {
             Self::close_stream(&mut self.thought, out);
         }
