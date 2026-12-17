@@ -193,7 +193,8 @@ pub fn read(path: &Path, home: &Path, out: &mut impl Write) -> i32 {
         if total > MAX_BYTES {
             return EXIT_TOO_LARGE;
         }
-        if out.write_all(&buffer[..count]).is_err() {
+        let Some(chunk) = buffer.get(..count) else { return 1 };
+        if out.write_all(chunk).is_err() {
             return 1;
         }
     }
