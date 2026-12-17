@@ -674,6 +674,31 @@ class HostBuildRoot(unittest.TestCase):
         self.assertNotIn('file-hashing', out)
         self.assertIn('cache=YES\n', out)
 
+    def test_the_host_root_keeps_unchanged_files_times_across_slots(self):
+        """Each slot's checkout gives every file its own time. A host root cloned from it looked entirely edited to
+        clang and to swift-driver's explicit-module planning, so every incremental nightly rebuilt the C modules and
+        planned every Swift module again. The kept tree keeps an unchanged file's time; a changed file is newer than
+        any earlier build."""
+        self.build('1')
+        unchanged = self.host / 'src/Package.resolved'
+        edited = self.host / 'src/Sources/a.swift'
+        os.utime(unchanged, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        os.utime(edited, ns=(1_600_000_000_000_000_000, 1_600_000_000_000_000_000))
+        inode = unchanged.stat().st_ino
+        self.commit({'Sources/a.swift': 'let a = 2\n'})
+        # The other slot's checkout carries a time of its own, older than the host's last build, for the edit too.
+        self.git(self.slots['2'], 'pull', '-q', '--ff-only')
+        for name in ('Package.resolved', 'Sources/a.swift'):
+            os.utime(self.slots['2'] / name, ns=(1_500_000_000_000_000_000, 1_500_000_000_000_000_000))
+        before = time.time_ns()
+        out = self.build('2')
+        self.assertIn('identical kept with their times', out)
+        self.assertEqual(unchanged.stat().st_mtime_ns, 1_600_000_000_000_000_000)
+        self.assertEqual(unchanged.stat().st_ino, inode)
+        self.assertEqual(edited.read_text(), 'let a = 2\n')
+        self.assertGreaterEqual(edited.stat().st_mtime_ns, before - 2_000_000_000)
+        self.assertIn('kept=yes', out)
+
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
         self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})

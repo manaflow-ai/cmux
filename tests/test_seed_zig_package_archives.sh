@@ -141,15 +141,24 @@ N-bad $one_sha mirror-src $base/two.tgz -
 N-absent $one_sha mirror-src $base/absent.tar.gz -
 EOF
 cp "$TMP/src/build.zig.zon" "$TMP/mirror-src/build.zig.zon"
+# Mirror only, a package the seed could not place has no other route: each is named in an
+# ::error:: line with its upstream URL and why, and the seed exits 3 (nightly-next job
+# 154323677595 only said "9 mirrored package(s) could not be downloaded").
 for mode in explicit ci; do
   rm -rf "$TMP/mirror-cache"; mkdir -p "$TMP/mirror-cache"
+  status=0
   if [[ $mode == explicit ]]; then
     CMUX_ZIG_LOCK="$TMP/mirror.lock" CMUX_ZIG_MIRROR_ONLY=1 "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
-      || fail "a mirror-only seed did not exit 0"
+      || status=$?
   else
     env -u CMUX_ZIG_MIRROR_ONLY CI=true CMUX_ZIG_LOCK="$TMP/mirror.lock" "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
-      || fail "a CI seed did not exit 0"
+      || status=$?
   fi
+  [[ "$status" == 3 ]] || fail "$mode: a mirror-only seed that left packages out exited $status, not 3"
+  grep -q "::error title=Zig package not seeded::N-absent ($base/absent.tar.gz) is not in $TMP/mirror-cache/p: every download of it from the mirror failed" "$TMP/out" \
+    || fail "$mode: a package the mirror lacks was not named with its upstream URL and why"
+  grep -q "::error title=Zig package not seeded::N-bad " "$TMP/out" || fail "$mode: a package whose copy failed its sha256 was not named"
+  [[ "$(grep -c '::error title=Zig package not seeded::' "$TMP/out")" == 2 ]] || fail "$mode: a seeded or untagged package was named"
   cmp -s "$TMP/mirror-cache/p/N-m1.tar.gz" "$TMP/www/one.tar.gz" || fail "$mode: a mirrored package of the source was not seeded"
   [[ ! -e "$TMP/mirror-cache/p/N-other.tar.gz" ]] || fail "$mode: a package of another source was seeded"
   [[ ! -e "$TMP/mirror-cache/p/N-bad.tar.gz" ]] || fail "$mode: a copy whose sha256 differs from the lock took the final name"
@@ -164,8 +173,9 @@ done
 # <hash>", "Seeded 0 of 38", cmux-tui run 43137287296, job 130915587979).
 back="$TMP/back\\slash-cache"
 rm -rf "$back"; mkdir -p "$back"
-CMUX_ZIG_LOCK="$TMP/mirror.lock" CMUX_ZIG_MIRROR_ONLY=1 "$SEED" "$back" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
-  || fail "a mirror-only seed into a cache path with a backslash did not exit 0"
+status=0
+CMUX_ZIG_LOCK="$TMP/mirror.lock" CMUX_ZIG_MIRROR_ONLY=1 "$SEED" "$back" "$TMP/mirror-src" > "$TMP/out" 2>&1 || status=$?
+[[ "$status" == 3 ]] || fail "a mirror-only seed into a cache path with a backslash exited $status, not 3 (two packages left out)"
 cmp -s "$back/p/N-m1.tar.gz" "$TMP/www/one.tar.gz" || fail "a mirrored copy was not seeded into a cache path with a backslash"
 grep -q "Seeded 1 of 3 Zig package archives from the mirror" "$TMP/out" || fail "a cache path with a backslash miscounts the mirror seed"
 ! grep -q 'has sha256 \\' "$TMP/out" || fail "a hash was read with sha256sum's escape backslash"
@@ -230,6 +240,17 @@ CMUX_ZIG_SEED_TIMEOUT=4 "$SEED" "$TMP/slow-cache" "$TMP/slow-src" > "$TMP/out" 2
 (( SECONDS - start < 15 )) || fail "a slow host held the seed for $((SECONDS - start))s past its 4 s deadline"
 [[ -z "$(ls -A "$TMP/slow-cache/p")" ]] || fail "a stopped seed left files in p/: $(ls -A "$TMP/slow-cache/p")"
 grep -q "stopped after 4s" "$TMP/out" || fail "the seed deadline was not reported"
+# Mirror only, the deadline is the end of the only route: it says so, names the package it cut
+# and why, and exits 3.
+printf 'mirror http://127.0.0.1:%s/m/\nN-cut %s slow-src https://example.invalid/cut.tar.gz -\n' "$slow_port" "$one_sha" > "$TMP/slow.lock"
+rm -rf "$TMP/slow-cache"; mkdir -p "$TMP/slow-cache"
+status=0
+CMUX_ZIG_MIRROR_ONLY=1 CMUX_ZIG_LOCK="$TMP/slow.lock" CMUX_ZIG_SEED_TIMEOUT=4 ZIG_PACKAGES_R2_URL='' \
+  "$SEED" "$TMP/slow-cache" "$TMP/slow-src" > "$TMP/out" 2>&1 || status=$?
+[[ "$status" == 3 ]] || fail "a mirror-only seed its deadline cut exited $status, not 3"
+grep -q "stopped after 4s; mirror only, so Zig cannot fetch the rest" "$TMP/out" || fail "mirror only, the deadline still said Zig fetches the rest"
+grep -q "::error title=Zig package not seeded::N-cut (https://example.invalid/cut.tar.gz) is not in $TMP/slow-cache/p: the 4s seed deadline" "$TMP/out" \
+  || fail "the package the deadline cut was not named with why"
 kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; server_pid=""
 
 # Cancelling the seed (its fetch stopped) stops its downloads too.

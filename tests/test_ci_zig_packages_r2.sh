@@ -128,9 +128,14 @@ src="$TMP/src/ghostty"; mkdir -p "$src"
 cat > "$src/build.zig.zon" <<'EOF'
 .{ .dependencies = .{ .a = .{ .url = "https://example.invalid/a.tar.gz", .hash = "pkgA-1" } } }
 EOF
-out="$(CI=true CMUX_ZIG_SEED_TIMEOUT=60 bash "$SEED" "$TMP/seedcache" "$src" 2>&1)"
+# pkgC-1 has no good copy anywhere: mirror only, the seed names it and exits 3.
+status=0
+out="$(CI=true CMUX_ZIG_SEED_TIMEOUT=60 bash "$SEED" "$TMP/seedcache" "$src" 2>&1)" || status=$?
 cmp -s "$TMP/seedcache/p/pkgA-1.tar.gz" "$TMP/copy/pkgA-1.tar.gz" || fail "the seeder did not fall back to the bucket: $out"
 grep -q "zig-packages-r2: put" <<<"$out" || fail "the seeder did not say it used the bucket: $out"
+[[ "$status" == 3 ]] || fail "a seed that left pkgC-1 out exited $status, not 3: $out"
+grep -q "::error title=Zig package not seeded::pkgC-1 (https://example.invalid/c.tar.gz)" <<<"$out" || fail "the left-out package was not named: $out"
+! grep -q "::error title=Zig package not seeded::pkg[AB]-1" <<<"$out" || fail "a seeded package was named: $out"
 
 # Replay the actual seeder with deterministic local transports. Cache hits
 # must skip even the release API lookup; partial hits fetch only leftovers.

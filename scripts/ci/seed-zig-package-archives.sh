@@ -19,7 +19,11 @@
 # re-compressed to gzip, the one format Zig reads from p/.
 #
 # Best effort: a package that cannot be seeded is left for Zig to fetch, and
-# this script exits 0.
+# this script exits 0. Mirror only, Zig cannot fetch it: each locked package
+# still missing is named in an ::error:: line, with why (the seed deadline cut
+# its download, or every mirror download failed), and the script exits 3.
+# Callers keep going (Zig then names the same packages); the gap is no longer
+# only a count.
 #
 # Packages a package names: after each round, the build.zig.zon of every package
 # seeded or already here (its archive in p/, or its zig-pkg/<hash>/) is read the
@@ -37,7 +41,17 @@
 # CMUX_ZIG_SEED_MIRRORS: more "FROM=TO" URL prefix rewrites, space-separated,
 # tried after ZIG_SEED_MIRRORS's (a test serves its own).
 # CMUX_ZIG_SEED_PARALLEL (default 16) downloads run at once, and the whole seed
-# stops after CMUX_ZIG_SEED_TIMEOUT seconds (default 300), leaving the rest to Zig.
+# stops after CMUX_ZIG_SEED_TIMEOUT seconds (default 300, or 900 mirror only),
+# leaving the rest to Zig.
+# Mirror only, the seed is the only route a package has, so a deadline that cuts
+# a download that is still arriving fails the build for certain. Nightly-next job
+# 154323677595 (2026-12-17): on a site Mac behind the shared uplink the cache
+# read of the 145 MB whole-lock archive used its 150 s half of the 300 s, the 13
+# release downloads got the other 150 s, 9 were cut mid-download, and Zig failed
+# on those 9 with ConnectionRefused; job 154364548177 an hour later the same way
+# (the cache read's 150 s ran out, 1 of 2 release downloads cut). The release
+# and the cache held every package both times. Zig's own download budget there
+# is 1800 s (ZIG_DOWNLOAD_BUDGET_SECONDS).
 set -euo pipefail
 
 # The sha256 of a file, read through stdin: given a file name with a backslash (the
@@ -109,7 +123,13 @@ lock_tag="${CMUX_ZIG_LOCK_TAG:-$(basename "$(cd "$source_dir" && pwd)")}"
 mirror_only="${CMUX_ZIG_MIRROR_ONLY:-}"
 [[ -n "$mirror_only" ]] || { [[ "${CI:-}" == true ]] && mirror_only=1 || mirror_only=0; }
 parallel="${CMUX_ZIG_SEED_PARALLEL:-16}"
-seed_timeout="${CMUX_ZIG_SEED_TIMEOUT:-300}"
+if [[ "$mirror_only" == 1 ]]; then
+  seed_timeout="${CMUX_ZIG_SEED_TIMEOUT:-900}"
+  after_deadline="mirror only, so Zig cannot fetch the rest"
+else
+  seed_timeout="${CMUX_ZIG_SEED_TIMEOUT:-300}"
+  after_deadline="Zig fetches the rest"
+fi
 depth="${CMUX_ZIG_SEED_DEPTH:-4}"
 for value in "$parallel" "$seed_timeout" "$depth"; do
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || { echo "error: CMUX_ZIG_SEED_PARALLEL, CMUX_ZIG_SEED_TIMEOUT and CMUX_ZIG_SEED_DEPTH must be positive whole numbers" >&2; exit 2; }
@@ -251,7 +271,7 @@ trap 'exit 130' INT
 # Downloads TODO, deadlined at DEADLINE (SECONDS), in a process group of its own.
 run_round() {
   local list_left=$((deadline - SECONDS))
-  (( list_left > 0 )) || { echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2; return 0; }
+  (( list_left > 0 )) || { echo "seed: stopped after ${seed_timeout}s; $after_deadline" >&2; return 0; }
   # In a process group of its own, so the deadline stops every download.
   set -m
   list="$(mktemp "${TMPDIR:-/tmp}/zig-seed.XXXXXX")"
@@ -266,7 +286,7 @@ run_round() {
         # The message runs in a subshell that ignores SIGPIPE, and `|| true`: an echo to a stderr nobody reads
         # any more would otherwise end this watchdog (SIGPIPE, or set -e on the failed write) before its kills
         # (cmux#41832 review F1; tests/test_guard_logs_survive_closed_pipe.py).
-        ( trap '' PIPE; echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2 ) || true
+        ( trap '' PIPE; echo "seed: stopped after ${seed_timeout}s; $after_deadline" >&2 ) || true
         kill -TERM -- "-$pool" 2>/dev/null; sleep 2; kill -KILL -- "-$pool" 2>/dev/null; exit 0
       fi
       sleep 1
@@ -338,7 +358,21 @@ if (( mirror_seeded < mirror_wanted )); then
 fi
 if [[ "$mirror_only" == 1 ]]; then
   echo "Mirror only (CMUX_ZIG_MIRROR_ONLY): no package is fetched from its upstream host."
-  exit 0
+  (( mirror_seeded < mirror_wanted )) || exit 0
+  # Zig names only the build.zig.zon line of a package it cannot fetch; name each one here, with
+  # its upstream URL from the lock and why the seed missed it.
+  if (( SECONDS >= deadline )); then
+    why="the ${seed_timeout}s seed deadline (CMUX_ZIG_SEED_TIMEOUT) cut its download"
+  else
+    why="every download of it from the mirror failed (the seed: lines above say how)"
+  fi
+  while read -r hash _url _sha; do
+    [[ -n "$hash" ]] || continue
+    { [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash" ]] || archive_present "$cache/p/$hash.tar.gz"; } && continue
+    upstream="$(awk -v h="$hash" '$1 == h { print $4; exit }' "$lock")"
+    echo "::error title=Zig package not seeded::$hash (${upstream:-no upstream in the lock}) is not in $cache/p: $why; mirror only, Zig cannot fetch it"
+  done < <(printf '%s\n' "$mirror_todo")
+  exit 3
 fi
 
 todo="" total=0 present=0 wanted=0 seeded=0 deep_wanted=0 deep_seeded=0

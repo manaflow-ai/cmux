@@ -21,7 +21,14 @@ checkout's files change through git and the build steps, which both write a new 
 The quick check is a heuristic. For timestamp-preserving checkouts or sampled verification, --verify-content
 also reads both files on a quick-check hit. Identical files are still kept in place.
 
-Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]... [--verify-content]
+--keep-identical-times is for a tree a build keeps incremental state against (the nightly host build root,
+app-host-build-root.sh). Every checkout gives every file its own time, so a tree copied from a new checkout looks
+entirely edited to anything that compares times: clang's module validation rebuilt the C modules and their pcms
+every nightly, and swift-driver's explicit-module planning found every dependency module older than its inputs.
+With the flag, a file whose time differs but whose bytes match is kept as it is, old time included, and a file
+that really changed is written with the current time, so it is newer than any earlier build of the tree.
+
+Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]... [--verify-content] [--keep-identical-times]
 """
 from __future__ import annotations
 
@@ -41,6 +48,7 @@ class Counts:
         self.copied_bytes = 0
         self.removed = 0
         self.links = 0
+        self.identical = 0
 
 
 def remove(path: str) -> None:
@@ -54,11 +62,14 @@ def remove(path: str) -> None:
         os.unlink(path)
 
 
-def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts) -> None:
+def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts, now: bool = False) -> None:
     tmp = f"{dst}.sync-tree.{os.getpid()}"
     try:
         shutil.copy2(src, tmp, follow_symlinks=False)
-        os.utime(tmp, ns=(entry_stat.st_atime_ns, entry_stat.st_mtime_ns), follow_symlinks=False)
+        if now:
+            os.utime(tmp, follow_symlinks=False)
+        else:
+            os.utime(tmp, ns=(entry_stat.st_atime_ns, entry_stat.st_mtime_ns), follow_symlinks=False)
         os.replace(tmp, dst)
     except BaseException:
         try:
@@ -80,7 +91,8 @@ def same_content(source: str, destination: str) -> bool:
                 return True
 
 
-def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_content: bool) -> None:
+def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_content: bool,
+             identical_times: bool = False) -> None:
     try:
         dst_entries = {entry.name: entry for entry in os.scandir(dst)}
     except FileNotFoundError:
@@ -115,7 +127,7 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
                 os.mkdir(target)
             if have_st is None or stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                 os.chmod(target, stat.S_IMODE(st.st_mode))
-            sync_dir(entry.path, target, frozenset(), counts, verify_content)
+            sync_dir(entry.path, target, frozenset(), counts, verify_content, identical_times)
         elif stat.S_ISREG(st.st_mode):
             if have_st is not None:
                 if (stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
@@ -124,10 +136,16 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
                     if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                         os.chmod(target, stat.S_IMODE(st.st_mode))
                     continue
+                if (identical_times and stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
+                        and same_content(entry.path, target)):
+                    if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
+                        os.chmod(target, stat.S_IMODE(st.st_mode))
+                    counts.identical += 1
+                    continue
                 if not stat.S_ISREG(have_st.st_mode):
                     remove(target)
                     counts.removed += 1
-            copy_file(entry.path, target, st, counts)
+            copy_file(entry.path, target, st, counts, now=identical_times)
         # Sockets, fifos and devices are not part of a checkout: skipped, as cp -R would fail on them.
     for name in dst_entries.keys() - seen:
         if name in keep:
@@ -137,14 +155,14 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_co
 
 
 def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset(), *,
-              verify_content: bool = False) -> Counts:
+              verify_content: bool = False, identical_times: bool = False) -> Counts:
     if not source.is_dir() or source.is_symlink():
         raise NotADirectoryError(f"{source} is not a directory")
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
         destination.unlink()
     destination.mkdir(parents=True, exist_ok=True)
     counts = Counts()
-    sync_dir(str(source), str(destination), keep, counts, verify_content)
+    sync_dir(str(source), str(destination), keep, counts, verify_content, identical_times)
     return counts
 
 
@@ -154,15 +172,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("destination", type=Path)
     parser.add_argument("--keep", action="append", default=[], help="top-level name the sync leaves alone")
     parser.add_argument("--verify-content", action="store_true", help="compare bytes when size and mtime match")
+    parser.add_argument("--keep-identical-times", action="store_true",
+                        help="keep a file whose bytes match whatever its time; write changed files with the current time")
     args = parser.parse_args(argv[1:])
     started = time.monotonic()
     try:
-        counts = sync_tree(args.source, args.destination, frozenset(args.keep), verify_content=args.verify_content)
+        counts = sync_tree(args.source, args.destination, frozenset(args.keep), verify_content=args.verify_content,
+                           identical_times=args.keep_identical_times)
     except OSError as error:
         print(f"sync_tree: {error}", file=sys.stderr)
         return 1
     print(f"sync_tree: {counts.seen} entries checked, {counts.copied} files copied "
-          f"({counts.copied_bytes / 2**20:.1f} MiB), {counts.links} links made, {counts.removed} removed "
+          f"({counts.copied_bytes / 2**20:.1f} MiB), {counts.identical} identical kept with their times, "
+          f"{counts.links} links made, {counts.removed} removed "
           f"in {time.monotonic() - started:.1f} s", file=sys.stderr)
     return 0
 

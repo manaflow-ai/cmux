@@ -81,9 +81,15 @@ nightly_host_root_take() {
   if git -C "$root/src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     git -c core.hooksPath=/dev/null fetch --no-recurse-submodules -q --no-tags "$root/src" "+HEAD:refs/nightly-host/last-built" 2>/dev/null || true
   fi
-  # The kept tree is synced in place when the workspace is on another volume (canonical-build-root.sh); .spm-cache
-  # (linked to HOST_ROOT/SourcePackages) and build-universal (removed) are prepare-host's, so the sync leaves them.
+  # The kept tree is synced in place (canonical-build-root.sh); .spm-cache (linked to HOST_ROOT/SourcePackages) and
+  # build-universal (removed) are prepare-host's, so the sync leaves them. A clone of the checkout gave every file the
+  # checkout's new time each build: Xcode recompiled every C target and rebuilt its pcm (CCmuxScreenKit,
+  # CCmuxScreenshots, CmuxNextMallocZone, CmuxNextRemoteLayer, jobs 153917758934 and 153921076378, 2026-12-17), and
+  # swift-driver's explicit-module planning found each dependency module older than its inputs ("will be re-built",
+  # 3,012 remarks in job 153873915068) and planned again: SwiftDriver tasks summed 1,170-1,346 s on an incremental
+  # build against 404 s on a full one. A file whose bytes match keeps its time; a changed one gets the current time.
   if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" CMUX_CI_CANONICAL_KEEP=".spm-cache build-universal" \
+    CMUX_CI_CANONICAL_SYNC=1 CMUX_CI_CANONICAL_KEEP_IDENTICAL_TIMES=1 \
     scripts/ci/canonical-build-root.sh "$workspace" >&2 \
     && [[ "$(git -C "$root/src" rev-parse HEAD 2>/dev/null)" == "$head" ]] \
     && python3 scripts/ci/nightly_build_state.py prepare-host "$root"; then

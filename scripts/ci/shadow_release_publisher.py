@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Shadow release publisher (clean-sheet CI RFD 0217, part 6): pick the release from git and the
-manifest store, write it to a shadow feed no app reads, and compare it with the real feed.
+"""Release publisher (clean-sheet CI RFD 0217, part 6): pick the release from git and the
+manifest store, compare it with the current feed, and optionally publish the picked signed item.
 
 After a feed write on nightly-next it walks the newest first-parent commits, computes each one's
 app-input digest (app_input_digest.py), and picks the newest commit whose digest has a build
@@ -8,20 +8,21 @@ manifest (<prefix>builds/app/<digest>/manifest.json, written by app_build_manife
 notarized publish). That pick is what a merge-event publisher would ship: a commit whose app
 inputs match a notarized build needs no build of its own.
 
-It writes, all under <prefix>shadow/ (NIGHTLY_NEXT_R2_PREFIX + "shadow/"):
-  shadow/appcast.xml             the picked build's item (copied from the real feed when the real
-                                 feed still lists that commit, else an unsigned stub item)
+It always writes, under <prefix>shadow/ (NIGHTLY_NEXT_R2_PREFIX + "shadow/"):
+  shadow/appcast.xml             the picked build's item for comparison
   shadow/compare/<run>.json      one comparison row: the shadow pick vs the build this run published
   shadow/attempts/<run>/<attempt>.json  first observation of each Actions attempt (write once)
   shadow/latest.json             the newest row
-Reads only git and the artifact store: zero GitHub API calls. It cannot fail or change a publish:
-every error is logged and the exit code is 0.
+Reads only git and the artifact store: zero GitHub API calls. In live mode
+(`PUBLISH_LIVE_FEED=true`), it writes the picked item to the real feed only when the current
+feed contains that signed item, so an unsigned stub can never become live. Shadow failures remain
+non-fatal while a live publication failure is reported to the workflow.
 
 Environment: AWS_*, R2_ENDPOINT, NIGHTLY_NEXT_R2_BUCKET, NIGHTLY_NEXT_R2_PREFIX, RUN_ID, optional
 SHADOW_HEAD (default HEAD), SHADOW_DEPTH (default 40), NIGHTLY_FEEDS (real feed name, default
 appcast-arm64.xml), SHADOW_PUBLISHED_BUILD and SHADOW_PUBLISHED_SHA (the publishing job's
-outputs, paired). Without these outputs a diagnostic run samples the current feed.
-Usage: shadow_release_publisher.py [--dry-run]  (--dry-run prints the row, writes nothing)
+outputs, paired). Without these outputs a diagnostic run samples the current feed. PUBLISH_LIVE_FEED
+(default false). Usage: shadow_release_publisher.py [--dry-run]
 """
 from __future__ import annotations
 
@@ -182,9 +183,7 @@ def release_plan(head: str, digest: str | None, candidate: dict | None, real: di
 
 def shadow_feed(shadow: dict, real_feed: bytes | None) -> bytes:
     """The real feed's own (signed) item for the picked build's commit if it is still listed; else a stub."""
-    build = bundle_build(shadow)
-    item = next((entry[0] for entry in items(real_feed or b"")
-                 if entry[2] == shadow["built_commit"] and build is not None and entry[1] == build), None)
+    item = signed_item(shadow, real_feed)
     if item is None:
         item = (f"<item><title>shadow {shadow['commit'][:12]}</title>"
                 f"<cmux:sourceCommit>{shadow['built_commit']}</cmux:sourceCommit>"
@@ -195,6 +194,18 @@ def shadow_feed(shadow: dict, real_feed: bytes | None) -> bytes:
             b'<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" '
             b'xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel><title>cmux NEXT shadow</title>\n'
             + item + b"\n</channel></rss>\n")
+
+
+def signed_item(shadow: dict | None, real_feed: bytes | None) -> bytes | None:
+    """Return the picked item's signed XML, or None when the feed does not contain it."""
+    if shadow is None:
+        return None
+    picked_build = bundle_build(shadow)
+    def matches(entry: tuple[bytes, int | None, str | None]) -> bool:
+        source_matches = entry[2] == shadow["built_commit"] and (picked_build is None or entry[1] == picked_build)
+        build_matches = entry[2] is None and picked_build is not None and entry[1] == picked_build
+        return source_matches or build_matches
+    return next((entry[0] for entry in items(real_feed or b"") if matches(entry)), None)
 
 
 # ---- git and the store (not unit-tested: thin wrappers) ----
@@ -289,6 +300,7 @@ def run(environ, dry_run: bool) -> dict:
     real = real_side(real_feed, digest, fetch, prefix, published=published)
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    live = environ.get("PUBLISH_LIVE_FEED", "").lower() == "true"
     row["comparison_target"] = "publication" if published else "current_feed"
     # This job can load a different overlay from decide. Its revision is diagnostic only.
     infra_sha = environ.get("CI_INFRA_SHA", "")
@@ -299,6 +311,12 @@ def run(environ, dry_run: bool) -> dict:
         row["run_attempt"] = attempt
     row["plan"] = release_plan(head, digest(head), shadow, real)
     log(json.dumps(row, sort_keys=True))
+    if live and not dry_run:
+        item = signed_item(shadow, real_feed)
+        if item is None:
+            raise RuntimeError("live publication refused: picked commit has no signed item in the current feed")
+        store_put(environ, prefix + feed_name, shadow_feed(shadow, real_feed), "application/xml")
+        log(f"published {prefix}{feed_name} from signed commit {shadow['built_commit']}")
     if dry_run:
         return row
     body = (json.dumps(row, indent=2, sort_keys=True) + "\n").encode()
@@ -324,8 +342,10 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     try:
         run(os.environ, args.dry_run)
-    except BaseException as error:  # shadow only: never fail a run
+    except BaseException as error:
         log(f"skipped: {type(error).__name__}: {error}")
+        if os.environ.get("PUBLISH_LIVE_FEED", "").lower() == "true" and not args.dry_run:
+            return 1
     return 0
 
 

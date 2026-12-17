@@ -116,6 +116,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
@@ -710,14 +711,33 @@ def round_failures(which: str, path: str, row: dict, marks: dict, settle: float)
 def bundle_has_input_mark(app: Path) -> bool:
     """Whether any page script the app ships posts the composer's input mark (INPUT_MARK_MESSAGE): read once per run,
     so a chat round on a build without it is `no_mark` and a slow composer on a build with it is a failure."""
+    # The agent pane ships its page as raw-deflated `pane.js.deflate` (only nt-boot.js stays plain), and webviews-app
+    # ships `.mjs`. Reading `*.js` alone missed the mark in every NIGHTLY that carried it, so each chat round read
+    # `no_mark` ("this build has no composer input mark"; NIGHTLY 4974214969701, job 153268514214).
     resources = app / "Contents" / "Resources"
-    for path in resources.rglob("*.js"):
+    for path in resources.rglob("*"):
+        name = path.name
+        if not name.endswith((".js", ".mjs", ".js.deflate", ".mjs.deflate")):
+            continue
         try:
-            if INPUT_MARK_MESSAGE in path.read_bytes():
-                return True
+            data = path.read_bytes()
         except OSError:
             continue
+        if name.endswith(".deflate"):
+            data = _inflate(data)
+        if INPUT_MARK_MESSAGE in data:
+            return True
     return False
+
+
+def _inflate(data: bytes) -> bytes:
+    """A `.deflate` page script's text: raw deflate (what the app's pages ship), else zlib or gzip; b"" if none."""
+    for wbits in (-15, 15, 31):
+        try:
+            return zlib.decompress(data, wbits)
+        except zlib.error:
+            continue
+    return b""
 
 
 def split(input_ms, main_ms) -> dict:

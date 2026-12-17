@@ -27,6 +27,7 @@ from pathlib import Path
 SOCKET = Path(os.environ.get("CMUX_LAN_CACHE_SOCKET") or Path.home() / ".local/state/glaeda/lan-fetch/fetch.sock")
 # glaeda-lan-fetch CACHE_DEADLINE (5400 s) plus margin: the host may be filling the object from the bucket.
 TIMEOUT = float(os.environ.get("CMUX_LAN_CACHE_TIMEOUT") or 5420)
+CONNECT_TIMEOUT = float(os.environ.get("CMUX_LAN_CACHE_CONNECT_TIMEOUT") or 2.0)
 OBJECT_RE = re.compile(r"v1/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/objects/([A-Za-z0-9][A-Za-z0-9._-]{0,250}\.tar\.(?:zst|gz))")
 EXIT_HIT, EXIT_ERROR, EXIT_MISS = 0, 1, 3
 # A mini the LAN cache is not set up on yet: nothing to report.
@@ -62,8 +63,12 @@ def request(public_url: str, obj: str, dest: Path, sock_path: Path = SOCKET, tim
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     deadline = time.monotonic() + timeout
     try:
-        conn.settimeout(timeout)
+        conn.settimeout(min(CONNECT_TIMEOUT, timeout))
         conn.connect(os.fspath(sock_path))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        conn.settimeout(left)
         conn.sendall((json.dumps({"verb": "cache", "bucket": host.group(1), "ns": match.group(1),
                                   "file": match.group(2), "dest": os.fspath(dest)}) + "\n").encode())
         data = b""

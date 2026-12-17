@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/app_build_manifest.py: manifest fields, write-once, and every error exits 0."""
+"""scripts/ci/app_build_manifest.py: manifest/item fields, write-once, and every error exits 0."""
 import json
 import os
 import subprocess
@@ -28,8 +28,12 @@ class ManifestTest(unittest.TestCase):
         self.store = root / "store"
         self.store.mkdir()
         (root / "fake.py").write_text(FAKE)
-        self.dmg = root / "cmux-arm64-7.dmg"
+        self.out = root / "nightly-out"
+        self.out.mkdir()
+        self.dmg = self.out / "cmux-nightly-next-macos-arm64-7.dmg"
         self.dmg.write_bytes(b"dmg bytes")
+        self.item = b"<item>\n  <sparkle:version>7</sparkle:version>\n  <enclosure url=\"https://x/cmux-nightly-next-macos-arm64-7.dmg\" sparkle:edSignature=\"sig\"/>\n</item>"
+        (self.out / "appcast-arm64.xml").write_bytes(b"<rss><channel>" + self.item + b"</channel></rss>")
         self.env = {**os.environ, "STORE": str(self.store), "APP_INPUT_DIGEST": DIGEST, "HEAD_SHA": "c" * 40,
                     "BUILD_SHA": "c" * 40, "DMG": str(self.dmg), "RUN_ID": "99",
                     "NIGHTLY_NEXT_R2_PREFIX": "nightly-next/",
@@ -41,6 +45,9 @@ class ManifestTest(unittest.TestCase):
 
     def stored(self):
         return self.store / f"nightly-next__builds__app__{DIGEST}__manifest.json"
+
+    def stored_item(self):
+        return self.store / f"nightly-next__builds__app__{DIGEST}__item.xml"
 
     def one_job(self):
         self.dmg = self.dmg.with_name("cmux-nightly-next-macos-arm64-9901.dmg")
@@ -67,6 +74,9 @@ class ManifestTest(unittest.TestCase):
                          {"DMG": str(receipt.parent / "cmux-arm64-7.dmg")}, {"RUNNER_TEMP": ""}):
             with self.subTest(override=override):
                 self.assertEqual(self.run_script(**override).returncode, 0)
+                if "DMG" in override:
+                    self.assertFalse(self.stored().exists())
+                    continue
                 self.assertIsNone(json.loads(self.stored().read_text())["notarization_submission_id"])
                 self.stored().unlink()
         receipt.write_text("invalid receipt")
@@ -90,13 +100,27 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(manifest["run_id"], "99")
         self.assertRegex(manifest["built_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
+    def test_publishes_the_exact_signed_item(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.stored_item().read_bytes(), self.item)
+
     def test_write_once(self):
         self.run_script(RUN_ID="1")
         first = self.stored().read_text()
+        first_item = self.stored_item().read_bytes()
         result = self.run_script(RUN_ID="2")
         self.assertEqual(result.returncode, 0)
         self.assertIn("exists", result.stdout)
         self.assertEqual(self.stored().read_text(), first)
+        self.assertEqual(self.stored_item().read_bytes(), first_item)
+
+    def test_missing_signed_item_does_not_block_the_manifest(self):
+        (self.out / "appcast-arm64.xml").unlink()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.stored().exists())
+        self.assertFalse(self.stored_item().exists())
 
     def test_errors_exit_zero(self):
         for override in ({"MANIFEST_UPLOADER": f"{sys.executable} -c raise SystemExit(7)"},
@@ -108,23 +132,6 @@ class ManifestTest(unittest.TestCase):
             self.assertIn("skipped", result.stdout)
         self.assertFalse(self.stored().exists())
 
-
-class WorkflowTest(unittest.TestCase):
-    """Every job that publishes the nightly-next download writes the manifest right after it. 2026-11-28: only
-    publish-nightly had the step, and NEXT publishes from nightly-next-one, so no manifest was ever stored."""
-
-    def test_every_next_publish_writes_the_manifest(self):
-        import yaml
-
-        jobs = yaml.safe_load((HERE.parent / ".github" / "workflows" / "nightly.yml").read_text())["jobs"]
-        publishers = []
-        for name, job in jobs.items():
-            steps = [step.get("name") for step in job.get("steps", [])]
-            if "Publish the nightly-next download to R2" in steps:
-                publishers.append(name)
-                after = steps[steps.index("Publish the nightly-next download to R2") + 1]
-                self.assertEqual(after, "Write the build manifest for this app-input digest", name)
-        self.assertIn("nightly-next-one", publishers)
 
 
 if __name__ == "__main__":

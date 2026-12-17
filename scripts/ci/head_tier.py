@@ -263,8 +263,6 @@ SAME_HEAD_REASON = "same head land carried"  # the same-head land carry rule's r
 SAME_HEAD_VAR = "CI_SAME_HEAD_LAND_CARRY"  # 0: the same-head land carry rule is off
 SAME_HEAD_IN_FLIGHT_REASON = "same head land in flight"  # earlier pr-router land run already active or green
 SAME_HEAD_IN_FLIGHT_VAR = "CI_SAME_HEAD_IN_FLIGHT_SKIP"  # 0: disable skipping duplicate labeled runs while active
-SAME_HEAD_WAIT_S = 60  # max seconds to wait for an overlapping earlier pr-router route job to post cmux/land-tier
-SAME_HEAD_POLL_S = 10  # poll interval while waiting for an overlapping earlier pr-router route job
 IN_FLIGHT_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
 PR_ROUTER_WORKFLOW = "pr-router.yml"
 CHECK_PAGES = 5  # check-run pages (100 each) the same-head rule reads at most; more is not judged
@@ -973,8 +971,8 @@ def _overlap_wait_needed(land_item: dict | None, in_flight: list[dict]) -> bool:
 def same_head_in_flight_facts(event: dict, statuses: list | None = None) -> dict:
     """{"same_head_in_flight", "same_head_run_id"}: whether an earlier pr-router.yml run at this exact head already
     posted cmux/land-tier success and is still in flight (or completed green with every pr-router status green) with no
-    red/cancelled checks. Briefly waits (at most SAME_HEAD_WAIT_S) only when an earlier in-flight pr-router run started
-    after the last cmux/land-tier post (the <45 s ready_for_review + ready-to-land overlap race)."""
+    red/cancelled checks. Never waits: when an earlier in-flight pr-router run started after the last cmux/land-tier post
+    (the <45 s ready_for_review + ready-to-land overlap race) the duplicate run decides on its own."""
     current = os.environ.get("GITHUB_RUN_ID", "")
     if not re.fullmatch(r"\d+", current) or workflow_file(os.environ.get("GITHUB_WORKFLOW_REF")) != PR_ROUTER_WORKFLOW:
         return {"same_head_in_flight": False}
@@ -1003,33 +1001,9 @@ def same_head_in_flight_facts(event: dict, statuses: list | None = None) -> dict
         in_flight = [r for r in (earlier or []) if str(r.get("status") or "").lower() in IN_FLIGHT_STATUSES]
         if not _overlap_wait_needed(land_item, in_flight):
             return {"same_head_in_flight": False}
-        start_t = time.time()
-        deadline = start_t + SAME_HEAD_WAIT_S
-        job_end = os.environ.get("JOB_END_EPOCH", "").strip()
-        if re.fullmatch(r"\d+", job_end):
-            deadline = min(deadline, float(job_end) - 90.0)
-        while time.time() < deadline:
-            step = min(float(SAME_HEAD_POLL_S), max(0.0, deadline - time.time()))
-            if step <= 0:
-                break
-            time.sleep(step)
-            statuses = statuses_at(repo, sha, token)
-            by_ctx = _status_map(statuses)
-            if by_ctx is None:
-                return {"same_head_in_flight": False}
-            if any(str(item.get("state") or "") in ("failure", "error") for item in by_ctx.values()):
-                return {"same_head_in_flight": False}
-            land_item = by_ctx.get(LAND_STATUS)
-            land_state = str((land_item or {}).get("state") or "")
-            if land_state == "success":
-                break
-            runs = runs_at(repo, sha, token)
-            earlier = _earlier_router_runs_before(runs, current)
-            in_flight = [r for r in (earlier or []) if str(r.get("status") or "").lower() in IN_FLIGHT_STATUSES]
-            if not _overlap_wait_needed(land_item, in_flight):
-                break
-        if land_state != "success":
-            return {"same_head_in_flight": False}
+        # The earlier route job has not posted cmux/land-tier yet: decide now. Waiting for it would poll the
+        # statuses API in a loop (tests/test_ci_no_github_token_polling.py); a duplicate run is only extra work.
+        return {"same_head_in_flight": False}
     if not _land_statuses_clean_for_in_flight(statuses):
         return {"same_head_in_flight": False}
     if runs is None:

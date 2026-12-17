@@ -2523,6 +2523,15 @@ class DeadLabel(unittest.TestCase):
         self.assertEqual(sign.dead(snap, NOW), set(cascade.dead(snap, NOW)))
 
 
+class SwiftTestSkipsWhenPlacementFails(unittest.TestCase):
+    def test_swift_test_if_names_the_placement_failure(self):
+        # run 49857419664: placement crashed, so swift-test ran with no console user and 35 N-Z suites failed
+        # window.screen != nil. A failed macos-placement skips swift-test instead.
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]
+        cond = "".join(str(job["if"]).split())
+        self.assertIn("needs.macos-placement.result!='failure'", cond)
+
+
 class FleetClientJobs(unittest.TestCase):
     """With every owned and Blacksmith macOS label full or dead, only the jobs that have a build-fleet client
     (FLEET_CLIENT_JOBS: cmux-next.yml's <job>-fleet) are listed in fleet_jobs; nothing is while any label

@@ -1793,6 +1793,74 @@ def run_seeded(args: argparse.Namespace, root: Path, report: dict, launch: dict,
     return FAIL
 
 
+CEF_CRASH_LOOP_RESTARTS = 5
+CEF_CRASH_LOG_TAIL = 256 * 1024
+CEF_CRASH_LOG_ANCHOR = 256
+
+
+def cef_log_path(home: Path, bundle_id: str) -> Path:
+    return home / "Library" / "Application Support" / bundle_id / "Chromium" / "cef.log"
+
+
+def cef_log_boundary(home: Path, bundle_id: str) -> tuple[int, int, int, bytes] | None:
+    """Snapshot the existing log before spawn, including an anchor to detect truncation and regrowth."""
+    try:
+        with cef_log_path(home, bundle_id).open("rb") as stream:
+            previous = os.fstat(stream.fileno())
+            stream.seek(max(0, previous.st_size - CEF_CRASH_LOG_ANCHOR))
+            anchor = stream.read(min(previous.st_size, CEF_CRASH_LOG_ANCHOR))
+            return previous.st_dev, previous.st_ino, previous.st_size, anchor
+    except OSError:
+        return None
+
+
+def cef_network_service_restarts(home: Path, bundle_id: str, launched_ns: int,
+                                 boundary: tuple[int, int, int, bytes] | None) -> int | None:
+    """Count only this launch's bounded log tail, without emitting log contents.
+
+    A reused log contributes only bytes appended after the boundary. A replaced
+    or truncated log starts at zero. No new log is no observation.
+    """
+    try:
+        with cef_log_path(home, bundle_id).open("rb") as stream:
+            current = os.fstat(stream.fileno())
+            start = 0
+            if boundary is not None:
+                dev, ino, size, anchor = boundary
+                if (current.st_dev, current.st_ino) == (dev, ino) and current.st_size >= size:
+                    stream.seek(size - len(anchor))
+                    if stream.read(len(anchor)) == anchor:
+                        start = size
+            if start == 0 and current.st_mtime_ns < launched_ns:
+                return None
+            if current.st_size <= start:
+                return None
+            offset = max(start, current.st_size - CEF_CRASH_LOG_TAIL)
+            # Do not count a partial line at the old boundary or bounded tail.
+            if offset:
+                stream.seek(offset - 1)
+                partial = stream.read(1) != b"\n"
+            else:
+                partial = False
+                stream.seek(0)
+            tail = stream.read(min(current.st_size - offset, CEF_CRASH_LOG_TAIL))
+    except OSError:
+        return None
+    if partial:
+        tail = tail.partition(b"\n")[2]
+    return sum(
+        b"network_service_instance_impl.cc" in line
+        and b"] Network service crashed or was terminated, restarting service." in line
+        for line in tail.splitlines()
+    )
+
+
+def cef_crash_loop_failure(restarts: int | None) -> str | None:
+    if restarts is not None and restarts >= CEF_CRASH_LOOP_RESTARTS:
+        return f"embedded Chromium network service restarted repeatedly ({restarts} in cef.log tail)"
+    return None
+
+
 def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: str) -> list[dict]:
     """--warm N: once the first launch filled the home (and stopped), launches the same app copy N times more from
     that same HOME and TMPDIR, inside the same set-aside defaults: the next launches of a person's app, whose
@@ -1800,6 +1868,7 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
     was; its marks, its time to Home and its exit go in report.json's `warm`. A warm launch that exits or never
     renders Home ends the series (and fails the run)."""
     runs: list[dict] = []
+    bundle_id, _ = bundle_info(app)
     for i in range(1, args.warm + 1):
         socket_path, marks_path = root / f"w{i}.sock", root / f"marks-warm{i}"
         marks_read, marks_write = os.pipe()
@@ -1807,6 +1876,8 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
             try:
                 env = fresh_env(root, socket_path, marks_write, launch_shell=True)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
+                boundary = cef_log_boundary(Path(env["HOME"]), bundle_id)
+                launched_ns = time.time_ns()
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
                     process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
                                                                  "-ApplePersistenceIgnoreState", "YES"]),
@@ -1823,10 +1894,12 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
                 stop(own_pids(root))
         finally:
             os.close(marks_read)
+        restarts = cef_network_service_restarts(Path(env["HOME"]), bundle_id, launched_ns, boundary)
         runs.append({"pid": process.pid, "exit": seen["exit"], "seconds_up": seen["seconds_up"],
+                     "cef_network_service_restarts": restarts,
                      "rendered_at": seen["rendered_at"], "host": seen["host"], "marks": read_marks(marks_path),
                      "home_tab": home_tab(seen["snapshot"])})
-        if seen["exit"] is not None or seen["rendered_at"] is None:
+        if seen["exit"] is not None or seen["rendered_at"] is None or cef_crash_loop_failure(restarts):
             break
         log(f"ok: warm launch {i}: Home at {seen['rendered_at']:.1f}s")
     return runs
@@ -1877,6 +1950,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
             PREPARE_HOME(env)
         log(f"==> fresh-home launch of {bundle_id} ({app}), HOME={env['HOME']}, {args.seconds:.0f}s")
         report["live_copies"] = live_copies(bundle_id)
+        boundary = cef_log_boundary(Path(env["HOME"]), bundle_id)
+        launched_ns = time.time_ns()
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
             process = subprocess.Popen(self_responsible([str(app / "Contents" / "MacOS" / executable),
@@ -1917,6 +1992,9 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
                 log(f"New Tab action: {report['empty_home_new_tab']} ({time.monotonic() - started:.3f}s, report only)")
         stop_child(process)
         stop(own_pids(root))
+        report["cef_network_service_restarts"] = cef_network_service_restarts(Path(env["HOME"]), bundle_id, launched_ns, boundary)
+        if problem := cef_crash_loop_failure(report["cef_network_service_restarts"]):
+            journey_failures.append(problem)
         if args.warm and seen["exit"] is None and seen["rendered_at"] is not None and not journey_failures:
             report["warm"] = warm_launches(args, root, app, executable)
         report["tmpdir_left"] = tmpdir_left(root)
@@ -1960,6 +2038,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
     if problem := computer_use_failure(seen["computer_use"]):
         failures.append(problem)
     for i, warm in enumerate(report.get("warm") or [], 1):
+        if problem := cef_crash_loop_failure(warm.get("cef_network_service_restarts")):
+            failures.append(f"warm launch {i}: {problem}")
         if warm["exit"] is not None:
             failures.append(f"warm launch {i}: the app exited (status {warm['exit']}) {warm['seconds_up']:.1f}s after launch")
         elif warm["rendered_at"] is None:

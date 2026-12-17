@@ -34,6 +34,7 @@ passed; 1: a red; 3: no verdict.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -122,6 +123,27 @@ superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verba
 NEEDS_RESULT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result\b")
 
 
+def expand_run_references(run: str) -> str:
+    """Include checked-in shell scripts invoked by a workflow step when linting its body.
+
+    Workflow-size guards keep substantial verdict logic in scripts. The workflow still names the script, so the
+    detector follows that reference and applies the same copy checks to the executed contents. Only repository-local
+    relative paths are read, and a missing or malformed reference simply contributes no extra text.
+    """
+    expanded = [run]
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+    for match in re.finditer(r"(?:(?:bash|source)\s+)([^\s;&|]+\.sh)\b", run):
+        path = os.path.abspath(os.path.join(root, match.group(1)))
+        if not path.startswith(root + os.sep):
+            continue
+        try:
+            with open(path, encoding="utf-8") as script:
+                expanded.append(script.read())
+        except (OSError, UnicodeError):
+            continue
+    return "\n".join(expanded)
+
+
 def push_queue_jobs(jobs: Mapping[str, dict]) -> set[str]:
     """The ids of JOBS (a workflow's `jobs:`) that a newer push can replace while they wait."""
     found = set()
@@ -141,7 +163,7 @@ def push_queue_readers(jobs: Mapping[str, dict]) -> list[tuple[str, str, set[str
     queue, readers = push_queue_jobs(jobs), []
     for job_id, job in jobs.items():
         for step in (job.get("steps") or []) if isinstance(job, dict) else []:
-            run = str(step.get("run") or "")
+            run = expand_run_references(str(step.get("run") or ""))
             text = run + "\n" + "\n".join(str(value) for value in (step.get("env") or {}).values())
             read = {name for name in NEEDS_RESULT.findall(text) if name in queue}
             if read:

@@ -284,36 +284,36 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
-    def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
+    def test_signer_shadow_is_opt_in_and_submits_inline_before_signing(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
+        fence = names.index("Refuse stray processes before secrets")
+        derive = names.index("Derive Sparkle public key from private key")
+        identity = names.index("Inject nightly identities and metadata")
+        manifest = names.index("Embed verified SSH daemon manifest")
         package = names.index("Package unsigned app for signer shadow")
         digest = names.index("Record unsigned app digest for signer shadow")
-        self.assertNotIn("Upload unsigned app for signer shadow", names)  # nothing read it; it held signing 4-5 min
-        first_secret = next(
-            i for i, step in enumerate(steps)
-            if self.SIGNING_SECRET.search(json.dumps(step))
-        )
+        submit = names.index("Sign a copy on the fleet's sign workers (shadow)")
+        self.assertNotIn("Upload unsigned app for signer shadow", names)
+        self.assertNotIn("Finish signer shadow upload before secrets", names)
+        self.assertLess(fence, derive)
+        self.assertLess(derive, identity)
+        self.assertLess(identity, manifest)
+        self.assertLess(manifest, package)
         self.assertLess(package, digest)
-        self.assertLess(digest, first_secret)
-        for index in (package, digest):
-            condition = one_line(steps[index].get("if"))
-            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
-            self.assertIn("!env.LEFT_SLOT", condition)
-        shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
-        shadow_join = names.index("Finish signer shadow upload before secrets")
-        stray_first = names.index("Refuse stray processes before secrets")
-        self.assertLess(digest, shadow_start)
-        self.assertLess(shadow_start, shadow_join)
-        self.assertLess(shadow_join, stray_first)
-        self.assertLess(stray_first, first_secret)
-        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
-        self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
-        for index in (shadow_start, shadow_join):
-            self.assertEqual(steps[index].get("continue-on-error"), True)
-            condition = one_line(steps[index].get("if"))
-            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
-            self.assertIn("!env.LEFT_SLOT", condition)
+        self.assertLess(digest, submit)
+        # Only the public key derivation uses a signing secret before inline submission finishes.
+        self.assertEqual([i for i, step in enumerate(steps[:submit + 1])
+                          if self.SIGNING_SECRET.search(json.dumps(step))], [derive])
+        self.assertNotRegex(json.dumps(steps[derive]), r"secrets\.(APPLE_|ASC_API_)")
+        self.assertLess(submit, names.index("Import signing cert"))
+        for index in (package, digest, submit):
+            self.assertEqual(one_line(steps[index].get("if")), "vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT")
+            self.assertNotIn("secrets.", json.dumps(steps[index]))
+        self.assertIs(steps[submit].get("continue-on-error"), True)
+        self.assertEqual(steps[submit].get("timeout-minutes"), 5)
+        self.assertEqual(steps[submit].get("uses"), "./.github/actions/nightly-sign-shadow")
+        self.assertEqual((steps[submit].get("with") or {}).get("mode"), "sync")
 
     def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
         compare = next(step for step in self.job["steps"]
@@ -329,6 +329,8 @@ echo provenance > "$2.ref"
             client.chmod(0o755)
             (root / "signer-shadow.json").write_text('{"id":"shadow-id"}\n')
             (root / "scripts").mkdir()
+            (root / "scripts/ci").mkdir()
+            shutil.copyfile(ROOT / "scripts/ci/timeout.sh", root / "scripts/ci/timeout.sh")
             (root / "scripts/signed-app-manifest.py").write_text(
                 'import os, sys\nprint("compared", sys.argv[1])\nsys.exit(int(os.environ["COMPARE_EXIT"]))\n'
             )
@@ -625,29 +627,31 @@ echo provenance > "$2.ref"
         steps = job.get("steps") or []
         names = [s.get("name") for s in steps]
         blobs = [yaml.safe_dump(s) for s in steps]
-        select = names.index("Select Xcode for nightly-next deltas")
-        sdk = names.index("Select the SDK of the selected Xcode")
+        # RFD 0217: the signer compiles nothing (prebuilt Sparkle tools sign), so it selects no Xcode or SDK.
+        self.assertFalse([n for n in names if "Xcode" in str(n) or "SDK" in str(n)], "the signer selects no Xcode")
+        self.assertFalse([b for b in blobs if "select-ci-xcode.sh" in b or "xcrun" in b])
         fetch = names.index("Download the prebuilt deltas")
         stray = names.index("Refuse stray processes before secrets (deltas)")
         build = names.index("Build the nightly-next deltas after the feed")
         hand_out = names.index("Hand out the signed deltas")
         self.assertIn(names[0], ("Hold the signing slot before any credential", "Hold the whole Mac before any credential"))
-        self.assertEqual(steps[select].get("working-directory"), ".nightly-next-deltas")
-        self.assertIn("select-ci-xcode.sh", run_body(steps[select]))
-        self.assertLess(select, sdk)
-        self.assertLess(sdk, stray)
         self.assertLess(fetch, stray)
         self.assertEqual(steps[fetch]["with"]["name"], "nightly-next-deltas-prebuilt")
         self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # Load publication tooling from the workflow commit before any secret-backed step.
-        tooling = names.index("Checkout publication tooling at the workflow commit")
-        self.assertTrue(steps[tooling]["uses"].startswith("actions/checkout@"))
-        self.assertEqual(steps[tooling]["with"]["ref"], "${{ github.sha }}")
-        self.assertEqual(steps[tooling]["with"]["path"], ".nightly-next-deltas/.publish-tooling")
-        self.assertIs(steps[tooling]["with"]["persist-credentials"], False)
+        # RFD 0217: the signer fetches no source and holds no git token. It admits the workflow commit's scripts
+        # (resolve-nightly-cmux-tui-client packed them) by their digest into .nightly-next-deltas before any
+        # secret-backed step (2026-12-14-signer-scripts-by-digest.md).
+        self.assertIn("resolve-nightly-cmux-tui-client", job.get("needs") or [])
+        self.assertFalse([b for b in blobs if "actions/checkout@" in b or "FETCH_TOKEN" in b],
+                         "the deltas signer checks nothing out and holds no git token")
+        tooling = names.index("Admit this run's signing scripts by their digest (no checkout, no git token)")
+        self.assertIn("SIGNER_SCRIPTS_ROOT", run_body(steps[tooling]))
+        self.assertEqual((job.get("env") or {}).get("SIGNER_SCRIPTS_ROOT"), "${{ github.workspace }}/.nightly-next-deltas")
+        self.assertEqual((job.get("env") or {}).get("PUBLISH_TOOLING"),
+                         "${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts")
         self.assertLess(0, tooling)
-        self.assertLess(tooling, select)
+        self.assertLess(tooling, stray)
         # The signer holds the Sparkle key and nothing else: no R2 key, no upload.
         self.assertEqual(secrets, [build])
         self.assertLess(stray, build)
@@ -661,12 +665,13 @@ echo provenance > "$2.ref"
                          "mktemp keys must be inside the final wipe even after an interrupted signer")
         self.assertLess(build, hand_out)
         self.assertEqual(steps[hand_out]["with"]["name"], "nightly-next-deltas-signed")
-        wipe = names.index("Wipe this job's credentials and temp files")
-        remove = names.index("Remove this job's checkout, DMG and deltas")
+        # One last step wipes the credentials and temp files (the handoff is under RUNNER_TEMP) and the checkout.
+        wipe = names.index("Wipe this job's credentials, temp files and checkout")
+        self.assertEqual(wipe, len(steps) - 1)
         self.assertLess(hand_out, wipe)
-        self.assertLess(wipe, remove)
         self.assertEqual(steps[wipe].get("working-directory"), ".nightly-next-deltas")
-        self.assertEqual(steps[wipe].get("run"), 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe')
+        self.assertEqual(steps[wipe].get("run"), 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe || s=$?; '
+                         'cd / && rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas"; exit "${s:-0}"')
         self.assertEqual(one_line(steps[wipe].get("if")), "always()")
         # Its own directory only: the kept build workspace beside it stays as nightly-next-one left it.
         for step in steps:

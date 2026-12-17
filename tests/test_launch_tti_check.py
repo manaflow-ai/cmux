@@ -216,6 +216,23 @@ class InputMarkTests(unittest.TestCase):
             (pages / "composer-chunk.js").write_bytes(b"x.post(\"pane.inputEchoed\")")
             self.assertTrue(tti.bundle_has_input_mark(app))
 
+    def test_the_mark_in_a_deflated_or_module_page_script_counts(self):
+        # NIGHTLY 4992487715901 ships the agent pane as agent-pane/pane.js.deflate (raw deflate); only it posts the mark.
+        import tempfile
+        import zlib
+        for name, encode in (("pane.js.deflate", lambda b: zlib.compress(b, 9)[2:-4]),
+                             ("pane.js.deflate", lambda b: zlib.compress(b, 9)),
+                             ("main.mjs", lambda b: b)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                app = Path(tmp) / "cmux.app"
+                pages = app / "Contents" / "Resources" / "CmuxNext_CmuxNextAgentPane.bundle" / "Contents" / "Resources" / "agent-pane"
+                pages.mkdir(parents=True)
+                (pages / "nt-boot.js").write_bytes(b"post('pane.painted', {})")
+                (pages / "other.js.deflate").write_bytes(b"not deflate at all")
+                self.assertFalse(tti.bundle_has_input_mark(app))
+                (pages / name).write_bytes(encode(b"x.post(\"pane.inputEchoed\")"))
+                self.assertTrue(tti.bundle_has_input_mark(app))
+
 
 class RestartFirstPaintTests(unittest.TestCase):
     """Leo, 2026-11-22: "the speed i see on restarts is terminal << chromium browser <<<<<<<< our [...] agent pane."

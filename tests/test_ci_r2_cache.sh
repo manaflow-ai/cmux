@@ -450,6 +450,20 @@ grep -q '::warning' "$WORK/log" && fail "the old-broker warning must show once p
 echo miss > "$WORK/lan-src/mode"; rm -rf "$WORK/dst"
 out="$(PATH="$lan_shim:$PATH" output_of restore "$WORK/dst" lan-one)"
 [[ "$out" == "cache-hit=false" ]] || fail "the LAN host's miss is the bucket's miss, got: $out"
+# Once the LAN cache reports unavailable, later extensions and fallback prefixes in the same restore skip it.
+: > "$WORK/lan-log"
+echo down > "$WORK/lan-src/mode"; rm -rf "$WORK/dst"
+out="$(PATH="$lan_shim:$PATH" output_of restore "$WORK/dst" lan-missing lan-)"
+[[ "$out" == *"cache-hit=false"* && "$out" == *"cache-matched-key=lan-one"* && "$(cat "$WORK/dst/f.txt")" == lan ]] \
+  || fail "a down LAN host must fall back across prefixes to the bucket, got: $out"
+lan_calls="$(wc -l < "$WORK/lan-log" | tr -d " ")"
+[[ "$lan_calls" == "1" ]] || fail "a down LAN host must be asked once per restore, not $lan_calls times"
+# CMUX_LAN_CACHE=0 skips the LAN broker completely without opening the socket.
+: > "$WORK/lan-log"
+echo hit > "$WORK/lan-src/mode"; rm -rf "$WORK/dst"
+out="$(CMUX_LAN_CACHE=0 PATH="$lan_shim:$PATH" output_of restore "$WORK/dst" lan-one)"
+[[ "$out" == *"cache-hit=true"* && "$(cat "$WORK/dst/f.txt")" == lan ]] || fail "CMUX_LAN_CACHE=0 must use the bucket, got: $out"
+[[ ! -s "$WORK/lan-log" ]] || fail "CMUX_LAN_CACHE=0 must not contact the LAN broker"
 kill "$LAN_PID" 2>/dev/null || true; wait "$LAN_PID" 2>/dev/null || true
 rm -rf "$lan_dir"; unset CMUX_LAN_CACHE_SOCKET
 echo "PASS: archives come from the LAN cache host first and fall back to the bucket"

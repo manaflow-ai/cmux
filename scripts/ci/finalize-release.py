@@ -104,10 +104,12 @@ def publish(client, args) -> None:
     if args.prerelease is not None:
         fields["prerelease"] = args.prerelease == "true"
     # GitHub refuses make_latest on a prerelease or a draft, so settle the
-    # prerelease flag and the metadata first, then publish.
+    # prerelease flag and the metadata first, then publish. Every PATCH on a
+    # draft must repeat tag_name: omitting it causes GitHub to reset the
+    # release's tag_name to untagged-<hash>, publishing an untagged release.
     if fields:
-        patch(client, args.release_id, fields)
-    final: dict = {"draft": False}
+        patch(client, args.release_id, {"tag_name": args.tag, **fields})
+    final: dict = {"tag_name": args.tag, "draft": False}
     if args.make_latest is not None:
         final["make_latest"] = args.make_latest
     patch(client, args.release_id, final)

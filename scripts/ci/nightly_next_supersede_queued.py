@@ -14,16 +14,14 @@ nightly-next" loop retry; finish, republish, resume and restore runs are never t
     commit equals or is ahead of C's (behind_by 0); or
   - stale prebuild: C's nightly-next-one already succeeded (its build is out) and its only unfinished jobs are
     nightly-next-prebuild jobs that never started; or
-  - waiting for the build tree: C's only job past PRE is nightly-next-build, which has not yet started its
-    BUILD_TREE_STEP (where nightly_build_state.py takes the one-job lease), so C holds no build tree yet, and R
-    contains C. An in-progress BUILD_TREE_STEP keeps the run: it may hold the lease already; or
   - stale signer wait: C's nightly-next-build succeeded but its nightly-next-one has not started, and another open
     run newer than C has a successful nightly-next-build, a nightly-next-one that has not failed, and contains C.
     Signing C would spend a signer Mac on a build a newer one already replaces. The replacement's jobs are read
     again for the final decision, so a replacement that failed in between keeps C.
-A started nightly-next-one, prebuild, hedge, signing or publishing job always keeps the run, and so does a build job
-that holds the build tree. Jobs are read twice (before the decision and again just before the cancel); any read
-failure keeps the run. Every cancel and every kept candidate is logged with its reason.
+A started nightly-next-one, prebuild, hedge, signing or publishing job always keeps the run, and so does a started
+nightly-next-build, at any step: a newer push queues behind it and may replace only a run whose build has not
+started. Jobs are read twice (before the decision and again just before the cancel); any read failure keeps the run.
+Every cancel and every kept candidate is logged with its reason.
 
 A job is matched by its caller's name: a job a reusable workflow runs is listed as "caller / callee". Dec 13
 2026 the first job of every run became nightly-handoff-gate, a reusable workflow listed as "nightly-handoff-gate /
@@ -36,6 +34,11 @@ Dec 16 2026 the same happened again with pack-nightly-dmg-kit, a job that packs 
 no signer and no build tree: four runs in a row (49699117993, 49700951202, 49702289267, 49703518477) were kept on
 "job pack-nightly-dmg-kit already started" and each waited 18 to 27 min for the one builder. Detector:
 test_nightly_next_supersede_queued.RealDec14Jobs.test_a_packed_dmg_kit_holds_nothing.
+Dec 17 2026 the rule that cancelled a started nightly-next-build before its build-tree step ("Start Release
+DerivedData empty") cancelled real work (Zig packages, the Ghostty CLI helper): each push's pass cancelled the
+previous run's started build (50082282939 by 50083896017, 50083896017 by 50085642372), and with pushes landing
+faster than one build no nightly-next run reached its signer. A started build now always keeps its run.
+Detector: test_nightly_next_supersede_queued.RealDec14Jobs.test_a_started_build_keeps_the_run_before_the_tree_step.
 NIGHTLY_NEXT_SUPERSEDE_QUEUED=off does nothing; =dry logs the decisions and cancels nothing.
 """
 from __future__ import annotations
@@ -57,9 +60,6 @@ PRE = (
     "nightly-next checks before the signer", "nightly-next-one-presign", "fixit-handoff", "pack-nightly-dmg-kit",
 )
 BUILD = "nightly-next-build"
-# The step of BUILD that takes the one-job lease (nightly_build_state.py take_lease); before its end the job holds no tree.
-BUILD_TREE_STEP = "Start Release DerivedData empty"
-NOT_STARTED = ("pending", "queued", "waiting", "requested")
 RETRY_TITLE = re.compile(r"^Retry nightly-next \(\d of \d\)$")
 
 
@@ -160,20 +160,6 @@ def is_pre(job):
     return caller(job).startswith(PRE)
 
 
-def waiting_for_tree(job):
-    """True when a started nightly-next-build has not yet started BUILD_TREE_STEP, so it holds no build tree. Once that
-    step is in progress it may already hold the lease before GitHub shows the step's status change, and there is no
-    lease receipt to read, so an in-progress BUILD_TREE_STEP keeps the run. A step list without that step proves
-    nothing."""
-    if caller(job) != BUILD or job.get("status") != "in_progress":
-        return False
-    steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
-    at = next((i for i, s in enumerate(steps) if s.get("name") == BUILD_TREE_STEP), None)
-    if at is None:
-        return False
-    return all(s.get("status") in NOT_STARTED for s in steps[at:])
-
-
 def built(jobs):
     """True when this run's nightly-next-build succeeded and no nightly-next-one of it failed or was cancelled."""
     build = [j for j in jobs if caller(j) == BUILD]
@@ -202,7 +188,7 @@ def why_kept(jobs, contained, newer_built=lambda: False):
         return "its nightly-next-one succeeded and other work is still open"
     if signer_wait(jobs):
         return "" if newer_built() else "its build is out and no newer build that contains it is"
-    past = [name(j) for j in jobs if started(j) and not is_pre(j) and not waiting_for_tree(j)]
+    past = [name(j) for j in jobs if started(j) and not is_pre(j)]
     if past:
         return f"job {past[0]} already started"
     if not contained():

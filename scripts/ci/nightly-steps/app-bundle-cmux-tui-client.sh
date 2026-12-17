@@ -8,6 +8,15 @@
 # install-cmux-tui-client.sh verifies the manifest's build-provenance
 # attestation with gh before trusting it.
 set -euo pipefail
+# RC preparation (CMUX_TUI_RC_PREPARE, the pinned RC commit) reads an exact tree or builds it locally: one bounded
+# probe per lookup, no wait on a publisher, no fallback tree. A failure names the tree and the pin; no publisher
+# was requested.
+if [[ -n "${CMUX_TUI_RC_PREPARE:-}" ]]; then
+  export CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS=0 CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0
+  export CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS=0 CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS=0
+  export CMUX_TUI_TREE_CLIENT_FALLBACK=off
+  trap 'rc=$?; (( rc == 0 )) || echo "::error::Cannot bundle cmux-tui tree ${CMUX_TUI_CLIENT_KEY:-} for pinned RC $CMUX_TUI_RC_PREPARE. Check the exact tree and local client build above, then retry preparation. No publisher was requested." >&2' EXIT
+fi
 if [[ -n "${NIGHTLY_ACPMUX_FETCH:-}" ]]; then
   [[ "$GITHUB_JOB" == nightly-next-build && "$TRACK" == nightly-next &&
      "$NIGHTLY_COMPILE_ARCHS" == arm64 && "$TREE_PENDING" != true && "${CMUX_PREBUILT_APP:-}" != 1 &&

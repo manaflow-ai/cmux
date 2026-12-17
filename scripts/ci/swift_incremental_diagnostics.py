@@ -19,6 +19,11 @@ CASCADE_MARKER = "because of dependencies discovered later"
 SCHEDULED_MARKER = "Scheduling invalidated"
 DISABLED_MARKER = "Incremental compilation has been disabled"
 FAILED_DEPENDENCY_MARKER = "Failed to read some dependencies source; compiling everything"
+# Whitespace normalization leaves the first word of each marker intact.
+# ANSI escapes can split a word, so always normalize colored lines.
+HINTS = ("\x1b", "Queuing") + tuple(marker.split()[0] for marker in (
+    CASCADE_MARKER, SCHEDULED_MARKER, DISABLED_MARKER, FAILED_DEPENDENCY_MARKER,
+))
 
 
 def git_output(*args: str) -> str | None:
@@ -53,14 +58,17 @@ def parse_log(path: Path) -> dict[str, object]:
 
     with path.open("r", encoding="utf-8", errors="replace") as stream:
         for raw in stream:
-            line = normalize_line(raw)
-            if not line:
+            # -v prints entire compiler invocations, often with thousands of paths.
+            if not any(hint in raw for hint in HINTS):
                 continue
-
+            line = normalize_line(raw)
             matched = False
-            file = swift_file_from_line(line)
+            initial_queue = line.startswith("Queuing ") and "(initial)" in line
+            file = None
+            if initial_queue or CASCADE_MARKER in line or SCHEDULED_MARKER in line:
+                file = swift_file_from_line(line)
 
-            if line.startswith("Queuing ") and "(initial)" in line and file:
+            if initial_queue and file:
                 initial.add(file)
                 matched = True
 

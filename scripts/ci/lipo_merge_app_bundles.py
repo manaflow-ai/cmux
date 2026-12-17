@@ -19,6 +19,7 @@ falls back cleanly to a full universal build.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import os
 import shutil
 import subprocess
@@ -116,6 +117,13 @@ def merge_macho_pair(lipo: str, arm_file: Path, x86_file: Path, scratch: Path, r
         )
         if result.returncode != 0:
             raise MergeError(f"lipo -create failed for {rel_posix}: {result.stderr.strip()}")
+        # Check the launcher while both inputs still exist. Architecture labels alone
+        # cannot tell whether the merged executable contains the requested bytes.
+        if rel_posix == "Contents/MacOS/cmux":
+            for arch, source in (("arm64", arm_input), ("x86_64", x86_input)):
+                piece = thin_slice(lipo, tmp_out, arch, scratch, "verify-main")
+                if not filecmp.cmp(source, piece, shallow=False):
+                    raise MergeError(f"changed {arch} slice in {rel_posix}")
         os.chmod(tmp_out, mode)
         os.replace(tmp_out, x86_file)
     except Exception:

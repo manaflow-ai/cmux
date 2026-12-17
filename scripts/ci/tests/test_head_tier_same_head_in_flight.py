@@ -171,7 +171,7 @@ class SameHeadInFlightTests(unittest.TestCase):
                                  env={"GITHUB_WORKFLOW_REF": "manaflow-ai/cmux/.github/workflows/ci.yml@refs/pull/1/merge"})
         self.assertFalse(head_tier.same_head_in_flight(decided))
 
-    def test_overlapping_route_race_waits_briefly_and_skips_once_land_tier_posts(self) -> None:
+    def test_overlapping_route_race_never_waits_and_does_not_skip(self) -> None:
         ev = labeled_event(updated_at="2026-12-16T12:26:27Z")
         status_seq = [
             [],  # initial read before earlier route finished
@@ -193,9 +193,8 @@ class SameHeadInFlightTests(unittest.TestCase):
              own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)
-        self.assertTrue(head_tier.same_head_in_flight(decided), decided)
-        self.assertEqual(facts.get("same_head_run_id"), 49796252707)
-        self.assertEqual(len(sleeps), 1)
+        self.assertFalse(head_tier.same_head_in_flight(decided), decided)
+        self.assertEqual(sleeps, [])
 
     def test_cheap_tier_pending_from_older_run_does_not_wait_or_skip(self) -> None:
         ev = labeled_event(updated_at="2026-12-16T13:38:19Z")
@@ -214,7 +213,7 @@ class SameHeadInFlightTests(unittest.TestCase):
         self.assertEqual(sleeps, [])
         checks.assert_not_called()
 
-    def test_double_pulse_race_waits_for_earlier_pulse_created_after_pending(self) -> None:
+    def test_double_pulse_race_never_waits_and_does_not_skip(self) -> None:
         ev = labeled_event(updated_at="2026-12-16T13:38:35Z")
         status_seq = [
             [status("cmux/land-tier", "pending", updated_at="2026-12-16T13:37:48Z")],
@@ -239,9 +238,8 @@ class SameHeadInFlightTests(unittest.TestCase):
              own_sleep(head_tier, side_effect=fake_sleep), \
              patch.object(head_tier.time, "time", side_effect=lambda: now[0]):
             decided, facts = head_tier.decide_with_facts("pull_request", ev)
-        self.assertTrue(head_tier.same_head_in_flight(decided), decided)
-        self.assertEqual(facts.get("same_head_run_id"), 49809796370)
-        self.assertEqual(len(sleeps), 1)
+        self.assertFalse(head_tier.same_head_in_flight(decided), decided)
+        self.assertEqual(sleeps, [])
 
 
 if __name__ == "__main__":

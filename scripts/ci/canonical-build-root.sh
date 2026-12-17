@@ -161,7 +161,10 @@ fi
 # CMUX_CI_CANONICAL_SYNC=1 always syncs, 0 never; CMUX_CI_CANONICAL_KEEP names
 # top-level entries the caller owns in the tree (the sync neither copies nor
 # removes them). CMUX_CI_CANONICAL_VERIFY_CONTENT=1 compares bytes on in-place
-# metadata hits. The clone path and the default in-place path remain unchanged.
+# metadata hits. CMUX_CI_CANONICAL_KEEP_IDENTICAL_TIMES=1 keeps a file whose bytes
+# match with its old time and writes changed files with the current time
+# (sync_tree.py --keep-identical-times; the nightly host build root). The clone
+# path and the default in-place path remain unchanged.
 here="$(dirname "${BASH_SOURCE[0]}")"
 sync_in_place=false
 case "${CMUX_CI_CANONICAL_SYNC:-auto}" in
@@ -177,6 +180,7 @@ synced=false
 if [ "$sync_in_place" = true ]; then
   sync_args=()
   if [ "${CMUX_CI_CANONICAL_VERIFY_CONTENT:-}" = 1 ]; then sync_args+=(--verify-content); fi
+  if [ "${CMUX_CI_CANONICAL_KEEP_IDENTICAL_TIMES:-}" = 1 ]; then sync_args+=(--keep-identical-times); fi
   for name in ${CMUX_CI_CANONICAL_KEEP:-}; do sync_args+=(--keep "$name"); done
   if [ "$move_packages" = true ]; then sync_args+=(--keep .ci-source-packages); fi
   if python3 "$here/sync_tree.py" "$workspace" "$src" ${sync_args[@]+"${sync_args[@]}"}; then

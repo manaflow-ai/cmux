@@ -707,5 +707,117 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("--location", command)
 
 
+
+finalize_spec = importlib.util.spec_from_file_location("finalize_release", ROOT / "scripts/ci/finalize-release.py")
+finalize = importlib.util.module_from_spec(finalize_spec)
+sys.modules[finalize_spec.name] = finalize
+finalize_spec.loader.exec_module(finalize)
+
+
+class FakeReleases:
+    """GitHub's release endpoints over an in-memory table, including the draft PATCH quirk.
+
+    On GitHub's REST API, PATCHing a draft release without `tag_name` resets its
+    `tag_name` to `untagged-<hash>`.
+    """
+
+    api_url = "https://api.test"
+    repo = "o/r"
+
+    def __init__(self, releases, assets):
+        self.table = {release["id"]: dict(release) for release in releases}
+        self.stored = assets
+        self.calls = []
+
+    def releases(self):
+        return [dict(release) for release in self.table.values()]
+
+    def assets(self, release_id):
+        if release_id not in self.table:
+            raise finalize.RequestError("HTTP 404", status=404)
+        stored = self.stored.get(release_id, [])
+        entries = [(*entry, 1)[:3] if isinstance(entry, tuple) else (entry, f"sha256:{entry}", 1) for entry in stored]
+        return {name: {"name": name, "state": "uploaded", "digest": digest, "size": size}
+                for name, digest, size in entries}
+
+    def request(self, method, url, *, body=None, **_):
+        path = urlsplit(url).path.removeprefix("/repos/o/r/releases")
+        payload = json.loads(body) if body else None
+        self.calls.append((method, path, payload))
+        if method == "POST" and path == "/generate-notes":
+            return {"body": "notes"}
+        if path.startswith("/tags/"):
+            tag = path.removeprefix("/tags/")
+            for release in self.table.values():
+                if release["tag_name"] == tag and not release["draft"]:
+                    return dict(release)
+            raise publisher.RequestError("HTTP 404", status=404)
+        release_id = int(path.strip("/"))
+        if method == "GET" and release_id not in self.table:
+            raise finalize.RequestError("HTTP 404", status=404)
+        if method == "PATCH":
+            was_draft = bool(self.table[release_id].get("draft"))
+            self.table[release_id].update(payload)
+            if was_draft and "tag_name" not in payload:
+                self.table[release_id]["tag_name"] = "untagged-deadbeef"
+        return dict(self.table[release_id])
+
+
+class FinalizeReleaseTests(unittest.TestCase):
+    """Draft PATCHes must always include tag_name so GitHub never resets the release to untagged-<hash>."""
+
+    NAMES = ["cmux-macos.dmg", "appcast.xml"]
+
+    def make_client(self, *, prerelease=True):
+        draft = {"id": 485186225, "tag_name": "v2.0.0", "name": "v2.0.0", "draft": True, "prerelease": prerelease}
+        return FakeReleases([draft], {485186225: self.NAMES})
+
+    def publish_args(self, **overrides):
+        defaults = dict(
+            tag="v2.0.0", release_id=485186225, expect_asset=list(self.NAMES), expect_count=2,
+            name=None, target_commitish=None, body_file=None, generate_notes=False,
+            prerelease="false", make_latest="true",
+        )
+        defaults.update(overrides)
+        return finalize.argparse.Namespace(**defaults)
+
+    def test_publish_draft_with_prerelease_patch_preserves_tag_name(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease="false", make_latest="true"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "prerelease": False},
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "true"},
+        ])
+        published = client.table[485186225]
+        self.assertEqual(published["tag_name"], "v2.0.0")
+        self.assertFalse(published["draft"])
+        self.assertFalse(published["prerelease"])
+
+    def test_publish_draft_without_metadata_fields_still_sends_tag_name(self):
+        client = self.make_client(prerelease=False)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(prerelease=None, make_latest="false"))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(patches, [
+            {"tag_name": "v2.0.0", "draft": False, "make_latest": "false"},
+        ])
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertFalse(client.table[485186225]["draft"])
+
+    def test_publish_draft_with_metadata_and_generated_notes_sends_tag_name_on_every_patch(self):
+        client = self.make_client(prerelease=True)
+        with patch.object(finalize.publisher, "backoff"):
+            finalize.publish(client, self.publish_args(
+                name="v2.0.0", target_commitish="abc123", generate_notes=True,
+                prerelease="false", make_latest="false",
+            ))
+        patches = [body for method, _, body in client.calls if method == "PATCH"]
+        self.assertEqual(len(patches), 2)
+        self.assertTrue(all(body.get("tag_name") == "v2.0.0" for body in patches))
+        self.assertEqual(client.table[485186225]["tag_name"], "v2.0.0")
+        self.assertEqual(client.table[485186225]["body"], "notes")
+
 if __name__ == "__main__":
     unittest.main()

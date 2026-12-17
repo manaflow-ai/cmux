@@ -120,8 +120,8 @@ class SupersedeTests(unittest.TestCase):
 
 
 def build(status="in_progress", conclusion="success", at=None):
-    """nightly-next-build with its steps; at: the index (0 to 2) of the step in progress, around BUILD_TREE_STEP."""
-    names = ["Fetch the Chromium engine", sq.BUILD_TREE_STEP, "Compute Xcode compilation cache key"]
+    """nightly-next-build with its steps; at: the index (0 to 2) of the step in progress, around the build-tree step."""
+    names = ["Build Ghostty CLI helper", "Start Release DerivedData empty", "Compute Xcode compilation cache key"]
     if status == "completed":
         steps = [{"name": n, "status": "completed", "conclusion": "success"} for n in names]
     else:
@@ -164,35 +164,32 @@ class RealDec14Jobs(unittest.TestCase):
         self.assertEqual(done, [])
         self.assertIn("job nightly-next-build already started", log)
 
-    def test_a_build_before_the_tree_step_holds_nothing(self):
-        done, _ = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [build(at=0)]})
-        self.assertEqual(done, [1])
+    def test_a_started_build_keeps_the_run_before_the_tree_step(self):
+        # Runs 50082282939 and 50083896017 (2026-12-17): each started build, before the tree step, was cancelled by the
+        # next push's pass. Pushes faster than one build then let no nightly-next run reach its signer.
+        for at in (0, 1, 2):
+            done, log = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [build(at=at)]})
+            self.assertEqual(done, [], at)
+            self.assertIn("job nightly-next-build already started", log)
 
-    def test_a_tree_step_in_progress_may_hold_the_lease(self):
-        # The step can take the lease before GitHub shows its status change; no lease receipt, so keep the run.
-        done, log = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [build(at=1)]})
-        self.assertEqual(done, [])
-        self.assertIn("job nightly-next-build already started", log)
+    def test_a_queued_build_is_still_superseded(self):
+        done, log = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [job(sq.BUILD, "queued")]})
+        self.assertEqual(done, [1], log)
 
-    def test_a_build_that_reaches_the_tree_step_between_reads_is_kept(self):
-        api = FakeApi([run(1, status="in_progress")], jobs={1: DEC14_PRE + [build(at=0)]},
-                      moves={1: DEC14_PRE + [build(at=1)]})
+    def test_a_build_that_starts_between_reads_is_kept(self):
+        api = FakeApi([run(1, status="in_progress")], jobs={1: DEC14_PRE + [job(sq.BUILD, "queued")]},
+                      moves={1: DEC14_PRE + [build(at=0)]})
         lines = []
         self.assertEqual(sq.supersede(api, ME, mode="on", log=lines.append), [])
         self.assertIn("moved on", "\n".join(lines))
 
-    def test_a_build_past_the_tree_step_keeps_the_run(self):
-        done, log = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [build(at=2)]})
-        self.assertEqual(done, [])
-        self.assertIn("job nightly-next-build already started", log)
-
-    def test_a_build_with_no_tree_step_proves_nothing(self):
+    def test_a_build_with_no_tree_step_keeps_the_run(self):
         bare = {**job(sq.BUILD, "in_progress"), "steps": [{"name": "Build nightly app (Release)", "status": "in_progress"}]}
         done, _ = self.go([run(1, status="in_progress")], {1: DEC14_PRE + [bare]})
         self.assertEqual(done, [])
 
-    def test_a_waiting_build_this_run_does_not_contain_is_kept(self):
-        done, log = self.go([run(1, sha=SIDE, status="in_progress")], {1: DEC14_PRE + [build(at=0)]})
+    def test_a_queued_build_this_run_does_not_contain_is_kept(self):
+        done, log = self.go([run(1, sha=SIDE, status="in_progress")], {1: DEC14_PRE + [job(sq.BUILD, "queued")]})
         self.assertEqual(done, [])
         self.assertIn("does not contain", log)
 

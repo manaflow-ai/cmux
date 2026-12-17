@@ -10,12 +10,14 @@ that sends github.token, and the uploaders get GH_APP_TOKEN with GH_TOKEN as the
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
-import workflow_jobs
-from nightly_workflow_text import nightly_text
-from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source, nightly_text  # noqa: E402
+from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,  # noqa: E402
                                release_environment_jobs, unresolved_environment_jobs)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,12 +26,9 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
-    "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
-    "generate-nightly-deltas": "read",
+    "publish-nightly": "write", "keep-published-dsyms": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one-publish": "write",
-    # Mints the read token before its download of the published variant (#54859).
-    "nightly-next-pkg": "read",
 }
 # The retry dispatch needs actions: write instead of a release upload token.
 # Its exact mint and handoff are guarded separately below.
@@ -44,6 +43,14 @@ APP_TOKEN_EXEMPT = {
         "which publishes; it mints the release App token only for its warm checkout's git fetch and writes nothing "
         "to a release"
     ),
+    "recover-nightly-next-notarization": (
+        "signs and notarizes the recovered build; it holds no GitHub token (RFD 0217): "
+        "find-nightly-next-recovery downloads its candidates and checks their lineage"
+    ),
+    "nightly-next-pkg": (
+        "signs the pre-warming .pkg; it takes the published variant by actions/download-artifact (RFD 0217), "
+        "which writes nothing to a release, and runs no gh call"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"
@@ -56,14 +63,7 @@ APP_TOKEN_EXEMPT = {
         "the acked twin of promote-nightly-next: same own App token, same APP_TOKEN hand-off"
     ),
     "sign-live-code-variant": (
-        "signs and notarizes the live code variant; it writes nothing to a release and sends no github.token"
-    ),
-    "upload-live-code-modules": (
-        "uploads the live code module outputs to R2 with the nightly-next R2 keys; "
-        "it writes nothing to a release and sends no github.token"
-    ),
-    "publish-live-code-variant": (
-        "uploads the notarized live code variant to R2 with the nightly-next R2 keys; "
+        "signs and notarizes the live code variant and uploads it to R2 with the nightly-next R2 keys; "
         "it writes nothing to a release and sends no github.token"
     ),
     "restore-historical-notes": (
@@ -75,12 +75,12 @@ APP_TOKEN_EXEMPT = {
         "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
         "and sends no github.token"
     ),
+    "generate-nightly-deltas": (
+        "signs the appcast with the Sparkle key on the signer; build-nightly-deltas hands it the base DMGs, so it "
+        "mints no App token and makes no GitHub call (RFD 0217)"
+    ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
-        "R2 keys; it writes nothing to a release and sends no github.token"
-    ),
-    "nightly-next-deltas-publish": (
-        "uploads the deltas nightly-next-deltas signed and gives the live feed item its deltas with the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
     ),
     "nightly-next-variant-from-r2": (
@@ -96,13 +96,24 @@ APP_TOKEN_EXEMPT = {
         "it writes nothing to a release"
     ),
     "admit-manual-nightly-next-source": (
-        "the manual twin of admit-nightly-next-source (#77825): same reserve step under release-next with the "
-        "nightly-next R2 keys, for a manual publish that signs and publishes in separate jobs; it writes nothing "
-        "to a release"
+        "the manual-dispatch twin of admit-nightly-next-source: reserves the build source in R2 with the "
+        "nightly-next R2 keys under release-next; its job token only reads git, and it writes nothing to a release"
     ),
     "release-manual-nightly-next-source": (
-        "releases the manual reservation with the nightly-next R2 keys after split publication "
-        "(nightly_next_signer_admission.py release); it writes nothing to a release"
+        "the manual-dispatch twin of release-unadopted-nightly-next-source: releases that R2 reservation "
+        "after split publication; its job token only reads git, and it writes nothing to a release"
+    ),
+    "upload-live-code-modules": (
+        "uploads the live code module outputs to R2 with the nightly-next R2 keys off the signer (RFD 0217); "
+        "its job token only reads git, and it writes nothing to a release"
+    ),
+    "publish-live-code-variant": (
+        "publishes the notarized live code variant and its module outputs to R2 with the nightly-next R2 keys "
+        "off the signer (RFD 0217); its job token only reads git, and it writes nothing to a release"
+    ),
+    "nightly-next-deltas-publish": (
+        "uploads the signed nightly-next deltas to R2 and gives the live feed item its deltas, off the signer "
+        "(RFD 0217); its job token only reads git, and it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
@@ -138,7 +149,7 @@ BUDGET_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_budget_wai
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = workflow_jobs.jobs(NIGHTLY)
+        cls.jobs = workflow_jobs.jobs(workflow_jobs.document(nightly_source()))  # build-nightly-app put back
 
     def test_every_release_app_job_is_classified(self) -> None:
         classified = release_app_jobs(self.jobs)
@@ -163,8 +174,11 @@ class WorkflowTests(unittest.TestCase):
         step = steps[mint[0]]
         self.assertIn("actions/create-github-app-token@", step["uses"])
         self.assertTrue(step.get("continue-on-error"))
-        self.assertEqual(step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
-        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        # The release App's installation does not grant actions (run 49819472092: "The permissions
+        # requested are not granted to this installation"); the cmux bot App's does.
+        self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
+        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        self.assertNotIn("app-id", step["with"])
         self.assertEqual({k: v for k, v in step["with"].items() if k.startswith("permission-")},
                          {"permission-contents": "read", "permission-actions": "write"})
         self.assertEqual(steps[install[0]]["env"],
@@ -276,7 +290,14 @@ class WorkflowTests(unittest.TestCase):
         for name in APP_JOBS:
             steps = self.jobs[name]["steps"]
             run = next(s["run"] for s in steps if APP_INSTALL.search(str(s.get("run", ""))))
-            if ".publish-tooling/" in run:
+            if any(s.get("id") == "signer-scripts" for s in steps):
+                # A signer job with no checkout (RFD 0217) admits scripts its pool producer packed at
+                # the workflow commit, by the digest that producer reported, into the workspace and
+                # .publish-tooling; with no pack it falls back to the host mirror at github.sha.
+                admit = next(s for s in steps if s.get("id") == "signer-scripts")
+                self.assertIn("WANT_SHA256", admit.get("env", {}), name)
+                self.assertIn('archive -o "$t" "$GITHUB_SHA"', admit["run"], name)
+            elif ".publish-tooling/" in run:
                 # One scripts-only checkout at the workflow commit (test_nightly_cmux_tui_resolve.py
                 # exempts exactly that shape from the build-commit pin).
                 tooling = [s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"]
