@@ -724,6 +724,10 @@ path = "tests/test_ci_ios_sim_public_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_sim_spill.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_sim_udid.py"
 lane = "linux-guard"
 

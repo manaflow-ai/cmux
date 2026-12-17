@@ -2611,6 +2611,7 @@ jobs:
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
           python3 tests/test_ci_fork_runner_routing.py || status=1
+          python3 tests/test_ci_ios_sim_spill.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
