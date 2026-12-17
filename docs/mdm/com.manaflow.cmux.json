@@ -1058,7 +1058,7 @@
       "type" : "boolean"
     },
     "agents.collate.enabled" : {
-      "default" : false,
+      "default" : true,
       "description" : "Agents asking for the same git fetch get one, and big searches take turns instead of all running at once.",
       "title" : "Share Agents' Repeated Work",
       "type" : "boolean"
