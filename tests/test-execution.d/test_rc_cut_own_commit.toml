@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_rc_cut_own_commit.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_rc_cut_own_commit.py"
