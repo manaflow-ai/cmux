@@ -214,7 +214,9 @@ struct BrowserImportOffScanTests {
                                       openSettings: { _ in }, importClassic: { _ in nil }, classicAvailability: { .unavailable })
         var landed = false
         center.scan { landed = true }
-        while held.started == 0 { await Task.yield() }
+        let waitDeadline217 = ContinuousClock.now + .seconds(60)
+        while held.started == 0, ContinuousClock.now < waitDeadline217 { await Task.yield() }
+        if held.started == 0 { Issue.record("timed out after 60 s waiting for: held.started == 0") }
         #expect(center.isScanning)
 
         center.importEnabled = false
@@ -228,7 +230,9 @@ struct BrowserImportOffScanTests {
         await withCheckedContinuation { done in
             center.scan { done.resume() }
             Task { @MainActor in
-                while held.started < 2 { await Task.yield() }
+                let waitDeadline231 = ContinuousClock.now + .seconds(60)
+                while held.started < 2, ContinuousClock.now < waitDeadline231 { await Task.yield() }
+                if held.started < 2 { Issue.record("timed out after 60 s waiting for: held.started < 2") }
                 held.finish()
             }
         }

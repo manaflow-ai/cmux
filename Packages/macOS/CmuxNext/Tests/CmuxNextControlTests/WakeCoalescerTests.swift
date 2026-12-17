@@ -65,7 +65,9 @@ struct WakeCoalescerTests {
         rider.schedule(after: .seconds(8)) { ride.yield() }
         try await clock.waitForSleeper()
         driver.schedule(after: .seconds(5)) {}
-        while clock.sleeperDeadlines.count < 2 { await Task.yield() }
+        let waitDeadline68 = ContinuousClock.now + .seconds(60)
+        while clock.sleeperDeadlines.count < 2, ContinuousClock.now < waitDeadline68 { await Task.yield() }
+        if clock.sleeperDeadlines.count < 2 { Issue.record("timed out after 60 s waiting for: clock.sleeperDeadlines.count < 2") }
         clock.advance(by: .seconds(5))
         for await _ in rode { break }
         #expect(Self.reasons(ledger, "driver") == ["deadline": 1])

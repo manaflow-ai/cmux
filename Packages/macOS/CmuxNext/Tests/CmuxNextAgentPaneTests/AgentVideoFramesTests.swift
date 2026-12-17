@@ -28,7 +28,9 @@ struct AgentVideoFramesTests {
         #expect(writer.startWriting(), "\(String(describing: writer.error))")
         writer.startSession(atSourceTime: .zero)
         for index in 0..<10 {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
+            let waitDeadline31 = ContinuousClock.now + .seconds(60)
+            while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline31 { await Task.yield() }
+            if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
             let pixels = try #require(buffer)

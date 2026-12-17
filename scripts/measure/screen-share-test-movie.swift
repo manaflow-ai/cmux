@@ -81,7 +81,9 @@ func draw(_ buffer: CVPixelBuffer, frame: Int) {
 let total = fps * seconds
 var frame = 0
 while frame < total {
-    while !input.isReadyForMoreMediaData { usleep(2_000) }
+    let waitDeadline84 = ContinuousClock.now + .seconds(60)
+    while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline84 { usleep(2_000) }
+    if !input.isReadyForMoreMediaData { fatalError("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
     guard let pool = adaptor.pixelBufferPool else { fail("no pixel buffer pool: \(String(describing: writer.error))") }
     var buffer: CVPixelBuffer?
     guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { fail("no pixel buffer") }

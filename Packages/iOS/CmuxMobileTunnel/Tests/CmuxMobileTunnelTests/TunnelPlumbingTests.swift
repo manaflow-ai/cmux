@@ -103,7 +103,9 @@ import Testing
         let limit = TunnelConcurrencyLimit(limit: 1, maximumWaiters: 1)
         #expect(await limit.acquire())
         let waiter = Task { await limit.acquire() }
-        while await limit.waiterCount == 0 { await Task.yield() }
+        let waitDeadline106 = ContinuousClock.now + .seconds(60)
+        while await limit.waiterCount == 0, ContinuousClock.now < waitDeadline106 { await Task.yield() }
+        if await limit.waiterCount == 0 { Issue.record("timed out after 60 s waiting for: await limit.waiterCount == 0") }
         // The queue holds one waiter; the next acquirer fails fast.
         #expect(await limit.acquire() == false)
         await limit.release()
@@ -160,7 +162,9 @@ import Testing
         var writes: Int { lock.withLock { _writes } }
         func read() async throws -> Data? {
             // Never sends anything until closed.
-            while !lock.withLock({ closed }) { try await Task.sleep(for: .milliseconds(5)) }
+            let waitDeadline163 = ContinuousClock.now + .seconds(60)
+            while !lock.withLock({ closed }), ContinuousClock.now < waitDeadline163 { try await Task.sleep(for: .milliseconds(5)) }
+            if !lock.withLock({ closed }) { Issue.record("timed out after 60 s waiting for: !lock.withLock({ closed })") }
             return nil
         }
         func write(_ data: Data) async throws {
@@ -188,11 +192,15 @@ import Testing
         let source = CountingSource(ledger: ledger)
         let sink = GatedSink(ledger: ledger)
         let relay = Task { await TunnelRelay(source, sink).run() }
-        while sink.writes < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        let waitDeadline191 = ContinuousClock.now + .seconds(60)
+        while sink.writes < 1, ContinuousClock.now < waitDeadline191 { try await Task.sleep(for: .milliseconds(5)) }
+        if sink.writes < 1 { Issue.record("timed out after 60 s waiting for: sink.writes < 1") }
         #expect(source.reads == 1)
         #expect(sink.writes == 1)
         sink.openGate()
-        while sink.writes < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        let waitDeadline195 = ContinuousClock.now + .seconds(60)
+        while sink.writes < 2, ContinuousClock.now < waitDeadline195 { try await Task.sleep(for: .milliseconds(5)) }
+        if sink.writes < 2 { Issue.record("timed out after 60 s waiting for: sink.writes < 2") }
         #expect(source.reads == 2)
         relay.cancel()
         await sink.close()

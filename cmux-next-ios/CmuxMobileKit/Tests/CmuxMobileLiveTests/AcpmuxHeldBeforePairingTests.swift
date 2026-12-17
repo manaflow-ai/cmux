@@ -64,7 +64,9 @@ import Testing
         // The pairing passes once the whole list was read, so all of it came before the check.
         let bind = Task {
             await hub.bind(channel, requestTimeout: .seconds(5), until: {
-                while !channel.listRead { try? await Task.sleep(for: .milliseconds(2)) } // test: the list is read first
+                let waitDeadline67 = ContinuousClock.now + .seconds(60)
+                while !channel.listRead, ContinuousClock.now < waitDeadline67 { try? await Task.sleep(for: .milliseconds(2)) } // test: the list is read first
+                if !channel.listRead { Issue.record("timed out after 60 s waiting for: !channel.listRead") }
                 return true
             })
         }

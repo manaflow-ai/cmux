@@ -126,7 +126,9 @@ import Testing
         let identity = MacInstallIdentity(store: .files(directory: root), transport: MacTeamAuthOwner(), deviceName: "Test Mac",
                                           clientVersion: "2.4.0")
         let early = Task { try await identity.installToken(awaitingBind: .seconds(30)) }
-        while await identity.pendingBindWaiters == 0 { await Task.yield() }
+        let waitDeadline129 = ContinuousClock.now + .seconds(60)
+        while await identity.pendingBindWaiters == 0, ContinuousClock.now < waitDeadline129 { await Task.yield() }
+        if await identity.pendingBindWaiters == 0 { Issue.record("timed out after 60 s waiting for: await identity.pendingBindWaiters == 0") }
         try await identity.signedIn(stackUser: "stack_1", session: { "test-session" })
         #expect(try await !early.value.isEmpty)
 

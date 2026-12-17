@@ -211,7 +211,9 @@ struct PushRegistrationTests {
         await server.waitUntilHeld()
 
         let signOut = Task { await registration.unregister() }
-        while registration.task != nil { await Task.yield() }
+        let waitDeadline214 = ContinuousClock.now + .seconds(60)
+        while registration.task != nil, ContinuousClock.now < waitDeadline214 { await Task.yield() }
+        if registration.task != nil { Issue.record("timed out after 60 s waiting for: registration.task != nil") }
         let api = LiveAPI(baseURL: URL(fileURLWithPath: "/unused"), accessToken: { _ in "unused" })
         registration.attach(api: api, deviceID: "phone")
         // The new account's Settings owner restores these choices explicitly.
@@ -250,7 +252,9 @@ struct PushRegistrationTests {
         await server.waitUntilHeld()
 
         let signOut = Task { await registration.unregister() }
-        while registration.task != nil { await Task.yield() }
+        let waitDeadline253 = ContinuousClock.now + .seconds(60)
+        while registration.task != nil, ContinuousClock.now < waitDeadline253 { await Task.yield() }
+        if registration.task != nil { Issue.record("timed out after 60 s waiting for: registration.task != nil") }
         signOut.cancel()
         server.release()
         await signOut.value

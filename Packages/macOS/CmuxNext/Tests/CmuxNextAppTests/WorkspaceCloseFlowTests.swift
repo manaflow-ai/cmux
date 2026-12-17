@@ -85,7 +85,9 @@ import Testing
         // In the press's turn: nothing hidden, nothing sent.
         #expect(closing.ids.isEmpty)
         #expect(log.steps.isEmpty)
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline88 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline88 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         // The terminals have not answered: the row is still listed.
         #expect(closing.ids.isEmpty)
         #expect(log.steps == ["ask process-info"])
@@ -114,9 +116,13 @@ import Testing
             send: { _ in log.steps.append("send"); return Task { @MainActor in nil } },
             restore: { _ in log.steps.append("restore") })
         let work = try #require(close.start("one", asks: true))
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline117 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline117 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         pending.answer(Self.running)
-        while !gate.isWaiting { await Task.yield() }
+        let waitDeadline119 = ContinuousClock.now + .seconds(60)
+        while !gate.isWaiting, ContinuousClock.now < waitDeadline119 { await Task.yield() }
+        if !gate.isWaiting { Issue.record("timed out after 60 s waiting for: !gate.isWaiting") }
         // The question is up: the row has not moved.
         #expect(closing.ids.isEmpty)
         #expect(log.steps == ["ask process-info", "question"])
@@ -129,7 +135,9 @@ import Testing
     @Test func cancellingTheQuestionNeverHidesTheRowAndSendsNothing() async throws {
         let closing = ClosingWorkspaces(), log = Log(), pending = Pending()
         let work = try #require(flow("one", closing: closing, log: log, pending: pending, closes: false).start("one", asks: true))
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline132 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline132 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         pending.answer(Self.running)
         _ = await work.value
         #expect(log.steps == ["ask process-info", "question"])
@@ -140,7 +148,9 @@ import Testing
     @Test func closeInTheQuestionHidesThenSendsIt() async throws {
         let closing = ClosingWorkspaces(), log = Log(), pending = Pending()
         let work = try #require(flow("one", closing: closing, log: log, pending: pending).start("one", asks: true))
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline143 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline143 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         pending.answer(Self.running)
         _ = await work.value
         #expect(log.steps == ["ask process-info", "question", "hide", "send"])
@@ -152,7 +162,9 @@ import Testing
         // Shells at their prompt: the row leaves in the press's turn.
         #expect(log.steps == ["hide"])
         #expect(closing.ids == ["one"])
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline155 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline155 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         pending.answer(nil)
         _ = await work.value
         #expect(log.steps == ["hide", "ask process-info", "send"])
@@ -162,7 +174,9 @@ import Testing
         let closing = ClosingWorkspaces(), log = Log(), pending = Pending()
         let work = try #require(flow("one", closing: closing, log: log, pending: pending, closes: false, mayAsk: false)
             .start("one", asks: true))
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline165 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline165 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         // ssh at a remote prompt: the store read a prompt, the daemon reads ssh in the foreground.
         pending.answer(Self.running)
         _ = await work.value
@@ -175,7 +189,9 @@ import Testing
         let close = flow("one", closing: closing, log: log, pending: pending)
         let work = try #require(close.start("one", asks: true))
         #expect(close.start("one", asks: true) == nil)
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline178 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline178 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         pending.answer(nil)
         _ = await work.value
         #expect(log.steps.filter { $0 == "hide" }.count == 1)
@@ -217,7 +233,9 @@ import Testing
         let closing = ClosingWorkspaces(), log = Log(), pending = Pending()
         let listed = Flag()
         let work = try #require(flow("one", closing: closing, log: log, pending: pending, exists: { listed.on }).start("one", asks: true))
-        while !pending.isAsked { await Task.yield() }
+        let waitDeadline220 = ContinuousClock.now + .seconds(60)
+        while !pending.isAsked, ContinuousClock.now < waitDeadline220 { await Task.yield() }
+        if !pending.isAsked { Issue.record("timed out after 60 s waiting for: !pending.isAsked") }
         listed.on = false
         pending.answer(Self.running)
         _ = await work.value

@@ -101,9 +101,13 @@ struct PaletteQueryResultsTests {
         palette.model.send(.setQuery("slower"))
         await palette.model.settle()
         #expect(palette.model.rows.map(\.item.id) == ["new"])
-        while gate.resume == nil { await Task.yield() }
+        let waitDeadline104 = ContinuousClock.now + .seconds(60)
+        while gate.resume == nil, ContinuousClock.now < waitDeadline104 { await Task.yield() }
+        if gate.resume == nil { Issue.record("timed out after 60 s waiting for: gate.resume == nil") }
         gate.resume?.resume()
-        while !gate.answered { await Task.yield() }
+        let waitDeadline106 = ContinuousClock.now + .seconds(60)
+        while !gate.answered, ContinuousClock.now < waitDeadline106 { await Task.yield() }
+        if !gate.answered { Issue.record("timed out after 60 s waiting for: !gate.answered") }
         await Task.yield()
         await palette.model.settle()
         #expect(palette.model.rows.map(\.item.id) == ["new"])

@@ -14,7 +14,9 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(30)
         async let first: Int = queue.run(connection: ControlConnectionID(rawValue: 1), method: "a", deadline: deadline) { 1 }
         async let second: Int = queue.run(connection: ControlConnectionID(rawValue: 2), method: "b", deadline: deadline) { 2 }
-        while queue.stats.pending < 2 { await Task.yield() }
+        let waitDeadline17 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending < 2, ContinuousClock.now < waitDeadline17 { await Task.yield() }
+        if queue.stats.pending < 2 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 2") }
         let started = ContinuousClock.now
         await #expect(throws: ControlError.busy(pending: 2, limit: 2)) {
             _ = try await queue.run(connection: ControlConnectionID(rawValue: 3), method: "c", deadline: deadline) { 3 }
@@ -116,13 +118,19 @@ import Testing
         let tasks = (0..<5).map { index in
             Task { try await queue.run(connection: flood, method: "flood", deadline: deadline) { order.withLock { $0.append("flood\(index)") } } }
         }
-        while queue.stats.pending < 5 { await Task.yield() }
+        let waitDeadline119 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending < 5, ContinuousClock.now < waitDeadline119 { await Task.yield() }
+        if queue.stats.pending < 5 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 5") }
         let politeTask = Task { try await queue.run(connection: polite, method: "polite", deadline: deadline) { order.withLock { $0.append("polite") } } }
-        while queue.stats.pending < 6 { await Task.yield() }
-        while queue.stats.pending > 0 {
+        let waitDeadline121 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending < 6, ContinuousClock.now < waitDeadline121 { await Task.yield() }
+        if queue.stats.pending < 6 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 6") }
+        let waitDeadline122 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending > 0, ContinuousClock.now < waitDeadline122 {
             await frames.fire()
             await Task.yield()
         }
+        if queue.stats.pending > 0 { Issue.record("timed out after 60 s waiting for: queue.stats.pending > 0") }
         for task in tasks { try await task.value }
         try await politeTask.value
         let ran = order.withLock { $0 }
@@ -140,15 +148,19 @@ import Testing
                 spin(for: .milliseconds(3))
             } }
         }
-        while queue.stats.pending < 10 { await Task.yield() }
+        let waitDeadline143 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending < 10, ContinuousClock.now < waitDeadline143 { await Task.yield() }
+        if queue.stats.pending < 10 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 10") }
         await frames.fire()
         // 3 ms items against a 4 ms budget: at most two per frame (one if
         // the thread was preempted mid-item).
         #expect((1...2).contains(queue.stats.executed))
-        while queue.stats.pending > 0 {
+        let waitDeadline148 = ContinuousClock.now + .seconds(60)
+        while queue.stats.pending > 0, ContinuousClock.now < waitDeadline148 {
             await frames.fire()
             await Task.yield()
         }
+        if queue.stats.pending > 0 { Issue.record("timed out after 60 s waiting for: queue.stats.pending > 0") }
         for task in tasks { try await task.value }
         #expect(queue.stats.frames >= 5)
         #expect(queue.stats.executed == 10)

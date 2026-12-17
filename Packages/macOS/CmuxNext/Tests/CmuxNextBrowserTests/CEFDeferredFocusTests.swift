@@ -718,7 +718,7 @@ import Testing
         let answer = Asked()
         tab.paintQuery = { _ in
             answer.count += 1
-            while !answer.release { await Task.yield() }
+            let waitDeadline721 = ContinuousClock.now + .seconds(60); while !answer.release, ContinuousClock.now < waitDeadline721 { await Task.yield() }; if !answer.release { Issue.record("timed out after 60 s waiting for: !answer.release") }
             return answer.value
         }
         runtime.handle(.loadingState(browser: 32, loading: true, canGoBack: false, canGoForward: false))

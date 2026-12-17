@@ -230,7 +230,9 @@ import SwiftUI
         )
         mock.chunkSize = 8
         let chat = AgentChatStore(source: mock)
-        while chat.turns.isEmpty { await Task.yield() }
+        let waitDeadline233 = ContinuousClock.now + .seconds(60)
+        while chat.turns.isEmpty, ContinuousClock.now < waitDeadline233 { await Task.yield() }
+        if chat.turns.isEmpty { Issue.record("timed out after 60 s waiting for: chat.turns.isEmpty") }
         let feed = AgentCardFeed(store: chat)
         let start = feed.pulls
         let before = chat.turns

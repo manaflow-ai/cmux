@@ -132,7 +132,9 @@ final class FakeDownloader: AppChannelDownloading {
         state.value.requested.append(url)
         if let failure { throw failure }
         if cancelsCallingTask {
-            while taskToCancel == nil { await Task.yield() }
+            let waitDeadline135 = ContinuousClock.now + .seconds(60)
+            while taskToCancel == nil, ContinuousClock.now < waitDeadline135 { await Task.yield() }
+            if taskToCancel == nil { fatalError("timed out after 60 s waiting for: taskToCancel == nil") }
             taskToCancel?()
             throw URLError(.cancelled)
         }

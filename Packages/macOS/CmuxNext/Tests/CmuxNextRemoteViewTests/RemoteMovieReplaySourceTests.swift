@@ -78,7 +78,9 @@ import Testing
         #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for index in 0 ..< frames {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            let waitDeadline81 = ContinuousClock.now + .seconds(60)
+            while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline81 { try await Task.sleep(for: .milliseconds(5)) }
+            if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             let pool = try #require(adaptor.pixelBufferPool)
             var buffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)

@@ -145,6 +145,7 @@ struct OwnerRestartWaitsForChatTests {
             }
             group.addTask {
                 // The restart's own attempt when a client without a kind stops counting as a call.
+                // bounded-by: a sibling task in the group ends the wait at its timeout
                 while await restart.outcome == .waiting {
                     try await Task.sleep(for: .milliseconds(250))  // test harness poll of the outcome
                 }

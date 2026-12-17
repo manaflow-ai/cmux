@@ -60,10 +60,12 @@ import Testing
     }
 
     static func until(_ condition: @MainActor () -> Bool) async throws {
-        while !condition() {
+        let waitDeadline63 = ContinuousClock.now + .seconds(60)
+        while !condition(), ContinuousClock.now < waitDeadline63 {
             await Task.yield()
             try await Task.sleep(for: .milliseconds(10))
         }
+        if !condition() { Issue.record("timed out after 60 s waiting for: !condition()") }
     }
 
     static let account = IPhoneHostService.Account(userID: "user", teamID: "team", teamName: nil, email: nil)

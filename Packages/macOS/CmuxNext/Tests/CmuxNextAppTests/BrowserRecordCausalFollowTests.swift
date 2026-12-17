@@ -53,10 +53,12 @@ struct BrowserRecordCausalFollowTests {
             return true
         }
         service.settled = { _ in
-            while !daemon.unapplied.isEmpty {
+            let waitDeadline56 = ContinuousClock.now + .seconds(60)
+            while !daemon.unapplied.isEmpty, ContinuousClock.now < waitDeadline56 {
                 tab.url = daemon.unapplied.removeFirst()
                 for _ in 0..<3 { await Task.yield() }
             }
+            if !daemon.unapplied.isEmpty { Issue.record("timed out after 60 s waiting for: !daemon.unapplied.isEmpty") }
         }
         service.fetchHistory = { _, _ in nil }
         service.storeHistory = { _, _, _ in true }

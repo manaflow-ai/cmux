@@ -181,7 +181,9 @@ import Testing
         // reached its hidden-at-its-turn loop and targetsHiddenAtTheirTurn stayed 0 (red at feat-cmux-next 21fdf690).
         let asked = DeadlineFlag()
         let earlier = Task { @MainActor in
-            while !asked.ready { await Task.yield() }
+            let waitDeadline184 = ContinuousClock.now + .seconds(60)
+            while !asked.ready, ContinuousClock.now < waitDeadline184 { await Task.yield() }
+            if !asked.ready { Issue.record("timed out after 60 s waiting for: !asked.ready") }
             listed.ready = false
             return 0
         }

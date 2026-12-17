@@ -78,7 +78,9 @@ import Testing
         for index in 0..<50 { store.receive(.update(.agentMessageChunk(text: "w\(index) ", messageId: "m0"))) }
         await Task.yield()
         #expect(store.turns[0].lastAnswerMarkdown?.hasSuffix("w49 ") == false, "chunks wait for the frame")
-        while frames.count == 0 { await Task.yield() }
+        let waitDeadline81 = ContinuousClock.now + .seconds(60)
+        while frames.count == 0, ContinuousClock.now < waitDeadline81 { await Task.yield() }
+        if frames.count == 0 { Issue.record("timed out after 60 s waiting for: frames.count == 0") }
         frames.fire()
         for _ in 0..<5 { await Task.yield() }
         #expect(store.chunkFlushes == 1)

@@ -89,7 +89,9 @@ import Testing
         try await daemon.arrivals.wait(for: "_acpmux/info", count: 1, within: .seconds(10))
         daemon.answerInfo(pending: pending)
         await posts.first(within: .seconds(5))
-        while bridge?.posted["item-1"] == nil { await Task.yield() }
+        let waitDeadline92 = ContinuousClock.now + .seconds(60)
+        while bridge?.posted["item-1"] == nil, ContinuousClock.now < waitDeadline92 { await Task.yield() }
+        if bridge?.posted["item-1"] == nil { Issue.record("timed out after 60 s waiting for: bridge?.posted['item-1'] == nil") }
 
         // The phone answers Always and signs it (cx-aocz: the proof covers the shown text and the scope).
         let timestamp = Int64(Date().timeIntervalSince1970 * 1000)

@@ -58,7 +58,9 @@ import Testing
         _ = try await lanes.create(Self.key("made"), window: "w", close: { closed.keys.append($0) }, settle: { { false } }) { "made" }
         // Made but not listed yet: the window still shows the previous workspace, so the press takes this one.
         #expect(lanes.closeNewestCreate(in: "w", listed: { _ in false }))
-        while closed.keys.isEmpty { await Task.yield() }
+        let waitDeadline61 = ContinuousClock.now + .seconds(60)
+        while closed.keys.isEmpty, ContinuousClock.now < waitDeadline61 { await Task.yield() }
+        if closed.keys.isEmpty { Issue.record("timed out after 60 s waiting for: closed.keys.isEmpty") }
         #expect(closed.keys == ["made"])
     }
 
@@ -72,7 +74,9 @@ import Testing
                 return "flight"
             }
         }
-        while !gate.isWaiting { await Task.yield() }
+        let waitDeadline75 = ContinuousClock.now + .seconds(60)
+        while !gate.isWaiting, ContinuousClock.now < waitDeadline75 { await Task.yield() }
+        if !gate.isWaiting { Issue.record("timed out after 60 s waiting for: !gate.isWaiting") }
         #expect(lanes.closeNewestCreate(in: "w", listed: { _ in false }))
         // A second press finds nothing more to take from the lane.
         #expect(!lanes.closeNewestCreate(in: "w", listed: { _ in false }))
@@ -91,11 +95,15 @@ import Testing
                 return "first"
             }
         }
-        while !gate.isWaiting { await Task.yield() }
+        let waitDeadline94 = ContinuousClock.now + .seconds(60)
+        while !gate.isWaiting, ContinuousClock.now < waitDeadline94 { await Task.yield() }
+        if !gate.isWaiting { Issue.record("timed out after 60 s waiting for: !gate.isWaiting") }
         let second = Task { @MainActor in
             try await lanes.create(Self.key("second"), window: "w", close: { _ in }, settle: { { false } }) { "second" }
         }
-        while lanes.outstandingCreates(in: "w") < 2 { await Task.yield() }
+        let waitDeadline98 = ContinuousClock.now + .seconds(60)
+        while lanes.outstandingCreates(in: "w") < 2, ContinuousClock.now < waitDeadline98 { await Task.yield() }
+        if lanes.outstandingCreates(in: "w") < 2 { Issue.record("timed out after 60 s waiting for: lanes.outstandingCreates(in: 'w') < 2") }
         // The newest (not started) is taken: it never runs.
         #expect(lanes.closeNewestCreate(in: "w", listed: { _ in false }))
         gate.open()
