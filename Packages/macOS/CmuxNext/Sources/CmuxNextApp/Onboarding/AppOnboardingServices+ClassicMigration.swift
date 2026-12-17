@@ -94,10 +94,8 @@ extension AppOnboardingServices {
         var outcome = ClassicMigrationOutcome(decision: probe.decision)
         if let error = probe.error { throw ClassicMigrationFailure.daemon(error) }
         if firstContact, firstWorkspace == nil, !probe.available {
-            // Beside an existing NEXT workspace tree with nothing of classic's to bring, record only the save's identity.
-            // A save that is there is asked about like on an empty tree (cmux-window-rules `classic_probe`): a baseline
-            // reads it `unchanged` on every later launch, so an upgrade whose tree held one workspace of its own (a New
-            // Tab page, an agent chat) never offered classic's workspaces again, and only one toast said so.
+            // Nothing of classic's to bring beside an existing tree: record only the save's identity. A save that is there is
+            // asked about (`classic_probe`): a baseline reads it `unchanged` at every later launch, so it was never offered.
             try await client.record(.baseline, observed: probe.observed)
             outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "in_use_before")
             return outcome

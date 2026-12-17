@@ -47,11 +47,6 @@ extension HomeNativeTranscriptView {
         firstRun.hero.setAvatar(picture: avatarPicture, text: avatarText, name: headerTitle ?? "")
     }
 
-    /// Whether the first-run panel offers Import Workspaces from Classic cmux: classic left workspaces not here yet.
-    public func setFirstRunOffersClassic(_ offers: Bool) {
-        firstRun.setOffersClassic(offers)
-    }
-
     /// The user's agents for the first-run panel's glance (the host maps
     /// them from the tab status the strip and the sidebar draw); empty lists
     /// none.
