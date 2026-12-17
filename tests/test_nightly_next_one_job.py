@@ -344,7 +344,7 @@ echo provenance > "$2.ref"
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
-        # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
+        # nightly-next-one-push-<host>, any other run's is scoped to the run; the push-slot guard.
         self.assertEqual(self.job.get("concurrency"), {
             # The trusted signer label is static after picker removal. See docs/ci/nightly-workflow-notes.md#note-33.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
