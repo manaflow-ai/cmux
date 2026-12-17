@@ -29,7 +29,10 @@ Only the person's input or a real reset moves between states:
 - release without deceleration, or the end of a deceleration → `following`
   within 2 rows of the bottom (8 rows when the gesture touched the bottom edge,
   since streaming output grows the end meanwhile), else `reading` anchored at
-  the top row;
+  the top row. A gesture whose last move was toward older rows follows only
+  within half a row: a reader who pulls the page up by one row stays on that
+  row while output arrives (before 2026-12-15 the lift sent the page back to
+  the bottom; `TerminalSettleWhileStreamingUITests`);
 - typing, a paste, the key bar (`revealCursorForInput`) → `following`;
 - Jump to bottom → `following`;
 - a mirror reset (reattach, resize replay), a cleared scrollback, leaving a TUI
