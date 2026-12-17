@@ -275,7 +275,7 @@ impl Hub {
         // Whether the attempt reached the chat (its turn started): one refused before that
         // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let make_opts = |retry_new_attempt| {
+        let make_opts = |retry_new_attempt: bool| {
             let accepted = accepted.clone();
             PromptOptions {
                 on_accepted: Some(Box::new(move |_: Value| {
