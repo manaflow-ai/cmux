@@ -225,6 +225,52 @@ test("gentle scroll-up steps whose wheel comes late release follow", async () =>
   }
 });
 
+// #85425, #86064 ("it snaps back while I scroll up; a very fast scroll gets out"): a slow scroll up while the agent
+// streams, a chunk landing between steps, the scroll's wheel not yet seen. Each step must stay where the reader put it:
+// on the old list the step stayed followed and the chunk's commit pinned it back to the end, every step.
+test("a slow scroll up while the reply streams stays where the reader puts it", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const changes: boolean[] = [];
+  const render = (text: string) =>
+    root.render(
+      <VirtualTranscript
+        sessionId="slow-scroll-streaming"
+        rows={turnView([...longTurns, row("stream", "assistant", text, { streaming: true })], new Set())}
+        onToggleActivity={() => {}}
+        expanded={new Set()}
+        onFollowingChange={(following) => changes.push(following)}
+      />,
+    );
+  try {
+    let text = "Streaming";
+    await act(async () => {
+      render(text);
+      await nextFrame();
+    });
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const tops: number[] = [];
+    for (let step = 0; step < 6; step += 1) {
+      await act(async () => {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 3);
+        scroller.dispatchEvent(new dom.window.Event("scroll"));
+      });
+      const placed = scroller.scrollTop;
+      text += `\n\nStreamed paragraph ${step}`;
+      await act(async () => {
+        render(text);
+        await nextFrame();
+      });
+      tops.push(placed - scroller.scrollTop);
+    }
+    expect(changes.at(-1)).toBe(false);
+    // From the step that let go on, no chunk moves the view: the reader's place is kept to the pixel.
+    expect(tops.slice(2)).toEqual([0, 0, 0, 0]);
+    expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeGreaterThan(9);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 // The other side of #85425: content shrinking under a followed view at its end clamps the offset up to the new
 // end. Just after the reader's own input (a wheel down at the end), that clamp is no reader move: follow stays.
 test("a shrink clamp at the end just after a wheel down stays followed", async () => {
