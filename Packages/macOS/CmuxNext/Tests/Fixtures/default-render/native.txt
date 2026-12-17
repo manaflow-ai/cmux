@@ -147,6 +147,7 @@ tunable home.flightRecorder = false
 tunable home.flightRecorder.captures = false
 tunable home.headerPanelToggles = false
 tunable home.loneConversationRail = false
+tunable home.surfaceStyle = .glass
 tunable home.topFadeStyle = .backgroundTint
 tunable home.turnProgress = .narrated
 tunable home.voiceInput = true

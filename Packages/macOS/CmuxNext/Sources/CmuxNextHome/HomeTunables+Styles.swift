@@ -26,3 +26,15 @@ nonisolated extension HomeTopFadeChoice {
         }
     }
 }
+
+nonisolated extension HomeSurfaceChoice {
+    var look: HomeSurfaceLook {
+        switch self {
+        case .glass: .glass
+        case .solid: .solid
+        case .outline: .outline
+        case .flat: .flat
+        case .elevated: .elevated
+        }
+    }
+}

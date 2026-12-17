@@ -54,7 +54,7 @@ import Testing
         let b = Self.bands(host)
         #expect(b.glass == (style == .glassBand))
         #expect(b.messages == (style == .messagesBar))
-        let ownBand: Set<HomeTopFadeStyle> = [.progressiveBlur, .materialHairline, .edgeShadow, .backgroundTint]
+        let ownBand: Set<HomeTopFadeStyle> = [.progressiveBlur, .materialHairline, .edgeShadow, .backgroundTint, .solidBand, .hairlineBand]
         #expect(b.own == (ownBand.contains(style) ? style : nil))
         if let own = host.topFadeView {
             // Under the header controls, over the rows; takes no clicks.
@@ -77,7 +77,7 @@ import Testing
             #expect(a[0] < 0.05 && a[1] > 0.4 && a[1] < 0.95, "soft fade: \(label)")
         case .progressiveBlur:
             #expect(a[0] < 0.3 && a[1] >= 0.98, "only the top edge fades under the blur: \(label)")
-        case .edgeShadow, .belowPill:
+        case .edgeShadow, .belowPill, .solidBand, .hairlineBand:
             #expect(a[0] < 0.02 && a[1] < 0.02, "rows draw under the pill: \(label)")
         case .backgroundTint:
             // The tint covers them: the rows themselves keep full strength in an opaque pane.

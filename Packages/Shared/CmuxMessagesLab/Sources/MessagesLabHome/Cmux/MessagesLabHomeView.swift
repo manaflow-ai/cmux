@@ -288,6 +288,7 @@ public final class MessagesLabHomeView: NSView {
                                                     fill: theme.active.fieldFill)
             controller.host.paneHeader.light = theme.active.isLight
         }
+        controller.host.applySurfaceLook()  // cmux: a non-glass look repaints in the new theme
         // This view draws again whenever its rows were made with another palette (its own applied generation).
         let generation = Fixture.generation(of: box)
         guard let demo = controller.demo, appliedPalette != generation else { return }

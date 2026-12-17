@@ -28,7 +28,15 @@ final class HomeChatComposeButton: ClickableButton {
         setAccessibilityLabel(label)
         setAccessibilityIdentifier("cmux.home.chat.compose")
         themedToolTip = label
+        surface = HomeRoundButtonSurface(button: self)
     }
+
+    /// Debug Settings > Home > Chief surfaces: glass, or a look without it (HomeRoundButtonSurface.swift).
+    private var surface: HomeRoundButtonSurface?
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); surface?.apply() }
+    override func layout() { super.layout(); surface?.apply() }
+    /// Repaints in the current Chief surfaces choice (the split view calls it when the choice changes).
+    func applySurfaceStyle() { surface?.apply() }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }

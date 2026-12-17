@@ -28,4 +28,10 @@ public enum HomeTopFadeStyle: String, Sendable, CaseIterable {
     case backgroundTint
     /// Messages' own header: the fitted two-radius blur, tint and edge line (`HeaderBackdropView`).
     case messagesBar
+    /// cmux (Aziz 2026-12-16, the non-glass Chief surfaces): an opaque band one tone step off the
+    /// background to the pill's bottom, a hard cut, no line, no blur (``HomeSurfaceLook/solid``).
+    case solidBand
+    /// The background itself, opaque, to the pill's bottom with a one-pixel hairline under it; no
+    /// blur (``HomeSurfaceLook/outline``).
+    case hairlineBand
 }

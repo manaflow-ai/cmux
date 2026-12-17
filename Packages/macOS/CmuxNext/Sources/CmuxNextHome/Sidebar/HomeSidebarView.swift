@@ -368,6 +368,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         layoutWash()
         rim.apply(glass)
         panelShadow.apply(glass)
+        applySurfaceStyle(glass)
         for button in [compose, unreadToggle, searchButton] { button.applyTint() }
         applySearchColors()
     }
@@ -560,6 +561,7 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
                 disc.layer?.borderColor = rest.cgColor
                 disc.layer?.borderWidth = pixel
             }
+            applySearchSurfaceStyle(editing: editing)
             field.textColor = text
             field.placeholderAttributedString = NSAttributedString(string: searchPlaceholder, attributes: [
                 .foregroundColor: Palette.textSecondary,

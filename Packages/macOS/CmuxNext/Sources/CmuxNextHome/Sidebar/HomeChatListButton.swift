@@ -27,8 +27,16 @@ final class HomeChatListButton: ClickableButton {
         image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .regular))
         setAccessibilityIdentifier("cmux.home.chat.chats")
+        surface = HomeRoundButtonSurface(button: self)
         updateLook()
     }
+
+    /// Debug Settings > Home > Chief surfaces: glass, or a look without it (HomeRoundButtonSurface.swift).
+    private var surface: HomeRoundButtonSurface?
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); surface?.apply() }
+    override func layout() { super.layout(); surface?.apply() }
+    /// Repaints in the current Chief surfaces choice (the split view calls it when the choice changes).
+    func applySurfaceStyle() { surface?.apply() }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
@@ -37,7 +45,7 @@ final class HomeChatListButton: ClickableButton {
         let label = isOn ? HomeConversationStrings.hideChats : HomeConversationStrings.showChats
         setAccessibilityLabel(label)
         themedToolTip = label
-        contentTintColor = isOn ? .controlAccentColor : nil
+        surface?.lit = isOn
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

@@ -98,6 +98,11 @@ final class HomeTopFadeView: NSView {
             gradient.startPoint = CGPoint(x: 0.5, y: 0)
             gradient.endPoint = CGPoint(x: 0.5, y: 1)
             root.addSublayer(gradient)
+        case .solidBand:
+            root.addSublayer(solid)
+        case .hairlineBand:
+            root.addSublayer(solid)
+            root.addSublayer(hairline)
         case .glassBand, .softMask, .belowPill, .messagesBar:
             break
         }
@@ -107,7 +112,8 @@ final class HomeTopFadeView: NSView {
     func applyColors(background: NSColor, light: Bool) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let opaque = background.withAlphaComponent(1)
-        solid.backgroundColor = opaque.cgColor
+        // solidBand: one tone step off the background (HomeSurfaceLook.solid's pill step, a level lighter).
+        solid.backgroundColor = (style == .solidBand ? HomeSurfaceLook.step(background, light: light, light ? 0.035 : 0.06) : opaque).cgColor
         hairline.backgroundColor = (light ? NSColor(white: 0, alpha: 0.12) : NSColor(white: 1, alpha: 0.10)).cgColor
         effect?.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         switch style {

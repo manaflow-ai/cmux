@@ -17,7 +17,16 @@
      let fieldContainer = LabGlass.container()
      private let fieldGroup = FlippedView()
      let field = LabGlass.surface()
-@@ -42,6 +48,9 @@
+@@ -32,6 +38,8 @@
+     /// Real Messages' key-window glass rims over the system glass (GlassKeyFix.swift), in a
+     /// non-flipped view above both glass containers (a container tones its content).
+     let keyFix = GlassKeyFix()
++    /// cmux: the non-glass looks' plates (Cmux/FieldChrome+SurfaceLook.swift); nil until one is chosen.
++    var surfacePlates: FieldSurfacePlates?
+     private let keyFixView = NSView()
+     /// Glass shapes closer than this merge (the "+" button is 9.5 pt from
+     /// the field: separate at rest).
+@@ -42,6 +50,9 @@
          container.spacing = FieldChrome.mergeSpacing
          container.contentView = group
          addSubview(container)
@@ -27,7 +36,7 @@
          fieldContainer.spacing = FieldChrome.mergeSpacing
          fieldContainer.contentView = fieldGroup
          addSubview(fieldContainer)
-@@ -73,11 +82,11 @@
+@@ -73,11 +84,11 @@
              // White on dark glass, black on light glass (light Messages capture, 2026-10-09).
              b.contentTintColor = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .aqua ? .black : .white }
              b.setAccessibilityLabel(label)
@@ -41,16 +50,17 @@
          }
      }
      required init?(coder: NSCoder) { fatalError() }
-@@ -95,7 +104,7 @@
+@@ -95,7 +106,8 @@
      /// the text view.
      override func hitTest(_ point: NSPoint) -> NSView? {
          let p = convert(point, from: superview)
 -        for g in [plusGlass, emojiGlass] where g.frame.contains(p) { return g.contentView }
++        if let hit = surfacePlates?.hit(p) { return hit }  // cmux: a non-glass look's moved button
 +        for g in [plusGlass, emojiGlass] where !g.isHidden && rect(of: g).contains(p) { return g.contentView }  // cmux: not a hidden button
          if pressTarget != nil, field.contentView === pressSensor, field.frame.contains(p) { return pressSensor }
          return nil
      }
-@@ -200,8 +209,6 @@
+@@ -200,8 +212,6 @@
  
      override func layout() {
          super.layout()
@@ -59,7 +69,7 @@
          fieldContainer.frame = bounds
          fieldGroup.frame = bounds
          keyFixView.frame = bounds
-@@ -216,11 +223,16 @@
+@@ -216,11 +226,16 @@
          if keyFixView.frame != bounds { keyFixView.frame = bounds }
          let snap = { (r: CGRect) in self.keyFixView.backingAlignedRect(self.keyFixView.convert(r, from: self), options: .alignAllEdgesNearest) }
          keyFix.field.place(snap(field.frame))
@@ -79,7 +89,7 @@
      private var keyFixObservers: [NSObjectProtocol] = []
      override func viewDidMoveToWindow() {
          super.viewDidMoveToWindow()
-@@ -245,13 +257,38 @@
+@@ -245,13 +260,38 @@
          for l in keyFix.field.layers { l.opacity = hidden ? 0 : 1 }
      }
  
@@ -97,8 +107,8 @@
 +        }
          placeKeyFix()
 +        if shownChanged { updateKeyFix() }
-     }
- 
++    }
++
 +    /// cmux: how far a button's container reaches past its glass on each side, for the glass's rim and shadow.
 +    static let buttonContainerOutset: CGFloat = 20
 +    /// cmux: a button's glass at `r` (this view's coordinates). Its container hugs it and moves with it, and the glass
@@ -113,15 +123,15 @@
 +        if content.frame != c.bounds { content.frame = c.bounds }
 +        let place = CGRect(origin: CGPoint(x: o, y: o), size: r.size)
 +        if g.frame != place { g.frame = place }
-+    }
-+
+     }
+ 
 +    /// cmux: a button glass's rect in this view (its frame is in its container).
 +    func rect(of g: NSView) -> CGRect { convert(g.bounds, from: g) }
 +
      /// Model geometry (no animation), unless an animation is moving there.
      private var animatingTo: CGRect?
      func follow(field f: CGRect) {
-@@ -486,7 +523,7 @@
+@@ -486,7 +526,7 @@
              b.target = self
              b.action = #selector(tapped(_:))
              b.setAccessibilityLabel(label)
@@ -130,7 +140,7 @@
              b.widthAnchor.constraint(equalToConstant: Self.pitch).isActive = true
              b.heightAnchor.constraint(equalToConstant: Self.size.height).isActive = true
              stack.addArrangedSubview(b)
-@@ -609,13 +646,13 @@
+@@ -609,13 +649,13 @@
  extension FieldChrome {
      /// Compose glyphs, fitted to the lossless stills: plus and emoji 15.5 pt medium.
      static let glyphConfig = NSImage.SymbolConfiguration(pointSize: 15.5, weight: .medium)

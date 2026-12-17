@@ -82,9 +82,17 @@ public nonisolated struct HomeTunables {
         help: "Reads the clipboard for the + menu each time cmux becomes active even while macOS's pasteboard privacy for cmux is at its default. Where macOS enforces that privacy, this can show its prompt on switching to cmux.",
         default: false, code: "HomeTunables.clipboardReadAtDefaultAccess")
 
+    /// The Chief page's glass surfaces (the list panel, the chat header, the round buttons, the message
+    /// box and the agent pill card), switched live in every open Home: today's glass, or one of four
+    /// looks that draw no glass at all (Aziz 2026-12-16, a design prototype to pick from).
+    public static let surfaceStyle = Tunable<HomeSurfaceChoice>.choice(
+        "home.surfaceStyle", section, "Chief surfaces",
+        help: "How the Chief page draws its list panel, chat header, round buttons, message box and agent cards: Glass (today's), or without glass: Solid (opaque tone steps), Outline (hairlines on the window colour), Flat (no fills, lines or shadows) or Elevated (opaque cards on a shadow). Changes every open Home at once.",
+        default: .glass, code: "HomeTunables.surfaceStyle")
+
     public static var all: [TunableDescriptor] {
         [flightRecorder.descriptor, flightRecorderCaptures.descriptor, turnProgress.descriptor, voiceInput.descriptor,
-         chatHeader.descriptor, topFadeStyle.descriptor, loneConversationRail.descriptor,
+         chatHeader.descriptor, topFadeStyle.descriptor, surfaceStyle.descriptor, loneConversationRail.descriptor,
          plusMenuClipboardRows.descriptor, clipboardReadAtDefaultAccess.descriptor]
     }
 }

@@ -74,6 +74,8 @@ final class HostView: NSView {
     /// ``MessagesLabHomeView/rowsBottomClearance``); 0: none.
     private(set) var extraRowsBottom: CGFloat = 0
     /// cmux: the chat top's look under the header (HostView+TopFade.swift); nil until Home sets one.
+    /// cmux: the Chief page's surface look (HomeSurfaceLook; `applySurfaceLook`).
+    var surfaceLook: HomeSurfaceLook = .glass
     var topFadeStyle: HomeTopFadeStyle?
     /// cmux: the band of the top fade style, when it draws one of its own (HomeTopFadeView).
     var topFadeView: HomeTopFadeView?
@@ -227,6 +229,7 @@ final class HostView: NSView {
         let chrome = ComposeChromeLayout(width: demo.compose.bounds.width)
         fieldChrome.place(field: demo.compose.fieldRect, plus: chrome.showsPlus ? demo.compose.plusRect : nil,
                           emoji: chrome.showsEmoji ? CGRect(x: chrome.emojiX, y: demo.compose.plusRect.minY, width: 31, height: 30) : nil)
+        fieldChrome.surfacePlates?.follow()  // cmux: a non-glass look's plates on the glass frames just placed
         placeQuoteCard(above: demo.compose.fieldRect)
         placeSlashMenu(above: demo.compose.fieldRect)
     }

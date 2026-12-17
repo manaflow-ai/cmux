@@ -1,5 +1,7 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextDesignTokens
+import CmuxNextHomeModel
 
 /// The small card a click on an agent's pill shows when the agent has no workspace to open yet (user
 /// 2026-11-08: a queued agent's pill must never do nothing): its title, where it stands ("Starts next", "1 ahead
@@ -68,6 +70,29 @@ final class HomeAgentPillCard {
         self.action = action
     }
 
+    /// Debug Settings > Home > Chief surfaces (Aziz 2026-12-16, a design prototype): glass is the menu
+    /// glass; the others pin the opaque popup surface and differ by edge and shadow only: none (solid;
+    /// flat too, as a floating card needs a surface of its own), a one-point line (outline) or a
+    /// lifted card (elevated).
+    private func applySurfaceStyle() {
+        let style = HomeTunables.surfaceStyle.value
+        card.materialOverride = style == .glass ? nil : .opaque
+        switch style {
+        case .glass:
+            card.edgeWidth = nil
+            card.castShadow = nil
+        case .solid, .flat:
+            card.edgeWidth = 0
+            card.castShadow = nil
+        case .outline:
+            card.edgeWidth = 1
+            card.castShadow = nil
+        case .elevated:
+            card.edgeWidth = 0
+            card.castShadow = PopupStyle.elevation2
+        }
+    }
+
     /// True while the card shows.
     var isShown: Bool { popup.isShown }
 
@@ -75,6 +100,7 @@ final class HomeAgentPillCard {
     func show(beside pill: NSRect, of view: NSView) {
         guard let window = view.window else { return }
         popup.panel.adoptThemeScope(of: view)
+        applySurfaceStyle()
         card.applyTheme()
         let anchor = window.convertToScreen(view.convert(pill, to: nil))
         content.layoutSubtreeIfNeeded()

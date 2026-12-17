@@ -38,6 +38,8 @@ final class FieldChrome: NSView {
     /// Real Messages' key-window glass rims over the system glass (GlassKeyFix.swift), in a
     /// non-flipped view above both glass containers (a container tones its content).
     let keyFix = GlassKeyFix()
+    /// cmux: the non-glass looks' plates (Cmux/FieldChrome+SurfaceLook.swift); nil until one is chosen.
+    var surfacePlates: FieldSurfacePlates?
     private let keyFixView = NSView()
     /// Glass shapes closer than this merge (the "+" button is 9.5 pt from
     /// the field: separate at rest).
@@ -104,6 +106,7 @@ final class FieldChrome: NSView {
     /// the text view.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
+        if let hit = surfacePlates?.hit(p) { return hit }  // cmux: a non-glass look's moved button
         for g in [plusGlass, emojiGlass] where !g.isHidden && rect(of: g).contains(p) { return g.contentView }  // cmux: not a hidden button
         if pressTarget != nil, field.contentView === pressSensor, field.frame.contains(p) { return pressSensor }
         return nil

@@ -235,6 +235,33 @@ final class PaneHeaderView: NSView {
         needsLayout = true
     }
 
+    /// cmux (Aziz 2026-12-16, the non-glass Chief surfaces): the pill's look. ``HomeSurfaceLook/glass``
+    /// is the glass bezel (``useGlassPill()``); the others draw a borderless pill on `pillBacking`'s
+    /// opaque plate (fill, hairline or shadow; none for flat).
+    private(set) var surfaceLook: HomeSurfaceLook = .glass
+
+    func applySurfaceLook(_ look: HomeSurfaceLook, background: NSColor, light: Bool) {
+        let changed = look != surfaceLook
+        surfaceLook = look
+        if look == .glass {
+            if #available(macOS 26, *) {
+                pill.isBordered = true
+                pill.bezelStyle = .glass
+                pill.borderShape = .capsule
+            } else {
+                pill.isBordered = pillGlass == nil
+            }
+            pillGlass?.isHidden = false
+            HomeSurfacePaint().apply(to: pillBacking.layer, radius: PaneHeaderView.pillHeight / 2)
+        } else {
+            pill.isBordered = false
+            pillGlass?.isHidden = true
+            look.paint(.pill, background: background, light: light).apply(to: pillBacking.layer, radius: PaneHeaderView.pillHeight / 2)
+            pill.contentTintColor = light ? .black : .white
+        }
+        if changed { measuredPillWidth = nil; needsLayout = true }
+    }
+
     /// The header's avatar for `initials`: letters and digits as Messages' grey
     /// gradient monogram (``MonogramAvatar``, Lawrence 2026-10-30: "CH for chief?
     /// like in imessage"); anything else (an emoji) on the plain disc (white 253,

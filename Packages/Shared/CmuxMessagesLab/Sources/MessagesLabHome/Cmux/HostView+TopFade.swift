@@ -27,7 +27,7 @@ extension HostView {
             useHeaderGlass()
         case .messagesBar:
             headerBackdrop.isHidden = false
-        case .progressiveBlur, .materialHairline, .edgeShadow, .backgroundTint:
+        case .progressiveBlur, .materialHairline, .edgeShadow, .backgroundTint, .solidBand, .hairlineBand:
             let v = HomeTopFadeView(style: style)
             addSubview(v, positioned: .below, relativeTo: paneHeader)
             topFadeView = v
@@ -46,6 +46,9 @@ extension HostView {
         switch style {
         case .glassBand, .materialHairline, .messagesBar:
             return []
+        case .solidBand, .hairlineBand:
+            // An opaque band with a hard cut: the rows end at the pill's bottom, under the band.
+            return [(y: pill, alpha: 0), (y: pill, alpha: 1)]
         case .softMask:
             // Eased (smoothstep) from nothing at 8 pt to full 24 pt under the pill: the text under the
             // avatar is a whisper, under the pill a half tone, never a cut line.

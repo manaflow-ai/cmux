@@ -277,9 +277,14 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         tracking = CancellableTracking.track {
             _ = HomeTunables.loneConversationRail.value(in: tunables)
             _ = HomeTunables.topLeftButtons.value(in: tunables)
+            _ = HomeTunables.surfaceStyle.value(in: tunables)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.applyTopLeftButtonsState()
+                // Debug Settings > Home > Chief surfaces: the round buttons and the list panel repaint.
+                self?.chatColumn.compose.applySurfaceStyle()
+                self?.chatColumn.chats.applySurfaceStyle()
+                self?.list.applyColors()
                 self?.followHomeTunables()
             }
         }.registration.held
