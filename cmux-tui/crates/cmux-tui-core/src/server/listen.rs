@@ -169,16 +169,22 @@ pub fn prepare_socket_parent(path: &Path, is_derived: bool) -> anyhow::Result<()
 /// Connect a client to a session socket. A derived path must sit in the
 /// private runtime directory a server prepared, and its listener must run as
 /// this user, before the caller writes anything. Explicit paths keep their
-/// caller-managed semantics.
+/// caller-managed semantics. In a helper app's process the connection is
+/// bound to that helper first, and only its own session is reached.
 pub fn connect_session_socket(
     path: &Path,
     is_derived: bool,
 ) -> std::io::Result<Box<dyn transport::Stream>> {
-    if !is_derived {
-        return transport::connect(path);
-    }
-    verify_session_socket_directory(path)?;
-    transport::connect_same_user(path)
+    let mut stream = if is_derived {
+        verify_session_socket_directory(path)?;
+        transport::connect_same_user(path)?
+    } else {
+        transport::connect(path)?
+    };
+    // A helper app's own cmux says whose the connection is before anything
+    // else goes on it (launch_credential/helper_process.rs).
+    crate::launch_credential::bind_process_connection(stream.as_mut(), path)?;
+    Ok(stream)
 }
 
 /// Check, before a client connects to a derived session socket, that it
