@@ -80,6 +80,27 @@ test("rail key lookup finds an indexed prompt by its promptId key", () => {
   expect(rows.keyIndex("chat#prompt-missing")).toBeUndefined();
 });
 
+test("a jump inside omitted history clips rail keys and author counts at both edges", () => {
+  const all = heads(8);
+  all[1]!.others = true;
+  all[4]!.others = true;
+  const tail = PromptHeads.tail(PromptHeads.of(all), 3);
+  for (let i = 0; i <= all.length; i += 1) {
+    const cutoff = all[i]?.seq ?? Infinity;
+    const before = PromptHeads.before(tail, cutoff);
+    expect(PromptHeads.total(before)).toBe(i);
+    expect(PromptHeads.total(PromptHeads.persons(before))).toBe(all.slice(0, i).filter((h) => !h.others).length);
+    for (let j = 0; j <= i; j += 1) {
+      const slice = PromptHeads.merged(tail, [], all[j]?.seq ?? Infinity, cutoff);
+      const rows = turnRows([], 0, "chat", slice);
+      expect(rows.length).toBe(i - j);
+      for (let k = j; k < i; k += 1) expect(rows.at(k - j)!.key).toBe(`chat#prompt-p-${k}`);
+      expect(rows.keyIndex(`chat#prompt-p-${i}`)).toBeUndefined();
+    }
+  }
+  expect(PromptHeads.total(tail)).toBe(8);
+});
+
 test("bounded older prompts retain compact identity keys without text or replies", () => {
   const bounded = PromptHeads.tail(PromptHeads.of(heads(8)), 3);
   const rows = turnRows([], 0, "chat", bounded);

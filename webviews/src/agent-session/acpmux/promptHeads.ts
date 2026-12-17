@@ -328,15 +328,38 @@ function spliced(
 /// `persons` of each view it was asked for: a view's columns never change.
 const personsOf = new WeakMap<PromptHeads, PromptHeads>();
 
-function countBefore(heads: PromptHeads, seq: number): number {
+function countBefore(heads: PromptHeads, seq: number, unknownFirst = false): number {
   let low = 0;
   let high = heads.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (heads.seqs[middle]! < seq) low = middle + 1;
+    const value = heads.seqs[middle]!;
+    if (value < seq || (unknownFirst && Number.isNaN(value))) low = middle + 1;
     else high = middle;
   }
   return low;
+}
+
+/// Select the same half-open sequence range in the older rail as in the retained tail.
+/// A count with no known sequence precedes every known row and survives only an open left edge.
+function inRange(heads: PromptHeads, from: number, before: number): PromptHeads {
+  const start = countBefore(heads, from);
+  const end = countBefore(heads, before);
+  const prefix = logicalLength(heads) - heads.length;
+  const prior = heads.omitted;
+  const open = from === -Infinity;
+  const first = prior && !open ? countBefore(prior, from, true) : 0;
+  const last = prior ? countBefore(prior, before, true) : 0;
+  const count = (open ? prefix - (prior?.length ?? 0) : 0) + last - first;
+  if (start === 0 && end === heads.length && count === prefix) return heads;
+  if (count <= 0 && start >= end) return PromptHeads.EMPTY;
+  if (start === 0 && count === prefix) return withPrefix({ ...heads, length: end }, count, heads.omittedOthers, prior);
+  const kept = start >= end ? PromptHeads.EMPTY : spliced(heads, start, end, new Map(), []);
+  if (count <= 0) return kept;
+  if (count === prefix) return withPrefix(kept, count, heads.omittedOthers, prior);
+  const selected = prior && last > first ? spliced(prior, first, last, new Map(), []) : undefined;
+  const unknownOthers = open && prior ? Math.max(0, (heads.omittedOthers ?? 0) - countOthers(prior)) : 0;
+  return withPrefix(kept, count, unknownOthers + (selected ? countOthers(selected) : 0), selected);
 }
 
 const text = (heads: PromptHeads, index: number): string =>
@@ -399,7 +422,7 @@ export const PromptHeads = {
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
   /// shouldnt appear in the scroll rail anymore"). `heads` itself when it holds no one else's.
   persons(heads: PromptHeads): PromptHeads {
-    if (!heads.omittedOthers && !heads.others?.subarray(0, heads.length).includes(1) && !heads.omitted) return heads;
+    if (!heads.omittedOthers && !heads.others?.subarray(0, heads.length).includes(1)) return heads;
     const cached = personsOf.get(heads);
     if (cached) return cached;
     const kept: PromptHead[] = [];
@@ -446,6 +469,7 @@ export const PromptHeads = {
   /// `heads` itself when `extra` adds none and nothing is cut. Head objects only for `extra` when every one it adds
   /// is newer than the kept prompts (`spliced`); else O(the prompts kept + extra) heads.
   merged(heads: PromptHeads, extra: Iterable<PromptHead>, from = -Infinity, before = Infinity): PromptHeads {
+    if (heads.omitted || heads.totalLength !== undefined) heads = inRange(heads, from, before);
     const start = countBefore(heads, from);
     const end = countBefore(heads, before);
     const bySeq = new Map<number, PromptHead>();
@@ -499,10 +523,7 @@ export const PromptHeads = {
   countBefore,
   /// The prompts before `seq`, sharing these columns: `heads` itself when it holds no later one.
   before(heads: PromptHeads, seq: number): PromptHeads {
-    const end = countBefore(heads, seq);
-    return end === heads.length
-      ? heads
-      : withPrefix({ ...heads, length: end }, logicalLength(heads) - heads.length, heads.omittedOthers, heads.omitted);
+    return inRange(heads, -Infinity, seq);
   },
   /// Retain the newest `max` heads while preserving the logical count for a count-only rail prefix.
   tail(heads: PromptHeads, max: number): PromptHeads {
