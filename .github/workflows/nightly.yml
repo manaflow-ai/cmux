@@ -282,7 +282,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: &gsha ${{ github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           sparse-checkout: |
             /scripts/ci/nightly_runner_preflight.py
@@ -418,7 +418,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           fetch-depth: 1
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
@@ -445,7 +445,7 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse: &decision-files |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
@@ -469,7 +469,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           fetch-depth: 1
           sparse-checkout: *decision-files
           sparse-checkout-cone-mode: false
@@ -636,7 +636,7 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/promote-nightly-next.mjs
@@ -1206,7 +1206,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse: scripts
       - name: Checkout the runner picker at the workflow commit
@@ -1215,7 +1215,7 @@ jobs:
         timeout-minutes: 20
         with: &publish-tooling-scripts-ci
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
       - name: Use local cmux-infra scripts/ci (zero network)
@@ -1364,7 +1364,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           submodules: false
       - name: Take a CI pool token over the routing App (resume-read-token)
         id: resume-read-token-pool
@@ -1523,7 +1523,7 @@ jobs:
         timeout-minutes: 20
         with: &publish-tooling-scripts
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
       - name: Checkout build ref (warm nightly-next builder)
@@ -2061,7 +2061,6 @@ jobs:
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           TREE_FALLBACK: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_fallback }}
           TRACK: *same-decide-track-4
-          # Prepare can read an exact tree or build it locally. Zero keeps one bounded probe per lookup.
           CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS: &prepare-no-wait ${{ needs.decide.outputs.rc_prepare && '0' || '' }}
           CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS: *prepare-no-wait
           CMUX_TUI_TREE_LIVE_PRODUCER_BUDGET_SECONDS: *prepare-no-wait
@@ -2267,7 +2266,7 @@ jobs:
         timeout-minutes: 20
         with: &nightly-with-dup-6
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout: scripts/ci
       - name: Download SSH daemon assets
         uses: *a-download
@@ -3059,7 +3058,7 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse: &kit-files |
             /scripts/create-dmg-kit.sh
             /scripts/ci/nightly-steps/install-create-dmg.sh
@@ -3078,12 +3077,12 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout: *kit-files
           sparse-checkout-cone-mode: false
       - &restore-pinned-node-22
         name: Restore pinned Node 22 from the CI cache bucket
-        if: &nls ${{ !env.LEFT_SLOT }}
+        if: ${{ !env.LEFT_SLOT }}
         shell: bash
         continue-on-error: true
         env:
@@ -3091,13 +3090,13 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version_22 }}" || true
       - &set-up-node
         name: Set up Node
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         uses: *a-setup-node
         with:
           node-version: ${{ needs.decide.outputs.node_version_22 }}
       - &check-node-22
         name: Check node 22 is on PATH
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
         run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "${{ needs.decide.outputs.node_version_22 }}"
       - &pack-dmg-kit
@@ -3167,8 +3166,6 @@ jobs:
           DOWNLOADED: ${{ steps.signing-download.outcome }}
         run: |
           set -euo pipefail
-          # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
-          # A runner's _work can point to a mounted volume. Compare directory identities and stay in cwd.
           ws="${GITHUB_WORKSPACE:?}"
           if [[ "$ws" != /* || ! "$ws" -ef . || . -ef / || ! -d "${HOME:?}" || . -ef "$HOME" ]]; then
             echo "::error::Refusing signer cleanup (workspace=$ws, cwd=$(pwd -P))"
@@ -3205,11 +3202,11 @@ jobs:
         if: inputs.nightly_next_unsigned_run != ''
         run: bash .nightly-signing-control/scripts/ci/nightly-steps/sign-install-current-keychain-controls.sh
       - name: Parse signing and notarize scripts with /bin/bash 3.2
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" parse-signing-scripts
       - name: Download prepared app (parallel)
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: prepared-app-parallel
         continue-on-error: true
         timeout-minutes: 10
@@ -3228,17 +3225,17 @@ jobs:
           path: prepared-app
       - &download-ssh-daemon-assets-2
         name: Download SSH daemon assets
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         uses: *a-download
         with: *remote-daemon-download
       - name: Restore prepared app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/sign-restore-prepared-app.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
       - name: Refuse a resumed build superseded by a published feed
         if: inputs.nightly_next_unsigned_run != ''
         run: s=scripts/ci/nightly-steps/sign-refuse-superseded-resume.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
       - name: Download create-dmg
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         uses: *a-download
         with:
           name: *bkit
@@ -3256,14 +3253,14 @@ jobs:
         run: s=scripts/ci/nightly-steps/derive-sparkle-public-key.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash "$s"
       - &x58
         name: Inject nightly identities and metadata
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           NOTARY_PROBE: ${{ needs.decide.outputs.notary_probe }}
           BUILD_SHORT_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
         run: s=scripts/ci/nightly-steps/inject-nightly-identities.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash "$s"
       - &x59
         name: Embed verified SSH daemon manifest
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/sign-embed-ssh-daemon-manifest.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash -e "$s"
       - name: Download the encrypted Nightly checkpoint
         id: checkpoint-download
@@ -3353,12 +3350,11 @@ jobs:
         with: *w-retry-12
       - &x66
         name: Delete signing keychain before runtime checks
-        # Only the no-checkout signer must admit this run's scripts before cleanup.
         if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' || env.TRACK == 'rc' }}
           PACKAGE_HANDOFF: ${{ needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' }}
@@ -3654,11 +3650,11 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty-next
       - &select-xcode
         name: Select Xcode
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: ./scripts/select-ci-xcode.sh
       - &select-xcode-sdk
         name: Select the SDK of the selected Xcode
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: *select-configured-macos-sdk
 
@@ -3690,7 +3686,7 @@ jobs:
       - *download-ssh-daemon-assets-2
       - &x73
         name: Restore signed app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
       - &x74
         name: Verify version surfaces
@@ -3706,7 +3702,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/verify-signed-bundled-cli-commands.sh
       - &x76
         name: Verify signed diff sidecar protocol contract
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/verify-signed-diff-sidecar-contract.sh
       - &x77
         name: Verify signed app entitlements
@@ -3714,11 +3710,11 @@ jobs:
         run: bash scripts/ci/nightly-steps/verify-signed-app-checks.sh
       - &x78
         name: Run bundled Ghostty theme picker helper regression
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: CMUX_APP_PATH="$CHANNEL_APP_PATH" ./tests/test_bundled_ghostty_theme_picker_helper.sh
       - &x79
         name: Verify signed app SSH daemon contract
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash -e scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh
       - name: Record the verified variant
         if: success() && !env.LEFT_SLOT
@@ -4244,7 +4240,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout: |
             scripts/ci/nightly_next_canary_mode.py
             scripts/ci/cmux_next_media_runner.py
@@ -4401,7 +4397,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout: |
             scripts/ci/nightly_next_canary_mode.py
             scripts/ci/nightly-steps/visual-gate-await.sh
@@ -4514,7 +4510,7 @@ jobs:
       - uses: *a-checkout
         with: &matrix-gate-tooling
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
             /.gitmodules
@@ -4553,7 +4549,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
             .gitmodules
@@ -4669,7 +4665,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
             /.gitmodules
@@ -4852,7 +4848,7 @@ jobs:
 
       - &gh-app-token-write
         name: Mint the release App token for this job's gh calls
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: gh-app-token
         continue-on-error: true
         timeout-minutes: 2
@@ -4865,7 +4861,7 @@ jobs:
           permission-contents: write
       - &gh-app-install-tooling
         name: Send this job's gh calls as the release App, github.token as the fallback
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
@@ -4921,7 +4917,7 @@ jobs:
           done
       - &x80
         name: Require every DMG to match a tested digest
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-require-tested-digest.sh
       - name: Download SSH daemon assets for publication
         if: steps.source.outputs.source == 'own'
@@ -5627,7 +5623,7 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
       - *wait-through-github-api-rate-l-2
@@ -5838,7 +5834,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/nightly_next_ring.py
@@ -5965,7 +5961,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout: |
             scripts/ci
             .github/scripts/nightly
@@ -6379,7 +6375,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: &warm-checkout-run |
-          # The pinned overlay replaces both scripts in .publish-tooling while Bash is reading them.
           stage=$(mktemp -d "$RUNNER_TEMP/warm-checkout.XXXXXXXX")
           trap 'rm -rf "$stage"' EXIT
           cp .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh \
@@ -6402,14 +6397,14 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
       - &one-paths
         name: Point the signing steps at the build products
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           VARIANTS: '["arm64"]'
           APP_NAME: *same-nightly-product-app-name-49
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
       - &start-bash32-parse
         name: Start the bash 3.2 parse of the signing and notarize scripts
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: bash scripts/ci/nightly-steps/start-bash32-parse.sh
       - *x10
@@ -6417,7 +6412,7 @@ jobs:
       - *x11
       - *x13
       - name: Take the prebuilt app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6438,7 +6433,6 @@ jobs:
             const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
-      # Requires a verified app; the standalone runner has no builder job.
       - name: Stop when no prebuilt app arrived (the signer does not compile)
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && !(github.actor == 'nightly-one-mac' && startsWith(runner.name, 'nightly-one-mac-') && needs.nightly-next-build.result == 'skipped')
         run: |
@@ -6454,7 +6448,6 @@ jobs:
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
           PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app supplies the arm64 helper and license trees.
       - name: Install Zig
         if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
@@ -6471,7 +6464,6 @@ jobs:
         if: *one-need-zig
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - &one-zig-cache
         name: Cache Zig packages
         if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
@@ -6527,7 +6519,6 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      # The standalone runner brings its own client; only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
         if: *fetch-tree-companions
         timeout-minutes: 5
@@ -6603,7 +6594,7 @@ jobs:
       - *x51
       - *x52
       - name: Hand this job's build, helper and license trees to the prepare and sign steps
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           BUILD: ${{ steps.remote_daemon.outputs.build }}
           VERSION: ${{ steps.remote_daemon.outputs.version }}
@@ -6613,30 +6604,30 @@ jobs:
       - *inject-universal-ghostty-cli-he
       - *inject-nightly-ghostty-licenses
       - name: Require the cmux-tui client build-nightly-app bundled
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           CMUX_TUI_CLIENT_COMMIT: &same-cmux-tui-client-commit-64 ${{ steps.install_client.outputs.commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
         run: bash scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh
       - name: Thin bundle to the variant architecture
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/prepare-thin-bundle.sh
       - *verify-shipped-libintl-has-its
       - *verify-nightly-binary-archs
       - &join-bash32-parse
         name: Parse signing and notarize scripts with /bin/bash 3.2
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
       - *restore-pinned-node-22
       - *set-up-node
       - *check-node-22
       - name: Install build deps
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
       - name: Refuse stray processes before secrets
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - name: Fetch the published Chromium framework
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh start "$RUNNER_TEMP/cef-reuse"
       - *x57
       - *x58
@@ -6657,7 +6648,7 @@ jobs:
         uses: ./.github/actions/nightly-sign-shadow
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          ref: *gsha
+          ref: ${{ github.sha }}
           mode: start
       - name: Probe the cmux NEXT App ID and profile (read-only)
         if: needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
@@ -6671,7 +6662,6 @@ jobs:
           python3 scripts/ci/asc_developer_id_app.py check \
             --bundle-id com.cmuxterm.app.next --name "cmux NEXT" --profile-name "cmux NEXT Developer ID" \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      # Only a failed-job retry retains the first attempt's resolved build.
       - name: Download the encrypted Nightly checkpoint
         id: checkpoint-download
         if: >-
@@ -6723,7 +6713,7 @@ jobs:
       - *x66
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' }}
           PACKAGE_HANDOFF: "true"
@@ -6788,7 +6778,7 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-start
       - *x70
       - name: Point the verify steps at the restored signed app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           APP_NAME: *same-nightly-product-app-name-49
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
@@ -6801,14 +6791,14 @@ jobs:
       - *x78
       - *x79
       - name: Verify final DMG artifact
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           CMUX_STAPLE_APP_IN_DMG: "true"
           CMUX_FINAL_DMG_KEEP_MOUNT: "1"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-start
       - name: Check whether this attempt skipped the macOS matrix DMG wait
         id: matrix-dmg-consumer
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -6840,14 +6830,14 @@ jobs:
           mode: record
           app: ${{ env.CHANNEL_APP_PATH }}
       - name: Finish verifying the final DMG
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join
       - name: Launch smoke from a fresh home
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
         run: *nightly-smoke-gate-command
       - name: Wait for the nearest deltas and the notes fetch
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           NIGHTLY_NEXT_DELTAS_AFTER_FEED: *same-nightly-next-deltas-after-feed-58
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-join
@@ -6864,11 +6854,11 @@ jobs:
           python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" size-budget --timeout 240 \
             || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - *x71
       - name: Put this build's appcast and deltas beside the final DMG
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-feed
       - name: Wait for the build commit's tree-commit marker
         if: needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
@@ -6879,7 +6869,7 @@ jobs:
           INSTALLED_KEY: ${{ steps.install_client.outputs.key }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
       - name: Select the build to publish
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: source
         env:
           BUILD_SHA: *build-sha
@@ -6891,7 +6881,7 @@ jobs:
           SOURCE_ARCHIVE: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" source
       - name: Refuse stray processes before secrets (publication)
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - *gh-app-token-write
       - *gh-app-install-tooling
@@ -6970,7 +6960,6 @@ jobs:
           compression-level: 0
           retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
-        # A newer feed under the publish lease retires this push. Keep equal builds and recovery artifacts.
         if: >-
           !env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
           github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
@@ -7001,7 +6990,7 @@ jobs:
         uses: *a-upload
         with: *one-up-variant
       - name: Upload tested DMG digests
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: one-up-tested
         continue-on-error: true
         uses: *a-upload
@@ -7115,7 +7104,7 @@ jobs:
       - uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           fetch-depth: 60
           filter: blob:none
           sparse-checkout-cone-mode: false
@@ -7152,7 +7141,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/
@@ -7212,7 +7201,6 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      # The builder has a Mac; a slow optional lookup yields to its local build.
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
@@ -7240,7 +7228,7 @@ jobs:
       - *x5
       - &one-product-no-handoff
         name: Take the prebuilt app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7292,7 +7280,7 @@ jobs:
       - *x45
       - *x46-mint
       - name: Stop when nightly-next-one stopped waiting for this prebuild
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: *pool-spares-r1
@@ -7300,14 +7288,14 @@ jobs:
       - *x46
       - name: Pack the prebuilt app
         id: prebuild-pack
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           NIGHTLY_HELPER_SOURCE: ${{ (steps.one-helper-build.outcome == 'success' || steps.reuse.outputs.hit == 'true' || env.NIGHTLY_LOCAL_HELPER_HIT == 'true') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           NIGHTLY_LICENSES_SOURCE: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Expect this job's digest
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         env:
           DIGEST: *app-sha
         run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly build::the digest is not a sha256"; exit 1; }'
@@ -7330,7 +7318,7 @@ jobs:
         timeout-minutes: 1
         run: if [ -n "${RUNNER_TRACKING_ID:-}" ]; then python3 -I "$PUBLISH_TOOLING/ci/nightly_build_state.py" release; fi
       - name: Upload the prebuilt app
-        if: *nls
+        if: ${{ !env.LEFT_SLOT }}
         id: up_app
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -7628,7 +7616,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
       - name: Skip when the feed has this build's deltas
@@ -8489,7 +8477,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse: |
             scripts/ci/gh_app_token.sh
@@ -8511,7 +8499,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/gh_app_token.sh
@@ -8575,7 +8563,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           sparse: |
             scripts
             .github/actions/pr-media-publish
@@ -8584,7 +8572,7 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with:
-          ref: *gsha
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts
@@ -8733,7 +8721,7 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
-          ref: *gsha
+          ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
       - name: Mint the cmux bot App token for the report
