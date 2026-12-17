@@ -4,8 +4,11 @@ import Foundation
 
 /// What the welcome screen's shortcuts out of onboarding ask the app to do once it closed.
 public enum ImmersiveExitIntent: String, Sendable, Equatable {
-    /// Import from cmux Classic: the app's own `workspace.importClassic` (its preview, the import, its toast).
+    /// Import from cmux Classic (the welcome's button, or the Import step's row checked): the launch's import, which
+    /// runs once onboarding closed, takes this as its answer (`FirstRunSetup.onboardingClassicAnswer`), with no dialog.
     case importClassic
+    /// The Import step's cmux Classic row unchecked: the launch's import brings nothing and asks nothing.
+    case skipClassic
     /// Skip to Terminal: Terminal First (the New Tab template) and a terminal tab in the window.
     case terminal
 }
@@ -16,8 +19,14 @@ public enum ImmersiveExitIntent: String, Sendable, Equatable {
 final class ImmersiveWelcomeExit {
     private(set) var intent: ImmersiveExitIntent?
 
-    func request(_ intent: ImmersiveExitIntent) {
-        self.intent = intent
+    /// Keeps Skip to Terminal for ``run(adapter:store:restoreTourSettings:)``; a cmux Classic answer goes to `setup` at
+    /// once, so the launch's import (which runs as soon as onboarding closed) already has it.
+    func request(_ intent: ImmersiveExitIntent, setup: FirstRunSetup?) {
+        switch intent {
+        case .terminal: self.intent = intent
+        case .importClassic: setup?.onboardingClassicAnswer = .accepted
+        case .skipClassic: setup?.onboardingClassicAnswer = .declined
+        }
     }
 
     /// Puts back the settings the Tour cleared (`restoreTourSettings`; they include the New Tab template), then runs
@@ -35,8 +44,8 @@ final class ImmersiveWelcomeExit {
             choices.syncChoicesFromSource()
             choices.setWorkStyle(.terminal)
             if let pane = adapter.focusedOrFirstPaneID() { adapter.openTerminalTab(inPaneID: pane, typing: nil) }
-        case .importClassic:
-            adapter.performAppAction("workspace.importClassic", paneTargetID: nil, opensTerminal: false, urlArgument: nil)
+        case .importClassic, .skipClassic:
+            break // The launch's import runs with the answer `request` gave it.
         }
     }
 

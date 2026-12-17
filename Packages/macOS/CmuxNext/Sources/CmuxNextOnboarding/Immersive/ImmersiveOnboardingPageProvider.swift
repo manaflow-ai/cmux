@@ -368,12 +368,11 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 state.sound.play(cue)
             }
         case "triggerShortcut":
-            if let id = params["id"]?.stringValue {
-                state.triggerTourShortcut(id)
-            }
+            if let id = params["id"]?.stringValue { state.triggerTourShortcut(id) }
         case "finish":
             state.finish(completed: params["completed"]?.boolValue ?? false)
         case "skipStep": ImmersiveWaysOut.skipStep(state)
+        case "classicImportWanted": ImmersiveWaysOut.wantClassicImport(state, params["on"]?.boolValue ?? true)
         case "leave": if let intent = params["intent"]?.stringValue.flatMap(ImmersiveExitIntent.init(rawValue:)) { ImmersiveWaysOut.leave(state, for: intent) }
         default:
             throw PageError.invalidParams("unknown immersive action: \(action)")

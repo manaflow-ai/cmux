@@ -34799,6 +34799,58 @@
         }
       }
     },
+    "onboarding.imm.import.classicTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Import my cmux Classic workspaces"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "استيراد مساحات عملي من cmux Classic"}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Uvezi moje radne prostore iz cmux Classic"}},
+        "da": {"stringUnit": {"state": "translated", "value": "Importér mine arbejdsområder fra cmux Classic"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Meine Arbeitsbereiche aus cmux Classic importieren"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Importar mis espacios de trabajo de cmux Classic"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Importer mes espaces de travail de cmux Classic"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Importa i miei spazi di lavoro da cmux Classic"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux Classic のワークスペースを読み込む"}},
+        "km": {"stringUnit": {"state": "translated", "value": "នាំចូលកន្លែងធ្វើការរបស់ខ្ញុំពី cmux Classic"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux Classic의 내 워크스페이스 가져오기"}},
+        "nb": {"stringUnit": {"state": "translated", "value": "Importer arbeidsområdene mine fra cmux Classic"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Importuj moje obszary robocze z cmux Classic"}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar meus espaços de trabalho do cmux Classic"}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Импортировать мои рабочие пространства из cmux Classic"}},
+        "th": {"stringUnit": {"state": "translated", "value": "นำเข้าพื้นที่ทำงานของฉันจาก cmux Classic"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "cmux Classic çalışma alanlarımı içe aktar"}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Імпортувати мої робочі простори з cmux Classic"}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Nhập không gian làm việc của tôi từ cmux Classic"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "导入我的 cmux Classic 工作区"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "匯入我的 cmux Classic 工作區"}}
+      }
+    },
+    "onboarding.imm.import.classicDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "They open here when setup ends. cmux Classic stays as it is."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تُفتح هنا عند انتهاء الإعداد. يبقى cmux Classic كما هو."}},
+        "bs": {"stringUnit": {"state": "translated", "value": "Otvaraju se ovdje kada podešavanje završi. cmux Classic ostaje kakav jeste."}},
+        "da": {"stringUnit": {"state": "translated", "value": "De åbner her, når opsætningen er færdig. cmux Classic forbliver, som det er."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Sie öffnen sich hier, wenn die Einrichtung endet. cmux Classic bleibt unverändert."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Se abren aquí cuando termina la configuración. cmux Classic queda como está."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ils s’ouvrent ici à la fin de la configuration. cmux Classic reste tel quel."}},
+        "it": {"stringUnit": {"state": "translated", "value": "Si aprono qui al termine della configurazione. cmux Classic resta com’è."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "セットアップが終わるとここで開きます。cmux Classic はそのままです。"}},
+        "km": {"stringUnit": {"state": "translated", "value": "ពួកវាបើកនៅទីនេះពេលការរៀបចំបញ្ចប់។ cmux Classic នៅដដែល។"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정이 끝나면 여기에서 열립니다. cmux Classic은 그대로 유지됩니다."}},
+        "nb": {"stringUnit": {"state": "translated", "value": "De åpnes her når oppsettet er ferdig. cmux Classic forblir som det er."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otworzą się tutaj po zakończeniu konfiguracji. cmux Classic pozostaje bez zmian."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Eles abrem aqui quando a configuração terminar. O cmux Classic continua como está."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Они откроются здесь после настройки. cmux Classic останется без изменений."}},
+        "th": {"stringUnit": {"state": "translated", "value": "จะเปิดที่นี่เมื่อการตั้งค่าเสร็จสิ้น cmux Classic ยังคงเหมือนเดิม"}},
+        "tr": {"stringUnit": {"state": "translated", "value": "Kurulum bitince burada açılırlar. cmux Classic olduğu gibi kalır."}},
+        "uk": {"stringUnit": {"state": "translated", "value": "Вони відкриються тут після налаштування. cmux Classic залишиться без змін."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Chúng sẽ mở ở đây khi thiết lập xong. cmux Classic vẫn giữ nguyên."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "设置结束后会在这里打开。cmux Classic 保持不变。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "設定結束後會在這裡開啟。cmux Classic 保持不變。"}}
+      }
+    },
     "onboarding.imm.import.title": {
       "extractionState": "manual",
       "localizations": {

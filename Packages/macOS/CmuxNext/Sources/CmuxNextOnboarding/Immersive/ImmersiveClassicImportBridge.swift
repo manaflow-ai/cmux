@@ -26,6 +26,7 @@ nonisolated struct ImmersiveClassicImportPayload: Encodable, Equatable, Sendable
     var workspaces: Int
     var settingsOnly: Bool
     var message: String?
+    var wanted: Bool
 
     @MainActor
     init(_ state: ImmersiveClassicImportState) {
@@ -34,6 +35,7 @@ nonisolated struct ImmersiveClassicImportPayload: Encodable, Equatable, Sendable
         self.workspaces = state.workspaces
         self.settingsOnly = state.settingsOnly
         self.message = state.message
+        self.wanted = state.wanted
     }
 }
 

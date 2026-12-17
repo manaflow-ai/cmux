@@ -16,6 +16,9 @@ public final class FirstRunSetup {
     public static let stateKey = "home.firstRun.setupCard"
     /// Whether Home shows the card now.
     public private(set) var shows: Bool
+    /// Onboarding's answer to cmux Classic's import (its Import step's row, checked unless unchecked, or the welcome's
+    /// Import from cmux Classic): the launch's import takes it in place of its dialog. Nil: onboarding never offered it.
+    @ObservationIgnored public var onboardingClassicAnswer: ClassicImportAnswer?
     @ObservationIgnored private let defaults: UserDefaults
 
     /// `skipsOnboarding` (`--skip-onboarding`, `CMUX_NEXT_SKIP_ONBOARDING=1`): the card stays away for this launch

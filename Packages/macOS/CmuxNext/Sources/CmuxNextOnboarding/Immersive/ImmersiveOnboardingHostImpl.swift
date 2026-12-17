@@ -125,7 +125,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     }
 
     public func probeClassicImport() async -> ImmersiveClassicImportAvailability { await ImmersiveWelcomeExit.probe(daemon: adapter.daemon) }
-    public func requestAfterOnboarding(_ intent: ImmersiveExitIntent) { welcomeExit.request(intent) }
+    public func requestAfterOnboarding(_ intent: ImmersiveExitIntent) { welcomeExit.request(intent, setup: adapter.firstRunSetup) }
     public func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
         await demoTracker.runClassicImport(adapter: adapter, restoreTourDemoSettingsIfNeeded: { if self.hasAppliedTourDemoSettings { await self.restoreTourDemoSettings() } },
                                            clearOriginalWorkspace: { self.originalWorkspaceID = nil }, progress: progress)

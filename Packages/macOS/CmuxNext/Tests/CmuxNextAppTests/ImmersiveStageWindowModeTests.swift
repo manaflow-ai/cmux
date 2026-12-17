@@ -135,6 +135,9 @@ import Testing
         _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "leave", "intent": "somewhereElse"],
                                     context: PageCallContext(page: "cmux.onboarding.immersive"))
         #expect(closed.isEmpty, "an unknown way out does nothing")
+        _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "leave", "intent": "skipClassic"],
+                                    context: PageCallContext(page: "cmux.onboarding.immersive"))
+        #expect(closed.isEmpty, "unchecking the Import step's cmux Classic row never closes the walk")
         #expect(ImmersiveExitIntent(rawValue: "importClassic") == .importClassic)
         #expect(ImmersiveExitIntent(rawValue: "terminal") == .terminal)
     }
@@ -164,5 +167,44 @@ import Testing
             #expect(ImmersiveStage.presentationOrder.firstIndex(of: state.stage)! > ImmersiveStage.presentationOrder.firstIndex(of: stage)!)
         }
         #expect(try await skipping(from: .splash).stage == .splash, "Splash has Get Started and Skip")
+    }
+
+    /// The Import step offers cmux Classic's workspaces, checked unless the person unchecks it, and only while Classic
+    /// left something to import; its answer (and the welcome's Import from cmux Classic) goes to the app's first-run
+    /// setup at once, where the launch's import takes it in place of its dialog: checked imports with no dialog,
+    /// unchecked imports nothing and says nothing.
+    @Test func importStepClassicRowIsTheLaunchImportsAnswer() async throws {
+        func want(_ on: Bool?, phase: ImmersiveClassicImportState.Phase) async throws -> ImmersiveOnboardingState {
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: nil)
+            state.stage = .importData
+            state.classicImport.phase = phase
+            let provider = ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+            let context = PageCallContext(page: "cmux.onboarding.immersive")
+            if let on {
+                _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "classicImportWanted", "on": .bool(on)], context: context)
+            } else {
+                _ = try await provider.call("cmux.onboarding.immersive", params: ["action": "classicImportWanted"], context: context)
+            }
+            return state
+        }
+        #expect(ImmersiveClassicImportState().wanted, "checked by default")
+        #expect(try await want(nil, phase: .available).classicImport.wanted)
+        #expect(try await want(false, phase: .available).classicImport.wanted == false)
+        #expect(try await want(true, phase: .available).classicImport.wanted)
+        for phase in [ImmersiveClassicImportState.Phase.unavailable, .alreadyImported, .checking] {
+            #expect(try await want(false, phase: phase).classicImport.wanted, "\(phase): no row, so nothing changes")
+        }
+
+        let setup = FirstRunSetup(defaults: UserDefaults(suiteName: "ImmersiveStageWindowModeTests.\(UUID().uuidString)")!, skipsOnboarding: true)
+        let exit = ImmersiveWelcomeExit()
+        #expect(setup.onboardingClassicAnswer == nil, "onboarding never offered it: the launch's import asks as before")
+        exit.request(.importClassic, setup: setup)
+        #expect(setup.onboardingClassicAnswer == .accepted, "checked, or the welcome's button: import with no dialog")
+        exit.request(.skipClassic, setup: setup)
+        #expect(setup.onboardingClassicAnswer == .declined, "unchecked: nothing comes over and no dialog asks")
+        #expect(setup.onboardingClassicAnswer.take() == .declined)
+        #expect(setup.onboardingClassicAnswer == nil, "the launch's import takes it once")
+        exit.request(.terminal, setup: setup)
+        #expect(exit.intent == .terminal && setup.onboardingClassicAnswer == nil, "Skip to Terminal leaves the import's answer alone")
     }
 }

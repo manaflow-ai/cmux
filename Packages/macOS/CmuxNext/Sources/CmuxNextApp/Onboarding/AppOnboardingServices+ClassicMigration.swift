@@ -41,12 +41,12 @@ extension AppOnboardingServices {
     /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
     /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
-        guard classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }
-        let notice: String
+        let consent = owner.setup.onboardingClassicAnswer.take() // onboarding's Import step answered it (checked unless unchecked): no dialog, any build
+        guard consent != nil || classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }; let notice: String
         do {
-            let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
+            let outcome = try await owner.setup.classicMigration(seam: consent.map { answer in { @MainActor (_: ClassicImportPreview) async in answer } } ?? owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0) },
                                                                  imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
-            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
+            guard owner.setup.classicAnswer != .declined, consent != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
             notice = said
         } catch {
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")

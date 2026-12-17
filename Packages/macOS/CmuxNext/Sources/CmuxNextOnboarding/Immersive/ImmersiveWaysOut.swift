@@ -23,8 +23,16 @@ enum ImmersiveWaysOut {
     /// The welcome screen's Import from cmux Classic or Skip to Terminal: onboarding closes as Skip does, and the
     /// choice runs once the window and the person's settings are theirs again (`ImmersiveWelcomeExit`).
     static func leave(_ state: ImmersiveOnboardingState, for intent: ImmersiveExitIntent) {
-        guard state.classicImport.phase != .importing else { return }
+        guard state.classicImport.phase != .importing, intent != .skipClassic else { return }
         state.host?.requestAfterOnboarding(intent)
         state.finish(completed: false)
+    }
+
+    /// The Import step's cmux Classic row, checked unless the person unchecks it: shown (it reports its default once
+    /// drawn) or toggled, it is the launch import's answer.
+    static func wantClassicImport(_ state: ImmersiveOnboardingState, _ wanted: Bool) {
+        guard state.classicImport.phase == .available else { return }
+        state.classicImport.wanted = wanted
+        state.host?.requestAfterOnboarding(wanted ? .importClassic : .skipClassic)
     }
 }
