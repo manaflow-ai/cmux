@@ -175,6 +175,7 @@ public struct AppSection: View {
         Group {
             SettingsSectionHeader(String(localized: "settings.section.app", defaultValue: "App"), section: .app)
                 .accessibilityIdentifier("SettingsAppSection")
+            TryCmuxNextCard(hostActions: hostActions)
             mainCard
         }
         .task {

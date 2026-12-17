@@ -20,8 +20,25 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
         // - cmux NIGHTLY and cmux RC have their channel appcast URL injected by CI
         let resolved = UpdateFeedResolver().resolve(infoFeedURL: infoFeedURLProvider())
         log.append("update channel: \(resolved.channel.rawValue)")
-        recordFeedURLString(resolved.url, usedFallback: resolved.usedFallback)
-        return resolved.url
+        let url = editionFeedURL(resolved)
+        if url != resolved.url { log.append("edition: cmux NEXT chosen; reading its \(resolved.channel.rawValue) feed") }
+        recordFeedURLString(url, usedFallback: resolved.usedFallback && url == resolved.url)
+        return url
+    }
+
+    /// Classic chosen over cmux NEXT (``EditionPreference``): only a classic item is offered.
+    func bestValidUpdate(in appcast: SUAppcast, for updater: SPUUpdater) -> SUAppcastItem? {
+        let items = appcast.items
+        let comparator = SUStandardVersionComparator.default
+        let pick = classicPick(items.map(\.displayVersionString)) { a, b in
+            comparator.compareVersion(items[a].versionString, toVersion: items[b].versionString) == .orderedDescending
+        }
+        guard let pick else { return nil }
+        guard let index = pick else {
+            log.append("edition: classic chosen; the feed lists no classic build, so nothing is offered")
+            return SUAppcastItem.empty()
+        }
+        return items[index]
     }
 
     func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {

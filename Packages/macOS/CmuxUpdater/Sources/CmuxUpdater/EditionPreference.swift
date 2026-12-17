@@ -1,0 +1,50 @@
+import Foundation
+
+/// cmux classic and cmux NEXT share one app slot: NEXT updates classic in place (same bundle id,
+/// same Developer ID team, a higher build), so both read one defaults domain. This is the one key
+/// both use to know which of the two the person picked:
+///
+/// - `classic`: NEXT's Switch to cmux classic wrote it before it restarted into classic. Classic
+///   then takes no NEXT item from its feed (``isClassic(displayVersion:)``), so it does not update
+///   straight back into NEXT.
+/// - `next`: classic's Try cmux NEXT wrote it. Classic then reads NEXT's feed for its channel
+///   (``nextFeedURL(for:architecture:)``) and updates into NEXT; NEXT does not offer to go back
+///   on its first launch.
+/// - absent: the person never chose; classic follows its own feed (which may offer NEXT).
+///
+/// NEXT keeps the same key in `CmuxNextUpdater/ClassicSwitch/ClassicEdition.swift` on feat-cmux-next.
+public enum EditionPreference {
+    public static let key = "cmux.edition.preferred"
+    public static let classicValue = "classic"
+    public static let nextValue = "next"
+
+    /// The person's choice, or nil when they made none.
+    public static func current(_ defaults: UserDefaults) -> String? {
+        defaults.string(forKey: key)
+    }
+
+    /// cmux NEXT's feed for a classic `channel` on this Mac, or nil when this classic has no NEXT
+    /// to go to: an RC, an Intel Mac (NEXT is Apple silicon only), or a fork's feed.
+    public static func nextFeedURL(for channel: UpdateFeedResolver.Channel,
+                                   architecture: UpdateHostArchitecture = .current) -> String? {
+        guard architecture == .arm64 else { return nil }
+        switch channel {
+        case .stable: return "https://files.cmux.com/stable/appcast-arm64.xml"
+        case .nightly: return "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
+        case .rc: return nil
+        }
+    }
+
+    /// Whether this classic can go to NEXT: a release build on a channel NEXT ships, on Apple silicon.
+    public static func canTryNext(infoFeedURL: String?, architecture: UpdateHostArchitecture = .current) -> Bool {
+        let resolved = UpdateFeedResolver(hostArchitecture: architecture).resolve(infoFeedURL: infoFeedURL)
+        let official = ["https://github.com/manaflow-ai/cmux/releases/", "https://files.cmux.com/"]
+        guard official.contains(where: { resolved.url.hasPrefix($0) }) else { return false }
+        return nextFeedURL(for: resolved.channel, architecture: architecture) != nil
+    }
+
+    /// A classic release: its version is 0.x (every cmux NEXT release is 1.0 or later).
+    public static func isClassic(displayVersion: String) -> Bool {
+        displayVersion.split(separator: ".").first.flatMap { Int($0) } == 0
+    }
+}
