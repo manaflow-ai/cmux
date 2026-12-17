@@ -81,8 +81,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"ref": "refs/tags/v2.0.0", "object": {"type": "commit", "sha": OTHER_SHA}}]
             if path == "git/refs/tags/v2.0.0" and method == "DELETE":
                 return 0, {}
-            if path == "git/ref/heads/rc/v2.0.0" and method == "GET":
-                return 0, {"ref": "refs/heads/rc/v2.0.0", "object": {"type": "commit", "sha": SHA}}
             if path == "releases" and method == "POST":
                 self.assertEqual(payload["tag_name"], "v2.0.0")
                 self.assertEqual(payload["target_commitish"], SHA)
@@ -107,7 +105,7 @@ class CmuxReleasePrepareTests(unittest.TestCase):
         )
         self.assertEqual(plan.status, "OK", plan.summary)
         self.assertEqual(plan.exit_code, 0)
-        self.assertTrue(plan.details["reused_rc_branch"])
+        self.assertEqual(plan.details["rc_branch"], "feat-cmux-next")
         self.assertTrue(plan.details["deleted_stale_tag"])
         self.assertEqual(plan.details["prepare_draft_id"], "919191")
         self.assertIn(("DELETE", "git/refs/tags/v2.0.0"), api_log)
@@ -126,8 +124,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": OTHER_SHA}]
             if path == "git/matching-refs/tags/v2.0.0":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"ref": "refs/heads/rc/v2.0.0", "object": {"type": "commit", "sha": SHA}}
             raise AssertionError(f"unexpected api {method} {path}")
 
         plan = cli.plan_prepare(
@@ -143,29 +139,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
         self.assertIn("DELETE repos/manaflow-ai/cmux/releases/444", plan.fix_command)
 
 
-    def test_existing_draft_must_match_the_current_rc_without_a_recut(self) -> None:
-        def fake_api(path: str, *, method: str = "GET", payload=None):
-            self.assertEqual(method, "GET", path)
-            if path == "releases?per_page=100":
-                return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": SHA}]
-            if path == "git/matching-refs/tags/v2.0.0":
-                return 0, [{"ref": "refs/tags/v2.0.0", "object": {"type": "commit", "sha": OTHER_SHA}}]
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"object": {"type": "commit", "sha": OTHER_SHA}}
-            self.fail(path)
-
-        for execute in (False, True):
-            with self.subTest(execute=execute):
-                plan = cli.plan_prepare(
-                    tag="v2.0.0", from_ref=SHA, variants="all", api_call=fake_api,
-                    runner=lambda argv, **kwargs: self.fail(argv), execute=execute,
-                    replace_unpublished_tag=True, target_build="500",
-                )
-                self.assertEqual(plan.exit_code, 2)
-                self.assertIn("draft 444", plan.summary)
-                self.assertIn("rc/v2.0.0", plan.summary)
-                self.assertEqual(plan.commands, [])
-
     def test_matching_rc_and_private_draft_keep_the_exact_pins(self) -> None:
         def fake_api(path: str, *, method: str = "GET", payload=None):
             self.assertEqual(method, "GET", path)
@@ -173,8 +146,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": SHA}]
             if path == "git/matching-refs/tags/v2.0.0":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"object": {"type": "commit", "sha": SHA}}
             self.fail(path)
 
         plan = cli.plan_prepare(tag="v2.0.0", from_ref=SHA, variants="all",
@@ -193,8 +164,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, []
             if path == "git/matching-refs/tags/v2.0.1" and method == "GET":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.1" and method == "GET":
-                return 0, {"ref": "refs/heads/rc/v2.0.1", "object": {"type": "commit", "sha": SHA}}
             if path == "releases" and method == "POST":
                 return 0, {"id": 929292}
             raise AssertionError(f"unexpected api {method} {path}")
@@ -249,7 +218,7 @@ class CmuxReleaseCheckAndPublishTests(unittest.TestCase):
             "event": "workflow_dispatch",
             "workflow_id": 227907677,
             "path": ".github/workflows/release.yml",
-            "head_branch": "rc/v2.0.0",
+            "head_branch": "feat-cmux-next",
             "head_sha": SHA,
             "head_repository": {"id": 1144115288},
         }
