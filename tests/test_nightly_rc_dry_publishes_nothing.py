@@ -519,6 +519,7 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
 class RcPreparation(unittest.TestCase):
     REF = "refs/heads/rc/v2.0.1"
     PIN = "a" * 40
+    TREE_PUBLICATION_STEPS = ("Prefetch the cmux-tui client while the tree publishes", "Mint dispatch token")
 
     def test_pinned_rc_signs_and_verifies_without_publication(self):
         jobs, off, decision, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
@@ -565,11 +566,21 @@ class RcPreparation(unittest.TestCase):
         name = "build-nightly-app"
         evaluate = Evaluator(lookup(name)).evaluate
         steps = jobs[name]["steps"]
-        for title in ("Prefetch the cmux-tui client while the tree publishes", "Mint dispatch token"):
+        for title in self.TREE_PUBLICATION_STEPS:
             step = next(s for s in steps if s.get("name") == title)
             self.assertIs(truthy(evaluate(strip_expr(step["if"]))), False, title)
         bundle = next(s for s in steps if s.get("id") == "install_client")
         self.assertIsNot(truthy(evaluate(strip_expr(bundle["if"]))), False)
+
+    def test_a_run_without_preparation_can_still_request_a_tree_publication(self):
+        # The guard is keyed on rc_prepare alone: a nightly that prepares nothing keeps both steps.
+        jobs, _, _, lookup = analyse(self.REF, "", "all")
+        name = "build-nightly-app"
+        evaluate = Evaluator(lookup(name)).evaluate
+        steps = jobs[name]["steps"]
+        for title in self.TREE_PUBLICATION_STEPS:
+            step = next(s for s in steps if s.get("name") == title)
+            self.assertIsNot(truthy(evaluate(strip_expr(step["if"]))), False, title)
 
     def test_bundle_keeps_exact_reads_and_local_builds_but_fails_on_missing_inputs(self):
         for pin in (self.PIN, ""):
