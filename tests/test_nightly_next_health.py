@@ -147,6 +147,8 @@ class Judge(unittest.TestCase):
         self.assertIn("HTTP 403", report["body"])
         self.assertIn("SENTRY_AUTH_TOKEN", report["body"])
         self.assertIn("actions/runs/1", report["body"])
+        self.assertIn("stays on the feed", report["body"])
+        self.assertNotIn("turns red", report["body"])
 
     def test_a_pass_flips_to_fail_on_a_later_tick(self):
         first = self.judge(reading({"sessions": 10}, {"sessions": 10}))
@@ -207,7 +209,7 @@ class SentryRead(unittest.TestCase):
 class Cli(unittest.TestCase):
     def run_script(self, *args, env=None):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True,
-                              env={**os.environ, **(env or {})})
+                              env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
 
     def test_drill_reading_fails_the_bad_canary_and_pulls_it(self):
         with tempfile.TemporaryDirectory() as d:
@@ -271,7 +273,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.drill["jobs"]["rollback"]["if"], "inputs.step == 'pull'")
         self.assertIn("health", self.drill["jobs"]["receipt"]["needs"])
 
-    def test_a_blind_gate_reports_once_and_turns_the_run_red(self):
+    def test_a_blind_gate_reports_once_and_never_turns_the_run_red(self):
+        # 2026-11-22 to 2026-12-06 every tick ended red on a Sentry 403 while builds kept publishing: about 1,000
+        # red runs for one open issue. A blind gate keeps its one issue and warns; it is never a red.
         self.assertIn("blind", self.wf["jobs"]["judge"]["outputs"])
         job = self.wf["jobs"]["blind"]
         self.assertEqual(job["needs"], "judge")
@@ -281,23 +285,50 @@ class Workflow(unittest.TestCase):
         script = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn("gh issue list", script)
         self.assertIn("gh issue create", script)
-        self.assertIn("exit 1", script)
+        self.assertNotIn("exit 1", script)
+        self.assertNotIn("::error", script)
+        self.assertIn("::warning", script)
         # Reporting is all it does: no rollback waits on it and it holds no feed token.
         self.assertNotIn("environment", job)
         self.assertNotIn("blind", str(self.wf["jobs"]["rollback"].get("needs")))
+
+    def run_blind_step(self) -> subprocess.CompletedProcess:
+        step = next(s for s in self.wf["jobs"]["blind"]["steps"] if s.get("name") == "Keep one issue open and warn")
+        with tempfile.TemporaryDirectory() as tmp:
+            work, fake_bin = Path(tmp) / "work", Path(tmp) / "bin"
+            (work / "scripts" / "ci").mkdir(parents=True)
+            fake_bin.mkdir()
+            (work / "scripts" / "ci" / "nightly_next_health.py").write_text(SCRIPT.read_text())
+            gh = fake_bin / "gh"
+            # The token's hourly calls are spent (or held back for the nightly publish): every gh call fails.
+            gh.write_text("#!/bin/sh\necho 'gh: API rate limit exceeded' >&2\nexit 1\n")
+            gh.chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}", "BUILD": "300",
+                   "WHY": "Sentry answered HTTP 403", "RUN_URL": "https://x/runs/3", "GITHUB_REPOSITORY": "o/r"}
+            return subprocess.run(["bash", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL)
+
+    def test_a_blind_gate_stays_green_when_github_refuses_the_issue_calls(self):
+        # 2026-12-13: the token's hour was spent (the gh shim held its last 200 calls for the nightly publish), so
+        # `gh issue list` exited 1 and the blind job turned nightly-next health red twice. The issue is a
+        # report; a refused report warns and the run stays green.
+        done = self.run_blind_step()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("::warning title=nightly-next health::the gate is blind: build 300", done.stdout)
+        self.assertIn("issue was not kept", done.stdout)
 
     def test_guard_lets_the_gate_write_health_files_and_keeps_the_drill_apart(self):
         env = {**os.environ, "NIGHTLY_NEXT_R2_BUCKET": "cmux-nightly-next", "NIGHTLY_NEXT_R2_PREFIX": "nightly-next/",
                "GITHUB_WORKFLOW_REF": "manaflow-ai/cmux/.github/workflows/nightly-next-health.yml@refs/heads/nightly-next"}
         ok = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                             "nightly-next/next/health/300.json"], env=env, capture_output=True)
+                             "nightly-next/next/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         refused = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                                  "nightly-next/drill/health/300.json"], env=env, capture_output=True)
+                                  "nightly-next/drill/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(refused.returncode, 1)
         env["GITHUB_WORKFLOW_REF"] = "manaflow-ai/cmux/.github/workflows/nightly-next-rollback-drill.yml@refs/heads/nightly-next"
         drill = subprocess.run([sys.executable, str(GUARD), "r2-key", "cmux-nightly-next",
-                                "nightly-next/drill/health/300.json"], env=env, capture_output=True)
+                                "nightly-next/drill/health/300.json"], env=env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(drill.returncode, 0, drill.stderr)
 
 

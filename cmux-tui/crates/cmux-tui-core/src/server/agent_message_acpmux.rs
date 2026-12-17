@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{AcpmuxLink, Inbound, LinkError};
+use super::super::Refusal;
+use super::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal};
 use crate::agent_message_prompt::{provenance, render};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PhoneWait};
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn, clip};
 
 /// How long a hand-over waits for acpmux to name the session.
@@ -58,7 +59,10 @@ impl crate::mux::Mux {
             meta.insert("provenance", provenance);
         }
         let text = render(std::slice::from_ref(message));
-        self.acp_prompt(session, id, text, meta)
+        // A message a paired phone's daemon lane sent goes as that phone (T45): acpmux applies
+        // its own Full access, as to the phone's own prompt.
+        let phone = message[crate::mux::agent_message_pump::PHONE_LANE_FIELD].as_str();
+        self.acp_prompt_with_scope(phone, session, id, text, meta, false)
     }
 
     /// Hands `text` to the acpmux session `session` as one prompt whose id
@@ -71,24 +75,30 @@ impl crate::mux::Mux {
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, false)
+        self.acp_prompt_with_scope(None, session, prompt_id, text, meta, false)
     }
 
     /// Hands a diff-comments review only to a session owned by this daemon.
     /// The diff page routes the operation to the session host; agent.message
-    /// sends use [`acp_prompt`] and keep their peer-forwarding behavior.
+    /// sends use [`acp_prompt`] and keep their peer-forwarding behavior. A
+    /// review a paired phone's daemon lane sends (`phone`) goes as that phone.
     pub(crate) fn acp_prompt_diff_comments(
         &self,
+        phone: Option<&str>,
         session: &str,
         prompt_id: &str,
         text: String,
         meta: Value,
     ) -> Handover {
-        self.acp_prompt_with_scope(session, prompt_id, text, meta, true)
+        self.acp_prompt_with_scope(phone, session, prompt_id, text, meta, true)
     }
 
+    /// The hand-over, on a link that names `phone` when a paired phone's daemon lane sent it
+    /// (acpmux serves that link by the phone's own Full access: on, as this socket; off, under
+    /// the Web rules; removed, refused), else on the daemon's own.
     fn acp_prompt_with_scope(
         &self,
+        phone: Option<&str>,
         session: &str,
         prompt_id: &str,
         text: String,
@@ -98,21 +108,43 @@ impl crate::mux::Mux {
         let Some(socket) = self.control_clients().agent_sessions.socket() else {
             return Handover::Unreachable;
         };
+        let socket = AcpmuxSocket::for_phone(socket, phone.map(str::to_owned));
         let (heard, hearing) = sync_channel::<Heard>(4);
         let accepted = heard.clone();
         let prompt_id = prompt_id.to_owned();
-        let Ok(link) = AcpmuxLink::connect(&socket, move |inbound| {
+        let link = match AcpmuxLink::open(&socket, move |inbound| {
             if let Inbound::Notification(method, params) = inbound
                 && method == "_acpmux/prompt_accepted"
                 && params.get("promptId").and_then(Value::as_str) == Some(prompt_id.as_str())
             {
                 let _ = accepted.try_send(Heard::Accepted);
             }
-        }) else {
-            return Handover::Unreachable;
+        }) {
+            Ok(link) => link,
+            // The phone was removed (or this acpmux serves no phone lane): it never runs. A phone
+            // whose pairing record has not come yet takes it once it has (`device.pending`).
+            Err(error) => {
+                return match lane_refusal(&error) {
+                    Some(Refusal::PhoneRemoved) => Handover::PhoneRemoved,
+                    Some(Refusal::PhoneLanePending) => Handover::PhoneWaits(PhoneWait::Pending),
+                    None => Handover::Unreachable,
+                    Some(_) => Handover::Failed(error.to_string()),
+                };
+            }
         };
-        // Only a session acpmux runs, by its exact id, takes the prompt.
-        let known = link.call("_acpmux/info", info_params(session), INFO_TIMEOUT);
+        // Only a session acpmux runs, by its exact id, takes the prompt. The lookup is a read on
+        // the daemon's own link: a phone's lane held to the Web's rules may read less.
+        let known = match socket.phone() {
+            None => link.call("_acpmux/info", info_params(session), INFO_TIMEOUT),
+            Some(_) => match AcpmuxLink::connect(socket.path(), |_| {}) {
+                Ok(own) => {
+                    let known = own.call("_acpmux/info", info_params(session), INFO_TIMEOUT);
+                    own.close();
+                    known
+                }
+                Err(_) => Err(LinkError::Closed),
+            },
+        };
         if !known.is_ok_and(|info| session_info(&info, session, require_local)) {
             link.close();
             return Handover::Unreachable;
@@ -147,6 +179,20 @@ impl crate::mux::Mux {
             {
                 Handover::Unreachable
             }
+            // The phone was removed after its lane opened (acpmux `pairing::device_refusal`).
+            Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
+                if socket.phone().is_some() && data.field("reason") == "device.revoked" =>
+            {
+                Handover::PhoneRemoved
+            }
+            // The phone's Full access changed after its lane opened, on or off: acpmux ran
+            // nothing, and the next hand-over goes on a fresh lane under the rules it has now.
+            Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
+                if socket.phone().is_some()
+                    && data.field("reason") == "device.full_access_changed" =>
+            {
+                Handover::PhoneWaits(PhoneWait::AccessChanged)
+            }
             Ok(Heard::Answered(Err(
                 LinkError::Rpc(message, _)
                 | LinkError::MethodNotFound(message)
@@ -166,7 +212,9 @@ impl crate::mux::Mux {
     }
 
     /// `_acpmux/prompt_withdraw {sessionId, msgId}` on `session`: acpmux's
-    /// outcome, or why there is none.
+    /// outcome, or why there is none. On the daemon's own link whoever asks (acpmux takes it from
+    /// its unix socket only): it takes back a prompt not yet run and runs nothing, so a phone's
+    /// Full access (T45) gives or keeps nothing here.
     pub(crate) fn acp_withdraw_message(
         &self,
         session: &str,

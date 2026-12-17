@@ -14,6 +14,8 @@ mod fence_wait_cancel;
 #[cfg(unix)]
 mod host_frames_spawn;
 mod hosted;
+#[cfg(unix)]
+mod hosted_input_id;
 mod input;
 #[cfg(unix)]
 mod input_port_inline;
@@ -23,6 +25,7 @@ mod local_resize_order;
 mod lock_order;
 #[cfg(unix)]
 mod output_publications;
+mod render_feed;
 mod render_geometry;
 #[cfg(unix)]
 mod resize_audit;

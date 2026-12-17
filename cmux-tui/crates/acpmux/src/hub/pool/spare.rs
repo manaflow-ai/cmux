@@ -249,7 +249,13 @@ impl Hub {
         };
         match self.pool_spec_in(Some(harness.clone()), preset, cwd, Some(model), &shape).await {
             Ok(spec) if self.spare_admit(&spec.key, who) => {
-                self.pool_want(Role::Spare, spec).await;
+                // A person's new session wants its spare again: one refill per session, paced
+                // by them, never a loop of the daemon's own (`breaker.rs` `admit_paced`).
+                if who == Start::Used {
+                    self.pool_want_paced(Role::Spare, spec).await;
+                } else {
+                    self.pool_want(Role::Spare, spec).await;
+                }
                 true
             }
             Ok(_) => false,
@@ -318,8 +324,9 @@ impl Hub {
         for r in recent(&list, now_ms()).into_iter().filter(|r| r.cwd == folder) {
             let Remembered { harness, preset, cwd, model, .. } = r;
             // A harness whose model probe failed here (not signed in on this machine) would
-            // only start, take a core and fail "Authentication required".
-            if self.probe_errors.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&harness) {
+            // only start, take a core and fail "Authentication required". One being retried
+            // (checking) is skipped too, as the base skipped it on its first failure.
+            if self.probe_bars_a_spare(&harness) {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }

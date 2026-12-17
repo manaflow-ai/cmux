@@ -112,7 +112,11 @@ fn workspaces_and_tabs_create_and_close_as_the_app_drives_them() {
         alpha.unwrap_or_else(|| listed.iter().find(|(_, n)| n == "alpha").unwrap().0.clone());
     let names: Vec<&str> = listed.iter().map(|(_, n)| n.as_str()).collect();
     assert!(names.contains(&"alpha") && names.contains(&"beta"), "{listed:?}");
-    assert_eq!(tabs(&s, &alpha).0, [first_tab.clone()], "alpha opens with its one terminal tab");
+    assert_eq!(
+        tabs(&s, &alpha).0,
+        std::slice::from_ref(&first_tab),
+        "alpha opens with its one terminal tab"
+    );
     assert!(tabs(&s, &beta).0.is_empty(), "an empty workspace has no tab");
 
     // New tab: focused, after the others.
@@ -126,7 +130,7 @@ fn workspaces_and_tabs_create_and_close_as_the_app_drives_them() {
     // Close the focused tab: the other one stays and holds focus.
     step(&s, "tab.close", json!({"tab": second}), "ccj-close-second");
     let (ids, focused) = tabs(&s, &alpha);
-    assert_eq!(ids, [first_tab.clone()], "closed tab is gone");
+    assert_eq!(ids, std::slice::from_ref(&first_tab), "closed tab is gone");
     assert_eq!(focused.as_deref(), Some(first_tab.as_str()), "focus moves to the tab left");
     // A closed tab closed again is refused, not a second close of something else.
     let twice = attempt(&s, "tab.close", json!({"tab": second}), "ccj-close-second-again");

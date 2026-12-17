@@ -41,17 +41,15 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
-        didSet {
-            guard let resources else {
-                tab.pageResources = nil
-                return
-            }
-            tab.pageResources = { url, range in CEFPageResponse(await resources(url, range)) }
-        }
+        didSet { tab.answerPages(with: resources) }
     }
 
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
         didSet { tab.readyPageResource = readyResources.map { ready in { @MainActor url in ready(url).map { CEFPageResponse($0) } } } }
+    }
+
+    var detachedResources: (@MainActor (URL, String?) -> (@Sendable () async -> PageChromiumResponse)?)? {
+        didSet { tab.answerDetached(with: detachedResources) }
     }
 
     private func listen() {
@@ -171,7 +169,7 @@ extension TabContent {
     /// (an agent chat, New Tab, the docked Home's Channels page: ``PageWebView/shown(in:)``).
     var childWindowTab: (any BrowserTab)? {
         switch self {
-        case .browser(let entry): entry.tab.presentation == .childWindow ? entry.tab : nil
+        case .browser(let entry): entry.tab.presentation != .inView ? entry.tab : nil
         case .page(let view): (PageWebView.shown(in: view.content)?.chromiumPage as? CEFPageChromiumPage)?.tab
         case .agent(let view): (view.chromiumPage as? CEFPageChromiumPage)?.tab
         default: nil

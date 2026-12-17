@@ -85,8 +85,9 @@ a.acpmux-pr-card__checkRow:hover{background:var(--ds-surface-hover)}
 .acpmux-pr-card__checkRow[data-state=base] .acpmux-pr-card__checkIcon,.acpmux-pr-card__checkRow[data-state=base] .acpmux-pr-card__checkName{color:var(--agent-muted)}
 .acpmux-pr-card__checkDot{width:calc(var(--grid-half-step) * 3);height:calc(var(--grid-half-step) * 3);border-radius:50%;background:var(--agent-status-warning)}
 .acpmux-pr-card__checkName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acpmux-pr-card__checkArrow{flex:none;color:var(--agent-muted);opacity:0}
+.acpmux-pr-card__checkArrow{flex:none;color:var(--agent-muted);opacity:0;transition:opacity var(--cv-actions-out) var(--cv-actions-out-ease)}
 a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow{opacity:1}
+a.acpmux-pr-card__checkRow:hover .acpmux-pr-card__checkArrow{transition:opacity var(--cv-actions-in) var(--cv-actions-in-ease)}
 .acpmux-pr-card__checkMore{padding:0 calc(var(--ds-space-1) + var(--grid-half-step));color:var(--agent-muted);font-size:var(--text-caption)}
 .acpmux-pr-card__sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* Branch row: bare at rest (branch icon + head branch + subtle copy icon), full row clicks to copy. */

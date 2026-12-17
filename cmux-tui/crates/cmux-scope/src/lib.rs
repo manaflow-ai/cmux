@@ -43,6 +43,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::task::{AbortHandle, JoinHandle};
+
+pub mod polling;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tokio_util::task::TaskTracker;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -282,9 +284,12 @@ impl Scope {
         };
         // The task knows its own id: a task that holds the last handle of its owner drops the
         // owner, and this scope, as it ends, and that drop leaves the task itself out.
+        // Named while polled: a stall watch reads which task a stuck thread is inside
+        // (`polling.rs`).
+        let label: Arc<str> = Arc::from(name.to_string());
         let handle = self.tracker.spawn(CURRENT_TASK.scope(id, async move {
             let _running = running;
-            future.await
+            polling::named(label, future).await
         }));
         let abort = handle.abort_handle();
         for table in &tables {

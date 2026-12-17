@@ -1,9 +1,19 @@
 import { describe, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 import { NO_PLAYWRIGHT_ON_MACS, playwrightRefusedHere } from "./systemChrome";
 
 /** The engines CI installs for the browser lane (ci-web.yml react-apps-check). */
 const CI_ENGINES = ["chromium", "webkit"] as const;
+
+const SHARD_PROBE_STAMP = ".browser-engines-verified.json";
+
+type ShardProbeStamp = {
+  chromeShell: string;
+  browsersPath: string;
+  engines: Record<string, string | null>;
+};
 
 type BrowserLaneOptions = {
   env?: Record<string, string | undefined>;
@@ -15,18 +25,116 @@ type BrowserLaneOptions = {
   unlaunchable?: () => Promise<string[]>;
 };
 
-async function unlaunchableEngines(): Promise<string[]> {
-  const playwright = await import("playwright");
-  const missing: string[] = [];
-  for (const engine of CI_ENGINES) {
-    try {
-      // Playwright's own launch timeout is three minutes; a broken engine fails sooner.
-      await (await playwright[engine].launch({ headless: true, timeout: 30_000 })).close();
-    } catch {
-      missing.push(engine);
+function shardStampPath(env: Record<string, string | undefined>): string | null {
+  if (env.CMUX_BROWSER_PROBE_CACHE === "0") return null;
+  const cacheDir = env.CMUX_VITE_TRANSFORM_CACHE?.trim();
+  if (!cacheDir) return null;
+  return path.join(cacheDir, SHARD_PROBE_STAMP);
+}
+
+function readShardStamp(env: Record<string, string | undefined>): ShardProbeStamp | null {
+  const stampPath = shardStampPath(env);
+  if (!stampPath) return null;
+  try {
+    const raw = JSON.parse(readFileSync(stampPath, "utf8")) as Partial<ShardProbeStamp>;
+    if (
+      raw.chromeShell !== (env.CMUX_CHROME_HEADLESS_SHELL ?? "") ||
+      raw.browsersPath !== (env.PLAYWRIGHT_BROWSERS_PATH ?? "") ||
+      !raw.engines ||
+      typeof raw.engines !== "object"
+    ) {
+      return null;
     }
+    return {
+      chromeShell: raw.chromeShell,
+      browsersPath: raw.browsersPath,
+      engines: raw.engines as Record<string, string | null>,
+    };
+  } catch {
+    return null;
   }
-  return missing;
+}
+
+function resolveExecutablePath(
+  engineName: string,
+  engine: { executablePath?: () => string } | undefined,
+  env: Record<string, string | undefined>,
+): string | null {
+  if (engineName === "chromium" && env.CMUX_CHROME_HEADLESS_SHELL) {
+    return env.CMUX_CHROME_HEADLESS_SHELL;
+  }
+  try {
+    const found = engine?.executablePath?.();
+    return typeof found === "string" && found.length > 0 ? found : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `engineName` was already launch-verified in this shard's `CMUX_VITE_TRANSFORM_CACHE`
+ * run directory (and its binary still exists on disk). Prevents 400+ per-file test processes in a
+ * CI shard from each doing redundant cold Chromium + WebKit probe launches before running tests.
+ */
+export function isEngineVerifiedInShardCache(
+  engineName: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const stamp = readShardStamp(env);
+  if (!stamp || !(engineName in stamp.engines)) return false;
+  const execPath = stamp.engines[engineName];
+  if (typeof execPath === "string" && execPath.length > 0 && !existsSync(execPath)) return false;
+  return true;
+}
+
+/**
+ * Records engines that launched and closed cleanly in this shard's `CMUX_VITE_TRANSFORM_CACHE`
+ * temp directory using atomic write+rename so concurrent worker processes never observe partial JSON.
+ */
+export function recordVerifiedEnginesInShardCache(
+  verified: Record<string, string | null>,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const stampPath = shardStampPath(env);
+  if (!stampPath || Object.keys(verified).length === 0) return;
+  try {
+    mkdirSync(path.dirname(stampPath), { recursive: true });
+    const existing = readShardStamp(env);
+    const merged: ShardProbeStamp = {
+      chromeShell: env.CMUX_CHROME_HEADLESS_SHELL ?? "",
+      browsersPath: env.PLAYWRIGHT_BROWSERS_PATH ?? "",
+      engines: { ...existing?.engines, ...verified },
+    };
+    const tmp = `${stampPath}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+    writeFileSync(tmp, JSON.stringify(merged), "utf8");
+    renameSync(tmp, stampPath);
+  } catch {
+    // Best-effort acceleration cache: never fail a test on cache write contention.
+  }
+}
+
+async function unlaunchableEngines(env: Record<string, string | undefined> = process.env): Promise<string[]> {
+  const toCheck = CI_ENGINES.filter((engine) => !isEngineVerifiedInShardCache(engine, env));
+  if (toCheck.length === 0) return [];
+  const playwright = await import("playwright");
+  const verified: Record<string, string | null> = {};
+  const results = await Promise.all(
+    toCheck.map(async (engine) => {
+      try {
+        // Playwright's own launch timeout is three minutes; a broken engine fails sooner.
+        await (await playwright[engine].launch({ headless: true, timeout: 30_000 })).close();
+        verified[engine] = resolveExecutablePath(engine, playwright[engine], env);
+        return null;
+      } catch (error) {
+        // Name the launch error: "cannot launch chromium" alone hid why a run whose setup step
+        // launched every engine still failed here.
+        const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0]?.slice(0, 300);
+        return reason ? `${engine} (${reason})` : engine;
+      }
+    }),
+  );
+  recordVerifiedEnginesInShardCache(verified, env);
+  return results.filter((entry): entry is string => entry !== null);
 }
 
 /**
@@ -42,7 +150,10 @@ export function browserLaneRequired(env: Record<string, string | undefined> = pr
 export type BrowserLaunchOptions = { headless: true; timeout: 30_000 };
 
 /** What a browser file's engine probe launches: an engine's `launch`, the Browser it gives closed after. */
-type BrowserEngine = { launch(options: BrowserLaunchOptions): Promise<{ close(): Promise<void> }> };
+type BrowserEngine = {
+  launch(options: BrowserLaunchOptions): Promise<{ close(): Promise<void> }>;
+  executablePath?: () => string;
+};
 
 /**
  * A browser file's own engine probe (its first launch, inside requireBrowserLane's callback). It
@@ -75,6 +186,9 @@ export async function probeEngineOrSkip(
     skip(name);
     return false;
   }
+  if (isEngineVerifiedInShardCache(engineName, env)) {
+    return true;
+  }
   const why = (error: unknown) => String(error).split("\n")[0];
   let browser: Awaited<ReturnType<BrowserEngine["launch"]>>;
   try {
@@ -100,6 +214,7 @@ export async function probeEngineOrSkip(
       throw new Error(`${name}: ${engineName} launched but did not close (${why(error)})`);
     }
   }
+  recordVerifiedEnginesInShardCache({ [engineName]: resolveExecutablePath(engineName, engine, env) }, env);
   return true;
 }
 
@@ -122,7 +237,7 @@ export async function requireBrowserLane(
     platform = process.platform,
     report = console.log,
     skip = (name) => describe.skip(name, () => test("browser lane", () => {})),
-    unlaunchable = unlaunchableEngines,
+    unlaunchable,
   }: BrowserLaneOptions = {},
 ): Promise<void> {
   // No Playwright on Macs (Lawrence, 2026-11-02), whatever CI, CMUX_CI_STEP_KEY or
@@ -143,7 +258,7 @@ export async function requireBrowserLane(
     return;
   }
   if (browserLaneRequired(env)) {
-    const missing = await unlaunchable();
+    const missing = await (unlaunchable ? unlaunchable() : unlaunchableEngines(env));
     if (missing.length > 0)
       throw new Error(
         `${name}: GitHub Actions cannot launch ${missing.join(" or ")}; install it (playwright install --with-deps --only-shell chromium webkit) rather than skipping the suite`,

@@ -13,7 +13,7 @@ path routing and generated files check out blob-filtered on a reused cmux-linux
 workspace too; one promisor blob fetch timed out there after 63 s
 (cmux#55016) and left the PR with no verdict. Every blob-filtered checkout in
 the workflow on a reused workspace retries the same way. A job only on fresh runners (a just-in-time
-`cmux-gcp-*-jit-*` VM, or GitHub-hosted ubuntu-24.04) reuses nothing: compile-status and its handoff
+`cmux-need-*` VM, or GitHub-hosted ubuntu-24.04) reuses nothing: compile-status and its handoff
 sparse-check out scripts/ci there (#69420) with no retry.
 """
 from pathlib import Path
@@ -28,7 +28,10 @@ WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 REUSED = "Clear stale git locks (self-hosted reused workspace)"
 CHECKOUT = "actions/checkout@"
 FAILED = "steps.checkout.outcome == 'failure'"
-FRESH = re.compile(r"cmux-gcp-[a-z-]+-jit-x64|ubuntu-24\.04")
+# The CI pool token helper (cmux#81195) is a sparse checkout of three scripts into its own directory, not the
+# workspace: it is no retried workspace checkout. tests/test_ci_infra_overlay_steps.py keeps the same set.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
+FRESH = re.compile(r"cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*|ubuntu-24\.04")
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
@@ -53,7 +56,8 @@ class CmuxNextCheckoutRetryTests(unittest.TestCase):
         self.assertIn("generated-files-linux", reused)
         for name, steps in reused.items():
             with self.subTest(job=name):
-                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))]
+                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))
+                             and (step.get("with") or {}).get("path") not in AUXILIARY_CHECKOUTS]
                 self.assertGreaterEqual(len(checkouts), 2, "one checkout and at least one retry")
                 first = steps[checkouts[0]]
                 self.assertEqual(first.get("id"), "checkout")
@@ -85,7 +89,7 @@ class CheckoutAttemptBoundTests(unittest.TestCase):
 
     def test_every_retried_checkout_is_bounded(self):
         seen = 0
-        for name in ("cmux-next.yml", "ci-macos.yml"):
+        for name in ("cmux-next.yml", "cmux-next-dev-landing.yml", "ci-macos.yml"):
             jobs = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())["jobs"]
             for job, body in jobs.items():
                 steps = body.get("steps", [])

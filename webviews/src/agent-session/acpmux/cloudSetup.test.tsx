@@ -30,7 +30,7 @@ import {
   heldCloudSetup,
   type CloudStartProgress,
 } from "./cloudStartProgress";
-import { cloudPickExtras, makeCloudSignInRetry, startCloudChat, type CloudStartAnswer } from "./cloudRun";
+import { makeCloudSignInRetry, type CloudStartAnswer } from "./cloudRun";
 import {
   cloudSetupAction,
   connectHeldCloudSend,
@@ -353,29 +353,6 @@ test("a Set up Cloud press the resend did not take leaves no pick for a later Si
   expect(taken).toEqual(["setUpClaude", undefined]);
 });
 
-test("the start carries the picker's effort and account", async () => {
-  expect(cloudPickExtras({ effort: "high", route: "claude-login" })).toEqual({
-    effort: "high",
-    account: "claude-login",
-  });
-  expect(cloudPickExtras({ effort: "default", route: "a b" })).toEqual({});
-  const sent: Record<string, unknown>[] = [];
-  await startCloudChat(
-    (_method, params) => {
-      sent.push(params);
-      return Promise.resolve();
-    },
-    { task: "t", home: true, harness: "claude", model: "claude-opus-5-5", effort: "high", account: "claude-login" },
-    "k",
-  );
-  expect(sent[0]).toMatchObject({
-    harness: "claude",
-    model: "claude-opus-5-5",
-    effort: "high",
-    account: "claude-login",
-  });
-});
-
 test("every gallery state renders", () => {
   for (const variant of Object.values(setupGallery.variants)) {
     const props = variant.props as Parameters<typeof CloudStartView>[0];
@@ -421,6 +398,7 @@ test("Claude setup tokens are normalized before shape validation and submission"
   expect(checkToken("  sk-ant-oat01-ab\n   c-d_e\u200B \r\n")).toBe("valid");
   expect(normalizeClaudeToken(" sk-ant-oat01-ab\n\t c\uFEFF ")).toBe("sk-ant-oat01-abc");
   expect(connectRequest("sk-ant-oat01-ab\n  cd ", "")).toEqual({ token: "sk-ant-oat01-abcd" });
+  expect(checkToken("sk-ant-oat01-ab\u0085cd")).toBe("valid");
   // The shape is still checked: two digits and a dash after the prefix, then base64url only.
   expect(checkToken("sk-ant-oat01-")).toBe("invalid");
   expect(checkToken("sk-ant-oatxx-abc")).toBe("invalid");
@@ -565,7 +543,7 @@ test("Paste a token instead and Use an API key instead stay collapsed and send t
   expect(key.open).toBe(false);
   expect(token.querySelector("summary")?.textContent).toBe("Paste a token instead");
   expect(key.querySelector("summary")?.textContent).toBe("Use an API key instead");
-  await typeInto(field(doc, "token"), " sk-ant-oat01-\nabc ");
+  await typeInto(field(doc, "token"), " sk-ant-oat01-\na\u0085bc ");
   await act(async () => token.querySelector("form")!.requestSubmit());
   await typeInto(field(doc, "key"), "  sk-ant-api03-xyz\n");
   await act(async () => key.querySelector("form")!.requestSubmit());

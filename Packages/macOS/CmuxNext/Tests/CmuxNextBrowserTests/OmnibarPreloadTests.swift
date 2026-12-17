@@ -99,7 +99,8 @@ struct OmnibarPreloadTests {
         #expect(ending?.learn == true)
         #expect(OmnibarPreloadRequest.ending([.ended(.commit(url))], input: enter, popupWasOpen: false)?.learn == false)
         #expect(OmnibarPreloadRequest.ending([.ended(.commit(url))], input: .pasteAndGo("example.com"), popupWasOpen: true)?.learn == false)
-        #expect(OmnibarPreloadRequest.ending([.ended(.open(url, .newBackgroundTab))], input: enter, popupWasOpen: true)?.learn == true)
+        #expect(OmnibarPreloadRequest.ending([.ended(.open(url, .newForegroundTab))], input: enter, popupWasOpen: true)?.learn == true)
+        #expect(OmnibarPreloadRequest.ending([.openedInBackground(url)], input: .key(.enter(.newBackgroundTab)), popupWasOpen: true)?.learn == true)
         // Escape is Chrome's OnRevert: every match counts as missed.
         let cancel = OmnibarPreloadRequest.ending([.ended(.cancel)], input: .key(.escape), popupWasOpen: false)
         #expect(cancel?.opened == nil)
@@ -161,5 +162,22 @@ struct OmnibarPreloadTests {
         bar.controller.setPreloader(second)
         #expect(first.log.last == "ended nil learn false")
         #expect(second.log.isEmpty)
+    }
+
+    /// Background-tab open learns once and keeps the edit open without
+    /// re-preloading on hover or recording a false miss on Escape.
+    @Test func backgroundOpenLearnsOnceWithoutDuplicatePreloadOrFalseMiss() throws {
+        let bar = AddressBarView()
+        let recorder = Recorder()
+        bar.controller.setPreloader(recorder)
+        bar.controller.send(.focusGained(.keyboard))
+        bar.controller.send(.dropped("swift.org"))
+        bar.controller.send(.suggestions(generation: bar.controller.state.generation, rows: [try row(.navigate, "https://swift.org/")]))
+        bar.controller.send(.key(.enter(.newBackgroundTab)))
+        bar.controller.send(.rowHover(row: 0, pointer: CGPoint(x: 1, y: 1)))
+        bar.controller.send(.rowHover(row: 0, pointer: CGPoint(x: 2, y: 2)))
+        bar.controller.send(.key(.escape))
+        bar.controller.send(.key(.escape))
+        #expect(recorder.log == ["preload swift.org 0:https://swift.org/", "ended https://swift.org/ learn true"])
     }
 }

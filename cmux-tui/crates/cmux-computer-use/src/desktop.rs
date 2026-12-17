@@ -132,6 +132,11 @@ pub struct RawFrame {
     pub origin: Point,
 }
 
+/// Maximum number of value characters retained by the macOS AX tree reader.
+/// Longer values append a display ellipsis. Until the observation protocol
+/// carries a separate completeness bit, the exact boundary is conservative.
+pub(crate) const MAX_AX_VALUE_CHARS: usize = 2000;
+
 /// One accessibility node. `id` is valid for the window's current tree
 /// generation; a stale id gives [`DesktopError::StaleElement`]. The engine
 /// gives agents small ids that stay the same across trees of a window
@@ -460,12 +465,50 @@ pub struct World {
     pub front_pid: Option<u32>,
 }
 
+/// Return newly opened and closed IDs, in the input order. Membership, not
+/// multiplicity, determines whether an ID is new or gone.
+pub(crate) fn window_id_delta<'a>(
+    before: &'a [String],
+    after: &'a [String],
+) -> (Vec<&'a str>, Vec<&'a str>) {
+    // Most actions leave the window list unchanged. In that case no sets,
+    // sorting or membership searches are needed.
+    if before == after {
+        return (Vec::new(), Vec::new());
+    }
+    if before.is_sorted() && after.is_sorted() {
+        return (missing_sorted(after, before), missing_sorted(before, after));
+    }
+    // Other desktop implementations may return IDs in arbitrary order.
+    // Preserve their original output ordering and duplicate semantics.
+    (missing_unordered(after, before), missing_unordered(before, after))
+}
+
+fn missing_sorted<'a>(ids: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let mut candidates = other.iter().map(String::as_str).peekable();
+    let mut missing = Vec::new();
+    for id in ids.iter().map(String::as_str) {
+        while candidates.peek().is_some_and(|candidate| *candidate < id) {
+            candidates.next();
+        }
+        if candidates.peek().is_none_or(|candidate| *candidate != id) {
+            missing.push(id);
+        }
+    }
+    missing
+}
+
+fn missing_unordered<'a>(ids: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let other: std::collections::HashSet<&str> = other.iter().map(String::as_str).collect();
+    ids.iter().map(String::as_str).filter(|id| !other.contains(*id)).collect()
+}
+
 impl World {
     /// What changed from `before` to `self`, in words (empty: nothing).
     pub fn changes_since(&self, before: &World) -> Vec<String> {
         let mut out = Vec::new();
-        let opened = self.windows.iter().filter(|w| !before.windows.contains(w)).count();
-        let closed = before.windows.iter().filter(|w| !self.windows.contains(w)).count();
+        let (opened, closed) = window_id_delta(&before.windows, &self.windows);
+        let (opened, closed) = (opened.len(), closed.len());
         if opened > 0 {
             out.push(format!("{opened} window(s) opened on screen"));
         }
@@ -788,3 +831,7 @@ pub trait HostServices: Send + Sync {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "desktop_tests.rs"]
+mod tests;

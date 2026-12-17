@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::distribution::{DISTRIBUTION_VERSION, NPM_BOOTSTRAP_VERSION};
+use crate::distribution::{distribution_version, npm_bootstrap_version};
 use anyhow::{Context, anyhow};
 use base64::Engine;
 use cmux_json::JsonSet as _;
@@ -60,6 +60,7 @@ mod acpmux_peer;
 mod daemon_lifecycle;
 mod enroll;
 mod exec_cp;
+mod mux_monitor;
 #[cfg(test)]
 mod remote_link_binding_tests;
 mod remote_link_mux;

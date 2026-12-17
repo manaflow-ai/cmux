@@ -1,3 +1,4 @@
+import Foundation
 import CmuxNextSettings
 import Testing
 @testable import CmuxNextAgentPane
@@ -92,6 +93,48 @@ struct AgentPageSourceCountsTests {
         #expect(object["cold"] == .number(1))
         #expect(object["cold_why"] == .object(["seeded": .number(1)]))
         #expect(object["refused_why"] == .object([:]))
+        #expect(object["empty_why"] == .object([:]))
+        #expect(object["unready_why"] == .object([:]))
+    }
+
+    /// An open that got no page says why: the bare counts could not tell a pool that was one open behind from one
+    /// that may make no page (memory pressure, a slow host), nor a page that still connects from a hot Mac.
+    @Test func anOpenThatGotNoPageCountsWhy() {
+        #expect(AgentPaneSpareGap.empty(pressured: true, held: true, webKitReady: false) == .memoryPressure)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: true, webKitReady: false) == .rendererRecycle)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: false, webKitReady: false) == .webKitSetup)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: false, webKitReady: true) == .notMadeYet)
+        func gap(handshake: Bool = true, painted: Bool = true, clientReady: Bool = true, lowPower: Bool = false,
+                 thermal: ProcessInfo.ThermalState = .nominal) -> AgentPaneSpareGap? {
+            AgentPaneSpareReadiness(handshake: handshake, painted: painted, clientReady: clientReady, lowPower: lowPower, thermal: thermal).gap
+        }
+        #expect(gap() == nil)
+        #expect(gap(handshake: false, painted: false, clientReady: false) == .noHandshake)
+        #expect(gap(painted: false, clientReady: false) == .notPainted)
+        #expect(gap(clientReady: false, lowPower: true) == .clientConnecting)
+        #expect(gap(lowPower: true, thermal: .critical) == .lowPower)
+        #expect(gap(thermal: .serious) == .thermal)
+        #expect(gap(thermal: .fair) == nil)
+    }
+
+    @Test @MainActor func theSparesOutcomeCountsItsGap() {
+        let sources = AgentPageSources()
+        AgentPaneSpareOutcome.empty.trace(gap: .memoryPressure, into: sources)
+        AgentPaneSpareOutcome.empty.trace(gap: .notMadeYet, into: sources)
+        AgentPaneSpareOutcome.empty.trace(gap: .notMadeYet, into: sources)
+        AgentPaneSpareOutcome.unready.trace(gap: .clientConnecting, into: sources)
+        AgentPaneSpareOutcome.unready.trace(into: sources)
+        // An adopted or refused open has no gap to count.
+        AgentPaneSpareOutcome.adopted.trace(gap: .thermal, into: sources)
+        #expect(sources.counts.spareEmpty == 3 && sources.counts.spareUnready == 2)
+        #expect(sources.counts.emptyWhy == ["memory_pressure": 1, "not_made_yet": 2])
+        #expect(sources.counts.unreadyWhy == ["client_connecting": 1])
+        guard case .object(let object) = sources.counts.json else {
+            Issue.record("the report is not an object")
+            return
+        }
+        #expect(object["empty_why"] == .object(["memory_pressure": .number(1), "not_made_yet": .number(2)]))
+        #expect(object["unready_why"] == .object(["client_connecting": .number(1)]))
     }
 
     /// The app's instance: the adoption decision, the spare's outcome and the retirer's kept page count into the

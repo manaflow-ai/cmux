@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures.
-// A row that cuts its text short opens to all of it (Leo, ask-486cb2cec3: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"), one test per row kind
+// A row that cuts its text short opens to all of it (Leo, ask-486cb2cec3: "why did you guys
+// ellipsis everything with no way to expand what was said to see"), one test per row kind
 // this fixes:
 // - a tool call's line (no shell): it opens when it has output, or when a long label itself is cut;
 //   a short label with no detail stays an inert row;
@@ -63,13 +63,21 @@ function installDom(): HTMLElement {
   Object.defineProperty(dom.window, "ResizeObserver", {
     value: class {
       callback: () => void;
+      targets = new Set<Element>();
       constructor(callback: () => void) {
         this.callback = callback;
       }
-      observe() {
+      observe(target: Element) {
+        this.targets.add(target);
         resizeCallbacks.add(this.callback);
       }
+      // outputViewport.ts shares one observer per window and unobserves a target its last watcher left.
+      unobserve(target: Element) {
+        this.targets.delete(target);
+        if (this.targets.size === 0) resizeCallbacks.delete(this.callback);
+      }
       disconnect() {
+        this.targets.clear();
         resizeCallbacks.delete(this.callback);
       }
     },

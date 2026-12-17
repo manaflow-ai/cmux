@@ -162,7 +162,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 
@@ -262,8 +264,9 @@ async fn quick_wait_ends_when_no_attempt_slot_is_free() {
     let fresh = hub.outbox.add(fresh).unwrap();
     resume(&hub, vec![fresh]);
     let asked = tokio::time::Instant::now();
-    let status =
+    let (status, settled) =
         outbox_status(&hub, "fresh", &json!({"waitMs": 500, "firstAttempt": true})).await.unwrap();
+    assert!(!settled);
     assert_eq!(asked.elapsed(), Duration::ZERO, "the quick wait ran: {status}");
     assert_eq!(status["status"], json!("queued"), "{status}");
 
@@ -271,6 +274,28 @@ async fn quick_wait_ends_when_no_attempt_slot_is_free() {
     let asked = tokio::time::Instant::now();
     let _ = outbox_status(&hub, "fresh", &json!({"waitMs": 500})).await.unwrap();
     assert_eq!(asked.elapsed(), Duration::from_millis(500));
+}
+
+/// A single status observation contains the receipt and the settled flag, while internal
+/// mesh receipts continue to require the mesh-authorized lookup.
+#[tokio::test]
+async fn outbox_status_observes_one_compact_receipt_and_hides_mesh_bookkeeping() {
+    let (hub, _) = setup(StubHub::default());
+    let mut d = super::retry_delay_tests::delivery(crate::store::now_ms(), false);
+    d.id = "status-snapshot".into();
+    d.state = State::Delivered;
+    d.accepted = Some(json!({"sessionId": "receiver", "relayDeliveryId": "mesh:receipt"}));
+    let expected = d.status();
+    hub.outbox.add(d).unwrap();
+
+    let (reply, settled) = outbox_status(&hub, "status-snapshot", &json!({})).await.unwrap();
+    assert!(settled);
+    assert_eq!(reply, expected);
+    assert!(reply.get("request").is_none());
+    assert!(reply.get("proof").is_none());
+
+    assert!(hub.outbox.record_team_receipt("receipt", "team", Some("sender")));
+    assert!(outbox_status(&hub, "mesh:receipt", &json!({})).await.is_err());
 }
 
 /// A stalled book makes every active attempt call block_in_place. With a small blocking
@@ -833,7 +858,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
     let script = dir.join("broker");
     let body = format!(
         "#!/bin/sh\nd={dir}\nif [ \"$1\" = sessions ]; then cat \"$d/listing.json\"; exit 0; fi\n\
-         n=$(ls \"$d\" | grep -c '^sent-')\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
+         n=$(ls \"$d\" | grep -c '^sent-')\n         printf \"%s\\n\" \"${{ACPMUX_SEND_CLASS-}}\" > \"$d/class-$n.txt\"\n{{ echo \"$2\"; cat; }} > \"$d/sent-$n.txt\"\n\
          echo '{{\"deliveryId\": \"lg-'$n'\"}}'\nexit {exit}\n",
         dir = dir.display()
     );
@@ -906,6 +931,27 @@ async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
     let sent = broker_sent(home.path());
     assert_eq!(sent.len(), 3, "each handed over once: {sent:?}");
     assert!(sent.iter().all(|s| s == "far-host/coord\nfrom a lane VM"), "{sent:?}");
+}
+
+/// A question that the hub does not know still reaches the target daemon through the broker
+/// with its class, so the target can wake locally instead of holding it as an FYI.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_question_class_is_preserved_when_the_broker_hands_over() {
+    let home = tempfile::tempdir().unwrap();
+    let relay = broker(home.path(), &["coord"], 0);
+    let mut script = vec![Answer::Fail(503, "mesh.unavailable")];
+    script.extend(vec![Answer::Fail(404, "mesh.unknown_recipient"); 4]);
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    hub.config.write().await.send_relay = Some(relay);
+    let mut params = request("far-host/coord", "prompt-question");
+    params["request"]["_meta"]["acpmux"]["class"] = json!("question");
+    let (answer, _, _) = timed_send(&hub, params).await;
+    let id = answer.unwrap()["deliveryId"].as_str().unwrap().to_owned();
+    let d = settled(&hub, &id, Duration::from_secs(1200)).await;
+    assert_eq!(d.state, State::Delivered, "{d:?}");
+    assert!(stub.held.lock().unwrap().is_empty(), "the hub did not take it");
+    assert_eq!(std::fs::read_to_string(home.path().join("class-0.txt")).unwrap(), "question\n");
 }
 
 /// A name the relay does not list either (a typo) waits out its attempts and fails as before:
