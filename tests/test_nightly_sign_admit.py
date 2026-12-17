@@ -513,6 +513,7 @@ class AdmitCase(unittest.TestCase):
             self.assertIsNone(policy.nightly_slot_reason(label), label)
         self.assertTrue(admit.TRUSTED_POOL_LABEL.fullmatch(policy.CLASSIC_NIGHTLY_MINI_VARIABLES["CI_CLASSIC_NIGHTLY_MINI"]))
         self.assertEqual(admit.RUNNER_NAME_LABEL.pattern, policy.RUNNER_NAME_LABEL.pattern)
+        self.assertTrue(admit.RUNNER_NAME_LABEL.fullmatch("cmux-runner-test-host-1-trusted-main"))
         # The signing Mac (vars.CI_NIGHTLY_SIGN_RUNNER) is named outside the policy module; pin it to its test's constant.
         sign = re.search(r'"(glaeda-trusted-next-signing)"', (ROOT / "tests/test_classic_nightly_one_mini.py").read_text())
         self.assertIsNotNone(sign)

@@ -57,6 +57,7 @@ ZERO_REST_PREPARE_PRODUCERS = (
     "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
     "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
     "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
+    "d59b80b5d5146328fe7b7f45681529e39c156206",  # + #85328 (restore pinned Go before setup-go, d9bd4e27b6de)
 )
 PREPARE_ONLY_TAG_SELECTOR = "b46ef6dfb19b8a02e7b416dbdacfa903e1483036"  # + #85342 (Prepare ONLY run-name)
 PREPARE_ONLY_PRODUCERS = (
@@ -97,6 +98,12 @@ SYNCED_PRODUCERS = {
     },
     '13683780ef08a5ef31401c602c97c69723236c03': {  # feat-cmux-next 08ca583d8150: Verify each reused cmux-tui slice against its producer before the release build (#85820)
         '.github/workflows/release.yml': '13683780ef08a5ef31401c602c97c69723236c03',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '1fa2cc3be7acb208a2474befcb57bd3ed15d7506': {  # feat-cmux-next ec088bca3ac2: ci(release): compile universal once, thin 3x, and sign+notarize in parallel (#85826)
+        '.github/workflows/release.yml': '1fa2cc3be7acb208a2474befcb57bd3ed15d7506',
         'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
@@ -322,6 +329,22 @@ def missing_assets(existing, wanted):
     return wanted.keys() - existing.keys()
 
 
+def retain_homebrew_receipt(env, receipt):
+    # Only this step's positive output authorizes upload, even if a stale
+    # destination cannot be removed or the runner cannot record the output.
+    target = Path(env["HOMEBREW_RECEIPT"])
+    try:
+        target.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / target.name
+            staged.write_text(json.dumps(receipt))
+            staged.replace(target)
+        with open(env["GITHUB_OUTPUT"], "a") as output:
+            print("homebrew_ready=true", file=output)
+    except OSError as exc:
+        print(f"::warning::Release published but Homebrew receipt unavailable: {exc}", file=sys.stderr)
+
+
 def run(env, c, client, write, read=get):
     dispatch(env, c)
     started, start = time.time(), time.monotonic()
@@ -394,6 +417,10 @@ def run(env, c, client, write, read=get):
                      finalize_seconds=finalized-staged, total_seconds=time.monotonic()-start,
                      verified_to_public_seconds=time.time()-ready)
         times["under_five_minutes"] = times["verified_to_public_seconds"] < 300
+        if env.get("HOMEBREW_RECEIPT"):
+            receipt = dict(mode="publish", run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
+                           id=rid, tag=c["tag"], source=c["source"], assets=assets)
+            retain_homebrew_receipt(env, receipt)
         return times
 
 
