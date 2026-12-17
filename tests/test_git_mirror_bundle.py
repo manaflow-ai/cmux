@@ -33,6 +33,8 @@ PROBE = DOC["jobs"]["probe"]
 PROBE_STEPS = {step.get("name"): step for step in PROBE["steps"]}
 JOB = DOC["jobs"]["bundle"]
 STEPS = {step.get("name"): step for step in JOB["steps"]}
+MAIN_BLOBS = JOB
+MAIN_BLOB_STEPS = STEPS
 TRIGGERS = DOC.get("on", DOC.get(True))  # YAML 1.1 reads a bare `on` key as True
 
 
@@ -45,6 +47,7 @@ def runs_on_text(job: dict, where: str) -> str:
 
 
 WRITER_ENVIRONMENT = {"name": "${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}"}
+MAIN_WRITER_ENVIRONMENT = WRITER_ENVIRONMENT
 
 
 class Contract(unittest.TestCase):
@@ -91,6 +94,23 @@ class Contract(unittest.TestCase):
         needs = JOB["needs"]
         self.assertEqual([needs] if isinstance(needs, str) else needs, ["probe"])
         self.assertTrue(runs_on_text(JOB, "bundle").endswith("'cmux-linux' }}"))
+
+    def test_main_push_republishes_the_current_tip_pack_with_main_credentials(self) -> None:
+        self.assertEqual(MAIN_BLOBS["permissions"], {"contents": "read"})
+        self.assertEqual(workflow_jobs.resolve(MAIN_BLOBS).environment, MAIN_WRITER_ENVIRONMENT)
+        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", MAIN_BLOBS["if"])
+        self.assertTrue(runs_on_text(MAIN_BLOBS, "bundle").endswith("'cmux-linux' }}"))
+        self.assertEqual(MAIN_BLOBS["timeout-minutes"], 30)
+
+        pack = MAIN_BLOB_STEPS["Fetch the mirrored branches"]["run"]
+        self.assertIn("+refs/heads/main:refs/heads/main", pack)
+        self.assertIn("refs/heads/main", pack)
+        self.assertIn("cmux-main-blobs.pack", pack)
+
+        publish = MAIN_BLOB_STEPS["Publish the raw bundles for guests"]["run"]
+        self.assertIn("cmux-main-blobs.pack", publish)
+        self.assertIn("CI_CACHE_R2_BUCKET", publish)
+        self.assertIn("CI_CACHE_R2_NAMESPACE", publish)
 
     def test_cheap_probe_is_separate_from_the_bundle_writer(self) -> None:
         # Frequent pushes require only a HEAD/read; the full 2.36 GB bundle
