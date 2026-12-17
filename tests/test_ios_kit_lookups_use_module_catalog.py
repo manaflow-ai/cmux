@@ -74,6 +74,10 @@ TERNARY = re.compile(r'(?:\bText|\bButton|\bLabel|\baction|navigationTitle|acces
 # A drawn row's VoiceOver labels picked from an English array (`label: ["Copy", "Share", "Retry"][index]`).
 ARRAY_LABELS = re.compile(r'\blabel: \["[A-Z][A-Za-z ]*"')
 TERNARY_EXEMPT = ("verbatim:", '"Codex" : "Claude"')
+# A search field's placeholder (`.searchable(text: $q, prompt: "Search")`): a LocalizedStringKey looked up in
+# Bundle.main, so the Workspaces search read "Search" on a German phone (2026-12-17). Pass a String looked up in
+# the module's catalog. Not checked in DEBUG-only files, labs and galleries.
+SEARCH_PROMPT = re.compile(r'(?<![A-Za-z0-9_])searchable\([^\n]*?\bprompt: "(?:[^"\\]|\\.)*"')
 
 
 def assigned_labels(text: str) -> list[str]:
@@ -103,6 +107,7 @@ def bare_lookups(text: str, lab: bool = False) -> list[str]:
         found += [match.group(0) for match in DIALOG.finditer(text)]
         found += [m.group(0) for m in ARRAY_LABELS.finditer(text)]
         if not lab:
+            found += [m.group(0) for m in SEARCH_PROMPT.finditer(text)]
             found += [m.group(0) for m in TERNARY.finditer(text) if not any(x in m.group(0) for x in TERNARY_EXEMPT)]
     return found
 
@@ -235,6 +240,11 @@ def test_patterns() -> None:
     assert bare_lookups('#if DEBUG\n.navigationTitle("Gallery")\n#endif') == []
     assert bare_lookups('// A gallery.\n#if DEBUG && os(iOS)\nSection("Connection") {') == []
     assert bare_lookups('#if os(iOS)\n.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
+    assert bare_lookups('searchable(text: $q, placement: .automatic, prompt: "Search")') != []
+    assert bare_lookups('isSearchable(text: $q, prompt: "Search")') == []
+    assert bare_lookups('.searchable(text: $q, placement: .automatic, prompt: "Search")') != []
+    assert bare_lookups('.searchable(text: $q, prompt: String(localized: "a", defaultValue: "Search", bundle: .module))') == []
+    assert bare_lookups('.searchable(text: $q, prompt: "Search chats")', lab=True) == []
 
 
 def main() -> int:

@@ -257,7 +257,7 @@ struct EventInspectorScreen: View {
                                        description: Text("This chat's records don't come from a Mac.", bundle: .module))
             }
         }
-        .searchable(text: $filter, prompt: "Filter")
+        .searchable(text: $filter, prompt: String(localized: "mobile.agentChat.events.filter", defaultValue: "Filter", bundle: .module))
         #if DEBUG
         // The list rig types the filter (verify/listperf/, `events-filter`).
         .onChange(of: DemoDirector.shared.serial) {

@@ -101,9 +101,9 @@ extension RootTab {
         switch self {
         case .chief: "Chief"
         case .workspaces: MobileNavigationText.workspacesTab
-        case .feed: "Feed"
+        case .feed: MobileNavigationText.feed
         case .settings: MobileNavigationText.settings
-        case .search: "Search"
+        case .search: MobileNavigationText.search
         }
     }
 

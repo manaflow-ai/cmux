@@ -2,13 +2,20 @@
 import SwiftUI
 import UIKit
 
+/// The list search's placeholder, from this module's catalog: a bare `prompt: "Search"` looks in the app's
+/// bundle, which has no catalog, so it read English on every phone.
+enum PullDownSearchText {
+    static var prompt: String { String(localized: "mobile.design.search.prompt", defaultValue: "Search", bundle: .module) }
+    static var catalogBundle: Bundle { .module }
+}
+
 public extension View {
     /// The app's list search (Home and Workspaces alike): the native
     /// navigation-bar drawer, tucked under the bar on launch so it appears on
     /// a pull-down (ChatGPT, Mail). One modifier so both tabs look and behave
     /// the same.
     func cmuxMobilePullDownSearch(text: Binding<String>) -> some View {
-        searchable(text: text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        searchable(text: text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: PullDownSearchText.prompt)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .background { PullDownSearch() }
@@ -18,7 +25,7 @@ public extension View {
     /// its tuck, active (the bar's Search tab opening the Workspaces list's search).
     func cmuxMobilePullDownSearch(text: Binding<String>, isPresented: Binding<Bool>) -> some View {
         searchable(text: text, isPresented: isPresented, placement: .navigationBarDrawer(displayMode: .automatic),
-                   prompt: "Search")
+                   prompt: PullDownSearchText.prompt)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .background { PullDownSearch() }
