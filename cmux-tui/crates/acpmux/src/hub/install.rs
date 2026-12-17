@@ -442,6 +442,7 @@ impl Hub {
             accepted_seq: tokio::sync::watch::channel(0).0,
             append_errors: 0.into(),
             last_progress: 0.into(),
+            last_progress_at: 0.into(),
             heard: 0.into(),
             prompt_heard: 0.into(),
             goal_watch: StdMutex::new(Default::default()),

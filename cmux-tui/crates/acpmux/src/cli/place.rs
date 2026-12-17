@@ -188,18 +188,7 @@ pub async fn refuse_reserved(client: &Client, host: &str, reserved_ok: bool) -> 
     bail!("{}", reserved_refusal(host, &why, next.as_deref()))
 }
 
-/// What `new --machine HOST` on a reserved HOST fails with (`refuse_reserved`): who holds it,
-/// until when, and the next host.
-pub fn reserved_refusal(host: &str, why: &str, next: Option<&str>) -> String {
-    let next = match next {
-        Some(next) => format!("the next host is {next} (`acpmux new --machine {next}`)"),
-        None => "no other host has room now (`acpmux machine pick` says why)".to_owned(),
-    };
-    format!(
-        "not started: {host} is {why}, so new work is not started there; {next}. \
-         Pass --reserved-ok only once the holder has said yes"
-    )
-}
+pub use crate::placement::reservation_ledger::reserved_refusal;
 
 /// The most machines one automatic `new` starts on before it gives up: the pick, then the next
 /// candidates after a refusal by the pick's own remote chain (`try_next`).

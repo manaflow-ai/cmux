@@ -1097,6 +1097,9 @@ mod ack;
 mod ls_rows;
 use ls_rows::ls_result;
 
+#[cfg(all(test, acpmux_tests_rest))]
+mod mcp_args_tests;
+
 // The proxy stands in front of the daemon on a unix socket.
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]

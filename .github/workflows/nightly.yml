@@ -3944,18 +3944,7 @@ jobs:
         id: scripts-pack
         if: &signer-pack-if env.SIGNER_PACK != 'skip'
         shell: bash
-        run: |
-          # Why: 2026-12-14-signer-license-facts.md
-          set -euo pipefail
-          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "::error title=Signer scripts::checkout is $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-          ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1 || bash scripts/ci/init-submodule.sh ghostty-next
-          d="$RUNNER_TEMP/signer-kit" && rm -rf "$d" && mkdir -p "$d/.signer" && t="$d/scripts-ci.tar"
-          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
-          GIT_NO_LAZY_FETCH=1 git archive -o "$t" HEAD LICENSE cmux-tui/build-support/notices scripts \
-            ':(exclude)scripts/measure' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' ':(exclude)scripts/gallery-matrix' \
-            ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys' ':(exclude)scripts/**/tests' ':(exclude)scripts/**/test_*'
-          tar -rf "$t" -C "$d" .signer/license-source-facts.env
-          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: bash .github/scripts/nightly/signer-scripts-pack.sh
       - &signer-scripts-upload
         name: Upload the signer's scripts
         if: *signer-pack-if
@@ -6969,7 +6958,12 @@ jobs:
           compression-level: 0
           retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
-        if: ${{ !env.LEFT_SLOT }}
+        # A newer feed under the publish lease retires this push. Keep equal builds and recovery artifacts.
+        if: >-
+          !env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
+          github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && steps.source.outputs.source == 'own' &&
+          steps.recheck.outputs.superseded == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true')
         id: one-up-variant
         continue-on-error: true
         env: *artifact-upload-concurrency
@@ -6985,7 +6979,12 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
-        if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
+        if: >-
+          !cancelled() && steps.one-up-variant.outcome == 'failure' &&
+          (!env.LEFT_SLOT && !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
+          github.run_attempt == '1' && needs.decide.outputs.track == 'nightly-next' &&
+          needs.decide.outputs.should_publish == 'true' && steps.source.outputs.source == 'own' &&
+          steps.recheck.outputs.superseded == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true'))
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *one-up-variant
@@ -7097,7 +7096,6 @@ jobs:
       deployment: false
     runs-on: ${{ 'cmux-need-secret-nightly' }}
     timeout-minutes: 15
-    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -7108,7 +7106,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 60
           filter: blob:none
-          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
@@ -7124,6 +7122,7 @@ jobs:
           SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          PUBLISH_LIVE_FEED: true
         run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: jobs/signer-shadow-compare.md

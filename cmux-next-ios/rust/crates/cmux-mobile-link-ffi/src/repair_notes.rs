@@ -20,7 +20,10 @@ pub struct RepairLine {
     pub turned: bool,
     pub on: bool,
     /// What turned it on: `resent` (segments sent again), `lost` or `gap` (datagrams missing on
-    /// the way in); `clean` when it turned off.
+    /// the way in); `clean` when it turned off. After it, in the same words the Mac's host
+    /// logs: the resends taken back, and the delay window, bytes on the wire and segments
+    /// waiting of the connection that waits most (`sending taken_back=0 window=4800 ...`).
+    /// They ride in this field so the record keeps its shape.
     pub why: String,
     pub resent: u64,
     pub lost: u64,
@@ -37,7 +40,10 @@ impl From<cmux_mobile_link::RepairNote> for RepairLine {
         Self {
             turned: note.turned,
             on: note.on,
-            why: note.why.to_owned(),
+            why: format!(
+                "{} taken_back={} window={} flight={} queued={}",
+                note.why, note.taken_back, note.window, note.flight, note.queued
+            ),
             resent: note.resent,
             lost: note.lost,
             gaps: note.gaps,
