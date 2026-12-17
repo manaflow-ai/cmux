@@ -33,7 +33,7 @@ pub(super) use run::{
     safe_to_resend,
 };
 
-mod agent_claim;
+pub(super) mod agent_claim;
 mod agent_open;
 mod batch;
 pub(super) mod call;

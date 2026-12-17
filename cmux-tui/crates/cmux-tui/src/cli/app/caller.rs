@@ -43,6 +43,23 @@ pub(in crate::cli) fn caller_from(env: impl Fn(&str) -> Option<String>) -> Optio
     set("CMUX_TUI_TERMINAL_ID").map(|terminal| json!({ "terminal_id": terminal }))
 }
 
+/// Caller from `env`, plus `agent` when the process runs under an agent
+/// (`agent_claim`): even a process with no cmux terminal or session env
+/// (`CMUX_TUI_TERMINAL_ID`, `CMUX_AGENT_SESSION`) still identifies itself as
+/// an agent (`{"agent": "claude"}`) so `browser.agents.openSignedOut` covers it.
+pub(in crate::cli) fn caller_with_agent(env: impl Fn(&str) -> Option<String>) -> Option<Value> {
+    let agent = super::agent_claim::agent_claim(&env);
+    match (caller_from(&env), agent) {
+        (Some(mut caller), Some(agent)) => {
+            caller.set("agent", json!(agent));
+            Some(caller)
+        }
+        (Some(caller), None) => Some(caller),
+        (None, Some(agent)) => Some(json!({ "agent": agent })),
+        (None, None) => None,
+    }
+}
+
 /// Adds a caller to [`CALLER_METHODS`] params lacking one (bool: added), with
 /// the agent this process runs under (`caller.agent`, `agent_claim`);
 /// `browser.open_split` gets only an agent one. `caller: null` means none
@@ -57,14 +74,9 @@ pub(super) fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
     if !takes_caller(method) {
         return (params, false);
     }
-    let Some(mut caller) = caller_from(|key| std::env::var(key).ok()) else {
+    let Some(caller) = caller_with_agent(|key| std::env::var(key).ok()) else {
         return (params, false);
     };
-    // The agent this process runs under (`CLAUDECODE`, ...): an agent's link, tab or page call
-    // stays out of the person's signed-in profiles under `browser.agents.openSignedOut`.
-    if let Some(agent) = super::agent_claim::agent_claim(|key| std::env::var(key).ok()) {
-        caller.set("agent", json!(agent));
-    }
     if method == "browser.open_split"
         && caller.get("agent_session").is_none()
         && caller.get("agent").is_none()
@@ -79,4 +91,27 @@ pub(super) fn with_caller(method: &str, mut params: Value) -> (Value, bool) {
         added = true;
     }
     (params, added)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::caller_with_agent;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |key| pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| (*v).to_owned())
+    }
+
+    /// An agent running outside a cmux terminal (no CMUX_TUI_TERMINAL_ID or
+    /// CMUX_AGENT_SESSION) still sends `caller.agent`.
+    #[test]
+    fn agent_without_cmux_location_still_claims_agent() {
+        assert_eq!(caller_with_agent(env(&[("CLAUDECODE", "1")])), Some(json!({"agent": "claude"})));
+        assert_eq!(
+            caller_with_agent(env(&[("CMUX_TUI_TERMINAL_ID", "t1"), ("CLAUDECODE", "1")])),
+            Some(json!({"terminal_id": "t1", "agent": "claude"}))
+        );
+        assert_eq!(caller_with_agent(env(&[])), None);
+    }
 }

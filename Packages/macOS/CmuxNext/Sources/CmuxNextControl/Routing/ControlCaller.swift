@@ -27,11 +27,16 @@ struct ControlCaller: Sendable, Equatable {
     /// request as an agent's (``BrowserAgentSignedOut``, `browser.agents.openSignedOut`).
     var agent: String?
 
-    init(agentSession: String? = nil, terminalID: String? = nil, homeChat: Bool = false, workspaceKey: String? = nil) {
+    /// Whether this caller names a place in the topology (`agent_session`, `terminal_id`, or `home_chat`);
+    /// false for an agent-only claim (`caller: {agent}`), which identifies an agent without placing its tab.
+    var hasLocation: Bool { agentSession != nil || terminalID != nil || homeChat }
+
+    init(agentSession: String? = nil, terminalID: String? = nil, homeChat: Bool = false, workspaceKey: String? = nil, agent: String? = nil) {
         self.agentSession = agentSession
         self.terminalID = terminalID
         self.homeChat = homeChat
         self.workspaceKey = workspaceKey
+        self.agent = agent
     }
 
     /// The request's `caller`, nil when it names none. A malformed one is
@@ -59,8 +64,8 @@ struct ControlCaller: Sendable, Equatable {
             }
             homeChat = on
         }
-        guard agentSession != nil || terminalID != nil || homeChat else {
-            throw ControlError.invalidParams("caller must name agent_session, terminal_id, or home_chat")
+        guard hasLocation || agent != nil else {
+            throw ControlError.invalidParams("caller must name agent_session, terminal_id, home_chat, or agent")
         }
     }
 }
@@ -228,7 +233,7 @@ struct ControlCallerLocation: Sendable, Equatable {
     /// it, ``BrowserCallerTarget``) for `params`' caller, when the topology
     /// shows it (`snapshot.get`, `system.identify`).
     static func annotate(_ members: inout [String: JSONValue], params: [String: JSONValue], topology: ControlTopology) throws {
-        guard let caller = try ControlCaller(params) else { return }
+        guard let caller = try ControlCaller(params), caller.hasLocation else { return }
         guard let location = resolve(caller, in: topology) else {
             members["caller"] = ["is_caller": true, "agent_session": .optional(caller.agentSession),
                                  "terminal_id": .optional(caller.terminalID), "found": false]

@@ -69,7 +69,7 @@ extension BrowserPageService {
                 // tabs elsewhere (#74419). A Chief (no agent caller) releases everywhere, as before.
                 // One the app no longer places releases nothing: its leases lapse on their own.
                 var scope: Set<String>?
-                if let caller = try ControlCaller(call.request.params), !caller.homeChat {
+                if let caller = try ControlCaller(call.request.params), caller.hasLocation, !caller.homeChat {
                     scope = ControlCallerLocation.resolve(caller, in: call.snapshot.topology)
                         .map { Set(BrowserRightColumn.resolve(near: $0).workspaceBrowserTabs.map(\.id)) } ?? []
                 }
@@ -104,12 +104,21 @@ extension BrowserPageService {
                 if let holder = await leases.acquire(own, for: agent) { throw held(holder, own) }
                 return answer(own, created: false, navigated: false)
             }
-            // A tab it already drives stays its own, even once another tab is shown.
-            if url == nil, let kept = await leases.heldTab(of: agent, among: candidates.map(\.id)) {
+            let standing = BrowserAgentSignedOut(call)
+            // A tab it already drives stays its own, even once another tab is shown (only Agents-profile tabs
+            // while `browser.agents.openSignedOut` is on).
+            let heldPool = standing != nil ? Array(usable) : candidates.map(\.id)
+            if url == nil, let kept = await leases.heldTab(of: agent, among: heldPool) {
                 _ = await leases.acquire(kept, for: agent)
                 return answer(kept, created: false, navigated: false)
             }
             if url == nil, column.pane != nil, let shown = column.shownBrowserTab {
+                if let standing, !Self.isAgentProfile(shown.browserProfileID) {
+                    let verb = Self.optionalString(call, "verb")
+                    if take || verb.map({ !BrowserAgentSignedOut.tabOnlyPageMethods.contains($0) }) ?? true {
+                        try standing.check(profile: shown.browserProfileID, tab: shown.id)
+                    }
+                }
                 if take {
                     if let holder = await leases.acquire(shown.id, for: agent) { throw held(holder, shown.id) }
                     return answer(shown.id, created: false, navigated: false)
@@ -139,7 +148,7 @@ extension BrowserPageService {
     /// Chief's (the Home chat, or no caller) is the column right of the Home chat. An agent the topology
     /// does not show is refused, never given Home's column (#74419).
     static func rightColumn(_ params: [String: JSONValue], in topology: ControlTopology) throws -> BrowserRightColumn {
-        if let caller = try ControlCaller(params), !caller.homeChat {
+        if let caller = try ControlCaller(params), caller.hasLocation, !caller.homeChat {
             guard let location = ControlCallerLocation.resolve(caller, in: topology) else { throw BrowserCallerTarget.missingCaller(caller) }
             return BrowserRightColumn.resolve(near: location)
         }

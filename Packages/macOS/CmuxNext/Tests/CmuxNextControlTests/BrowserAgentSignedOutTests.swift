@@ -184,4 +184,47 @@ import Testing
         #expect(untargeted.failure?.code == "agent_signed_out", "the focused tab is the person's")
         #expect(executor.all.count == 1)
     }
+
+    /// An agent-only caller (`caller: {agent}`, with no terminal or session — e.g. from tmux or a
+    /// cross-session `cmux tab create browser --session X`) still opens signed out and never triggers
+    /// `caller_unavailable` on placement.
+    @Test func anAgentOnlyCallerOpensSignedOutAndStillResolvesTabs() async throws {
+        let (router, executor) = install()
+        let agentOnly: JSONValue = ["agent": "claude"]
+        _ = try await call(router, "action.run", openBrowser(agentOnly)).get()
+        #expect(profile(executor) == .string("agent"))
+        _ = try await call(router, "browser.open_split", ["url": "https://mail.google.com/", "caller": agentOnly]).get()
+        #expect(profile(executor) == .string("agent"))
+        let refused = await call(router, "browser.page.eval", ["tab": .string(Self.personTab), "caller": agentOnly, "script": "1"])
+        #expect(refused.failure?.code == "agent_signed_out")
+        _ = try await call(router, "browser.page.eval", ["tab": .string(Self.agentTab), "caller": agentOnly, "script": "1"]).get()
+    }
+
+    /// `browser.page.right` never lets an agent take or read the page of a person's signed-in tab in the
+    /// right column; tab-only state reads remain allowed.
+    @Test func browserPageRightStaysOutOfThePersonsProfile() async throws {
+        let (router, _) = install()
+        router.snapshots.publish { snapshot in
+            var claude = ControlTabInfo(id: "tab-claude", surface: "12", kind: "terminal", title: "claude", terminalID: "term-claude")
+            claude.agent = "claude"
+            var person = ControlTabInfo(id: Self.personTab, surface: "13", kind: "browser", title: "Gmail", url: "https://mail.google.com/")
+            person.browserProfileID = "default"
+            var left = ControlPaneInfo(id: "pane-left", handle: "5", selectedTabID: "tab-claude", tabs: [claude])
+            left.column = 0
+            var right = ControlPaneInfo(id: "pane-right", handle: "6", selectedTabID: Self.personTab, tabs: [person])
+            right.column = 1
+            snapshot.topology.workspaces = [ControlWorkspaceInfo(id: "ws-1", handle: "1", name: "Main",
+                                                                 screens: [ControlScreenInfo(id: "screen-1", handle: "2", panes: [left, right])])]
+            snapshot.topology.windows = [ControlWindowInfo(id: "win-1", workspaceID: "ws-1", isKey: true, isVisible: true, focusedPaneID: "pane-left")]
+            snapshot.topology.focus = ControlFocus(windowID: "win-1", workspaceID: "ws-1", paneID: "pane-left", tabID: "tab-claude")
+        }
+        let caller: JSONValue = ["terminal_id": "term-claude", "agent": "claude"]
+        let take = await call(router, "browser.page.right", ["caller": caller, "agent": "claude", "take": true])
+        #expect(take.failure?.code == "agent_signed_out")
+        let snap = await call(router, "browser.page.right", ["caller": caller, "agent": "claude", "verb": "browser.page.snapshot"])
+        #expect(snap.failure?.code == "agent_signed_out")
+        let state = try await call(router, "browser.page.right", ["caller": caller, "agent": "claude", "verb": "browser.page.state"]).get()
+        #expect(state["tab"] == .string(Self.personTab))
+        #expect(state["shared"] == .bool(true))
+    }
 }

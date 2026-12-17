@@ -45,10 +45,11 @@ struct BrowserCallerTarget: Sendable, Equatable {
     static func callerLocation(params: [String: JSONValue], in topology: ControlTopology) throws -> ControlCallerLocation? {
         guard let caller = try ControlCaller(params) else {
             if let provided = params["caller"], !provided.isNull {
-                throw ControlError.invalidParams("caller must name agent_session, terminal_id, or home_chat")
+                throw ControlError.invalidParams("caller must name agent_session, terminal_id, home_chat, or agent")
             }
             return nil
         }
+        guard caller.hasLocation else { return nil }
         guard let location = ControlCallerLocation.resolve(caller, in: topology) else {
             throw missingCaller(caller)
         }
