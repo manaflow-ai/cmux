@@ -149,15 +149,16 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         guard approvals != nil else { return }
         let read = RemoteLayerCode.file(path)
         if case .success(let code) = read, ownCode.isThisApp(code) { throw Failure.thisApp(path) }
-        _ = try admit(read, once: once)
+        _ = try admit(read, once: once, launched: true)
     }
 
     /// Nil when `read` is cmux's own code or code the person added; a new build of a helper they built on this Mac
-    /// and added, which runs in Preview: that build. Throws for any other code. Off the main thread.
-    func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, once: RemoteLayerHelperSigner? = nil) throws
-        -> RemoteLayerHelperSigner? {
+    /// and added, which runs in Preview: that build. Throws for any other code. `launched`: cmux starts this code
+    /// itself (``RemoteLayerOwnCode/owns(_:launched:)``). Off the main thread.
+    func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, once: RemoteLayerHelperSigner? = nil,
+               launched: Bool = false) throws -> RemoteLayerHelperSigner? {
         guard let approvals else { return nil }
-        if case .success(let code) = read, ownCode.owns(code) { return nil }
+        if case .success(let code) = read, ownCode.owns(code, launched: launched) { return nil }
         return try Self.admit(read, approvals: approvals, once: once)
     }
 
@@ -230,7 +231,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             // pass the socket on and exec the added helper's in its place before this check.
             var preview: RemoteLayerHelperSigner?
             do {
-                if approvals != nil { preview = try admit(RemoteLayerCode.process(pid), once: once) }
+                if approvals != nil { preview = try admit(RemoteLayerCode.process(pid), once: once, launched: true) }
             } catch {
                 Darwin.kill(pid, SIGKILL)
                 watchExit(of: pid) { _ in }

@@ -10,7 +10,8 @@ import CmuxRemoteLayerKit
 /// `CMUX_NEXT_SOCKET_PATH`) and `CMUX_NEXT_NO_ACTIVATE=1`; beside a running copy of the same app, also
 /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`, or it hands off to that copy and exits (`SingleInstanceGuard`); that copy also
 /// shares the first one's terminal daemon (``BuildIdentity/appSession`` is the build's). Its code signature is cmux's
-/// own, so the cmux that attaches it shows it without the approval card (``RemoteLayerOwnCode``).
+/// own, so the cmux that attaches it shows it without the approval card when it runs with the hardened runtime; a DEV
+/// build's gets the card, as any code reached running does (``RemoteLayerOwnCode``).
 ///
 /// Whoever connects sees all of this cmux and drives it as the person would, so only this app may: the socket takes a
 /// process whose running code is this app's, by its signature and whole (``admits(_:ownCode:)``), and closes any other,

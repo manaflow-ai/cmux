@@ -395,8 +395,13 @@ any of them add itself.
   or a helper inside it), and that bundle's files are all as its signature seals them, resources and nested code
   included. A copy at any other path is code like any other, and the card asks. macOS keeps other apps from changing
   an app it has run (App Management), or linking its files elsewhere; a program allowed to change that bundle could
-  change cmux itself, which no check inside cmux stops. A DEV build runs without the hardened runtime, so
-  `DYLD_INSERT_LIBRARIES` reaches it with every file intact: neither check is made.
+  change cmux itself, which no check inside cmux stops.
+- **Own code without the hardened runtime is cmux's own only when cmux starts it.** A DEV build runs without the
+  hardened runtime, so `DYLD_INSERT_LIBRARIES` reaches it with every file intact, and neither check above says what
+  runs in a process that already runs. cmux counts such code as its own only when cmux itself starts it from inside
+  the bundle cmux runs from (the DEV sample): cmux picks the file and gives it an environment of its own, with no
+  `DYLD_*` in it. One reached by its socket (another DEV cmux, `--remote-layer-listen`), or a copy at another path, is
+  code like any other: the card asks the person to add it, and, its code not being sealed, asks again at each start.
 
 ## Isolation and safety
 
@@ -511,7 +516,8 @@ views. Don't create an `NSApplication` subclass of your own.
 An app that already has its own `NSApplication` keeps it (its views then draw as in an inactive app) and calls
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
 main window's content into a helper listening at `PATH` and leaves the screen, and another cmux of the same app shows
-it with `cmux helper open --socket PATH`. Its code signature is cmux's own, so it needs no adding; and its socket takes
+it with `cmux helper open --socket PATH`. Its code signature is cmux's own, so a build with the hardened runtime
+needs no adding (a DEV build's gets the approval card, as any helper reached by its socket does); and its socket takes
 only that app's code (see [Isolation and safety](#isolation-and-safety)): another channel or DEV tag cannot show it. Give
 it its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`) and
 `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a second copy without it hands off to the
