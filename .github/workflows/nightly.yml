@@ -5646,11 +5646,7 @@ jobs:
           SOURCE_RUN: *same-run-id-5
           CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
           VARIANT_ARTIFACT_NAME: &variant-name cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
-        run: |
-          if DELTA_INPUT_DIR="$RUNNER_TEMP/nightly-delta/input" bash .publish-tooling/scripts/nightly/deltas-variant-from-feed.sh; then
-            exit 0
-          fi
-          python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "$VARIANT_ARTIFACT_NAME" --run-id "$SOURCE_RUN" --out "$RUNNER_TEMP/nightly-delta/input" --connections 16
+        run: bash -e .publish-tooling/scripts/nightly/deltas-download-variant.sh
       - name: Wait for API budget before the variant download action
         if: &same-if-72 steps.variant-parallel.outcome != 'success'
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --reserve 100

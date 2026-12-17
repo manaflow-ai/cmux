@@ -7,12 +7,16 @@ import http.server
 import os
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nightly_workflow_text import nightly_text  # noqa: E402  (moved step scripts back inline)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/nightly/deltas-variant-from-feed.sh"
@@ -96,7 +100,7 @@ class DeltasVariantFromFeedTests(unittest.TestCase):
             self.assertFalse((out / "appcast-arm64.xml").exists())
 
     def test_build_nightly_deltas_tries_feed_first_and_fixes_rc_variant_artifact_name(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = yaml.safe_load(nightly_text())["jobs"]
         steps = jobs["build-nightly-deltas"]["steps"]
         parallel = next(s for s in steps if s.get("id") == "variant-parallel")
         fallback = next(s for s in steps if s.get("name") == "Download published variant")
