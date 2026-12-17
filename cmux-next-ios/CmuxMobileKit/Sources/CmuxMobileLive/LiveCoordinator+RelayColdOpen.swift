@@ -1,6 +1,8 @@
 #if os(iOS)
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
+import CmuxMobileFeed
+import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
 import Foundation
