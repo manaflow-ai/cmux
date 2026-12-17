@@ -4,6 +4,7 @@
 
 use cmux_rd_core::resolution::{LadderConfig, MIN_BITS_PER_PIXEL};
 use cmux_rd_engine::{EncodeProfile, EngineConfig, IdrReason, MediaEngine};
+use cmux_rd_proto::{DatagramHeader, DatagramKind, Feedback};
 
 fn engine(start_bps: u64, ladder: bool) -> MediaEngine {
     MediaEngine::new(
@@ -86,6 +87,21 @@ fn ultra_skips_an_encoder_drop_without_resizing_or_forcing_an_idr() {
         )
         .expect("first encode");
     assert!(!first_out.datagrams.is_empty());
+
+    let mut ack = DatagramHeader {
+        flags: 0,
+        kind: DatagramKind::Feedback,
+        stream: 0,
+        frame: 0,
+        index: 0,
+        count: 0,
+        fec_count: 0,
+        transport_seq: 0,
+    }
+    .encode()
+    .to_vec();
+    ack.extend_from_slice(&Feedback { acked_frame: first.frame, ..Feedback::default() }.encode());
+    e.on_datagram(&ack, true, 20_000);
 
     let damage = e
         .damage(0, cmux_rd_core::flow::Rect { x: 1, y: 1, width: 10, height: 10 }, 20_000)
