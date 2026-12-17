@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50171651231",
+  "recorded_at": "2026-12-17T22:55:10Z",
+  "reason": "cmux-tui 4508f88b399d changes the image's cmux-tui (pinned 5ddc0865a27c)",
+  "dry_run": false,
+  "cmux_tui": "4508f88b399da6762b40675d3cdc7d36100d1b92",
+  "fixes": [
+    {
+      "sha": "a179f5d0c0f847fd6a74747e890d720666be1276",
+      "mergedAt": "2026-12-17T21:47:52Z",
+      "subject": "refactor(acpmux): account logins, reserved_refusal and mcp_args sink to base (RFD 0280, base->hub -4, base->cli -4) (#86222)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T22:55:10Z",
+    "snapshot_id": "sh-48001127f9394b318f33f32de8cfb61c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50171651231): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0a25593a9ac4c96ea835d623cc54145bde2efea7",
+    "image": "cloud-native-auto-4508f88b-50171651231-1",
+    "revision": "ci-50171651231-1",
+    "at": "2026-12-17T22:55:10Z"
+  },
+  "rolled_back": false
+}
