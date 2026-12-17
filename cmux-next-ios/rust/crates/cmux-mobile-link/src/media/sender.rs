@@ -1061,6 +1061,40 @@ mod budget_tests {
         assert!(core.take_keyframe(500_000));
     }
 
+    /// A keyframe that costs more than a second of the target (190 KB at
+    /// 1 Mbit/s: pair check M4 on B8, run 6) is taken, as any keyframe is when
+    /// the lane is not in debt. The frame right behind it (hostd acks a frame
+    /// as it hands it over, before the lane's state says what it cost) was
+    /// then refused for the keyframe's debt, and a refusal can only be
+    /// answered with the next keyframe: every frame became one. The frames
+    /// behind a keyframe are judged by what they add themselves.
+    #[test]
+    fn the_frame_behind_a_large_keyframe_is_not_refused_for_the_keyframes_debt() {
+        let mut core = SenderCore::new(SenderConfig::default(), 1);
+        let target = core.state().target_bps;
+        assert!(frame(&mut core, true, 60_000, 0) > 0, "the first keyframe is free");
+        // Two seconds on, with the budget's bank full, the phone asks again.
+        let pli: RtcpPackets = vec![Box::new(PictureLossIndication { sender_ssrc: 0, media_ssrc: 1 })];
+        assert!(core.on_rtcp(&pli, 2_000_000).keyframe);
+        assert!(frame(&mut core, true, 190_000, 2_010_000) > 0);
+        assert!(core.state().congested, "in debt: the source is told to skip frames");
+        frame(&mut core, false, 2_000, 2_027_000);
+        assert_eq!(core.state().frames_refused, 0, "the frame behind the keyframe goes");
+        assert!(!core.take_keyframe(4_500_000), "and no further keyframe is asked for");
+        // What the frames behind it add is still bounded: a second of the target.
+        let mut now = 4_500_000;
+        assert!(frame(&mut core, true, 190_000, now) > 0);
+        let (mut added, mut refused) = (0u64, false);
+        while !refused {
+            now += 1_000;
+            frame(&mut core, false, 10_000, now);
+            refused = core.state().frames_refused > 0;
+            added += 10_000;
+            assert!(added <= target / 8 + 30_000, "{added} bytes behind a keyframe at {target} bit/s");
+        }
+        assert!(added >= target / 8 - 30_000, "refused after {added} bytes");
+    }
+
     fn twcc(p: &Packet) -> u16 {
         let ext = p.header.get_extension(crate::media::DEFAULT_TWCC_EXT_ID).unwrap();
         u16::from_be_bytes([ext[0], ext[1]])

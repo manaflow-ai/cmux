@@ -437,6 +437,63 @@ mod tests {
         assert!(recovery.force_idr);
     }
 
+    /// A lane that stays congested (in debt after a keyframe that costs it
+    /// more than a second of its target, pair check M4 on B8, run 6): the
+    /// held ack is flow control, not loss. The host cannot tell: its tail
+    /// probe resends the unacked frame three times and then, a second after
+    /// the frame, answers with a keyframe, the largest frame there is, on a
+    /// lane that is waiting to pay for the last one. The bridge lets the
+    /// ack go before that: the host's gate still holds most of the time, and
+    /// what it encodes next is the page's coalesced damage, not a keyframe.
+    #[test]
+    fn a_held_ack_never_makes_the_host_force_a_keyframe() {
+        let mut engine = MediaEngine::new(EngineConfig::page(804, 1444, 60, 1332), 0);
+        let mut bridge = TrackBridge::new();
+        // The engine's first frame is an IDR anyway.
+        bridge.recovery = false;
+        let full = Rect { x: 0, y: 0, width: 804, height: 1444 };
+        let mut now = 0u64;
+        let mut request = engine.start(now);
+        let (mut frames, mut idrs) = (0u32, 0u32);
+        // 4 s of a page that changes all the time under a lane that is congested
+        // from its first frame on.
+        while now < 4_000_000 {
+            now += 8_333;
+            if let Some(req) = request.take() {
+                frames += 1;
+                idrs += u32::from(req.force_idr);
+                let mut au = vec![0, 0, 0, 1, if req.force_idr { 0x65 } else { 0x41 }];
+                au.resize(2_000, 0x5a);
+                let encoded =
+                    Encoded { access_unit: au, idr: req.force_idr, t_capture_us: now, ltr_token: None };
+                let out = engine.encoded(&req, Some(encoded), now).unwrap();
+                for d in &out.datagrams {
+                    let (header, payload) = DatagramHeader::decode(d).unwrap();
+                    bridge.on_datagram(&header, payload, d.len(), 1_000_000, now);
+                }
+                request = out.encode;
+            }
+            let mut deframer = cmux_rd_proto::StreamDeframer::default();
+            deframer.extend(&bridge.feedback(true, now));
+            while let Ok(Some((_, d))) = deframer.next_frame() {
+                request = request.or(engine.on_datagram(&d, true, now).encode);
+            }
+            let out = engine.tick(true, now);
+            for d in &out.datagrams {
+                let (header, payload) = DatagramHeader::decode(d).unwrap();
+                if TrackBridge::takes(&header) {
+                    bridge.on_datagram(&header, payload, d.len(), 1_000_000, now);
+                }
+            }
+            request = request.or(out.encode);
+            request = request.or(engine.damage(0, full, now));
+            request = request.or(engine.poll(now));
+        }
+        assert_eq!(idrs, 1, "the host forced {} keyframes on a held ack", idrs - 1);
+        // The gate holds: a few frames in 4 s, not 240.
+        assert!((2..=12).contains(&frames), "the host encoded {frames} frames in 4 s");
+    }
+
     /// A tab takes the lane back right after it lost it: the host's newest
     /// frame went to the phone on the channel (the bridge now answers for
     /// the main stream, so the phone's ack of it never reaches the host),
