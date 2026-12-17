@@ -7,8 +7,8 @@ import CmuxNextSidebar
 /// New workspace groups and their name editors in one window (cx-rcby):
 /// New Group never stacks a second group on workspaces that already are
 /// one, and a group made with no member lives only while its editor is
-/// open. A namespace beside SidebarBridge (the bridge type is at the
-/// god-file limit).
+/// open, unless the person names it or picks Keep Group. A namespace
+/// beside SidebarBridge (the bridge type is at the god-file limit).
 @MainActor
 struct SidebarGroupFlow {
     let bridge: SidebarBridge
@@ -16,7 +16,7 @@ struct SidebarGroupFlow {
     private var editor: PersonalGroupEditorState { bridge.groupEditor }
 
     /// A new group with no member, its name editor open; it goes when the
-    /// editor closes while it is still empty (`groupEditorEnded`).
+    /// editor closes while it is still empty and unnamed (`groupEditorEnded`).
     func newEmptyGroup(name: String) {
         guard let state = bridge.state else { return }
         // Before personal state loads (or on a daemon without it) the intent waits or is refused like any group intent.
@@ -59,7 +59,7 @@ struct SidebarGroupFlow {
     /// Opens `group`'s name editor now, or once the sidebar shows it.
     func editGroup(_ group: WorkspaceGroupID) {
         // One editor at a time: a group made empty that loses its turn goes.
-        if let dropped = editor.pending, dropped != group { endUnedited(dropped) }
+        if let dropped = editor.pending, dropped != group { editorEnded(dropped) }
         editor.pending = group
         openPendingEditor()
     }
@@ -71,12 +71,7 @@ struct SidebarGroupFlow {
         editor.pending = nil
         bridge.container.beginRename(group: id)
         // No editor came up (a drag, a row out of view): a group made empty does not wait for one.
-        if bridge.container.editingGroup != id { endUnedited(pending) }
-    }
-
-    /// A group made empty whose editor never opened: it goes if still empty.
-    private func endUnedited(_ group: WorkspaceGroupID) {
-        editorEnded(group)
+        if bridge.container.editingGroup != id { editorEnded(pending) }
     }
 
     /// A group's name editor closed: a group made empty goes if it still is.
@@ -172,6 +167,8 @@ struct SidebarGroupFlow {
 
     /// `.renameGroup` / `.setGroupColor`, a pending edit until the store holds it: no recompute shows the old value.
     func edit(_ group: CmuxNextSidebar.GroupID, name: String? = nil, color: GroupTint? = nil, _ intent: SidebarIntent) {
+        // A person who names a group made empty keeps it (classic's New Empty Workspace Group).
+        if name?.trimmingCharacters(in: .whitespaces).isEmpty == false { editor.explicit.remove(.init(rawValue: SidebarDocStore.personalGroupID(item: group.rawValue))) }
         send(WorkspaceGroupID(rawValue: group.rawValue), name: name, color: color, edit: bridge.rows.edits.add(intent))
     }
 

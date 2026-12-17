@@ -46,7 +46,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("sidebarSection", 7),
         ("terminalSelection", 8),
         ("workspaceGroup", 11),
-        ("sidebarBackground", 6),
+        // sidebarBackground: seven rows, + New Workspace Group, classic's New Empty Workspace Group (the empty
+        // sidebar's own way to make a group with no workspace in it).
+        ("sidebarBackground", 8),
         ("browserPage", 12),
     ];
 
