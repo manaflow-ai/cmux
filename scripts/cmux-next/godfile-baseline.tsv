@@ -9,10 +9,10 @@ rust-file	cmux-tui/bindings/rust/src/resource/typed_stream.rs	1465	77
 rust-file	cmux-tui/bindings/rust/src/resource/wire.rs	794	63
 rust-file	cmux-tui/bindings/rust/tests/mock_server.rs	2863	55
 rust-file	cmux-tui/crates/acpmux/src/agent.rs	1934	43
-rust-file	cmux-tui/crates/acpmux/src/hub/hosts.rs	1641	34
-rust-file	cmux-tui/crates/acpmux/src/hub/mod.rs	1731	4
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts.rs	1643	34
+rust-file	cmux-tui/crates/acpmux/src/hub/mod.rs	1749	6
 rust-file	cmux-tui/crates/acpmux/src/hub/turns.rs	1642	9
-rust-file	cmux-tui/crates/acpmux/src/server/requests.rs	4320	49
+rust-file	cmux-tui/crates/acpmux/src/server/requests.rs	4299	49
 rust-file	cmux-tui/crates/chatmux-relay/src/actions.rs	2863	100
 rust-file	cmux-tui/crates/chatmux-relay/src/journal_forwarder.rs	2274	94
 rust-file	cmux-tui/crates/chatmux-relay/src/preview_proxy.rs	1870	60
