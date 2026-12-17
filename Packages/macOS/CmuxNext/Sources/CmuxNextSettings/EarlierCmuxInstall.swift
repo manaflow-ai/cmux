@@ -12,7 +12,8 @@ public import Foundation
 /// a classic session file or its archive folder, and a classic channel's preferences other than this
 /// app's own (NEXT may have written its own by the time this runs). A DEV build reads its own stand-in for
 /// classic's folders and no other build's preferences, as its import does. Nothing is opened.
-public nonisolated enum EarlierCmuxInstall {
+public nonisolated struct EarlierCmuxInstall {
+    public nonisolated init() {}
     /// Whether any classic trace is there.
     ///
     /// - Parameters:
