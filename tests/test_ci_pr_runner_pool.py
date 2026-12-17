@@ -314,7 +314,7 @@ class FailSafe(unittest.TestCase):
                 self.assertEqual(pool.main(["--snapshot", str(snap_path)], env), 0)
             finally:
                 sys.stdout = old
-            self.assertEqual(out.read_text(), f"runner={LARGE}\nxcode_app=\npersistent=false\n"
+            self.assertEqual(out.read_text(), f"runner={LARGE}\npool={LARGE}\nxcode_app=\npersistent=false\n"
                                               f"retry_runner=\njobs={pool.MAX_RUN_JOBS}\nplaced=0\nshard_runner=\n"
                                               f"root_runner=\nside_runner=\nlight_side_runner=\nlight_side_jobs=\ngui_runner=\n"
                                               "admission_runner=\nadmission_route=\nadmission_warm=\nowned_jobs=\n")
@@ -745,7 +745,7 @@ class OwnedPools(unittest.TestCase):
                        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(out), "RUN_MACOS": "true"}
                 pool.main([], env)
                 values = dict(line.split("=", 1) for line in out.read_text().splitlines())
-            self.assertEqual((values["runner"], runners.call_count), (expected, listed), token)
+            self.assertEqual((values["runner"], runners.call_count), (pool.plain_form(expected), listed), token)
         # A failed listing falls back to the snapshot and never fails the step.
         with tempfile.TemporaryDirectory() as tmp, \
                 unittest.mock.patch.object(pool.GitHub, "snapshot", return_value=fresh), \
@@ -913,7 +913,7 @@ class OwnedPools(unittest.TestCase):
                        "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_OUTPUT": str(out), "RUN_MACOS": "true"}
                 pool.main([], env)
                 values = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
-            self.assertEqual(values["runner"], expected, (actor, attempt))
+            self.assertEqual(values["runner"], pool.plain_form(expected), (actor, attempt))
     def test_label_follows_the_lane_xcode_pin(self):
         self.assertEqual(pool.owned_pools(PR_XCODE), (MINI, LIGHT))
         self.assertEqual(pool.owned_pools("/Applications/Xcode_27.0.1.app"),
@@ -1297,7 +1297,7 @@ class OwnedPools(unittest.TestCase):
 
     def test_main_reports_a_persistent_choice(self):
         first = self.output(1)
-        self.assertEqual((first["runner"], first["persistent"], first["retry_runner"]), (MINI, "true", LARGE))
+        self.assertEqual((first["runner"], first["persistent"], first["retry_runner"]), (pool.plain_form(MINI), "true", LARGE))
         self.assertEqual(first["jobs"], "1")
         # The bot's attempt 2 is placed like attempt 1; its attempt 3 is the rescue's move to Blacksmith.
         self.assertEqual(self.output(2, actor="github-actions[bot]")["persistent"], "true")
@@ -1381,7 +1381,7 @@ class PerJobPlacement(unittest.TestCase):
 
     def test_main_places_the_package_lane(self):
         out = self.output(busy=0, RUN_MACOS="false", RUN_SWIFT_PACKAGES="true", RUN_RELEASE_BUILD="true")
-        self.assertEqual((out["runner"], out["owned_jobs"], out["jobs"]), (MINI, " swift-package ", "1"))
+        self.assertEqual((out["runner"], out["owned_jobs"], out["jobs"]), (pool.plain_form(MINI), " swift-package ", "1"))
         full = self.output(busy=0, RUN_FULL_SUITE="true", RUN_CLI="true", RUN_SWIFT_PACKAGES="true",
                            RUN_RELEASE_BUILD="true")
         self.assertNotIn(" swift-package ", full["owned_jobs"])
@@ -1485,7 +1485,7 @@ class PerJobPlacement(unittest.TestCase):
     def test_main_names_the_owned_jobs_and_marks_their_peak(self):
         full = {"RUN_FULL_SUITE": "true", "RUN_CLI": "true", "RUN_REMOTE_DAEMON": "true"}
         partial = self.output(busy=8, **full)
-        self.assertEqual((partial["runner"], partial["retry_runner"]), (MINI, LARGE))
+        self.assertEqual((partial["runner"], partial["retry_runner"]), (pool.plain_form(MINI), LARGE))
         self.assertEqual(partial["owned_jobs"], " admission shard-1 shard-2 shard-3 ")
         # The marker (and so the janitor) counts the owned machines placed.
         self.assertEqual(partial["jobs"], "3")
@@ -1502,7 +1502,7 @@ class PerJobPlacement(unittest.TestCase):
         self.assertEqual(suites["owned_jobs"], " admission shard-8 ")
         # Split off: the whole-run rule over the owned-eligible jobs only.
         # (admission, cli-product and the three cli-regressions shards beside the side lane: 6).
-        self.assertEqual(self.output(busy=5, split="", gui="0", **full)["runner"], MINI)
+        self.assertEqual(self.output(busy=5, split="", gui="0", **full)["runner"], pool.plain_form(MINI))
         off = self.output(busy=9, split="", gui="0", **full)
         self.assertEqual((off["runner"], off["owned_jobs"]), (LARGE, ""))
 
@@ -1776,7 +1776,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
             with unittest.mock.patch("sys.stdout", io.StringIO()):
                 pool.main(["--snapshot", str(snapshot)], env)
             outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        self.assertEqual((outputs["runner"], outputs["owned_jobs"]), (MINI, " admission "))
+        self.assertEqual((outputs["runner"], outputs["owned_jobs"]), (pool.plain_form(MINI), " admission "))
         self.assertNotIn("queued", outputs)
 
     def test_workflows_pass_the_variable(self):
@@ -2048,9 +2048,9 @@ class RootRunners(unittest.TestCase):
             with unittest.mock.patch("sys.stdout", io.StringIO()):
                 pool.main(["--snapshot", str(snapshot)], env)
             outputs = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        self.assertEqual((outputs["runner"], outputs["root_runner"]), (MINI, ROOT_MINI))
+        self.assertEqual((outputs["runner"], outputs["root_runner"]), (pool.plain_form(MINI), pool.plain_form(ROOT_MINI)))
         # The side lanes take the side runners: 30 of the 40 machines.
-        self.assertEqual(outputs["side_runner"], SIDE_MINI)
+        self.assertEqual(outputs["side_runner"], pool.plain_form(SIDE_MINI))
         self.assertEqual(outputs["gui_runner"], "", "no gui count: the GUI jobs keep the root label")
         # Three root runners free: admission and two shards, beside every side lane.
         self.assertEqual(outputs["owned_jobs"],
@@ -2533,7 +2533,7 @@ class WarmAffinity(unittest.TestCase):
         idle = [live_runner(21, LIGHT, light_side), live_runner(22, LIGHT, light_side), live_runner(23, LIGHT, light_root)]
         values = self.outputs(std + idle, slots=slots, extra=lanes)
         self.assertEqual((values["runner"], values["light_side_runner"], values["light_side_jobs"]),
-                         (MINI, light_side, " claude-wrapper remote-daemon "))
+                         (pool.plain_form(MINI), pool.plain_form(light_side), " claude-wrapper remote-daemon "))
         for key in (" admission ", " claude-wrapper ", " remote-daemon "):
             self.assertIn(key, values["owned_jobs"])
         # The std pool holds only admission: the side lanes are not its machines.
@@ -2542,7 +2542,7 @@ class WarmAffinity(unittest.TestCase):
         one = [live_runner(21, LIGHT, light_side), live_runner(22, LIGHT, light_side, busy=True)]
         values = self.outputs(std + one, slots=slots, extra=lanes)
         self.assertEqual((values["runner"], values["side_runner"], values["light_side_runner"],
-                          values["light_side_jobs"]), (MINI, SIDE_MINI, light_side, " claude-wrapper "))
+                          values["light_side_jobs"]), (pool.plain_form(MINI), pool.plain_form(SIDE_MINI), pool.plain_form(light_side), " claude-wrapper "))
         for key in (" admission ", " claude-wrapper ", " remote-daemon "):
             self.assertIn(key, values["owned_jobs"])
         self.assertEqual(values["jobs"], "2")
@@ -2550,7 +2550,7 @@ class WarmAffinity(unittest.TestCase):
         # No light side runner online: the std side label as before.
         values = self.outputs(std, slots=slots, extra=lanes)
         self.assertEqual((values["runner"], values["side_runner"], values["light_side_jobs"]),
-                         (MINI, SIDE_MINI, ""))
+                         (pool.plain_form(MINI), pool.plain_form(SIDE_MINI), ""))
         self.assertIn(" claude-wrapper ", values["owned_jobs"])
         # The runners read live decide, not CI_OWNED_POOL_SLOTS: a variable that gives the light pool no
         # machines beyond its root runners no longer keeps the lanes off the idle light side runners.
@@ -2581,13 +2581,13 @@ class WarmAffinity(unittest.TestCase):
         idle = [live_runner(21, LIGHT, light_side), live_runner(22, LIGHT, light_side), live_runner(23, LIGHT, light_root)]
         values = self.outputs(std + idle, slots=slots, extra=lanes)
         self.assertEqual((values["runner"], values["side_runner"], values["light_side_runner"],
-                          values["light_side_jobs"]), (MINI, SIDE_MINI, light_side, " claude-wrapper "))
+                          values["light_side_jobs"]), (pool.plain_form(MINI), pool.plain_form(SIDE_MINI), pool.plain_form(light_side), " claude-wrapper "))
         self.assertIn(" release-build ", values["owned_jobs"])
         self.assertEqual(pool.light_side_lanes(pool.RunJobs(False, (), ("release-build",)), idle,
                                                {LIGHT: 4, light_root: 2}, PR_XCODE), ("", ()))
         # The light pool's own pick leaves it to MACOS_RUNNER_26 too.
         values = self.outputs(idle, slots=slots, extra={**lanes, "POOL_ORDER": LIGHT})
-        self.assertEqual(values["runner"], LIGHT)
+        self.assertEqual(values["runner"], pool.plain_form(LIGHT))
         self.assertNotIn(" release-build ", values["owned_jobs"])
 
     def test_light_side_lanes_on_the_light_pick_count_in_its_peak(self):
@@ -2598,7 +2598,7 @@ class WarmAffinity(unittest.TestCase):
                 live_runner(24, LIGHT, light_root)]
         values = self.outputs(idle, slots=slots, extra={"RUN_CLAUDE_WRAPPER": "true", "RUN_REMOTE_DAEMON": "true",
                                                         "POOL_ORDER": LIGHT})
-        self.assertEqual((values["runner"], values["light_side_runner"], values["jobs"]), (LIGHT, light_side, "3"))
+        self.assertEqual((values["runner"], values["light_side_runner"], values["jobs"]), (pool.plain_form(LIGHT), pool.plain_form(light_side), "3"))
 
     def test_side_lanes_alone_on_the_light_side_runners_hold_no_std_machine(self):
         # Nothing left for std once the side lanes take the light side runners: a full std still takes the run.
@@ -2610,7 +2610,7 @@ class WarmAffinity(unittest.TestCase):
         values = self.outputs(busy + idle, slots=slots, rounds="0",
                               extra={"RUN_MACOS": "false", "RUN_CLAUDE_WRAPPER": "true", "RUN_REMOTE_DAEMON": "true",
                                      "POOL_ORDER": f"{MINI},{SMALL}"})
-        self.assertEqual((values["runner"], values["light_side_runner"], values["jobs"]), (MINI, light_side, "0"))
+        self.assertEqual((values["runner"], values["light_side_runner"], values["jobs"]), (pool.plain_form(MINI), pool.plain_form(light_side), "0"))
         self.assertIn(" claude-wrapper ", values["owned_jobs"])
         # A 0-machine marker reserves nothing.
         artifact = {"name": "macos-pool-persistent-7-1-0p2-" + MINI}
@@ -2620,7 +2620,7 @@ class WarmAffinity(unittest.TestCase):
         own = "glaeda-runner-cmux2-glaeda"
         runners = [live_runner(1, MINI, ROOT_MINI), live_runner(2, MINI, ROOT_MINI), live_runner(3, MINI)]
         values = self.outputs(runners)
-        self.assertEqual((values["runner"], values["root_runner"]), (MINI, ROOT_MINI))
+        self.assertEqual((values["runner"], values["root_runner"]), (pool.plain_form(MINI), pool.plain_form(ROOT_MINI)))
         self.assertIn(" admission ", values["owned_jobs"])
         self.assertEqual(json.loads(values["admission_runner"]), [ROOT_MINI, own])
         self.assertIn(f"`{own}`", values["summary"])
@@ -2939,7 +2939,7 @@ class Wiring(unittest.TestCase):
         upload = next(step for step in steps if step.get("name") == "Upload the persistent pool marker")
         self.assertEqual(upload["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
                                                  "-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}"
-                                                 "-${{ steps.macos-pool.outputs.runner }}")
+                                                 "-${{ steps.macos-pool.outputs.pool }}")
 
     def test_the_picker_reads_the_runs_routing(self):
         changes = self.workflow("ci.yml")["jobs"]["changes"]
@@ -3346,7 +3346,7 @@ class MainFullSuite(unittest.TestCase):
             values = dict(line.split("=", 1) for line in out.read_text().splitlines())
             # The twelve root jobs at their peak, plus the Claude wrapper and the remote daemon beside them.
             self.assertEqual((values["runner"], values["persistent"], values["root_runner"], values["jobs"]),
-                             (MINI, "true", ROOT_MINI, "14"))
+                             (pool.plain_form(MINI), "true", pool.plain_form(ROOT_MINI), "14"))
             self.assertEqual(values["owned_jobs"], " admission " + " ".join(f"shard-{index}" for index in range(1, 8))
                              + " lag cli-product cli-regressions-1 cli-regressions-2 cli-regressions-3"
                              + " remote-daemon claude-wrapper ")

@@ -2778,28 +2778,28 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             handle.write(text)
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-            handle.write(f"runner={choice.runner}\nxcode_app={choice.xcode_app}\n"
+            handle.write(f"runner={plain_form(choice.runner)}\npool={choice.runner}\nxcode_app={choice.xcode_app}\n"
                          f"persistent={'true' if persistent(choice.runner) else 'false'}\n"
                          f"retry_runner={choice.retry_runner}\njobs={held}\n"
                          # The owned jobs placed, which may exceed the machines
                          # held: the jobs after admission reuse its machine.
                          f"placed={len(owned_jobs)}\n"
-                         f"shard_runner={choice.shard_runner}\n"
+                         f"shard_runner={plain_form(choice.shard_runner)}\n"
                          # What the root jobs in owned_jobs take instead of
                          # the pool label, on attempt 1.
-                         f"root_runner={choice.root_runner}\n"
+                         f"root_runner={plain_form(choice.root_runner)}\n"
                          # What the side lanes in owned_jobs take instead of
                          # the pool label, on attempt 1.
-                         f"side_runner={side}\n"
+                         f"side_runner={plain_form(side)}\n"
                          # The side lanes in owned_jobs that take light_side_runner
                          # instead of side_runner (light_side_lanes()), delimited
                          # like owned_jobs, or "".
-                         f"light_side_runner={light_side}\n"
+                         f"light_side_runner={plain_form(light_side)}\n"
                          f"light_side_jobs={' ' + ' '.join(side_lanes) + ' ' if side_lanes else ''}\n"
                          # What the GUI jobs (app-host shards, tests-build-and-lag)
                          # take instead of the root label: one runner per mini
                          # carries it (gui_runner()), or "".
-                         f"gui_runner={gui_label_out}\n"
+                         f"gui_runner={plain_form(gui_label_out)}\n"
                          # JSON labels for admission's attempt 1: the root label
                          # and the static label of the runner warm for this
                          # run's merge base, or "".
