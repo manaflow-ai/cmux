@@ -3895,6 +3895,10 @@ jobs:
           python3 tests/test_nightly_sign_admit.py
           python3 tests/test_nightly_sign_shadow_workflow.py
 
+      - name: Validate the nightly signer's scripts move by digest through the run's store
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ci_nightly_signer_scripts_by_digest.py
+
       - name: Validate nightly push throttle
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
