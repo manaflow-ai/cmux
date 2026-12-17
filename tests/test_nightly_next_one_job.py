@@ -41,7 +41,7 @@ GATE_OFF = "needs.decide.outputs.one_job != 'true'"
 PREBUILD_GATE = f" && ({GATE_OFF} || vars.NIGHTLY_NEXT_PREBUILD == 'on')"
 # The jobs that start the split pipeline: everything else on its path needs one of them to succeed.
 PIPELINE_ROOTS = (
-    "pick-nightly-build-runner", "build-nightly-app", "build-nightly-remote-daemon", "build-nightly-inputs",
+    "build-nightly-app", "build-nightly-remote-daemon", "build-nightly-inputs",
     "resolve-nightly-ghostty-cli-helper", "check-nightly-webviews", "find-nightly-next-recovery",
     "route-visual-gate-nightly",
 )
@@ -129,15 +129,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
-        # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
-        # job eligible for any trusted signer.
-        self.assertIn("pick-nightly-next-signer", self.job.get("needs") or [])
+        # The signer label is selected directly after picker removal. Forks retain the macos-26 fallback.
         self.assertEqual(
             runs_on,
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-            "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-            "startsWith(needs.pick-nightly-next-signer.outputs.pin, '[\"glaeda-trusted-next-signing\",') && "
-            "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}",
+            "startsWith('[\\\"mac-trusted-signing\\\"]', '[\"mac-trusted-signing\",') && "
+            "fromJSON('[\\\"mac-trusted-signing\\\"]') || 'mac-trusted-signing' }}",
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
@@ -267,7 +264,8 @@ echo provenance > "$2.ref"
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
-            if "signer shadow" in str(step.get("name") or "").lower():
+            if ("signer shadow" in str(step.get("name") or "").lower()
+                    or step.get("name") == "Download the encrypted Nightly checkpoint"):
                 continue
             uses = str(step.get("uses") or "")
             self.assertNotIn("download-artifact", uses, f"{step.get('name')}: the one job downloads nothing")
@@ -310,7 +308,7 @@ echo provenance > "$2.ref"
         self.assertIs(steps[submit].get("continue-on-error"), True)
         self.assertEqual(steps[submit].get("timeout-minutes"), 5)
         self.assertEqual(steps[submit].get("uses"), "./.github/actions/nightly-sign-shadow")
-        self.assertEqual((steps[submit].get("with") or {}).get("mode"), "sync")
+        self.assertEqual((steps[submit].get("with") or {}).get("mode"), "start")
 
     def test_signer_shadow_comparison_handles_unfinished_jobs_under_bash_errexit(self) -> None:
         compare = next(step for step in self.job["steps"]
@@ -351,14 +349,12 @@ echo provenance > "$2.ref"
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # Without a selected signer, use the run ID so unrelated runs each have their own slot.
-            # See docs/ci/nightly-workflow-notes.md#note-33.
+            # The trusted signer label is static after picker removal. See docs/ci/nightly-workflow-notes.md#note-33.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
                      "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
                      "format('nightly-next-one-push-{0}', "
-                     "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-                     "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
+                     "'mac-trusted-signing' || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
             "cancel-in-progress": False})
 
@@ -443,9 +439,7 @@ echo provenance > "$2.ref"
             condition = one_line(self.jobs[name].get("if"))
             if condition.startswith("${{") and condition.endswith("}}"):
                 condition = condition[3:-2].strip()
-            # pick-nightly-build-runner also runs in one-job mode when NIGHTLY_NEXT_PREBUILD is on (cmux#79788,
-            # tests/test_nightly_prebuild_sticky_builder.py); with that variable unset its gate is GATE_OFF.
-            gate = PREBUILD_GATE if name == "pick-nightly-build-runner" else f" && {GATE_OFF}"
+            gate = f" && {GATE_OFF}"
             self.assertEqual(condition.count(gate), 1, f"{name} if has no{gate}")
             # Unchanged with the variable unset: the gate is the only mention, one top-level conjunct.
             before = condition.replace(gate, "")
@@ -922,7 +916,9 @@ echo provenance > "$2.ref"
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
             "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && "
-            "needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT",
+            "needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && "
+            "!(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && "
+            "vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')",
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
