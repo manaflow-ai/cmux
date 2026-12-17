@@ -14,7 +14,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { githubItemRef } from "./pullRequestCardModel";
 import { askPullRequest, pullRequestAnswer, subscribePullRequests } from "./pullRequestStore";
-import { issueGlyph, prGlyph } from "./PullRequestCard";
+import { issueGlyph, prGlyph } from "./pullRequestCardModel";
 import { REGISTER_EVERY_MS, refreshChanges } from "../session-info/changesStatus";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { visibleInterval } from "../../../ui/pageClock";

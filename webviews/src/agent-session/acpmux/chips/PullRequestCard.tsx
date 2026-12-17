@@ -20,7 +20,7 @@ import { COPIED_MS } from "../conversation/copyButtonModel";
 import { Check, Copy } from "../conversation/icons";
 import { relativeTime } from "../conversation/relativeTime";
 import { usePullRequestAnswer, type LinkedPullRequest } from "./pullRequestStore";
-import { githubItemRef } from "./pullRequestCardModel";
+import { githubItemRef, issueGlyph, prGlyph } from "./pullRequestCardModel";
 import { repeatsTitle } from "./linkHoverCardModel";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useLoadFade } from "../../shared/loadFade";
@@ -264,19 +264,6 @@ function Placeholder({ row, onAnimationEnd }: { row: PlaceholderRow; onAnimation
         </div>
       );
   }
-}
-
-/// The pack's pull request glyph for `state`: open, merged, closed or draft.
-export function prGlyph(state: string | undefined) {
-  if (state === "merged") return "git.pullrequest.merged" as const;
-  if (state === "closed") return "git.pullrequest.closed" as const;
-  if (state === "draft") return "git.pullrequest.draft" as const;
-  return "git.pullrequest" as const;
-}
-
-/// The pack's issue glyph for `state`: open, closed (completed) or not planned.
-export function issueGlyph(state: string | undefined) {
-  return state === "closed" ? "git.issue.closed" : state === "not_planned" ? "git.issue.notplanned" : "git.issue";
 }
 
 function Status({
