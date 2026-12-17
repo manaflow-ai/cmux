@@ -59,7 +59,7 @@
 //! session's own as `collate` while the feature is on. [`SETTING_SCAN_SLOTS`] and
 //! [`SETTING_SCAN_CPU`] cap the scan budget from Settings; the environment variables beat them.
 //!
-//! Off by default; `agents.collate.enabled` turns it on. [`KILL_ENV`] `0` turns it off and `1`
+//! On by default; `agents.collate.enabled` can turn it off. [`KILL_ENV`] `0` turns it off and `1`
 //! on, over the setting, also for shims already on a running session's `PATH`. Fails open: any
 //! error of its own runs the command as asked.
 
@@ -83,7 +83,7 @@ pub const SUBCOMMAND: &str = "collate";
 /// A shim runs `acpmux run-vm --shim collate-PROGRAM -- ARGS`: the exec router's shim entry, which
 /// hands a program with this prefix to [`shim_main`].
 pub const SHIM_PREFIX: &str = "collate-";
-/// The setting that turns it on (off unless explicitly `true`).
+/// The setting that keeps it on (on unless explicitly `false`).
 pub const SETTING_ENABLED: &str = "agents.collate.enabled";
 /// The switch, over the setting: `0` (or `false`, `off`, `no`) off, `1` (or `true`, `on`, `yes`) on.
 pub const KILL_ENV: &str = "ACPMUX_COLLATE";
@@ -142,7 +142,7 @@ pub(crate) fn enabled_with(doc: Option<&Value>, env: Option<&str>) -> bool {
     }
     doc.and_then(|d| crate::user_settings::value(d, SETTING_ENABLED))
         .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 /// Whether the feature is on now.
