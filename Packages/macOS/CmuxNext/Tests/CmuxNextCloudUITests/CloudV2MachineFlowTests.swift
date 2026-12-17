@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAgentPane
 @testable import CmuxNextCloudUI
 import Foundation
 import Testing
@@ -109,5 +110,11 @@ import Testing
         } catch let refusal as CloudV2MachineAPI.Refusal {
             #expect(refusal.signedOut && refusal.message == "the sign-in is missing")
         } catch { Issue.record("\(error)") }
+    }
+
+    /// The app's machine list rows (`cloudMachine.list`): a Cloud v2 machine with its provider, stage and size.
+    @Test @MainActor func aV2MachineIsAListRowWithItsProvider() {
+        let row = AgentPaneCloudMachines.Machine(v2: CloudV2Machine(id: "m_1", name: "paint", size: "lg", state: "resuming"))
+        #expect(row == .init(id: "m_1", name: "paint", stage: "requesting", size: .init(cpu: 8, memoryMb: 16384, diskMb: 65536), provider: .cloudV2))
     }
 }

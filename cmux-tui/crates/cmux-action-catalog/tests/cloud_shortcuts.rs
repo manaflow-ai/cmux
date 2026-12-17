@@ -10,7 +10,6 @@ use cmux_action_catalog::{CMD, SHIFT, actions, find};
 /// Every action whose default shortcut is `key` with exactly `modifiers`, with its required facts.
 fn on(key: &str, modifiers: u8) -> Vec<(&'static str, Vec<&'static str>)> {
     actions()
-        .iter()
         .filter(|a| a.default_shortcut.is_some_and(|s| s.key == key && s.modifiers == modifiers))
         .map(|a| (a.id, a.requires.to_vec()))
         .collect()

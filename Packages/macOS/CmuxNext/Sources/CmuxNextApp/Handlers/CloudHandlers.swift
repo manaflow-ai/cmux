@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
@@ -24,80 +23,20 @@ enum CloudHandlers {
         for id in registry.unboundActionIDs(in: [.cloud]) { registry.bindUnavailable(id, reason: MiscHandlerStrings.cloudUnbound(id)) }
     }
 
-    /// New Cloud Machine (Shift-Cmd-Y) makes a Cloud v2 machine of the active team; New Cloud Workspace (Cmd-Y) opens a
-    /// workspace whose first chat starts on the named machine, else the last usable one, else a new one
-    /// (``CloudV2MachineFlow``). A run that is not the person's own asks them first (a machine costs money). Progress
-    /// and the result are toasts; the machine list re-reads once a machine is made.
+    /// New Cloud Machine and New Cloud Workspace on Cloud v2 (``CloudV2MachineActions``).
     static func bindNewMachine(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let services = context.services
-        let request = { @MainActor (invocation: ActionInvocation) throws -> CloudV2MachineFlow.Request in
-            try CloudV2MachineFlow.request(invocation, defaultSize: services.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue })
-        }
-        // The create itself, after the person's yes: progress, then the result toast and a fresh machine list.
-        let create = { @MainActor (asked: CloudV2MachineFlow.Request, flow: CloudV2MachineFlow, invocation: ActionInvocation) async throws -> CloudV2Machine in
-            guard await approved(asked, invocation, context) else { throw CloudV2MachineFlow.Refused(CloudStrings.createDeclined) }
-            CloudPresenter.show(CloudV2MachineFlow.creating, "", in: window(context))
-            let machine = try await flow.create(asked)
-            services.agentTabs.cloudMachines.publishTeamChange() // every page reads the machine list again
-            CloudPresenter.show(CloudV2MachineFlow.createdTitle, CloudV2MachineFlow.createdBody(machine.name), in: window(context))
-            return machine
-        }
-        bind("newCloudMachine", registry, reason: reason) { invocation in
-            let asked = try request(invocation), flow = CloudV2MachineFlow(api: services.cloud.v2Machines)
-            let shows = !registry.isCapturingWork // a capturing caller (CLI, MCP) reads the failure itself
-            registry.track(result: Task { () -> Result<[String: ActionResultValue], ActionWorkFailure> in
-                do {
-                    let machine = try await create(asked, flow, invocation)
-                    return .success(CloudV2MachineFlow.result(machine))
-                } catch { return .failure(failed("new cloud machine", error, context, shows: shows)) }
-            })
-        }
-        bind("newCloudWorkspace", registry, reason: reason) { invocation in
-            let target = invocation.target.flatMap { $0.kind == .machine ? $0.id : nil }, flow = CloudV2MachineFlow(api: services.cloud.v2Machines)
-            let shows = !registry.isCapturingWork
-            registry.track(result: Task { () -> Result<[String: ActionResultValue], ActionWorkFailure> in
-                do {
-                    let found = try await flow.existing(target: target)
-                    let machine: CloudV2Machine
-                    if let found { machine = found } else { machine = try await create(request(invocation), flow, invocation) }
-                    let seed = AgentPaneSeedSource(AgentPaneSeed.picksCloud(machine: machine.id, name: machine.name))
-                    guard AgentHandlers.openChatWorkspace(invocation, context: context, seed: seed, cloud: true) else {
-                        throw CloudV2MachineFlow.Refused(CloudStrings.newWorkspaceNoWindow)
-                    }
-                    return .success(CloudV2MachineFlow.result(machine, created: found == nil))
-                } catch { return .failure(failed("new cloud workspace", error, context, shows: shows)) }
-            })
-        }
-    }
-
-    /// Whether the create may go on: the person's own run always; another (an agent, a script, a page) once the person
-    /// clicks Create in the money confirmation only they can answer (``CloudPresenter/createConfirmIdentifier``).
-    private static func approved(_ request: CloudV2MachineFlow.Request, _ invocation: ActionInvocation, _ context: AppActionContext) async -> Bool {
-        if origin(of: invocation) == .user, invocation.isPersonsOwnRun { return true }
-        var lines = [CloudStrings.createRequestDetail]
-        if let shape = CloudV2Machine(id: "", name: "", size: request.size, state: "creating").shape {
-            lines.append(CloudStrings.createConfirmSize(cpu: shape.cpu, memoryGB: shape.memoryMb / 1024, diskGB: shape.diskMb / 1024))
-        }
-        if let name = request.name { lines.append(CloudStrings.createConfirmName(name)) }
-        return await withCheckedContinuation { done in
-            CloudPresenter.confirm(CloudStrings.createConfirmTitle, lines.joined(separator: "\n"), button: CloudStrings.createConfirmButton,
-                                   identifier: CloudPresenter.createConfirmIdentifier, in: window(context)) { done.resume(returning: $0) }
-        }
-    }
-
-    /// A failed create or open: logged, shown when `shows` (no caller awaits the run), and the run's failure.
-    private static func failed(_ label: String, _ error: any Error, _ context: AppActionContext, shows: Bool) -> ActionWorkFailure {
-        context.services.cloud.logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-        if (error as? CloudV2MachineAPI.Refusal)?.signedOut == true {
-            if shows { context.services.registry.refuse(CloudStrings.signInFirst) }
-            return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.signInFirst)
-        }
-        if let refused = error as? CloudV2MachineFlow.Refused {
-            if shows { context.services.registry.refuse(refused.reason) }
-            return ActionWorkFailure(refusal: refused.notFound ? .notFound : .unavailable, reason: refused.reason)
-        }
-        if shows { CloudPresenter.failure(error, in: window(context)) }
-        return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.errorText(error))
+        CloudV2MachineActions(
+            api: { CloudV2MachineAPI(auth: services.cloud.auth, configuration: services.cloud.configuration) },
+            defaultSize: { services.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } },
+            confirm: { body in await withCheckedContinuation { done in
+                CloudPresenter.confirm(CloudStrings.createConfirmTitle, body, button: CloudStrings.createConfirmButton,
+                                       identifier: CloudPresenter.createConfirmIdentifier, in: window(context)) { done.resume(returning: $0) }
+            } },
+            show: { CloudPresenter.show($0, $1, in: window(context)) }, errorText: CloudStrings.errorText, listChanged: { services.agentTabs.cloudMachines.publishTeamChange() },
+            openWorkspace: { AgentHandlers.openChatWorkspace($0, context: context, seed: $1, cloud: true) },
+            log: { services.cloud.logger.error("\($0, privacy: .public)") }
+        ).bind(into: registry, unavailable: reason)
     }
 
     /// Binds `id` with an availability reason and a throwing body; a thrown `not_found` stays one.
