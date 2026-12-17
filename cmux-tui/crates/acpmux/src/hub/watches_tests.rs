@@ -72,8 +72,7 @@ async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
     go_online();
     go_offline();
     assert_eq!(count("is offline"), 1, "a flap made a second notice");
-    assert_eq!(count("back online"), 0, "told back online before the peer held");
-    // It stays up long enough: one back-online line, and a later drop is a new episode.
+    // It stays up long enough (no later page: a quiet peer): a later drop is a new episode.
     hub.watches
         .inner
         .lock()
@@ -84,7 +83,6 @@ async fn a_peer_offline_notices_once_per_episode_not_per_watch_per_flap() {
         .unwrap()
         .insert("peer".into(), Some(crate::store::now_ms() - PEER_STABLE_MS - 1));
     go_online();
-    assert_eq!(count("back online"), 1, "expected exactly one back-online line");
     go_offline();
     assert_eq!(count("is offline"), 2, "a new episode was not told");
 }

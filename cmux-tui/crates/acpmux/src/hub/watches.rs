@@ -466,32 +466,15 @@ fn commit(
         saved.prune_peer_notes();
     })
 }
-/// The peer answered for one of watch `id`'s sources. Once it has stayed online for
-/// `PEER_STABLE_MS` after an offline notice, the watcher gets one "back online" line and the
-/// episode is over; a flap inside that window is the same episode.
+/// The peer answered for one of watch `id`'s sources: stamp when it was first seen back, so the
+/// next drop at least `PEER_STABLE_MS` later is a new episode (`commit`) and a flap inside the
+/// window is the same one. No message: a quiet peer never pages again, so any "back online" line
+/// would depend on a read that may not come. One change under one lock, so no race with a drop.
 fn note_online(hub: &Hub, id: &str, peer: &str) -> Result<(), RpcError> {
     let now = crate::store::now_ms();
-    let due = {
-        let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(w) = inner.saved.watches.get(id) else { return Ok(()) };
-        match inner.saved.peer_notes.get(&w.to).and_then(|n| n.get(peer)) {
-            None => return Ok(()),
-            Some(Some(back)) => now.saturating_sub(*back) >= PEER_STABLE_MS,
-            Some(None) => false,
-        }
-    };
     hub.watches.change(|saved| {
         let Some(w) = saved.watches.get(id).filter(|w| w.active) else { return };
-        let Some(notes) = saved.peer_notes.get_mut(&w.to) else { return };
-        if due {
-            notes.remove(peer);
-            if notes.is_empty() {
-                saved.peer_notes.remove(&w.to);
-            }
-            let pid = uuid::Uuid::now_v7().to_string();
-            let text = format!("acpmux watch {}:\nPeer {peer} is back online.", w.id);
-            saved.pending.insert(pid.clone(), timers::delivery(w, pid, text, false));
-        } else if let Some(back) = notes.get_mut(peer) {
+        if let Some(back) = saved.peer_notes.get_mut(&w.to).and_then(|n| n.get_mut(peer)) {
             back.get_or_insert(now);
         }
     })
