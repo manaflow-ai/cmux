@@ -12,18 +12,19 @@ struct RemoteLayerPaneVisibilityTests {
     let pane = NSRect(x: 100, y: 100, width: 400, height: 300)
 
     @Test func aPaneInNoWindowOrHiddenIsNotShown() {
-        #expect(RemoteLayerPaneVisibility.state(inWindow: false, hidden: false, pane: pane, sheet: false, children: []) == .init(shown: false))
-        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: true, pane: pane, sheet: true, children: [pane]) == .init(shown: false))
-        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, sheet: false, children: []) == .init(shown: true))
+        #expect(RemoteLayerPaneVisibility.state(inWindow: false, hidden: false, pane: pane, blocked: false, cards: []) == .init(shown: false))
+        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: true, pane: pane, blocked: true, cards: [pane]) == .init(shown: false))
+        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, blocked: false, cards: []) == .init(shown: true))
     }
 
-    /// cmux's approval card is a child window of cmux's window: over the pane it covers it, beside the pane it does not.
+    /// cmux's approval card over the pane covers it, beside the pane it does not; a sheet or a dialog that blocks the
+    /// window covers every pane in it.
     @Test func aCardOrSheetOfCmuxsCoversThePane() {
         let over = NSRect(x: 380, y: 300, width: 300, height: 160)
         let beside = NSRect(x: 600, y: 300, width: 300, height: 160)
-        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, sheet: false, children: [beside, over]).covered)
-        #expect(!RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, sheet: false, children: [beside]).covered)
-        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, sheet: true, children: []).covered)
+        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, blocked: false, cards: [beside, over]).covered)
+        #expect(!RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, blocked: false, cards: [beside]).covered)
+        #expect(RemoteLayerPaneVisibility.state(inWindow: true, hidden: false, pane: pane, blocked: true, cards: []).covered)
     }
 
     static func visibilities(_ helper: Session.StandInHelper) -> [RemoteLayerMessage.Visibility] {
@@ -46,23 +47,19 @@ struct RemoteLayerPaneVisibilityTests {
     @Test func theHelperHearsWhenACardOfCmuxsLiesOverThePane() async throws {
         let launcher = Session.StandInLauncher()
         let (session, helper, window) = try await Session.running(launcher)
-        let card = NSPanel(contentRect: NSRect(x: 20, y: 20, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        card.isReleasedWhenClosed = false
-        window.addChildWindow(card, ordered: .above)
-        card.orderFront(nil)
-        guard card.isVisible else {  // no window server: a child window never shows
-            window.removeChildWindow(card)
-            window.close()
-            return
-        }
-        card.setFrame(window.convertToScreen(NSRect(x: 20, y: 20, width: 200, height: 100)), display: false)
+        let pane = window.convertToScreen(session.view.convert(session.view.bounds, to: nil))
+        // A child window that is no card of cmux's (its overlay host is one, the size of the window) covers nothing.
+        var cards: [NSRect] = []
+        session.view.visibility.cards = { cards }
+        NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
+        try await Task.sleep(for: .milliseconds(50)) // test: a turn of the main run loop, for a report that must not come
+        #expect(Self.visibilities(helper).isEmpty)
+        cards = [NSRect(x: pane.maxX - 120, y: pane.maxY - 80, width: 300, height: 160)]
         NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: true) }
-        window.removeChildWindow(card)
-        card.orderOut(nil)
+        cards = []
         NotificationCenter.default.post(name: RemoteLayerPaneVisibility.coverChanged, object: nil)
         try await Session.until { Self.visibilities(helper).last == .init(shown: true, covered: false) }
-        _ = session
         window.close()
     }
 
