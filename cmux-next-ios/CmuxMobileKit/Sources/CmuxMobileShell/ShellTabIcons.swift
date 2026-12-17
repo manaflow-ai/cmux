@@ -15,10 +15,11 @@ struct ShellTabImages: Equatable {
 /// symbols with a `.fill` twin (`Symbols/workspaces-symbols.py`); every one reads as several
 /// workspaces or the windows one holds, never as a generic stack of anything.
 enum WorkspacesTabIcon: String, CaseIterable {
-    /// Two terminal windows, a prompt in the front one: many terminal workspaces. The default
-    /// (Aziz's pick from the HTML comparison in the PR).
+    /// Two terminal windows, a prompt in the front one: many terminal workspaces.
     case stack
-    /// One window in three panes, a prompt in the first: a workspace's splits.
+    /// One window in three panes, a prompt in the first: a workspace's splits. The default (Aziz's
+    /// pick from the HTML comparison in the PR, 2026-12-17), drawn filled whether selected or not:
+    /// the outline twin read too thin beside Chief's and Settings' glyphs.
     case panes
     /// A window with vertical tabs at its side: the Mac's workspace sidebar.
     case sidebar
@@ -29,13 +30,13 @@ enum WorkspacesTabIcon: String, CaseIterable {
     case layers
 
     static var current: WorkspacesTabIcon {
-        WorkspacesTabIcon(rawValue: DevSwitch.tabsWorkspacesIcon.current()) ?? .stack
+        WorkspacesTabIcon(rawValue: DevSwitch.tabsWorkspacesIcon.current()) ?? .panes
     }
 
     var symbol: String {
         switch self {
         case .stack: "cmux.workspaces.stack"
-        case .panes: "cmux.workspaces.panes"
+        case .panes: "cmux.workspaces.panes.fill"
         case .sidebar: "cmux.workspaces.sidebar"
         case .terminal: "apple.terminal.on.rectangle"
         case .windows: "macwindow.on.rectangle"
