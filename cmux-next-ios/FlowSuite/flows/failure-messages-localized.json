@@ -1,11 +1,18 @@
 {
   "id": "failure-messages-localized",
   "title": "On a German phone Settings' load errors, the agent chats list's and terminal sizing's not-connected errors read German, not English",
-  "source": ["regression:ios-breaker-claude"],
-  "kit": ["CmuxMobileModelTests/FailureMessagesLocalizedTests", "CmuxMobileModelTests/HostSizePolicyModelTests"],
+  "source": [
+    "regression:ios-breaker-claude"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/FailureMessagesLocalizedTests",
+    "CmuxMobileModelTests/HostSizePolicyModelTests",
+    "CmuxMobileModelTests/MacNameDisambiguationTests"
+  ],
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift"
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacNameDisambiguation.swift"
   ]
 }

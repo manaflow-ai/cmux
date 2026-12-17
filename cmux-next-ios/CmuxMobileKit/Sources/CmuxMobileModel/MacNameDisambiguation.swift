@@ -61,7 +61,8 @@ public struct MacNameDisambiguation: Sendable, Equatable {
     /// known; nil otherwise (the tag itself goes next to the name).
     public func added(for id: String, addedAt: Date?) -> String? {
         guard tags[id] != nil, let addedAt else { return nil }
-        return "Added \(addedAt.formatted(.dateTime.month(.abbreviated).day()))"
+        let day = addedAt.formatted(.dateTime.month(.abbreviated).day())
+        return String(localized: "mobile.devices.addedOn", defaultValue: "Added \(day)", bundle: .module)
     }
 
     /// Names that differ only by case or surrounding spaces read the same.
