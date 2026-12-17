@@ -899,14 +899,15 @@ fn classic_import_replies_match_the_embedded_catalog() {
     );
     assert_eq!(declined["value"]["state"], "completed", "{declined}");
     assert!(home.ledger_json()["declinedAt"].is_f64());
-    let skipped = checked_ok(
+    // A recorded No no longer holds the launch's import back.
+    let merged = checked_ok(
         &mux,
         &home,
         "classic_import.plan",
         json!({"mode": "automatic", "consented": true}),
         None,
     );
-    assert_eq!(skipped["decision"], json!({"decision": "skip", "reason": "declined"}));
+    assert_eq!(merged["decision"], json!({"decision": "merge"}));
     // A decline without a source (a resumed run's No) passes too.
     checked_ok(
         &mux,
