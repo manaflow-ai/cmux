@@ -8,7 +8,7 @@ outputs.
 
 The choice is the E2E rule (e2e_runner_pool.decide(), which calls pull
 request CI's pr_runner_pool.decide()), limited to one question: may this run
-take an owned Mac? Owned Macs are `glaeda-<class>-xcode-<version>` pools
+take an owned Mac? Owned Macs are `mac-std`/`mac-light` pools (legacy `glaeda-<class>-xcode-<version>`)
 (pr_runner_pool.persistent). The answer is yes only when all of these hold:
 
     vars.CI_PR_POOL_OWNED == '1'   the fleet switch pull requests and E2E read
@@ -256,8 +256,17 @@ import simple_pool_picker  # noqa: E402
 SMALL_RUNNER = pr_runner_pool.DEFAULT_RUNNER
 # The capability label glaeda puts on runners of minis with an iOS simulator
 # role and an iOS 26.x runtime. Requested beside the owned pool label.
-SIM_LABEL = "glaeda-ios-sim"
-assert SIM_LABEL in pr_runner_pool.CAPABILITY_LABELS
+SIM_LABEL = "mac-ios-sim"
+# glaeda's old name for the same runners (they carry both): read, never emitted, until the drop.
+LEGACY_SIM_LABEL = "glaeda-ios-sim"
+SIM_LABELS = (SIM_LABEL, LEGACY_SIM_LABEL)
+assert set(SIM_LABELS) <= set(pr_runner_pool.CAPABILITY_LABELS)
+
+
+def sim_capacity(owned_slots: str | None) -> int:
+    """CI_OWNED_POOL_SLOTS' simulator machines: the plain entry, else the legacy one (the same runners)."""
+    slots = pr_runner_pool.capability_slots(owned_slots)
+    return slots.get(SIM_LABEL, slots.get(LEGACY_SIM_LABEL, 0))
 # The plain Mac label the CI controller grants (scripts/ci/mac_grants.py MAC_LABEL, not imported: the pickers'
 # sparse checkouts list their files), and its overflow switch: a same-repository run the owned pool does not take
 # asks for it with SIM_LABEL and its xcode-<version> (see Granted default), unless vars.CI_OVERFLOW_MAC names
@@ -414,7 +423,7 @@ class Route:
     def package_runs_on(self) -> str:
         """runs-on as JSON for a host-only SwiftPM job, which needs no simulator."""
         if self.grant_labels:
-            return json.dumps([label for label in self.grant_labels if label != SIM_LABEL])
+            return json.dumps([label for label in self.grant_labels if label not in SIM_LABELS])
         return json.dumps(self.label)
 
     @property
@@ -475,8 +484,11 @@ def pool_slots(owned_slots: str | None, pr_xcode_app: str | None) -> dict[str, i
 
 def sim_free(load: IOSLoad, capacity: int) -> int:
     """SIM_LABEL machines free: capacity less what the snapshot saw and the iOS runs since."""
-    entry: Mapping[str, Any] = ((load.pool.snapshot if load.pool else {}).get("pools") or {}).get(SIM_LABEL) or {}
-    taken = max(int(entry.get("running") or 0) + int(entry.get("queued") or 0), int(entry.get("committed") or 0))
+    pools: Mapping[str, Any] = ((load.pool.snapshot if load.pool else {}).get("pools") or {})
+    # A job asks one of the two names, so the counts add.
+    entries = [pools.get(label) or {} for label in SIM_LABELS]
+    taken = max(sum(int(e.get("running") or 0) + int(e.get("queued") or 0) for e in entries),
+                sum(int(e.get("committed") or 0) for e in entries))
     return capacity - taken - load.ios_since
 
 
@@ -557,7 +569,7 @@ def resolve(
     if requested and requested not in ("auto", OWNED_CHOICE):
         return ephemeral(requested)
     blocker = owned_blocker(ios_version=ios_version, upload=upload, called=called, seed_cache=seed_cache)
-    capacity = pr_runner_pool.capability_slots(owned_slots).get(SIM_LABEL, 0)
+    capacity = sim_capacity(owned_slots)
     if requested == OWNED_CHOICE:
         if blocker:
             raise ValueError(f"runner: {OWNED_CHOICE} refused: {blocker}")
@@ -866,7 +878,7 @@ def hold(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]] | None, pool:
     # or alone on the sim-first label (Build placement), where it holds the mini's simulator.
     first_builds = [job for job in owned if job not in sims
                     and any(pr_runner_pool.sim_first(label) for label in job_labels(job))]
-    builds = [job for job in owned if job not in sims and SIM_LABEL in job_labels(job)] + first_builds
+    builds = [job for job in owned if job not in sims and any(label in SIM_LABELS for label in job_labels(job))] + first_builds
     waiting = [job for job in owned if job.get("status") != "completed" and not on_runner(job)]
     failed = any(job.get("status") == "completed" and job.get("conclusion") != "success" for job in builds)
     # Simulator jobs GitHub has not created yet: the matrix follows a
@@ -932,7 +944,7 @@ def live_free(runners: Sequence[Mapping[str, Any]], pool: str, recent: Sequence[
         raise RuntimeError(f"no runner carries {pool}")
     idle = pr_runner_pool.live_owned_free(mine, (pool,), packed=False)
     sim_hosts = {runner_host(runner) for runner in mine if runner.get("status") == "online"
-                 and (not idle_sim_only or not runner.get("busy")) and SIM_LABEL in pr_runner_pool.runner_labels(runner)}
+                 and (not idle_sim_only or not runner.get("busy")) and any(label in SIM_LABELS for label in pr_runner_pool.runner_labels(runner))}
     holds = [hold(run, (jobs or {}).get(run.get("id")), pool, placements, now) for run in recent]
     held_hosts = frozenset().union(*(item.sim_hosts for item in holds))
     # The pipeline compares pools separately, but the configured simulator limit spans them all.
@@ -1195,7 +1207,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             try:
                 since = pr_runner_pool.iso(now - dt.timedelta(minutes=SIM_WINDOW_MINUTES))
                 recent = in_flight_ios_runs(client, since, exclude_run_id=exclude)
-                capacity = pr_runner_pool.capability_slots(args.owned_slots).get(SIM_LABEL, 0)
+                capacity = sim_capacity(args.owned_slots)
                 jobs, placements = live_placements(client, recent, now)
                 if args.lane == "pipeline":
                     # Its one job needs an idle listener carrying both labels. Compare opted-in AWS pools

@@ -285,18 +285,19 @@ NIGHTLY_DECIDE_JOB = "decide"
 # The trusted owned pool's labels: minis with no pull request runners, whose
 # job-started hook admits only main's push and schedule jobs. Only nightly.yml's
 # app build asks for one through this watch.
-TRUSTED_LABEL = re.compile(r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+TRUSTED_LABEL = re.compile(r"mac-trusted-(?:xl|std|light)|glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
 # glaeda's nightly slot (glaeda#1684, runner.nightlySlot): one runner per mini that takes only nightly jobs, which
 # nightly-next's build picker offers first (nightly_build_runner.NIGHTLY_SLOT_LABEL). main's copy of this watch (the
 # one workflow_run runs) matches it through pr_runner_pool.LANE_LABEL; this copy matches it too.
-NIGHTLY_SLOT_LABEL = re.compile(r"glaeda-(?:aws-)?nightly-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+NIGHTLY_SLOT_LABEL = re.compile(r"mac-nightly(?:-xl|-light)?|glaeda-(?:aws-)?nightly-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
 # NEXT's all-nightly reservation is a set of labels rather than a normal
 # persistent pool.  The app build can be queued on the reservation while the
 # rest of the run is still healthy, so it must be visible to this rescue too.
 # Keep the prefix here in sync with nightly_build_runner.py's declared
 # NIGHTLY_ONLY_* labels; a new dedicated class remains covered without making
 # the rescue depend on a second workflow checkout.
-NIGHTLY_ONLY_LABEL_PREFIX = "glaeda-nightly-only-"
+# mac-nightly-only is the plain name (glaeda_fleet_labels UNIFIED_STATIC: mac-nightly-only, mac-nightly-only-builder).
+NIGHTLY_ONLY_LABEL_PREFIX = ("mac-nightly-only", "glaeda-nightly-only-")
 
 
 def nightly_owned_label(label: object) -> bool:

@@ -43,7 +43,7 @@ or malformed snapshot, an order with no macOS 26 pool, or an invalid setting.
 the queue. An explicit runner, or a variable naming any other pool, is never
 rerouted.
 
-Owned Macs (glaeda-<class>-xcode-<version>, pr_runner_pool.persistent) join
+Owned Macs (mac-std, mac-light, mac-root-<class>; legacy glaeda-<class>-xcode-<version>, pr_runner_pool.persistent) join
 the choice exactly as they do for pull requests: only when
 `vars.CI_PR_POOL_OWNED == '1'`, only the labels for the lane's Xcode pin
 (vars.CMUX_CI_XCODE_APP_PR), ahead of Blacksmith, on a snapshot younger than

@@ -112,7 +112,8 @@ pool = placement.pool
 # whose hook takes only nightly jobs, ahead of every job waiting on that mini. A build queued on the shared side label
 # waited behind every PR job queued there first (2026-10-27 14:08Z: run 40518198747 was never acquired on the light
 # side label). main's rescue watches it (owned_pool_rescue.LANE_LABEL), so vars.CI_NIGHTLY_NEXT_BUILD_RUNNER may name it.
-NIGHTLY_SLOT_LABEL = re.compile(r"glaeda-nightly-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+# The plain name (RFD 0185: mac-nightly for std, mac-nightly-<class> otherwise) first; the glaeda-* one is read until the drop.
+NIGHTLY_SLOT_LABEL = re.compile(r"mac-nightly(?:-xl|-light)?|glaeda-nightly-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
 
 
 def owned_label(label: str) -> bool:

@@ -45,6 +45,7 @@ from typing import Callable, Protocol
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
 import nightly_next_train as train  # noqa: E402
+import pr_runner_pool  # noqa: E402
 from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 GATE_JOB = "nightly-next train Release compile"
@@ -217,14 +218,14 @@ RERUN_ATTEMPTS = 2
 
 
 def refused_on_owned(job: dict | None) -> bool:
-    """The compile ran on an owned (glaeda-*) label and never reached its own steps.
+    """The compile ran on an owned label (pr_runner_pool.owned_name: mac-*, cmux-* or glaeda-*) and never reached its own steps.
 
     Failed or cancelled before any step of its own ran: no steps (a lost runner), a
     failed setup step (a refusal at job start), or only the runner's own steps (a runner
     lost after setup). A Blacksmith job, or one that failed in
     the compile, is the candidate's own result.
     """
-    if not job or not any(str(label).startswith("glaeda-") for label in job.get("labels") or []):
+    if not job or not any(pr_runner_pool.owned_name(str(label)) for label in job.get("labels") or []):
         return False
     if job.get("conclusion") not in ("failure", "cancelled"):
         return False
