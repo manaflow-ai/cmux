@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
+import os
 
 /// Who asked to add a helper, as the approval card names them.
 public nonisolated enum RemoteLayerApprovalRequester: Equatable, Sendable {
@@ -86,6 +87,8 @@ public final class RemoteLayerApprovalPrompt {
     private let click = CmuxDialogPersonClick(activationDelay: { NSEvent.doubleClickInterval })
     private let expiry = DemandTimer(owner: "remote-layer.approval-expiry")
 
+    private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-layer-approval")
+
     static let addID = "add"
     static let notNowID = "notNow"
     public static let identifier = "remoteLayer.approval"
@@ -169,7 +172,12 @@ public final class RemoteLayerApprovalPrompt {
         panel.sharingType = .none
         panel.personOnlyClick = click
         panel.onPersonPress = { [weak self] id in
-            if id == Self.addID { self?.answer(.added) }
+            guard id == Self.addID else { return }
+            // How long the person's mouse-up waited for the main thread: a card slow to go is told from a click not taken
+            // (CmuxDialogPersonClick logs those).
+            let waited = NSApp?.currentEvent.map { ProcessInfo.processInfo.systemUptime - $0.timestamp }
+            self?.answer(.added)
+            Self.log.notice("Add taken \(Int((waited ?? 0) * 1000), privacy: .public) ms after the person's mouse-up; the card is gone")
         }
         // Taken away some other way (the window closed): the question is declined, never left waiting.
         panel.onHide = { [weak self] in

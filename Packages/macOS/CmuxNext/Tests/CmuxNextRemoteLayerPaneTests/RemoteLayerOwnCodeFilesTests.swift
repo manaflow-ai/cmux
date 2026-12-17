@@ -99,11 +99,15 @@ nonisolated struct RemoteLayerOwnCodeFilesTests {
         #expect(!RemoteLayerOwnCode.runs("cmux.app", from: "cmux.app"))
     }
 
-    /// The code of the process listening at `socket`, by the kernel's audit token for it.
+    /// The code of the process listening at `socket`, by the kernel's audit token for it, read while the connection is open; its answer is read before hanging up. A hang-up
+    /// before the app wrote its answer ended it with `SIGPIPE` on a loaded Mac, and checks of its code then failed as
+    /// checks of a process that was gone.
     static func listener(_ socket: String) throws -> RemoteLayerCode {
         let fd = try RemoteLayerHelperLauncher.connect(socket: socket)
         defer { Darwin.close(fd) }
-        return try RemoteLayerHelperLauncher.listenerCode(fd).get()
+        let code = try RemoteLayerHelperLauncher.listenerCode(fd).get()
+        _ = answer(fd)
+        return code
     }
 
     /// The socket of a cmux embedded as another's helper takes the app's own code connecting, never a copy of it with a
@@ -200,6 +204,7 @@ nonisolated struct ReproApp {
     }
 
     static let host = """
+        #include <signal.h>
         #include <stdio.h>
         #include <string.h>
         #include <sys/socket.h>
@@ -208,6 +213,7 @@ nonisolated struct ReproApp {
         int lib_value(void);
         int main(int argc, char **argv) {
           if (argc < 2) return 64;
+          signal(SIGPIPE, SIG_IGN); // a caller that hangs up before the answer never ends it (as the SDK's channel)
           int s = socket(AF_UNIX, SOCK_STREAM, 0);
           struct sockaddr_un a = {0};
           a.sun_family = AF_UNIX;

@@ -75,6 +75,52 @@ struct RemoteLayerControlMethodsTests {
         #expect(card.shown.isEmpty)
     }
 
+    private final class NoActions: ControlActionExecutor {
+        func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { .ran }
+    }
+
+    /// The tabs `remoteLayer.open` opened, by the pane each call named.
+    private final class Opens {
+        var panes: [String] = []
+    }
+
+    /// An open whose tab has no place (a `pane` no workspace has) is refused before the card, and the person is never
+    /// asked about a helper whose tab would then fail to open. Opens into workspaces made in the background each asked,
+    /// each Add went through, and each tab then failed with `no pane` (2026-12-16).
+    @Test func anOpenWithNoPlaceForItsTabAsksNothing() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .added)
+        let opens = Opens()
+        let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
+                                   executor: NoActions(), configuration: .init(requestDeadline: .seconds(30)))
+        router.register(RemoteLayerControlMethods.make(panes, appBundle: URL(filePath: "/nonexistent.app"), caller: { _ in nil },
+                                                       target: { params in
+                                                           params["pane"] as? String == "nowhere" ? ["error": "no pane nowhere", "code": "not_found"] : nil
+                                                       },
+                                                       open: { params, _ in
+                                                           opens.panes.append(params["pane"] as? String ?? "")
+                                                           return ["tab": "t"]
+                                                       }))
+        let nowhere = ControlRequest(id: "1", method: "remoteLayer.open", params: ["path": .string(Self.signed), "pane": "nowhere"])
+        guard case .failure(let error) = await router.handle(nowhere) else {
+            Issue.record("an open with no place for its tab went through")
+            return
+        }
+        #expect(error.code == "not_found")
+        #expect(card.shown.isEmpty)
+        #expect(opens.panes.isEmpty)
+        #expect(await !panes.check(path: Self.signed).isAdded)
+
+        // A pane that is there: the card asks, and on Add the tab opens in it.
+        let here = ControlRequest(id: "2", method: "remoteLayer.open", params: ["path": .string(Self.signed), "pane": "here"])
+        guard case .success = await router.handle(here) else {
+            Issue.record("an open into a pane that is there was refused")
+            return
+        }
+        #expect(card.shown.count == 1)
+        #expect(opens.panes == ["here"])
+    }
+
     /// A refusal is a control error, so `cmux helper` exits non-zero and MCP fails the call; a plain reply is not.
     @Test func aRefusalIsAControlErrorWithItsCode() throws {
         #expect(throws: ControlError.self) { try RemoteLayerControlMethods.answer(["error": "the person did not add /x", "code": "declined"]) }
