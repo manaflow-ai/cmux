@@ -52,6 +52,7 @@ extension SettingsController {
                 themeDensity = edits.contains { densityRows.contains($0.0.path) } ? nil : overlay.density(under: held)
             }
         }
+        root = SidebarLookPreset.filling(root)
         var previewed = CmuxConfigSnapshot.parse(root, validDensities: SettingsApplier.validDensities,
                                                  validMetrics: SettingsApplier.validMetrics,
                                                  configDirectory: file.url.deletingLastPathComponent())

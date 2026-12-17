@@ -262,7 +262,14 @@ public final class SettingsController {
     /// its own fallback (`SettingsSchema.unsetIsNotDefault`).
     func layerBelowFileSets(_ key: String) -> Bool {
         let older = EffectiveSettings.legacyKeys.filter { $0.value == key }.map(\.key)
-        return ([key] + older).contains { lastSource?.managed.recommended[$0] != nil || teamPolicy.defaults[$0] != nil }
+        let lookFillsKey: Bool = if let look = SidebarLookPreset.look(in: snapshot.root) {
+            SidebarLookPreset.entries(of: look, folder: SidebarLookPreset.bundledFolder)
+                .contains { $0.path == CmuxConfigFile.keyPath(from: key) }
+        } else {
+            false
+        }
+        return lookFillsKey
+            || ([key] + older).contains { lastSource?.managed.recommended[$0] != nil || teamPolicy.defaults[$0] != nil }
             || older.contains { fileRoot.value(at: CmuxConfigFile.keyPath(from: $0)) != nil }
             || lastSource?.sidebarLookOverridesDefault(for: key) == true
             || SettingsSchema.unsetIsNotDefault(key)

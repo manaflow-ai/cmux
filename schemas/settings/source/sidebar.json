@@ -875,7 +875,7 @@
               "title": {
                 "key": "settings.choice.sidebarLookRex",
                 "text": "Rex"
-              }
+            }
             }
           ],
           "default": "cmux",
