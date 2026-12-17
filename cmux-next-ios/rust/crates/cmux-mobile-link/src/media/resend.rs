@@ -29,6 +29,17 @@ use super::rtp;
 pub const MIN_RESEND_GAP: Duration = Duration::from_millis(40);
 /// Most resends of one packet.
 pub const MAX_RESENDS: u8 = 3;
+/// Resends may add this share to the bytes of the packets sent first: on a
+/// path that loses a few percent every loss is repaired, and on one that
+/// drops most packets (a bottleneck far under the send rate) the resends
+/// cannot multiply the overload. Without it each lost packet went out three
+/// more times, 40 ms apart, on a path with a 300 ms round trip: the Mac
+/// offered 14 to 17 Mbit/s to a 1.5 Mbit/s link while its target said 5
+/// (cmuxterm-hq reports/latency-20261211/verify/M2).
+pub const RESEND_SHARE: f64 = 0.15;
+/// Resend credit banked at most (and at the start): a burst of losses on a
+/// quiet stream is still repaired.
+pub const RESEND_BANK_BYTES: f64 = 24.0 * 1024.0;
 /// Sequence numbers remembered (about two seconds of video at 2.5 Mbit/s;
 /// longer at lower rates). A NACK for an older one is past the generator's
 /// 512-packet window anyway.
@@ -45,17 +56,31 @@ impl InterceptorBuilder for ResendGuardBuilder {
 struct ResendGuard;
 
 /// When each recent sequence number was last sent, and how often again.
-#[derive(Default)]
 pub(super) struct Sends {
     last: HashMap<u16, (Instant, u8)>,
     order: VecDeque<u16>,
+    /// Bytes resends may still take ([`RESEND_SHARE`]).
+    resend_credit: f64,
+    pub(super) refused_for_budget: u64,
+}
+
+impl Default for Sends {
+    fn default() -> Self {
+        Self {
+            last: HashMap::new(),
+            order: VecDeque::new(),
+            resend_credit: RESEND_BANK_BYTES,
+            refused_for_budget: 0,
+        }
+    }
 }
 
 impl Sends {
-    /// Whether packet `seq` may go now.
-    pub(super) fn allow(&mut self, seq: u16, now: Instant) -> bool {
+    /// Whether packet `seq` of `len` bytes may go now.
+    pub(super) fn allow(&mut self, seq: u16, len: usize, now: Instant) -> bool {
         match self.last.get_mut(&seq) {
             None => {
+                self.resend_credit = (self.resend_credit + len as f64 * RESEND_SHARE).min(RESEND_BANK_BYTES);
                 self.last.insert(seq, (now, 0));
                 self.order.push_back(seq);
                 while self.order.len() > REMEMBERED {
@@ -69,6 +94,11 @@ impl Sends {
                 if *resends >= MAX_RESENDS || now.duration_since(*at) < MIN_RESEND_GAP {
                     return false;
                 }
+                if self.resend_credit < len as f64 {
+                    self.refused_for_budget += 1;
+                    return false;
+                }
+                self.resend_credit -= len as f64;
                 *at = now;
                 *resends += 1;
                 true
@@ -89,11 +119,11 @@ impl RTPWriter for GuardWriter {
         packet: &rtp::packet::Packet,
         attributes: &Attributes,
     ) -> Result<usize, webrtc::interceptor::Error> {
-        let allowed = self
-            .sends
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow(packet.header.sequence_number, Instant::now());
+        let allowed = self.sends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).allow(
+            packet.header.sequence_number,
+            packet.payload.len(),
+            Instant::now(),
+        );
         if !allowed {
             return Ok(0);
         }
@@ -151,17 +181,60 @@ mod tests {
         let mut sends = Sends::default();
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
-        assert!(sends.allow(7, ms(0)));
-        assert!(sends.allow(8, ms(0)));
+        assert!(sends.allow(7, 1000, ms(0)));
+        assert!(sends.allow(8, 1000, ms(0)));
         // The generator's 20 ms NACK rounds: every other one goes.
-        assert!(!sends.allow(7, ms(20)));
-        assert!(sends.allow(7, ms(40)));
-        assert!(!sends.allow(7, ms(60)));
-        assert!(sends.allow(7, ms(80)));
-        assert!(sends.allow(7, ms(120)));
+        assert!(!sends.allow(7, 1000, ms(20)));
+        assert!(sends.allow(7, 1000, ms(40)));
+        assert!(!sends.allow(7, 1000, ms(60)));
+        assert!(sends.allow(7, 1000, ms(80)));
+        assert!(sends.allow(7, 1000, ms(120)));
         // Three resends: no more.
-        assert!(!sends.allow(7, ms(500)));
-        assert!(sends.allow(8, ms(500)));
+        assert!(!sends.allow(7, 1000, ms(500)));
+        assert!(sends.allow(8, 1000, ms(500)));
+    }
+
+    /// A path that drops most packets: every packet is asked for again, and
+    /// the resends stay a share of what was sent first.
+    #[test]
+    fn resends_take_at_most_their_share_of_the_bytes_sent() {
+        let mut sends = Sends::default();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let (mut first, mut again) = (0usize, 0usize);
+        for seq in 0..2000u16 {
+            let now = u64::from(seq) * 2;
+            assert!(sends.allow(seq, 1100, ms(now)));
+            first += 1100;
+            // Each packet 100 ms old is NACKed, every 20 ms, three rounds.
+            for round in 0..3u64 {
+                if let Some(old) = seq.checked_sub(50 + 10 * round as u16)
+                    && sends.allow(old, 1100, ms(now))
+                {
+                    again += 1100;
+                }
+            }
+        }
+        let most = (first as f64 * RESEND_SHARE + RESEND_BANK_BYTES) as usize;
+        assert!(again <= most, "{again} bytes of resends for {first} bytes sent");
+        assert!(again >= most * 9 / 10, "the share is used: {again} of {most}");
+        assert!(sends.refused_for_budget > 0);
+    }
+
+    /// A few percent of loss on a steady stream: every loss is repaired.
+    #[test]
+    fn a_few_percent_of_loss_is_always_resent() {
+        let mut sends = Sends::default();
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        for seq in 0..5000u16 {
+            let now = u64::from(seq) * 8;
+            assert!(sends.allow(seq, 1100, ms(now)));
+            if seq % 20 == 19 {
+                assert!(sends.allow(seq - 10, 1100, ms(now)), "5 % of the packets, each resent once");
+            }
+        }
+        assert_eq!(sends.refused_for_budget, 0);
     }
 
     #[test]
@@ -169,9 +242,9 @@ mod tests {
         let mut sends = Sends::default();
         let t0 = Instant::now();
         for seq in 0..=u16::MAX {
-            assert!(sends.allow(seq, t0));
+            assert!(sends.allow(seq, 1000, t0));
         }
         // 65536 later the same number is a new packet.
-        assert!(sends.allow(0, t0 + Duration::from_secs(2)));
+        assert!(sends.allow(0, 1000, t0 + Duration::from_secs(2)));
     }
 }
