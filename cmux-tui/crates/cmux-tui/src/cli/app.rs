@@ -17,7 +17,6 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -27,7 +26,9 @@ use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
 use options::Options;
-use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot, takes_caller};
+use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot};
+#[cfg(test)]
+use page::takes_caller;
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
     safe_to_resend,
