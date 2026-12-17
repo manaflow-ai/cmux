@@ -17,7 +17,7 @@ nonisolated struct HomeChiefEngineTitles {
     var defaultModel: String
     var defaultEffort: String
     /// The model row that stands for what runs while no model is chosen (the release Default runs,
-    /// else the menu's first row). Nil when a model is chosen, or from an FFI older than it.
+    /// if known). Nil for an explicit choice or when the harness has not identified the model.
     var standingModel: String?
     /// The effort level that stands for what runs while no effort is chosen. Nil when one is chosen.
     var standingEffort: String?

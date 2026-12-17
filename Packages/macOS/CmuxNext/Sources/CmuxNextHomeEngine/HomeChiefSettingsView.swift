@@ -110,6 +110,8 @@ public final class HomeChiefSettingsView: NSView {
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
+    /// An older read must not replace a newer result or a pick made while it waited.
+    var engineReadID = UUID()
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false

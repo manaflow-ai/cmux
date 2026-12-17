@@ -16,20 +16,25 @@ extension HomeChiefSettingsView {
     public func refresh() -> Task<Void, Never> {
         let source = source
         let home = muxHome
+        let readID = UUID()
+        engineReadID = readID
         // task-owner: one read off the main actor; ends when it is shown
         return Task { [weak self] in
             // The automations come in their own read, so a slow engine read never holds them.
             self?.refreshAutomations()
             // This Mac's acpmux harnesses, for a brain that runs here (a paired server's are its own).
             if let self, source.isLocal {
-                listedAnswer = await listHarnesses()
-                catalog = await listModels().map(Self.daemonJSON) ?? catalog
+                let harnesses = await listHarnesses()
+                let models = await listModels()
+                guard engineReadID == readID else { return }
+                listedAnswer = harnesses
+                catalog = models.map(Self.daemonJSON) ?? catalog
             }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
                 do { return .success(try await source.read()) } catch let error as HomeChiefEngineError { return .failure(error) } catch { return .failure(.other(String(describing: error))) }
             }.value
             // A read of the Chief shown before (another conversation) is not shown.
-            guard let self, self.source.isLocal == source.isLocal, self.source.place == source.place, muxHome == home else { return }
+            guard let self, engineReadID == readID, self.source.isLocal == source.isLocal, self.source.place == source.place, muxHome == home else { return }
             switch result {
             case .success(let snapshot): show(snapshot)
             case .failure(let error): say(error, readable: false)
@@ -51,6 +56,7 @@ extension HomeChiefSettingsView {
         let source = source
         let home = muxHome
         changeFailed = false
+        engineReadID = UUID()
         // task-owner: one write off the main actor; ends when its result is shown
         return Task { [weak self] in
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
@@ -60,6 +66,7 @@ extension HomeChiefSettingsView {
             guard let self, muxHome == home, self.source.isLocal == source.isLocal, self.source.place == source.place else { return }
             switch result {
             case .success(let snapshot):
+                engineReadID = UUID()
                 show(snapshot)
                 onEngineChanged()
             case .failure(let error):
@@ -123,7 +130,10 @@ extension HomeChiefSettingsView {
         fillHarness(snapshot, shown)
         showHarnessHint()
         // One flat list, as Meet Chief's: no family headers, no Recent section (Lucas 2026-12-08).
-        fill(model, shown.models, current: snapshot.model, standing: shown.standingModel, head: shown.defaultModel)
+        // Without a resolved model, selecting index zero would claim the first family runs.
+        let automatic = snapshot.model == nil && shown.standingModel == nil
+        fill(model, shown.models, current: snapshot.model, standing: shown.standingModel,
+             head: automatic ? HomeEngineStrings.automaticModel : shown.defaultModel, headed: automatic)
         // Each model's catalog description and the id a pick writes, as its tooltip.
         let details = Dictionary(shown.menu.items.map { ($0.value, $0.detail) }, uniquingKeysWith: { first, _ in first })
         for item in model.itemArray {
@@ -270,7 +280,7 @@ extension HomeChiefSettingsView {
     /// Whether `value` is the standing row of `field` ("model", "effort") while `shown` has none chosen.
     nonisolated static func isStanding(_ value: String?, of field: String?, shown: HomeChiefSnapshot,
                                        titles: HomeChiefEngineTitles) -> Bool {
-        guard let value else { return false }
+        guard let value else { return field == "model" && shown.model == nil && titles.standingModel == nil }
         switch field {
         case "model": return shown.model == nil && value == titles.standingModel
         case "effort": return shown.effort == nil && value == titles.standingEffort

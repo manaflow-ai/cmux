@@ -22,7 +22,7 @@ import Testing
         guard titles.standingModel != nil else {
             // A pinned FFI from before the standing rows: Default heads the lists, as before.
             #expect(view.model.selectedItem?.representedObject == nil)
-            #expect(view.model.selectedItem?.title == titles.defaultModel)
+            #expect(view.model.selectedItem?.title == HomeEngineStrings.automaticModel)
             return
         }
         #expect(titles.standingModel == "claude-opus-5-5")
@@ -38,6 +38,21 @@ import Testing
         // Speed has no Default either: Standard (the brain's "default" speed) and Fast.
         #expect(view.speed.itemArray.map(\.title) == [HomeEngineStrings.speedStandard, HomeEngineStrings.speedFast])
         #expect(view.speed.selectedItem?.representedObject == nil)
+    }
+
+    @Test func theLiveModelWinsOverTheCatalogAndAnUnresolvedModelIsNotOpus() async {
+        let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: UnsetChief(writes: continuation))
+        await view.refresh().value
+        var snapshot = UnsetChief.start
+        snapshot.effective?.model = "claude-sonnet-5-5"
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == "Sonnet 5.5")
+        snapshot.effective?.model = nil
+        snapshot.models.removeAll { $0.id == "default" }
+        view.show(snapshot)
+        #expect(view.model.selectedItem?.title == HomeEngineStrings.automaticModel)
+        #expect(view.model.itemArray.contains { $0.title == "Opus 5.5" })
     }
 
     @Test func pickingTheRowThatRunsWritesNothingAndAnotherWritesIt() async throws {
