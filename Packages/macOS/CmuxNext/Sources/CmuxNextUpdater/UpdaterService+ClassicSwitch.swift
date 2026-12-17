@@ -2,6 +2,8 @@ import AppKit
 public import CmuxNextPages
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextSettings
+import CmuxNextWakeups
 import CmuxUpdater
 public import Foundation
 import os
@@ -32,13 +34,15 @@ extension UpdaterService {
     public func classicPageJSON() -> JSONValue {
         guard ClassicRelease.listed(for: identity) else { return .null }
         let release = ClassicRelease.offered(to: identity) ?? ClassicRelease.latest()
-        return .object([
+        let refusal = classicRefusal().map(JSONValue.string) ?? .null
+        let values: [String: JSONValue] = [
             "version": .string(release.version),
             "title": .string(UpdaterStrings.classicTitle),
             "detail": .string(UpdaterStrings.classicDetail(release.version)),
             "action": .string(UpdaterStrings.classicAction),
-            "refusal": classicRefusal().map(JSONValue.string) ?? .null,
-        ])
+            "refusal": refusal,
+        ]
+        return .object(values)
     }
 
     /// Why Switch to cmux Classic would not run now, or nil.
