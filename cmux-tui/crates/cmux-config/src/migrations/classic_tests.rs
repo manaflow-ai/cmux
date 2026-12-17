@@ -103,7 +103,7 @@ fn classic_settings_come_over_on_the_update() {
     for (path, value) in expected {
         assert_eq!(at(&root, path), Some(&value), "{path}");
     }
-    // Moved keys are gone; one next can't express (the ring on: next's default) stays.
+    // Moved keys are gone; the unread ring is not carried, so it stays.
     assert_eq!(at(&root, "app.newWorkspacePlacement"), None);
     assert_eq!(at(&root, "app.globalFontMagnification"), Some(&json!(120)));
     assert_eq!(at(&root, "diffViewer.defaultLayout"), None);
@@ -129,7 +129,9 @@ fn approximate_classic_values_stay() {
         Some(&json!("https://search.example/?q=%s"))
     );
     assert_eq!(at(&root, "browser.defaultSearchEngine"), None);
-    assert_eq!(at(&root, "notifications.attention.persist"), Some(&json!(false)));
+    // The unread ring is left to next's default.
+    assert_eq!(at(&root, "notifications.attention.persist"), None);
+    assert_eq!(at(&root, "notifications.unreadPaneRing"), Some(&json!(false)));
     assert_eq!(at(&root, "notifications.attention.style"), None);
     assert_eq!(at(&root, "sidebar.workspaceRow.branch"), Some(&json!(true)));
     assert_eq!(at(&root, "sidebar.workspaceRow.directory"), Some(&json!(true)));
@@ -367,9 +369,7 @@ fn classic_settings_window_choices_come_over() {
         ("navigation.history.scope", json!("everything")),
         ("layout.splitSizing", json!("halve")),
         ("notifications.attention.moveToTop", json!(false)),
-        ("app.confirmQuit", json!(false)),
         ("app.warnBeforeQuitShortcut", json!(false)),
-        ("app.warnBeforeClosingTab", json!(false)),
         ("app.warnBeforeClosingAgentSession", json!(false)),
         ("app.globalHotKey", json!(true)),
         ("app.showMenuBarIcon", json!(false)),
@@ -382,7 +382,6 @@ fn classic_settings_window_choices_come_over() {
         ("browser.omnibar.remoteSuggestions", json!(false)),
         ("browser.hibernation", json!("off")),
         ("notifications.dockBadge", json!(false)),
-        ("notifications.attention.persist", json!(false)),
         ("notifications.attention.flash", json!(false)),
         ("notifications.attention.flashOnTyping", json!(false)),
         ("notifications.attention.color", json!("#FF0000")),
@@ -410,7 +409,14 @@ fn classic_settings_window_choices_come_over() {
     // Different in effect: not read.
     assert_eq!(at(&root, "files.textEditor"), None);
     assert_eq!(at(&root, "workspaces.autoName"), None);
+    // Left to next's defaults by decision.
+    for path in ["app.confirmQuit", "app.warnBeforeClosingTab", "notifications.attention.persist"] {
+        assert_eq!(at(&root, path), None, "{path}");
+    }
     let unread = [
+        "confirmQuit",
+        "warnBeforeClosingTabShortcut",
+        "notificationPaneRingEnabled",
         "sendAnonymousTelemetry",
         "preferredEditorCommand",
         "workspaceAutoNamingEnabled",

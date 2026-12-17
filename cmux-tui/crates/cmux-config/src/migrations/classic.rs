@@ -61,8 +61,6 @@ const fn mapped(
 
 // Spelling tables, shared by the file's keys and the preferences.
 
-/// Classic's ring off kept the flash; next's style "none" would drop both.
-const RING: &[(&str, To)] = &[("false", To::Bool(false))];
 const PLACEMENT: &[(&str, To)] = &[
     ("top", To::Text("top")),
     ("afterCurrent", To::Text("afterCurrent")),
@@ -87,9 +85,6 @@ const REORDER: &[(&str, To)] = &[
     ("notifications", To::Bool(true)),
     ("agentActivity", To::Bool(true)),
 ];
-/// Classic's dirty-only asked only with running work; next's switch asks always, the closer one.
-const CONFIRM_QUIT: &[(&str, To)] =
-    &[("always", To::Bool(true)), ("dirty-only", To::Bool(true)), ("never", To::Bool(false))];
 /// Classic `WorkspaceIndicatorStyle` and the spellings it read from earlier releases.
 const INDICATOR: &[(&str, To)] = &[
     ("leftRail", To::Text("leftRail")),
@@ -125,7 +120,6 @@ const RENAMES: &[Rename] = &[
         &["notifications", "paneFlashOnTyping"],
         &["notifications", "attention", "flashOnTyping"],
     ),
-    mapped(&["notifications", "unreadPaneRing"], &["notifications", "attention", "persist"], RING),
     mapped(&["app", "newWorkspacePlacement"], &["workspaces", "newPlacement"], PLACEMENT),
     mapped(&["app", "equalizeSplitsOnCreate"], &["layout", "splitSizing"], EQUALIZE),
     mapped(&["app", "minimalMode"], &["window", "titlebar"], MINIMAL),
@@ -375,7 +369,9 @@ const fn pref(next: &'static [&'static str], read: Read) -> Preference {
 /// listed: anonymous telemetry stays off until the person turns it on here;
 /// classic's AI workspace naming is not next's naming from tabs; classic's
 /// editor command (`code --wait`) is not next's app name; classic's resume
-/// after errors is not next's resume after a restart.
+/// after errors is not next's resume after a restart. Left to next's defaults by
+/// decision (2026-12-17): classic's quit confirmation, unread pane ring and
+/// close-tab warning.
 const PREFERENCES: &[Preference] = &[
     Preference {
         next: &["browser", "openLinksInCmuxBrowser"],
@@ -413,9 +409,7 @@ const PREFERENCES: &[Preference] = &[
         &["notifications", "attention", "moveToTop"],
         Read::Text("workspaceAutoReorderOnNotification", Map::Table(REORDER)),
     ),
-    pref(&["app", "confirmQuit"], Read::Text("confirmQuit", Map::Table(CONFIRM_QUIT))),
     pref(&["app", "warnBeforeQuitShortcut"], Read::Bool("warnBeforeQuitShortcut", Map::Same)),
-    pref(&["app", "warnBeforeClosingTab"], Read::Bool("warnBeforeClosingTabShortcut", Map::Same)),
     pref(
         &["app", "warnBeforeClosingAgentSession"],
         Read::Bool("warnBeforeClosingAgentSession", Map::Same),
@@ -432,10 +426,6 @@ const PREFERENCES: &[Preference] = &[
     // Notifications
     pref(&["notifications", "dockBadge"], Read::Bool("notificationDockBadgeEnabled", Map::Same)),
     pref(&["notifications", "sound"], Read::Sound),
-    pref(
-        &["notifications", "attention", "persist"],
-        Read::Bool("notificationPaneRingEnabled", Map::Table(RING)),
-    ),
     pref(
         &["notifications", "attention", "flash"],
         Read::Bool("notificationPaneFlashEnabled", Map::Same),
