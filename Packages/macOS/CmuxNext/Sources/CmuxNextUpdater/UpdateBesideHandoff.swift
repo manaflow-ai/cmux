@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 
 /// The old copy's half of the make-before-break update relaunch (RFD 0082 path 1). Instead of quitting and only then
@@ -22,7 +23,8 @@ final class UpdateBesideHandoff {
     private let fallBack: () -> Void
     /// Takes the windows off the screen and quits with sessions kept (the new copy opens nothing: it is running).
     private let hideAndQuit: () -> Void
-    private var deadline: DispatchWorkItem?
+    /// The ready or shown deadline: a tick the rules read against the time in the state (a late tick is a no-op).
+    private let deadline = DemandTimer(owner: "update-handoff.beside-deadline")
 
     private init(log: @escaping (String) -> Void, fallBack: @escaping () -> Void, hideAndQuit: @escaping () -> Void) {
         self.log = log
@@ -54,21 +56,15 @@ final class UpdateBesideHandoff {
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("handoff_open")
         #endif
-        NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, error in
-            let pid = app?.processIdentifier
-            let message = error.map { String(describing: $0) }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let handoff = current, handoff.state == .waitingReady || handoff.state == .waitingShown else { return }
-                    guard let pid, pid > 0 else {
-                        handoff.log("relaunch beside: the installed build did not open (\(message ?? "no process"))")
-                        handoff.handle(.newExited)
-                        return
-                    }
-                    handoff.log("relaunch beside: the installed build runs as pid \(pid)")
-                    handoff.notes.watchExit(of: pid) { [weak handoff] in handoff?.handle(.newExited) }
-                }
+        NSWorkspace.shared.launchApplicationInBackground(at: bundle, configuration: configuration) { pid, message in
+            guard let handoff = current, handoff.state == .waitingReady || handoff.state == .waitingShown else { return }
+            guard let pid, pid > 0 else {
+                handoff.log("relaunch beside: the installed build did not open (\(message ?? "no process"))")
+                handoff.handle(.newExited)
+                return
             }
+            handoff.log("relaunch beside: the installed build runs as pid \(pid)")
+            handoff.notes.watchExit(of: pid) { [weak handoff] in handoff?.handle(.newExited) }
         }
         handoff.schedule(after: UpdateHandoffRules.readyDeadline)
         return true
@@ -83,10 +79,7 @@ final class UpdateBesideHandoff {
     }
 
     private func schedule(after delay: Duration) {
-        deadline?.cancel()
-        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.handle(.tick) } }
-        deadline = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(UpdateHandoffRules.milliseconds(delay))), execute: item)
+        deadline.schedule(after: delay, reason: "handoff_deadline") { @MainActor [weak self] in self?.handle(.tick) }
     }
 
     private func handle(_ event: UpdateHandoffRules.OldEvent) {
@@ -110,7 +103,7 @@ final class UpdateBesideHandoff {
             #if DEBUG || CMUX_BENCH_HOOKS
             UpdateHarness.mark("handoff_quit")
             #endif
-            deadline?.cancel()
+            deadline.cancel()
             hideAndQuit()
         case let .fallBack(reason):
             log("relaunch beside: falling back to the plain relaunch (\(reason), from \(previous.rawValue))")
@@ -128,7 +121,7 @@ final class UpdateBesideHandoff {
     private var elapsedInState: Duration { ContinuousClock.now - stateEntered }
 
     private func finish() {
-        deadline?.cancel()
+        deadline.cancel()
         notes.stop()
         if Self.current === self { Self.current = nil }
     }

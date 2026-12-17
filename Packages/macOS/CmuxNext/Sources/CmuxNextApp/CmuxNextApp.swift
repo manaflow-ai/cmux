@@ -53,7 +53,7 @@ public struct CmuxNextApp {
         // Pure launch work (action catalog, string tables) overlaps AppKit's start.
         LaunchWarmup.start(); AcpmuxEnvironment.startBuildHomeAdoption() // the old homes' adoption, before anything awaits it
         DebugTimings.markLaunch("main.warmup_started")
-        var environment = AppEnvironment.current(openFiles: openFiles); launchLines.forEach(environment.output.write) // shells get the launch limit back; the launch lines go to their writer only here: it is a thread, and none starts before the freeze or the single-instance claim
+        var environment = AppEnvironment.current(openFiles: openFiles); launchLines.forEach(environment.output.write); UpdateHandoffArrival.output = environment.output // shells get the launch limit back; the launch lines go to their writer only here: it is a thread, and none starts before the freeze or the single-instance claim
         environment.secondCopy = claim == .launchBeside; environment.marksRun = !environment.secondCopy // a second copy's run is its first copy's
         // An unclicked update relaunch comes back behind; a clicked or frontmost one comes back to front (`UpdateRelaunchFront`).
         (environment.relaunchBehind, environment.relaunchToFront) = UpdateRelaunchFront.consumeAtLaunch(noActivate: environment.noActivate); if environment.relaunchToFront || environment.relaunchBehind != nil { environment.launchDisplay = AppEnvironment.launchDisplay(ProcessInfo.processInfo.environment, build: environment.launch.build, isUpdateRelaunch: true) }; DebugTimings.markLaunch("main.environment")

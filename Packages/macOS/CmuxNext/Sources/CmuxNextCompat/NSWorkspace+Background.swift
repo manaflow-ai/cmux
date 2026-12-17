@@ -75,6 +75,28 @@ extension NSWorkspace {
         return true
     }
 
+    /// ``openApplicationInBackground(at:configuration:completion:)`` for a caller that watches the launched process (an
+    /// update hand-off's new copy): `completion` runs on the main actor with its pid, or nil and why it did not launch.
+    /// Returns false, without asking LaunchServices, in a test process (``ExternalOpens``); true once the launch is asked for.
+    @discardableResult
+    public func launchApplicationInBackground(at app: URL, configuration: OpenConfiguration = OpenConfiguration(),
+                                              completion: @escaping @MainActor @Sendable (pid_t?, String?) -> Void) -> Bool {
+        if ExternalOpens.refusedHere {
+            ExternalOpens.sayRefused("launch \(app.path)")
+            // task-owner: one main-actor hop to report the refused launch; nothing to cancel
+            Task { @MainActor in completion(nil, "refused in a test process") }
+            return false
+        }
+        // The sanctioned app launch (check-concurrency: workspace app opens).
+        openApplication(at: app, configuration: configuration) { launched, error in
+            let pid = launched?.processIdentifier
+            let message = error.map { String(describing: $0) } ?? (pid == nil ? "no process" : nil)
+            // task-owner: one main-actor hop to report the launch; nothing to cancel
+            Task { @MainActor in completion(pid, message) }
+        }
+        return true
+    }
+
     /// Opens `url` in its default app and brings that app to the front: for an open the person
     /// asked for (Sign In), where a page that appears behind cmux reads as a click that did
     /// nothing. Call it from the click, while cmux is active. The open is asynchronous (it never
