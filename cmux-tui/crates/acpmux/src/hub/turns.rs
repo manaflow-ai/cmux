@@ -320,6 +320,7 @@ impl Hub {
         // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
         let fired = opts.fired;
+        let deferred_codex_busy = opts.deferred_codex_busy.clone();
         super::auto_resume::check_cut(
             session,
             after_turn.as_deref(),
@@ -1478,6 +1479,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 turn_seq,
+                deferred_codex_busy,
                 Some(joined),
                 crate::prompt_provenance::is_trigger(run.provenance.as_ref()),
                 carried.as_deref(),

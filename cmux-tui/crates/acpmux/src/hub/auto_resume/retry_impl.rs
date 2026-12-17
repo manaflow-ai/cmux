@@ -276,6 +276,7 @@ impl Hub {
         // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let accepted_turn = Arc::new(std::sync::Mutex::new(None::<String>));
+        let deferred_busy = Arc::new(std::sync::Mutex::new(None));
         let make_opts = |retry_new_attempt: bool| {
             let accepted = accepted.clone();
             let accepted_turn = accepted_turn.clone();
@@ -295,6 +296,7 @@ impl Hub {
                 prompt_id: Some(format!("{root}{SUFFIX}{attempt}")),
                 resend: !retry_new_attempt,
                 retry_new_attempt,
+                deferred_codex_busy: (!retry_new_attempt).then(|| deferred_busy.clone()),
                 control: cut.control,
                 trust_gate: cut.trust_gate,
                 full_access_device: cut.device.map(str::to_owned),
@@ -376,8 +378,27 @@ impl Hub {
                 None => Err(RpcError::internal("Codex turn reconciliation has no active agent")),
             };
             result = match reconciliation {
-                Ok(()) => self.prompt_with(session, blocks, "acpmux", false, make_opts(true)).await,
-                Err(error) => Err(error),
+                Ok(()) => {
+                    let _ = deferred_busy.lock().unwrap_or_else(|p| p.into_inner()).take();
+                    self.prompt_with(session, blocks, "acpmux", false, make_opts(true)).await
+                }
+                Err(error) => {
+                    if let Some(deferred) =
+                        deferred_busy.lock().unwrap_or_else(|p| p.into_inner()).take()
+                    {
+                        let mut record = json!({
+                            "error": deferred.error.message,
+                            "code": deferred.error.code,
+                            "turnId": deferred.turn_id,
+                            "turnSeq": deferred.turn_seq,
+                        });
+                        if let Some(o) = record.as_object_mut() {
+                            o.extend(crate::recovery::fields(&deferred.error));
+                        }
+                        self.append(session, "mux", "turn_error", record);
+                    }
+                    Err(error)
+                }
             };
         }
         self.finish_auto_resume(
