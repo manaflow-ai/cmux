@@ -496,6 +496,7 @@ final class WorkspacesVolatilityRig: NSObject {
         let probe = ListApplyProbe.shared
         probe.onApply = { [weak self] list in
             guard list == "workspaces" else { return }
+            self?.appliesSinceFrame += 1
             self?.record { $0.applies += 1 }
         }
         probe.onApplyTime = { [weak self] list, ms in
@@ -886,12 +887,18 @@ final class WorkspacesVolatilityRig: NSObject {
             let keys = cell.layer.animationKeys() ?? []
             let paths = keys.compactMap { (cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
                 + keys.compactMap { cell.layer.animation(forKey: $0) is CAAnimationGroup ? "position" : nil }
+            // The cell, the model top against the drawn one, the applies since the last frame,
+            // and the live animations by rule (`live.slide.N.why`).
+            let whys = keys.map { $0.split(separator: ".").last.map(String.init) ?? $0 }
+            let note = String(format: "c%03d m%.1f a%d %@", ObjectIdentifier(cell).hashValue & 0x3ff,
+                              Double(cell.layer.frame.minY - list.bounds.minY), appliesSinceFrame, whys.joined(separator: ","))
             rows.append(ListMotionAudit.Row(
                 id: id, top: layer.frame.minY - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
                 movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
-                fadesAnimated: paths.contains("opacity")))
+                fadesAnimated: paths.contains("opacity"), note: note))
         }
+        appliesSinceFrame = 0
         let now = CACurrentMediaTime()
         // Not judged: a frame after a hitch (counted as one), a jump the rig made, the bars moving.
         let hitch = interval.map { $0 > expected * 1.5 + 0.001 } ?? true
@@ -912,12 +919,16 @@ final class WorkspacesVolatilityRig: NSObject {
                 let kind = finding.kind.rawValue
                 ledger.motion[kind, default: 0] += 1
                 ledger.motionMax[kind] = max(ledger.motionMax[kind] ?? 0, Double(abs(finding.points)))
-                if ledger.motionExamples.count < 12 {
-                    ledger.motionExamples.append("\(phase) \(kind) \(finding.id) \(round1(Double(finding.points)))pt")
+                if ledger.motionExamples.count < 24 {
+                    let note = finding.note.isEmpty ? "" : " [\(finding.note)]"
+                    ledger.motionExamples.append("\(phase) \(kind) \(finding.id) \(round1(Double(finding.points)))pt\(note)")
                 }
             }
         }
     }
+
+    /// Workspaces applies since the last frame was measured (a snap's note).
+    private var appliesSinceFrame = 0
 
     /// The next frame is not judged (the rig moved the list at once).
     private var motionUnjudged = false
@@ -1245,7 +1256,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.counts.merge(l.counts, uniquingKeysWith: +)
-            total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
+            total.motionExamples += l.motionExamples.prefix(max(0, 60 - total.motionExamples.count))
             total.driftExamples += l.driftExamples.prefix(max(0, 12 - total.driftExamples.count))
             total.applies += l.applies
             total.applyMs += l.applyMs

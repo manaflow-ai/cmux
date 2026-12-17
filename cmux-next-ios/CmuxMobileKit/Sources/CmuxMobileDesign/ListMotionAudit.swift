@@ -35,9 +35,12 @@ public struct ListMotionAudit {
         public var resizesAnimated: Bool
         /// An opacity animation runs.
         public var fadesAnimated: Bool
+        /// What drew the row this frame (the cell, its animations, where its layer is in the model),
+        /// written into a finding so a snap says which case it was.
+        public var note: String
 
         public init(id: String, top: CGFloat, height: CGFloat, opacity: Float = 1, movesAnimated: Bool = false,
-                    resizesAnimated: Bool = false, fadesAnimated: Bool = false) {
+                    resizesAnimated: Bool = false, fadesAnimated: Bool = false, note: String = "") {
             self.id = id
             self.top = top
             self.height = height
@@ -45,6 +48,7 @@ public struct ListMotionAudit {
             self.movesAnimated = movesAnimated
             self.resizesAnimated = resizesAnimated
             self.fadesAnimated = fadesAnimated
+            self.note = note
         }
     }
 
@@ -80,11 +84,18 @@ public struct ListMotionAudit {
         public var kind: Kind
         public var id: String
         public var points: CGFloat
+        /// The row as drawn the frame before and this frame (`Row.note`); not compared.
+        public var note: String
 
-        public init(kind: Kind, id: String, points: CGFloat) {
+        public init(kind: Kind, id: String, points: CGFloat, note: String = "") {
             self.kind = kind
             self.id = id
             self.points = points
+            self.note = note
+        }
+
+        public static func == (a: Finding, b: Finding) -> Bool {
+            a.kind == b.kind && a.id == b.id && a.points == b.points
         }
     }
 
@@ -130,7 +141,7 @@ public struct ListMotionAudit {
             relative[row.id] = rel
             let change = abs(rel - (lastRelative[row.id] ?? 0))
             let bar = row.movesAnimated ? Self.animatedSnapBar : Self.snapBar
-            if abs(rel) > bar, change > bar { findings.append(Finding(kind: .snap, id: row.id, points: rel)) }
+            if abs(rel) > bar, change > bar { findings.append(Finding(kind: .snap, id: row.id, points: rel, note: "\(before.note) > \(row.note)")) }
             let grew = row.height - before.height
             if abs(grew) > Self.resizeBar, !row.resizesAnimated {
                 findings.append(Finding(kind: .resize, id: row.id, points: grew))

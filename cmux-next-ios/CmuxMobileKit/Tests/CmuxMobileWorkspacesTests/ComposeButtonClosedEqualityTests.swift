@@ -14,7 +14,7 @@ import Testing
     private func button(open: Bool, recents: [String], tap: NewWorkspaceTap?, target: MacDevice? = mac,
                         state: ComposeOpenState, creator: WorkspaceCreator) -> WorkspaceComposeButton {
         WorkspaceComposeButton(creator: creator, openState: state, shown: open, target: target, showsMacPicker: true,
-                               sameNames: MacNameDisambiguation([]), recents: recents, tap: tap, options: nil,
+                               sameNames: MacNameDisambiguation([MacDevice]()), recents: recents, tap: tap, options: nil,
                                macs: [Self.mac], canNewGroup: false, newGroup: {}) { _, _ in }
     }
 
