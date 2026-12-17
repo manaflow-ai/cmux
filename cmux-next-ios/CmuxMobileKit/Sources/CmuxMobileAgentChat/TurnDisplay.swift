@@ -131,6 +131,9 @@ enum TurnRowBuilder {
 public struct ToolWording: Sendable {
     public init() {}
 
+    /// The module's catalog, where the wording below resolves (the app bundle has none).
+    static var catalogBundle: Bundle { .module }
+
     /// The row's verb and its object. A call that failed never reads as done ("Couldn't edit",
     /// not "Edited", over the failure's red sign: I35 audit); a failed command keeps "Failed".
     public func verb(_ call: ACPToolCall) -> (verb: String, object: String?) {
@@ -138,26 +141,26 @@ public struct ToolWording: Sendable {
         func done(_ verb: String, failed: String) -> String { call.isFailed ? failed : verb }
         switch call.kind {
         case .read:
-            return (running ? "Reading" : done("Read", failed: "Couldn't read"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
+            return (running ? String(localized: "mobile.agentChat.tool.reading", defaultValue: "Reading", bundle: .module) : done(String(localized: "mobile.agentChat.tool.read", defaultValue: "Read", bundle: .module), failed: String(localized: "mobile.agentChat.tool.readFailed", defaultValue: "Couldn't read", bundle: .module)), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Read "))
         case .edit, .fileChange:
-            return (running ? "Editing" : done("Edited", failed: "Couldn't edit"), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
+            return (running ? String(localized: "mobile.agentChat.tool.editing", defaultValue: "Editing", bundle: .module) : done(String(localized: "mobile.agentChat.tool.edited", defaultValue: "Edited", bundle: .module), failed: String(localized: "mobile.agentChat.tool.editFailed", defaultValue: "Couldn't edit", bundle: .module)), call.locations.first.map { ($0.path as NSString).lastPathComponent } ?? strip(call.title, "Edit "))
         case .delete:
-            return (running ? "Deleting" : done("Deleted", failed: "Couldn't delete"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? String(localized: "mobile.agentChat.tool.deleting", defaultValue: "Deleting", bundle: .module) : done(String(localized: "mobile.agentChat.tool.deleted", defaultValue: "Deleted", bundle: .module), failed: String(localized: "mobile.agentChat.tool.deleteFailed", defaultValue: "Couldn't delete", bundle: .module)), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .move:
-            return (running ? "Moving" : done("Moved", failed: "Couldn't move"), call.locations.first.map { ($0.path as NSString).lastPathComponent })
+            return (running ? String(localized: "mobile.agentChat.tool.moving", defaultValue: "Moving", bundle: .module) : done(String(localized: "mobile.agentChat.tool.moved", defaultValue: "Moved", bundle: .module), failed: String(localized: "mobile.agentChat.tool.moveFailed", defaultValue: "Couldn't move", bundle: .module)), call.locations.first.map { ($0.path as NSString).lastPathComponent })
         case .search:
-            return (running ? "Searching for" : done("Searched for", failed: "Couldn't search for"), call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
+            return (running ? String(localized: "mobile.agentChat.tool.searching", defaultValue: "Searching for", bundle: .module) : done(String(localized: "mobile.agentChat.tool.searched", defaultValue: "Searched for", bundle: .module), failed: String(localized: "mobile.agentChat.tool.searchFailed", defaultValue: "Couldn't search for", bundle: .module)), call.rawInput?["pattern"]?.stringValue ?? strip(call.title, "Search "))
         case .execute:
-            let verb = call.status == .pending ? "Run" : (running ? "Running" : (call.isFailed ? "Failed" : "Ran"))
+            let verb = call.status == .pending ? String(localized: "mobile.agentChat.tool.run", defaultValue: "Run", bundle: .module) : (running ? String(localized: "mobile.agentChat.tool.running", defaultValue: "Running", bundle: .module) : (call.isFailed ? String(localized: "mobile.agentChat.tool.failed", defaultValue: "Failed", bundle: .module) : String(localized: "mobile.agentChat.tool.ran", defaultValue: "Ran", bundle: .module)))
             return (verb, call.command ?? call.title)
         case .fetch:
-            return (running ? "Fetching" : done("Fetched", failed: "Couldn't fetch"), call.title)
+            return (running ? String(localized: "mobile.agentChat.tool.fetching", defaultValue: "Fetching", bundle: .module) : done(String(localized: "mobile.agentChat.tool.fetched", defaultValue: "Fetched", bundle: .module), failed: String(localized: "mobile.agentChat.tool.fetchFailed", defaultValue: "Couldn't fetch", bundle: .module)), call.title)
         case .think:
-            return ("Thought", nil)
+            return (String(localized: "mobile.agentChat.tool.thought", defaultValue: "Thought", bundle: .module), nil)
         case .switchMode:
-            return ("Switched mode", nil)
+            return (String(localized: "mobile.agentChat.tool.switchedMode", defaultValue: "Switched mode", bundle: .module), nil)
         case .other:
-            return (call.title.isEmpty ? "Used a tool" : call.title, nil)
+            return (call.title.isEmpty ? String(localized: "mobile.agentChat.tool.usedTool", defaultValue: "Used a tool", bundle: .module) : call.title, nil)
         }
     }
 
@@ -204,15 +207,18 @@ public struct ToolWording: Sendable {
         let running = calls.contains(where: \.isRunning)
         let phrases = parts.map { key, n -> String in
             switch key {
-            case "read": return n == 1 ? "read a file" : "read \(n) files"
-            case "edit": return n == 1 ? "edited a file" : "edited \(n) files"
-            case "search": return n == 1 ? "searched the code" : "ran \(n) searches"
-            case "run": return running && n == 1 ? "running a command" : (n == 1 ? "ran a command" : "ran \(n) commands")
-            case "web": return "searched the web"
-            default: return n == 1 ? "used a tool" : "used \(n) tools"
+            // Plural entries in the catalog: "read a file" / "read 3 files", "eine Datei gelesen" / "3 Dateien gelesen".
+            case "read": return String(localized: "mobile.agentChat.tool.summary.read", defaultValue: "read \(n) files", bundle: .module)
+            case "edit": return String(localized: "mobile.agentChat.tool.summary.edit", defaultValue: "edited \(n) files", bundle: .module)
+            case "search": return String(localized: "mobile.agentChat.tool.summary.search", defaultValue: "ran \(n) searches", bundle: .module)
+            case "run":
+                if running && n == 1 { return String(localized: "mobile.agentChat.tool.summary.running", defaultValue: "running a command", bundle: .module) }
+                return String(localized: "mobile.agentChat.tool.summary.run", defaultValue: "ran \(n) commands", bundle: .module)
+            case "web": return String(localized: "mobile.agentChat.tool.summary.web", defaultValue: "searched the web", bundle: .module)
+            default: return String(localized: "mobile.agentChat.tool.summary.tool", defaultValue: "used \(n) tools", bundle: .module)
             }
         }
-        let text = phrases.joined(separator: ", ")
+        let text = phrases.joined(separator: String(localized: "mobile.agentChat.tool.summary.separator", defaultValue: ", ", bundle: .module))
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
@@ -264,9 +270,9 @@ extension AgentTurn {
         time.timeZone = calendar.timeZone
         time.locale = locale
         let clock = date.formatted(time)
-        if calendar.isDate(date, inSameDayAs: now) { return "Today, \(clock)" }
+        if calendar.isDate(date, inSameDayAs: now) { return String(localized: "mobile.agentChat.menu.today", defaultValue: "Today, \(clock)", bundle: .module) }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return "Yesterday, \(clock)"
+            return String(localized: "mobile.agentChat.menu.yesterday", defaultValue: "Yesterday, \(clock)", bundle: .module)
         }
         var day: Date.FormatStyle
         if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= weekAgo, date <= now {

@@ -1,0 +1,9 @@
+{
+  "id": "agent-chat-tool-rows-localized",
+  "title": "On a German phone an agent chat's tool rows, their group summaries and the message menu's day read German (Gelesen, 3 Dateien gelesen, Heute), not English",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileAgentChatTests/ToolWordingLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnDisplay.swift"
+  ]
+}
