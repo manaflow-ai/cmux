@@ -144,6 +144,7 @@ pub enum Command {
     },
     #[doc = "Continue a session's work on another harness: prepare a reviewed\nfirst message for a new session there, then start or discard it."]
     Continue(crate::cli::handoff::ContinueArgs),
+    // retry-prompt-ok: the `acpmux retry` subcommand's --help text names the command; it asks nothing of anyone
     #[doc = "Retry a session's failed last turn now, in the same session (a waiting retry fires)."]
     Retry(crate::cli::retry::RetryArgs),
     #[doc = "One turn per turn: prompt preview, status, tools, tokens, wall time, and how much of it\nwent to getting the prompt to the agent (START), to the agent holding it behind its own\nwork or a compaction (QUEUED, `b` busy or `c` compacting), and to the model's first\noutput (MODEL)."]
@@ -272,6 +273,7 @@ pub enum Command {
     #[doc = "Send a prompt and stream the reply until the turn ends."]
     #[command(
         aliases = aliases::SEND,
+        // retry-prompt-ok: `acpmux send` --help text describing its output states; not a prompt
         after_help = "A send that returns once handed off (--no-wait, an agent's send) prints one stable first line, `sent STATE id=ID to=TARGET`, where STATE is queued (in the outbox or behind the target's turn), held (in an idle receiver's inbox, read with its next turn), delivered or steered (into its running turn); the lines after it are for people. --json prints {\"ok\":true,\"state\":STATE,\"id\":ID,...}. Scripts and retry loops check the exit code, never the text.\n\nExit codes: 0 sent (every STATE above, or the reply of a send that waits), 1 any other failure, 2 usage, 3 timeout (the prompt may have been accepted: resend with --prompt-id), 4 no such session, 5 a permission refused (--on-permission fail), 7 the target refused the message at once and nothing was delivered.\n\nA name several live sessions share is refused with the exact command for each.\n\nFrom an agent session, message other sessions with the `send` tool of the `acpmux` MCP server instead of this command in a shell: one call batches several (`messages: [{to, text}, {to, file}]`) or a tag, with one result row each, and the chat draws it as message cards."
     )]
     Send {
@@ -493,6 +495,7 @@ pub enum Command {
     #[doc = "Folders on this Mac your other machines may read: `grants` lists them and the asks\nwaiting in the cmux app, `revoke ID` stops one."]
     #[command(subcommand)]
     Mac(crate::cli::mac_read_grants::MacCmd),
+    // retry-prompt-ok: `acpmux harness` --help text ("reload" is a subcommand name); not a prompt
     #[doc = "Bring your own harness: list, add, doctor and reload harness profile\nfiles (~/.config/cmux-next/harnesses/<id>.toml). Also `cmux harness …`."]
     #[command(subcommand)]
     Harness(HarnessCmd),
