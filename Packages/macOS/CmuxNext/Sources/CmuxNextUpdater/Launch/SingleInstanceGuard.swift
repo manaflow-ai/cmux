@@ -45,6 +45,10 @@ public nonisolated struct SingleInstanceGuard: Equatable, Sendable {
         /// Another copy owns the claim and this launch has `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: start as a second
         /// copy, with no Chromium (`CEFSecondCopy`) and no acpmux daemon of its own (`AcpmuxEnvironment.forSecondCopy`).
         case launchBeside
+        /// The copy holding the claim opened this one beside itself for an update hand-off (`--cmux-handoff-from
+        /// <its pid>`, RFD 0082 path 1): start without the claim, Chromium or the control socket until it exits
+        /// (``UpdateHandoffArrival``), then take the claim (``claimAfterHandoff()``).
+        case arrive(from: pid_t)
     }
 
     /// What proves a pid is still the copy that wrote a record: its executable and its start time. A reused pid
@@ -104,11 +108,14 @@ public nonisolated struct SingleInstanceGuard: Equatable, Sendable {
     /// The folder under Application Support that holds the build's Chromium profile, and so its lock: the build's
     /// `BuildIdentity.stateFolderName(for:)`; nil for the bundle id's own folder.
     public var stateFolder: String?
+    /// The launch's arguments: an update hand-off's names its old copy (``Decision/arrive(from:)``).
+    public var arguments: [String]
 
-    public init(bundleIdentifier: String?, environment: [String: String], stateFolder: String? = nil) {
+    public init(bundleIdentifier: String?, environment: [String: String], stateFolder: String? = nil, arguments: [String] = []) {
         self.bundleIdentifier = bundleIdentifier
         self.environment = environment
         self.stateFolder = stateFolder
+        self.arguments = arguments
     }
 
     /// Whether this launch takes part in the claim at all: every bundle, DEV and staging included.
@@ -138,7 +145,8 @@ public nonisolated extension SingleInstanceGuard {
     static var current: SingleInstanceGuard {
         let bundleIdentifier = Bundle.main.bundleIdentifier
         return SingleInstanceGuard(bundleIdentifier: bundleIdentifier, environment: ProcessInfo.processInfo.environment,
-                                   stateFolder: BuildStatePaths.current.build.stateFolderName(for: bundleIdentifier))
+                                   stateFolder: BuildStatePaths.current.build.stateFolderName(for: bundleIdentifier),
+                                   arguments: CommandLine.arguments)
     }
 
     /// The lock file in `folder` (a bundle id, or a DEV build's state folder), beside the Chromium profile
@@ -248,6 +256,13 @@ public nonisolated extension SingleInstanceGuard {
         guard let lockURL else { return .launch }
         let optOut = environment[Self.allowKey] == "1"
         var claim = Self.claim(at: lockURL, keeps: !optOut)
+        // An update hand-off's new copy (``Decision/arrive(from:)``): only when the copy that holds the claim is the
+        // one the argument names, so the argument alone never starts a second copy beside another.
+        if claim == .taken, !optOut, let old = UpdateHandoffArrival.oldPID(arguments: arguments),
+           Self.runningCopy(at: Self.ownerURL(lockURL: lockURL))?.pid == old {
+            Self.logger.notice("launch: update hand-off from pid \(old, privacy: .public); the claim waits for it to exit")
+            return .arrive(from: old)
+        }
         // DEV and staging only: a release copy (an agent's launch included) never waits, so it never takes the place of a
         // copy Sparkle or Restart to Update is replacing.
         if decide(claim) == .handOff(activates: false), UpdateTrack.isDevelopmentBundle(bundleIdentifier),
@@ -266,6 +281,19 @@ public nonisolated extension SingleInstanceGuard {
             Self.logger.notice("launch: another copy holds \(lockURL.path, privacy: .public); \(Self.allowKey, privacy: .public)=1 starts this one beside it, with no Chromium and no acpmux daemon of its own")
         }
         return decision
+    }
+
+    /// Takes the claim once an update hand-off's old copy exited (``Decision/arrive(from:)``) and records this copy as its
+    /// owner; false when another copy got it first.
+    @discardableResult
+    func claimAfterHandoff() -> Bool {
+        guard let lockURL, Self.claim(at: lockURL) == .held else { return false }
+        let ownerURL = Self.ownerURL(lockURL: lockURL)
+        // task-owner: one write of a few bytes once the old copy exited; it ends on its own and nothing waits on it
+        Task.detached(priority: .utility) {
+            if let owner = Self.currentOwner { Self.writeOwner(owner, at: ownerURL) }
+        }
+        return true
     }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "launch")

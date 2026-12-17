@@ -18,7 +18,7 @@ import {
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
+import { skeletonField, dropSkeleton, followLivePrompt } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { LIVE_THINKING } from "../conversation/turns";
 
@@ -783,7 +783,15 @@ export function watchChatSnapshot(
     ).then(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
-        writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
+        const why = (reply as { why?: unknown } | null)?.why;
+        // A refusal names the host's reason (AgentPaneChatSnapshots `refused`): incognito, signed-out, older, ...
+        writes.last = !snapshot
+          ? `forgot: ${miss}`
+          : kept === true
+            ? "kept"
+            : typeof why === "string"
+              ? `refused: ${why}`
+              : "refused";
         // Kept, and nothing changed or wrote since it was taken: the host's copy is this markup.
         if (snapshot && kept === true && generation === writeGeneration && changes === changesAtWrite) keptFrom = from;
       },

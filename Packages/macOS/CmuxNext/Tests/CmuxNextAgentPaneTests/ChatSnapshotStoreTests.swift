@@ -213,6 +213,21 @@ struct ChatSnapshotStoreTests {
         }
     }
 
+    /// A refused put says why, which the page records and the launch harness reports: a copy that was
+    /// never kept names its cause at the next launch (2026-12-10: every put said only "refused").
+    @Test func aRefusedPutSaysWhy() async throws {
+        try await Self.withDisk { _ in
+            let refused = try await Self.put("s-why", html: "<main>x</main>", allowed: false)
+            #expect(refused["kept"] == .bool(false))
+            #expect(refused["why"] == .string("incognito"))
+            let kept = try await Self.put("s-why", html: "<main>x</main>")
+            #expect(kept["kept"] == .bool(true))
+            #expect(kept["why"] == nil)
+            let older = try await Self.put("s-why", html: "<main>old</main>", savedAt: 1)
+            #expect(older["why"] == .string("older"))
+        }
+    }
+
     /// A put with no markup forgets the chat's copy (the page forgot the chat, or its window grew too large).
     @Test func aPutWithoutMarkupForgetsIt() async throws {
         try await Self.withDisk { disk in

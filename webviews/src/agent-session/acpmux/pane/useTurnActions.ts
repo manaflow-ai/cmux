@@ -65,6 +65,7 @@ import { runRetry, type RetryTarget } from "../subagents/retryState";
 import { type DoneLineCache, withSubagentLines } from "../subagents/runningTray";
 import type { Subagent } from "../subagents/subagentFold";
 import { subagentRowsFrom, type SubagentRows } from "../subagents/subagentRows";
+import { reuseRows } from "../seedRows";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 type Held = { session?: string; keys: ReadonlySet<string> };
@@ -426,7 +427,13 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     heldCalls.current.lined = lined;
     // Inbox summaries expand only after turn shaping: source rows stay the anchors for turn boundaries, retries and queue actions; this is display-only.
     const displayRows = projectInboxRows(turns.rows, last?.turns.rows, turns.reusedRows);
-    const subagents = subagentRowsFrom(displayRows, folds, last?.subagents);
+    const shapedSubagents = subagentRowsFrom(displayRows, folds, last?.subagents);
+    // A relaunch's seed and its first live snapshot contain equal rows as different objects. Reuse the
+    // final shaped rows as well as the source rows, so synthetic Worked and inbox rows keep their measured
+    // geometry while the attach catches up. `reuseRows` still replaces a row whose version or value changed.
+    const subagentRows = last ? reuseRows(last.subagents.rows, shapedSubagents.rows) : shapedSubagents.rows;
+    const subagents =
+      subagentRows === shapedSubagents.rows ? shapedSubagents : { ...shapedSubagents, rows: subagentRows };
     lastTurns.current = { sessionId: shownSessionId, turns, subagents };
     // After the turns: a live turn's status reads its last row, the call's included.
     return withoutAskedCalls(withShellRows(subagents.rows, chatShellRuns), panelAsks);

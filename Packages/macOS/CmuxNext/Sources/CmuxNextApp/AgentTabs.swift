@@ -182,7 +182,7 @@ final class AgentTabStore {
     /// next build lies off the window until it painted, over the old page's picture.
     var rebuiltAway: Set<String> = []
     /// The tabs' pages from the last quit, drawn at launch (`AgentPaneLaunchImages`).
-    var launchImages = AgentPaneLaunchImages(directory: nil)
+    var launchImages = AgentPaneLaunchImages(directory: nil); let incognito = AgentTabIncognito() // each pane's `sendIsIncognito`
     /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
     var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles()); let newTabOmnibars = NewTabOmnibarStateStore<AgentTabKey>()
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
@@ -754,7 +754,7 @@ final class AgentTabStore {
 
     /// A pane view on this store's page and host, with the shared pushes.
     private func makeView(_ model: AgentPaneModel) -> AgentPaneView? {
-        AgentPaneNewTabFrame.shared.pageMade(model)
+        AgentPaneNewTabFrame.shared.pageMade(model); incognito.wire(model, in: self)
         model.linkScheme = linkScheme
         (model.readAloud, model.cloudMachines, model.remoteControl, model.transport.peerApprover) = (readAloud, cloudMachines, remoteControl, peerApprover)
         guard let source, let view = AgentPaneView(model: model, source: source, renderRate: renderRate, pageHost: AgentPaneTunables.pageHost.value || AgentPaneTunables.chromium.value, shared: paneShared) else { return nil }

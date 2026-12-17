@@ -212,7 +212,7 @@ final class WindowManager {
         defer {
             finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
-            restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
+            restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }; UpdateHandoffLaunch.restoreEnded(self) // an update hand-off's new copy (RFD 0082)
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
         let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
@@ -405,7 +405,7 @@ final class WindowManager {
         let controller = WindowController(state: state, services: services, frame: frame); DebugTimings.markLaunch("window.init_done")
         controller.window?.animationBehavior = Motion.panes.windowOpenBehavior(restoring: restoresSession(window.id)) // REOPEN-F2: a restore shows in place; a new window opens like one (#38128)
         DebugTimings.markLaunch("window.animation_set"); let sidebar = state.sidebarWidth == nil && window.id == launchWindowID ? cached?.sidebar : nil // a record's sidebar always wins
-        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden); DebugTimings.markLaunch("window.sidebar_restored")
+        controller.sidebar.restore(width: state.sidebarWidth ?? sidebar?.width, hidden: sidebar?.collapsed ?? state.sidebarHidden); DebugTimings.markLaunch("window.sidebar_restored"); if let rows = cached?.sidebar, restoring || !restored { rows.restore(in: controller.sidebar.container.sidebarView) } // rows at drawn heights, open folds, scroll (SidebarLaunchLayout)
         if registry.value.isIncognito(window.id) { controller.showIncognitoBadge() }
         services.dragSession.installWorkspaceHandoff(on: controller); DebugTimings.markLaunch("window.handoff_installed")
         controllers.append(controller)

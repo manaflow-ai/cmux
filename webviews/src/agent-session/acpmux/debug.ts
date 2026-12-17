@@ -30,6 +30,7 @@ import { chipProbe } from "./chipProbe";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";
 import type { TypingLoadOptions } from "./typingLoadDebug";
+import { seedOf } from "./chatSnapshot/dataSeed";
 import type { OnboardingReplayScenario } from "./onboardingReplay";
 
 // `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket method. The first
@@ -75,6 +76,9 @@ export type AcpmuxDebug = {
   wantAllSessions(): void;
   /** Automation (automation.ts): readable chat state and drivable verbs. */
   chatState(): Record<string, unknown>;
+  /// The chat's render seed as the page writes it at the quit (chatSnapshot/dataSeed.ts), or null: a relaunch
+  /// test serves it to the next page as the host does.
+  chatSeed(): unknown;
   sendPrompt(text: string): Promise<Record<string, unknown>>;
   newChat(harness?: string, cwd?: string): Promise<Record<string, unknown>>;
   pickFolder(cwd: string): Record<string, unknown>;
@@ -517,6 +521,10 @@ export function createAcpmuxDebug(
       wantAllSessions();
     },
 
+    chatSeed() {
+      const shown = host.automation?.snapshot();
+      return (shown && seedOf(shown)) ?? null;
+    },
     chatState() {
       return host.automation
         ? {

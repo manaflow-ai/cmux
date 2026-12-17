@@ -160,6 +160,7 @@ public final class SidebarModel {
     @ObservationIgnored var openDoneFolds: Set<SidebarDoneFoldID> = []
     /// The lists whose "Show N more" row the person opened, kept here for the same reason.
     @ObservationIgnored var openShowMore: Set<SidebarDoneFoldID> = []
+    @ObservationIgnored var reservedRowHeights: [WorkspaceID: CGFloat] = [:] // `.stale` rows' cached heights (SidebarLaunchLayout)
     /// Told the workspaces `patchWorkspaces` changed in place (the list reconfigures their rows).
     @ObservationIgnored public var onRowsPatched: (([SidebarWorkspace]) -> Void)?
     /// The same row patches with their previous values, for projections that only need to react
@@ -182,10 +183,9 @@ public final class SidebarModel {
     /// Every workspace on screen in this window, the shown one too (`sidebar.multiView`): their rows draw a
     /// soft fill under the selection's. The App sets it; empty draws nothing extra.
     public var onScreen: Set<WorkspaceID> = []
-    /// The window's one sidebar selection (SIDEBAR-SELECTION-ONE-MODEL): a
-    /// top-section item while the window shows its page, else the shown
-    /// workspace. The App derives it from the window state; the one
-    /// highlight, stepping and numbering read it.
+    /// The window's one sidebar selection (SIDEBAR-SELECTION-ONE-MODEL): a top-section item while the window shows its
+    /// page, else the shown workspace. The App derives it from the window state; the one highlight, stepping and
+    /// numbering read it.
     ///
     /// The focused workspace is listed (sidebar-focused-visible) unless a
     /// collapsed group holds it: a new workspace selection opens the
@@ -860,7 +860,7 @@ public final class SidebarModel {
         (o.workspacesAsTabs, o.foldsDone, o.rowLimit) = (SidebarTunables.workspacesAsTabsOn, foldsDone, SidebarTunables.rowLimit)
         // Projects and Recents lists a group's first rows and "Show N more", as ChatGPT lists a project's chats.
         if grouping.groupsByRecents && o.rowLimit == 0 { o.rowLimit = SidebarLayout.projectLimit }
-        (o.openDoneFolds, o.openShowMore) = (openDoneFolds, openShowMore)
+        (o.openDoneFolds, o.openShowMore, o.reservedHeights) = (openDoneFolds, openShowMore, reservedRowHeights)
         o.grouping = settledGrouping()
         if settlesFinished { o.settled = settledChats() }
         return o

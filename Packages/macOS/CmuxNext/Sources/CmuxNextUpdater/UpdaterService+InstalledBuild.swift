@@ -47,8 +47,7 @@ extension UpdaterService {
         installingBuild = installed.build
         installClickWaiting = true
         onNextQuitRefused? { [weak self] in self?.abandonInstall() }
-        updaterWillRelaunchApplication()
-        relaunchInstalledBuild()
+        beside.relaunchInstalled(relaunchInstalledBuild)
         return true
     }
 

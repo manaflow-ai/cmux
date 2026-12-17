@@ -3,10 +3,15 @@ import Foundation
 public import CmuxNextDesign
 import CmuxNextWakeups
 
-/// Restart to Update is a plain quit and relaunch (Leo, 2026-11-24: "we want to have the restrat to update
-/// working as people expect (not the wannabe smooth transition thing) and have it be fast and good"):
-/// Sparkle installs, the app quits, the relaunched app restores its windows, workspaces and sessions from
-/// the daemon the normal way. Nothing pictures the old windows or holds them on screen across the relaunch.
+/// Restart to Update opens the installed build beside this copy first (RFD 0082 path 1, ``UpdateBesideHandoff``):
+/// it restores its windows, workspaces and sessions from the daemon held invisible while these stay on screen, and
+/// only then does this copy quit. No picture stands in for a window: the windows on screen are always live ones. A
+/// pane's page can be: the installed build's Chromium waits for this copy's exit (it holds the profile), so before it
+/// opens, this copy saves the pages on screen (``saveBeforeBeside(then:)``) and the installed build draws each over its
+/// pane until the live page paints its first frame (`AgentPaneLaunchImages`, `BrowserPageFrames`).
+/// When the hand-off cannot run or times out (``UpdateHandoffRules/plan(_:)``: `CMUX_NEXT_UPDATE_HANDOFF=0`, unsaved
+/// documents, an automatic install, Sparkle's own install), it is the plain quit and relaunch of the 2026-11-24
+/// decision: Sparkle installs, the app quits, the relaunched app restores everything the normal way.
 ///
 /// What this does is the quit's own look: when Sparkle commits to a relaunch the person asked for
 /// (`updaterWillRelaunchApplication`, right before its installer finishes and quits the app), not at the
@@ -53,6 +58,8 @@ public final class UpdateWindowHandoff {
     static let saveLimit: Duration = .milliseconds(700)
     private weak var updater: UpdaterService?
     private var saveLimitTimer: DemandTimer?
+    /// Opens the installed build beside this copy once the pages' pictures are saved (``saveBeforeBeside(then:)``).
+    private var besideOpen: (@MainActor () -> Void)?
 
     public init(unsaved: QuitUnsavedRegistry) {
         self.unsaved = unsaved
@@ -66,6 +73,8 @@ public final class UpdateWindowHandoff {
         updater.hidesForRelaunch = { _ = self.hide() }
         updater.installAbandoned = { self.restore() }
         updater.picturesAtClick = { self.clicked() }
+        updater.beside.savesBeforeBeside = { self.saveBeforeBeside(then: $0) }
+        updater.beside.hasUnsavedDocuments = { !self.unsaved.unsaved().isEmpty }
     }
 
     /// Restart to Update was clicked: the pages on screen are pictured now, so the windows need not wait on screen
@@ -74,6 +83,51 @@ public final class UpdateWindowHandoff {
         guard hidden.isEmpty, unsaved.unsaved().isEmpty, let save = savesBeforeLeaving else { return }
         // task-owner: one save of the pages on screen per click; a relaunch soon after awaits it (saveBeforeLeaving).
         clickSave = (Task { await save() }, ContinuousClock.now)
+    }
+
+    /// A relaunch beside this copy (``UpdateBesideRelaunch/relaunchInstalled(_:environment:)``): the installed build reads the pages'
+    /// pictures as it launches and draws each over its pane until that pane's live page paints, and its Chromium starts
+    /// only once this copy has exited. So it opens (`open`) once the click's save of the pages on screen ended (the
+    /// relaunch's ``clicked()``, when it is fresh, else one started here), or at ``saveLimit``: opened earlier, it read the
+    /// last periodic pictures, or none, and its Chromium panes stood empty from its show until this copy's exit and their
+    /// first paint (RFD 0082 path 1, risk 2). The running picture saver pauses so no later save replaces the set the build
+    /// reads; the quit awaits the same save. With unsaved documents, or nothing to save the pictures, it opens at once.
+    public func saveBeforeBeside(then open: @escaping @MainActor () -> Void) {
+        guard hidden.isEmpty, besideOpen == nil, let save = besideSave() else { return open() }
+        pausesPictures?()
+        updater?.savedForRelaunch = save
+        besideOpen = open
+        let started = ContinuousClock.now
+        let limit = DemandTimer(owner: "UpdateWindowHandoff.besideSaveLimit")
+        saveLimitTimer = limit
+        limit.schedule(after: Self.saveLimit) { @MainActor [weak self] in self?.openBeside(saved: false, after: ContinuousClock.now - started) }
+        // task-owner: waits on the relaunch's one save (bounded by the timer above); ends with it.
+        Task { [weak self] in
+            await save.value
+            self?.saveLimitTimer?.cancel()
+            self?.openBeside(saved: true, after: ContinuousClock.now - started)
+        }
+    }
+
+    /// The click's save when it is fresh (``clickSaveFreshness``), else a new one; nil with unsaved documents or no saver.
+    private func besideSave() -> Task<Void, Never>? {
+        let early = clickSave
+        clickSave = nil
+        if let early, ContinuousClock.now - early.started <= Self.clickSaveFreshness { return early.task }
+        guard unsaved.unsaved().isEmpty, let save = savesBeforeLeaving else { return nil }
+        // task-owner: one save of the pages on screen per relaunch beside; the quit awaits it (UpdaterService.savedForRelaunch).
+        return Task { await save() }
+    }
+
+    private func openBeside(saved: Bool, after waited: Duration) {
+        guard let open = besideOpen else { return }
+        besideOpen = nil
+        let ms = Int(waited / .milliseconds(1))
+        updater?.log.append("relaunch beside: pages' pictures \(saved ? "saved" : "still saving") after \(ms) ms")
+        #if DEBUG || CMUX_BENCH_HOOKS
+        UpdateHarness.mark(saved ? "beside_pictures_saved" : "beside_pictures_limit")
+        #endif
+        open()
     }
 
     /// Takes every visible window off screen once the pages' pictures are saved; false when it did not
@@ -142,6 +196,7 @@ public final class UpdateWindowHandoff {
     /// Brings the hidden windows back as they were, in their old order (the front one last, so it is front).
     public func restore() {
         clickSave = nil
+        besideOpen = nil
         saveLimitTimer?.cancel()
         saveLimitTimer = nil
         if updater?.savedForRelaunch != nil {

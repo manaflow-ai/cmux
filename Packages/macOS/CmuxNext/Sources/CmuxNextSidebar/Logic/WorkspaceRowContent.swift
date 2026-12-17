@@ -85,6 +85,11 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     public var pullRequests: SidebarPullRequestBadge?
     /// The session tree: a parent's chevron (nil without children).
     public var treeFold: SidebarTreeFold?
+    /// A saved row's height as it was drawn before the quit (the layout cache's `row_heights`), set only on a
+    /// `.stale` row (SidebarLayoutOptions/reservedHeights): a relaunch's first frame lays the row out at the height
+    /// it had, so the live row's arrival moves nothing unless its content truly changed height (Leo, 2026-12-09:
+    /// "a decent amount of layout shift on the sidebar when it comes back").
+    public var reservedHeight: CGFloat?
     /// The session tree: a folded parent's descendants by state, drawn as chips.
     public var rollUp: SidebarTreeRollUp?
     /// Failed subagents of its chats: counted in the title line's failed chip (`SidebarTreeRollUpView`), the row's

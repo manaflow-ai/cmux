@@ -20,7 +20,8 @@ final class SidebarListView: NSView {
     let model: SidebarModel
     /// Every new layout (a reload, an apply, a drag's look) reads the row height for the pool's limit again
     /// (`poolRowHeight`): a density change lays the rows out again, so the cached height never outlives it.
-    var displayed = SidebarLayout.empty { didSet { poolRowHeight = nil } }
+    var displayed = SidebarLayout.empty { didSet { poolRowHeight = nil; noteLaunchShift(from: oldValue) } }
+    var launch = SidebarListLaunch() // the relaunch's saved scroll and its shift count (SidebarListView+LaunchShift)
     /// The row height `fitToClip` sized the pool's limit with, read once per `displayed`: a window resize changes only
     /// the clip's height, and reading `metrics` there (every density token) was most of `fitToClip` per resize step.
     var poolRowHeight: CGFloat?
@@ -271,9 +272,8 @@ final class SidebarListView: NSView {
     var focusedGroup: GroupID?
     /// The disclosure with keyboard focus; focus never changes workspace selection.
     var focusedFold: SidebarRowKey?
-    /// The keyboard moved focus to `focusedGroup`, so its header draws the
-    /// ring (a click focuses without one). A header view made later, by
-    /// reuse or scrolling, draws it from this (SidebarListView+Reuse).
+    /// The keyboard moved focus to `focusedGroup`, so its header draws the ring (a click focuses without one). A header
+    /// view made later, by reuse or scrolling, draws it from this (SidebarListView+Reuse).
     var showsFocusRing = false
     /// Builds the right-click menu for a target (filled by the App from the
     /// action registry). Nil means no context menu.

@@ -16,7 +16,9 @@ type Box = { x: number; y: number; w: number; h: number };
 type Shift = { element: string; at_ms: number; from: Box; to: Box };
 type Appeared = { element: string; at_ms: number; box: Box };
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+  url: "http://localhost/",
+});
 const doc = dom.window.document;
 const scope = globalThis as Record<string, unknown>;
 const saved = (["window", "document", "requestAnimationFrame"] as const).map(
@@ -42,9 +44,13 @@ beforeAll(() => {
     },
   });
   // jsdom lays nothing out: the watch's empty-chat check reads the body's text.
-  Object.defineProperty(doc.body, "innerText", { get: () => doc.body.textContent, configurable: true });
+  Object.defineProperty(doc.body, "innerText", {
+    get: () => doc.body.textContent,
+    configurable: true,
+  });
 });
 afterEach(() => {
+  performance.clearMarks?.();
   doc.body.replaceChildren();
   before = () => {};
 });
@@ -56,7 +62,16 @@ afterAll(async () => {
 /// Gives `node` a box, as a layout would.
 function place(node: Element, x: number, y: number, w: number, h: number) {
   node.getBoundingClientRect = () =>
-    ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h }) as DOMRect;
+    ({
+      x,
+      y,
+      width: w,
+      height: h,
+      left: x,
+      top: y,
+      right: x + w,
+      bottom: y + h,
+    }) as DOMRect;
 }
 
 /// A New Tab page with the classes that NewTabPage.tsx gives its parts, each with a box, the field aside:
@@ -95,7 +110,10 @@ function newTabPage() {
   place(part("button[data-menu=Model]"), 100, 304, 80, 28);
   place(part(".acpmux-newtab-actions"), 100, 560, 600, 32);
   place(part(".acpmux-newtab-all"), 100, 560, 120, 32);
-  return { part, field: (y = 208) => place(part(".acpmux-newtab-field"), 140, y, 350, 40) };
+  return {
+    part,
+    field: (y = 208) => place(part(".acpmux-newtab-field"), 140, y, 350, 40),
+  };
 }
 
 /// The default New Tab page with the classes that NewTabScreen.tsx and its blocks give their parts, each with a
@@ -196,8 +214,18 @@ test("a New Tab page that is drawn at the first frame and stays is its first pai
     "project-button",
     "send",
   ]);
-  expect(report.new_tab?.["newtab-box"]).toEqual({ x: 100, y: 200, w: 600, h: 96 });
-  expect(report.new_tab?.["newtab-field"]).toEqual({ x: 140, y: 208, w: 350, h: 40 });
+  expect(report.new_tab?.["newtab-box"]).toEqual({
+    x: 100,
+    y: 200,
+    w: 600,
+    h: 96,
+  });
+  expect(report.new_tab?.["newtab-field"]).toEqual({
+    x: 140,
+    y: 208,
+    w: 350,
+    h: 40,
+  });
   expect(report.shifts).toEqual([]);
   expect(report.appeared).toEqual([]);
 });
@@ -262,7 +290,11 @@ test("a part that comes after the first paint is named with its frame", async ()
   expect(report.elements).toBe(15);
   expect(report.appeared).toEqual([
     { element: "chip:Model", at_ms: 50, box: { x: 100, y: 304, w: 80, h: 28 } },
-    { element: "newtab-foot", at_ms: 50, box: { x: 100, y: 304, w: 600, h: 28 } },
+    {
+      element: "newtab-foot",
+      at_ms: 50,
+      box: { x: 100, y: 304, w: 600, h: 28 },
+    },
   ]);
 });
 
@@ -307,7 +339,12 @@ test("the default New Tab page drawn at the first frame is its first paint, with
     "nt-stage-cards",
   ]);
   expect(report.new_tab?.["nt-box"]).toEqual({ x: 100, y: 428, w: 600, h: 80 });
-  expect(report.new_tab?.["nt-field"]).toEqual({ x: 112, y: 436, w: 576, h: 40 });
+  expect(report.new_tab?.["nt-field"]).toEqual({
+    x: 112,
+    y: 436,
+    w: 576,
+    h: 40,
+  });
   expect(report.shifts).toEqual([]);
   expect(report.appeared).toEqual([]);
 });
@@ -449,3 +486,143 @@ function newTabPageClasses(): Set<string> {
     for (const name of node.classList) if (name.startsWith("acpmux-")) names.add(name);
   return names;
 }
+
+/// The relaunch copy (chatSnapshot/paint.ts): a `cmux-chat-snapshot` host whose shadow root holds the
+/// copy's composer and its last row. It goes into the document at opacity 0 and shows once its sheets
+/// loaded; until then nothing in it is styled.
+function copyHost(composer: Box, row: Box) {
+  const host = doc.createElement("cmux-chat-snapshot");
+  host.style.opacity = "0";
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = `<div class="cv-message">Last</div><form class="acpmux-composer"><button data-menu="Model">Model</button></form>`;
+  place(shadow.querySelector(".cv-message")!, row.x, row.y, row.w, row.h);
+  place(shadow.querySelector(".acpmux-composer")!, composer.x, composer.y, composer.w, composer.h);
+  place(shadow.querySelector("button[data-menu]")!, composer.x + 500, composer.y + 90, 100, 28);
+  doc.body.appendChild(host);
+  return host;
+}
+function liveChat(composer: Box, row: Box) {
+  doc.body.insertAdjacentHTML(
+    "afterbegin",
+    `<main id="root"><div class="cv-message">Last</div><form class="acpmux-composer"><button data-menu="Model">Model</button></form></main>`,
+  );
+  place(doc.querySelector("#root .cv-message")!, row.x, row.y, row.w, row.h);
+  place(doc.querySelector("#root .acpmux-composer")!, composer.x, composer.y, composer.w, composer.h);
+  place(doc.querySelector("#root button[data-menu]")!, composer.x + 500, composer.y + 90, 100, 28);
+}
+const DOCKED = { x: 0, y: 529, w: 787, h: 134 };
+const LAST_ROW = { x: 30, y: 441, w: 741, h: 32 };
+// The copy before its sheets loaded, as the relaunch bench read it on 2026-12-10.
+const UNSTYLED = { x: 0, y: 108, w: 787, h: 32 };
+const UNSCROLLED_ROW = { x: 30, y: 15542, w: 741, h: 32 };
+
+test("a relaunch copy still at opacity 0 is not the first paint; the copy that shows and the swap to the live chat move nothing", async () => {
+  const host = copyHost(UNSTYLED, UNSCROLLED_ROW);
+  const copy = host.shadowRoot!;
+  before = (index) => {
+    if (index === 3) {
+      // The sheets loaded: the copy lays out as the live chat will, scrolled to its end, and shows.
+      place(copy.querySelector(".cv-message")!, LAST_ROW.x, LAST_ROW.y, LAST_ROW.w, LAST_ROW.h);
+      place(copy.querySelector(".acpmux-composer")!, DOCKED.x, DOCKED.y, DOCKED.w, DOCKED.h);
+      place(copy.querySelector("button[data-menu]")!, DOCKED.x + 500, DOCKED.y + 90, 100, 28);
+      host.style.removeProperty("opacity");
+    }
+    if (index === 5) {
+      // The live chat drew: the copy goes (live.ts).
+      liveChat(DOCKED, LAST_ROW);
+      host.remove();
+    }
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    first_from_copy: boolean;
+    swap_ms: number | null;
+  };
+  expect(report.first_content_ms).toBe(30);
+  expect(report.first_from_copy).toBe(true);
+  expect(report.swap_ms).toBe(50);
+  expect(report.first_rows).toBe(1);
+  expect(report.shifts).toEqual([]);
+});
+
+test("a relaunch copy that never showed (the live chat drew first) is not scored at all", async () => {
+  const host = copyHost(UNSTYLED, UNSCROLLED_ROW);
+  before = (index) => {
+    if (index === 4) {
+      liveChat(DOCKED, LAST_ROW);
+      host.remove();
+    }
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    first_from_copy: boolean;
+    swap_ms: number | null;
+  };
+  expect(report.first_content_ms).toBe(40);
+  expect(report.first_from_copy).toBe(false);
+  expect(report.swap_ms).toBeNull();
+  expect(report.shifts).toEqual([]);
+});
+
+test("a relaunch copy that shows in another layout than the live chat still scores the swap", async () => {
+  const host = copyHost(UNSTYLED, UNSCROLLED_ROW);
+  host.style.removeProperty("opacity");
+  before = (index) => {
+    if (index === 3) {
+      liveChat(DOCKED, LAST_ROW);
+      host.remove();
+    }
+  };
+  const report = await watch();
+  expect(report.first_content_ms).toBe(0);
+  expect(report.shifts.map((shift) => shift.element).sort()).toEqual(["chip:Model", "composer", "row#cv-message:Last"]);
+});
+
+/// The live page's empty chat as it lays out before its rows: a short composer, no transcript.
+function emptyLiveChat() {
+  doc.body.insertAdjacentHTML(
+    "afterbegin",
+    `<main id="root"><p>Loading</p><form class="acpmux-composer"><button data-menu="Model">Model</button></form></main>`,
+  );
+  place(doc.querySelector("#root .acpmux-composer")!, 0, 575, 787, 88);
+  place(doc.querySelector("#root button[data-menu]")!, 630, 627, 141, 28);
+}
+
+test("what the live page lays out under the host's cover, before any paint mark, is not scored", async () => {
+  emptyLiveChat();
+  const host = copyHost(DOCKED, LAST_ROW);
+  before = (index) => {
+    if (index === 3) {
+      // The copy shows, in the live chat's final layout, and marks it (chatSnapshot/paint.ts).
+      host.style.removeProperty("opacity");
+      performance.mark("cmux-chat:snapshot-paint", { startTime: clock });
+    }
+    if (index === 6) {
+      doc.querySelector("#root")!.remove();
+      liveChat(DOCKED, LAST_ROW);
+      host.remove();
+      performance.mark("cmux-chat:painted", { startTime: clock + 5 });
+    }
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    first_from_copy: boolean;
+    seen_from_ms: number;
+  };
+  expect(report.seen_from_ms).toBe(30);
+  expect(report.first_content_ms).toBe(30);
+  expect(report.first_from_copy).toBe(true);
+  expect(report.shifts).toEqual([]);
+});
+
+test("a change after the page reported painted is scored, from the frame it reported", async () => {
+  emptyLiveChat();
+  before = (index) => {
+    // The page reports painted after the frame it drew (App.tsx `afterNextPaint`).
+    if (index === 3) performance.mark("cmux-chat:painted", { startTime: clock - 5 });
+    if (index === 5) place(doc.querySelector("#root .acpmux-composer")!, 0, 529, 787, 134);
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    seen_from_ms: number;
+  };
+  expect(report.seen_from_ms).toBe(20);
+  expect(report.first_content_ms).toBe(20);
+  expect(report.shifts.map((shift) => shift.element)).toEqual(["composer"]);
+});

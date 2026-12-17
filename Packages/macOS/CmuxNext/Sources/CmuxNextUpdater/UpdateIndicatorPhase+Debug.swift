@@ -1,12 +1,10 @@
-import CmuxNextControl
-import CmuxNextSettings
-import CmuxNextUpdater
+public import CmuxNextSettings
 
 /// `debug.update_indicator {phase, version?, progress?, bytes?, total?, note?}` (DEBUG): a
 /// fixed update phase for screenshots. A note shows after a check from the
 /// palette; `phase: "live"` (or none) follows the updater again.
 extension UpdateIndicatorPhase {
-    init?(debugParams params: [String: JSONValue]) {
+    public init?(debugParams params: [String: JSONValue]) {
         switch params["phase"]?.stringValue {
         case "hidden": self = .hidden
         case "checking": self = .checking
@@ -31,7 +29,7 @@ extension UpdateIndicatorPhase {
 extension UpdateNote {
     /// `{note: "up_to_date" | "check_failed" | "found" | "requires_newer_macos",
     /// version?, required?}`; `error: true` is check_failed.
-    init(debugParams params: [String: JSONValue]) {
+    public init(debugParams params: [String: JSONValue]) {
         if params["error"]?.boolValue == true {
             self = .checkFailed
             return

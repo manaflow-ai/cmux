@@ -5,6 +5,14 @@ public import CmuxNextHomeModel
 import CmuxNextCompat
 
 extension ChiefOnboarding {
+    /// Whether a launch's Home stops waiting on Meet Chief (``HomeLaunchWait/chief``): the launch decided whether it
+    /// shows, and the chat is listed with its participants, so the card is placed or known not to show. An unlisted
+    /// chat may still turn out to be the empty Chief chat; the launch's reveal deadline bounds that wait.
+    /// - Parameters:
+    ///   - decided: Whether this launch decided if Meet Chief shows (``decided``).
+    ///   - chatListed: Whether Home's store lists the chat with its participants.
+    nonisolated static func launchSettles(decided: Bool, chatListed: Bool) -> Bool { decided && chatListed }
+
     /// Shows Meet Chief on `transcript` where ``place(chatAt:shownAt:otherChiefs:)`` says (the first run on the
     /// person's only, empty Chief chat; from the palette on any Chief chat), runs the card's clicks on this model, and
     /// ends it for good when a message arrives while it shows (the person started chatting). Every Home view follows
@@ -54,6 +62,7 @@ extension ChiefOnboarding {
             // The Chief chat as the card reads it (nil: not a Chief chat): its newest message, the other Chiefs, the
             // card's state while it shows (read here, so a step's change runs the loop) and whether it was reopened.
             for await seen in ObservationStream({ [weak self] () -> (lastSeq: UInt64, others: Int, state: HomeChiefOnboardingState?, reopened: Bool)? in
+                _ = self?.decided  // read: the launch's decision runs the loop, which then settles the card for the host
                 guard let self, let summary = store.rows.first(where: { $0.summary.id == id })?.summary,
                       summary.participants.contains(where: { $0.agentClass == .chief }) else { return nil }
                 let others = HomeArchivedChiefs(archivedChiefs(), me: store.me?.id).otherChiefs(than: id, in: store.rows)
@@ -68,6 +77,10 @@ extension ChiefOnboarding {
                 if spot == .ends { finish() }
                 shownAt = spot == .shows ? shownAt ?? seen?.lastSeq : nil
                 transcript.showChiefOnboarding(spot == .shows ? seen?.state : nil)
+                // A chat not listed yet (its row or participants still loading) may be the empty Chief chat whose card is
+                // still to come: the launch keeps Home held for it, so the reveal never shows an empty pane (RFD 0082).
+                let listed = store.rows.contains { $0.summary.id == id && !$0.summary.participants.isEmpty }
+                if Self.launchSettles(decided: decided, chatListed: listed) { transcript.launchHold.arrived(.chief) }
                 // The daemon may not have answered when the chat opened (app launch): read again as the step shows.
                 let harnessShows = spot == .shows && seen?.state?.step == .harness
                 if harnessShows, !onHarness { chief?.readSetups() }

@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); AgentHome.warmInBackground() // the account folders' canonical forms, read off the main thread before a pane asks (#79960)
-        if environment.immersiveOnboarding, immersiveLaunchCurtain == nil { let c = ImmersiveLaunchCurtain(); c.show(); immersiveLaunchCurtain = c }
+        if environment.immersiveOnboarding, immersiveLaunchCurtain == nil { let c = ImmersiveLaunchCurtain(); c.show(); immersiveLaunchCurtain = c }; UpdateHandoffArrival.current?.holdAtLaunch() // an update hand-off's new copy: every window stays off screen until the old copy leaves
         launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
         // task-owner: cloudBootstrap; awaits the CLI read `main` started (its cancel kills that CLI) and starts daemon prestart in parallel with stage 0's frame, then finishes launching and refreshes the cache after launch settles, cancelled at termination.
         cloudBootstrap = Task { [weak self, cloudEnvironment] in
@@ -457,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.apps.start()
         Task {
             Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
-            DebugTimings.markLaunch("app.control_start"); do {
+            await UpdateHandoffArrival.untilOldExited(); DebugTimings.markLaunch("app.control_start"); do { // a hand-off's old copy owns the socket until it exits
                 try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() }); DebugTimings.markLaunch("app.control_started")
                 control.registerCloudMethods(services)
                 control.registerAccountsMethods(services)

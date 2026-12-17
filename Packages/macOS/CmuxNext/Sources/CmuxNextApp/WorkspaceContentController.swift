@@ -324,7 +324,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
                 isApplying = wasApplying; focus.send(.contentPresented(pane: focused.rawValue)); isApplying = true
             }
         }
-        if HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
+        if !UpdateHandoffLaunch.holdsHome, HomeDock.revealWhenDocked(workspace, reveal: services.launchReveal) { DebugTimings.markLaunch("home.saved_page_shown") }
     }
 
     /// Adopts `next`'s handles, updating existing controllers in place; returns whether focus topology may have changed.

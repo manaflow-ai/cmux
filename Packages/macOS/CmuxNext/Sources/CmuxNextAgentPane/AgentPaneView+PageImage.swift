@@ -9,14 +9,14 @@ extension AgentPaneView {
     /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``). Counted by who asks (`use`,
     /// ``pictureCounts``).
     public func pageImage(for use: PagePictureCounts.Use) async -> NSImage? {
-        // Read before and after: the page can move to or from Chromium while its picture is taken.
-        guard snapshotKeepsClearAreas || Self.pageIsOpaque(surfaceKind, in: self) else { return nil }
+        // Read before and after: the page can move to or from Chromium while its picture is taken (a clear one: ``PageClearPicture``).
+        let clearPicture = !snapshotKeepsClearAreas && !Self.pageIsOpaque(surfaceKind, in: self); guard !clearPicture || page != nil else { return nil }
         pictureCounts.asked(use)
-        let image = await snapshotPage()
+        let image = clearPicture ? await PageClearPicture.take(page, window: window) : await snapshotPage()
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
         // Drawn off the main actor: the engine's picture is encoded, and a page's worth of pixels is decoded and copied.
         guard let cover = await PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
-                                                          keepsClearAreas: snapshotKeepsClearAreas) else { return nil }
+                                                          keepsClearAreas: clearPicture || snapshotKeepsClearAreas) else { return nil }
         pictureCounts.drew(onMain: cover.drawnOnMain)
         return cover.image
     }

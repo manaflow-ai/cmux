@@ -4,6 +4,9 @@ import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextTerminal
+import CmuxNextAgentPane
+import CmuxNextPages
+import CmuxNextUpdater
 
 /// One pane's surface state for `debug.surfaces` and the blank-pane invariant.
 struct PaneSurfaceStatus {
@@ -221,5 +224,46 @@ extension PaneController {
             let overlap = other.frame.intersection(rect)
             return !overlap.isNull && overlap.width * overlap.height > 0.5 * rect.width * rect.height
         }.count
+    }
+}
+
+extension UpdateHandoffArrival {
+    /// `shown` waits for every visible pane's first frame (RFD 0082, docs/design/launch-shell-first.md; the rule is Rust's
+    /// `drawn`): reads each pane of `services`' windows. Reads only, but a browser pane's still is asked for on first sight.
+    func readPanes(of services: AppServices) {
+        paneFacts = { [weak self, weak services] in
+            guard let self, let services else { return [] }
+            return services.windows.controllers.flatMap { $0.content?.panes.values.compactMap { self.fact(of: $0, services: services) } ?? [] }
+        }
+    }
+
+    /// The pane's drawn state: it counts once it or a still of it drew. Nil while it is hidden or has no tab.
+    private func fact(of pane: PaneController, services: AppServices) -> DrawnPane? {
+        guard pane.isVisible, pane.selectedTab != nil else { return nil }
+        let sizes = pane.view.launchImageView == nil ? nil : pane.view.launchImageSizes
+        let launch = launchStill("pane \(pane.paneKey)", sizes: sizes, scale: pane.view.window?.backingScaleFactor ?? 2)
+        let (kind, painted, still) = state(of: pane, services: services)
+        return .init(name: "\(kind) \(pane.paneKey)", still: launch || still, painted: painted)
+    }
+
+    /// The pane's kind, whether its content drew, and whether it shows a hand-off still of its page.
+    private func state(of pane: PaneController, services: AppServices) -> (String, Bool, Bool) {
+        if let tab = pane.selectedTab, tab.isHomeDockPage {
+            let dock = (services.pages.provider(.homeDock) as? HomeDockTab)?.view(forTab: tab.id, services: services)
+            return ("home", dock?.messages?.host.map { !$0.transcript.holdsFirstRun } == true || dock?.channels?.hasPainted == true, false)
+        }
+        switch pane.currentTabKey.flatMap(pane.existingContent(for:)) {
+        case .browser(let entry)?:
+            guard let chrome = entry.chrome else { return ("browser", false, false) }
+            let still = BrowserHandoffStill.draws(in: chrome, key: entry.key, pictures: services.cache.pageFrames, name: "browser \(pane.paneKey)",
+                                                  asked: &askedStills, mark: { [weak self] in self?.onLaunchMark?($0) }, log: Self.log)
+            return ("browser", BrowserHandoffStill.pagePainted(chrome), still)
+        case .terminal(let entry)?: return ("terminal", entry.session.diagnostics.isPresentable, false)
+        case .conversation(let host)?: return ("home", !host.transcript.holdsFirstRun, false)
+        case .page(let view)?: return ("page", (view.content as? PageWebView)?.hasPainted ?? true, false)
+        case .agent(let view)?: return ("agent", !view.neverPainted, false)
+        case .placeholder?, .notice?: return ("pane", true, false)
+        case nil: return ("pane", false, false)
+        }
     }
 }
