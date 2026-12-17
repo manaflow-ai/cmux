@@ -4,7 +4,7 @@ import XCTest
 /// showed a number pad and dropped the letters, so the code could not be entered.
 /// Typed for real into the code field (mock account, signed out, the sheet opened
 /// on the code step by `-cmux-mobile-email`): the letters must stay. Five of the six
-/// characters, so the step does not verify and the screenshot keeps them.
+/// characters keep the boxes filled for the screenshot. The sixth triggers verification.
 final class EmailCodeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -36,6 +36,14 @@ final class EmailCodeUITests: XCTestCase {
         attach(app, "02-typed-fwt88")
         // The field's value is the code the boxes show (letters kept, uppercased).
         XCTAssertEqual(field.value as? String, "FWT88")
+
+        // The mock rejects the completed code with the same Stack error as the service.
+        field.typeText("n")
+        let retry = app.staticTexts["Check the code and try again."]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "missing recovery instructions\n\(app.debugDescription)")
+        attach(app, "03-code-rejected")
+        field.typeText("x")
+        XCTAssertEqual(field.value as? String, "X")
     }
 
     /// Aziz, 2026-12-15: Continue on the email held for the code's send, a brief hang before
