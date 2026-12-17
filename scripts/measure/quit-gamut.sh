@@ -66,7 +66,7 @@ ab() {
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
     while IFS= read -r remote; do remotes+=("$remote"); done < <(measure_fetch_remotes "$PWD") # no mapfile: bash 3.2
     : >"$log"
-    for remote in "${remotes[@]}"; do
+    for remote in ${remotes[@]+"${remotes[@]}"}; do
       echo "GAMUT fetch $sha from $remote start"
       GIT_TERMINAL_PROMPT=0 "$out/timeout.sh" --kill-after=15 "${GAMUT_FETCH_TIMEOUT_S:-900}" \
         git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --no-tags --recurse-submodules=no \
