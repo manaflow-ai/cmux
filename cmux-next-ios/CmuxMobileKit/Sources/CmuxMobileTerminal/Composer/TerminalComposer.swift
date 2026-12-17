@@ -261,7 +261,7 @@ struct TerminalComposer: View {
     /// Copied files, as Files would attach them (uploaded on send).
     private func loadPastedFiles(_ providers: [NSItemProvider]) async {
         let pasted = await ComposerPastedFiles.load(providers)
-        if let name = pasted.unreadable.first { model.attachmentError = "Couldn't read \(name)." }
+        if let name = pasted.unreadable.first { model.attachmentError = String(localized: "mobile.composer.unreadable", defaultValue: "Couldn't read \(name).", bundle: .module) }
         for file in pasted.files {
             let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
             let kind: ComposerAttachment.Kind = image != nil ? .image : file.type.conforms(to: .movie) ? .video : .file
@@ -282,7 +282,7 @@ struct TerminalComposer: View {
             let thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
             let kind: ComposerAttachment.Kind = type.conforms(to: .image) ? .image : type.conforms(to: .movie) ? .video : .file
             guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
-                model.attachmentError = "Couldn't read \(url.lastPathComponent)."
+                model.attachmentError = String(localized: "mobile.composer.unreadable", defaultValue: "Couldn't read \(url.lastPathComponent).", bundle: .module)
                 continue
             }
             model.addAttachment(ComposerAttachment(kind: kind, name: url.lastPathComponent, thumbnail: thumbnail,

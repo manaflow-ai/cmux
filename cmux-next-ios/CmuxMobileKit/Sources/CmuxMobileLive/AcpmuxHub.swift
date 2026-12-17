@@ -1004,7 +1004,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return { [weak hub] payload, name, progress in
             guard let hub, await hub.waitUntilReady(timeout: .seconds(120), clock: ContinuousClock()),
                   let link = hub.macLink else {
-                throw LinkUpload.Failure(code: "offline", message: "Connect to \(macName) to send \(name).")
+                throw LinkUpload.Failure(code: "offline", message: String(localized: "mobile.upload.connectToSend", defaultValue: "Connect to \(macName) to send \(name).", bundle: .module))
             }
             try Task.checkCancellation()
             let resume = LinkUpload.Resume { [weak hub] in
@@ -1918,7 +1918,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } catch let failure as LinkUpload.Failure where failure.code == "forbidden" || failure.code == "not_found" {
             return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
         } catch let failure as LinkUpload.Failure {
-            throw AgentFeatureUnavailable("Couldn't send \(name) to \(macName): \(failure.message)")
+            throw AgentFeatureUnavailable(String(localized: "mobile.upload.sendFailed", defaultValue: "Couldn't send \(name) to \(macName): \(failure.message)", bundle: .module))
         }
     }
 

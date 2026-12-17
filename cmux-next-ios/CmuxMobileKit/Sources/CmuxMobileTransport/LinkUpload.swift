@@ -115,7 +115,7 @@ public enum LinkUpload {
     }
 
     static func unreadable(_ name: String) -> Failure {
-        Failure(code: "unreadable", message: "Couldn't read \(name) on this iPhone.")
+        Failure(code: "unreadable", message: String(localized: "mobile.upload.unreadable", defaultValue: "Couldn't read \(name) on this iPhone.", bundle: .module))
     }
 
     /// ``transfer(name:size:cwd:over:nextChunk:)``, timed for the `upload` latency surface: the whole
@@ -237,13 +237,13 @@ public enum LinkUpload {
             idle = reached > held ? 0 : idle + 1
             held = max(held, reached)
             guard idle < resume.idleTries else {
-                throw Failure(code: "offline", message: "The connection dropped before \(name) was sent.")
+                throw Failure(code: "offline", message: String(localized: "mobile.upload.dropped", defaultValue: "The connection dropped before \(name) was sent.", bundle: .module))
             }
             // After a try that moved nothing (a link still coming back, the Mac still closing the
             // last channel) the next one waits a little longer each time.
             if idle > 0 { try await Task.sleep(for: resume.idleWait * (1 << min(idle - 1, 3))) }
             guard let next = await resume.relink() else {
-                throw Failure(code: "offline", message: "The connection dropped before \(name) was sent.")
+                throw Failure(code: "offline", message: String(localized: "mobile.upload.dropped", defaultValue: "The connection dropped before \(name) was sent.", bundle: .module))
             }
             link = next
         }
@@ -320,7 +320,7 @@ public enum LinkUpload {
     /// The path in the Mac's reply, or its refusal.
     public static func path(fromReply reply: Data) throws -> String {
         guard let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
-            throw Failure(code: "closed", message: "The Mac closed the upload without an answer.")
+            throw Failure(code: "closed", message: String(localized: "mobile.upload.closed", defaultValue: "The Mac closed the upload without an answer.", bundle: .module))
         }
         if let path = object["path"] as? String, path.hasPrefix("/") { return path }
         throw Failure(code: object["error"] as? String ?? "failed", message: object["message"] as? String ?? "The upload failed.")

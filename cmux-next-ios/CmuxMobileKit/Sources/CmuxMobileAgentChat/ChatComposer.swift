@@ -255,7 +255,7 @@ struct ChatComposer: View {
                     return AgentAttachment(kind: image == nil ? .file : .image, name: file.name,
                                            data: file.data, fileURL: file.fileURL, byteCount: file.byteCount)
                 }
-                if let name = pasted.unreadable.first { store.clientError = "Couldn't read \(name)." }
+                if let name = pasted.unreadable.first { store.clientError = String(localized: "mobile.composer.unreadable", defaultValue: "Couldn't read \(name).", bundle: .module) }
             }
         } else if let urls = board.urls?.filter(\.isFileURL), !urls.isEmpty {
             let (files, refused) = Self.readFiles(urls)
@@ -279,7 +279,7 @@ struct ChatComposer: View {
             let access = ScopedFile(url).open()
             defer { access.close() }
             guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
-                refused = "Couldn't read \(url.lastPathComponent)."
+                refused = String(localized: "mobile.composer.unreadable", defaultValue: "Couldn't read \(url.lastPathComponent).", bundle: .module)
                 continue
             }
             // A video stays by its URL whatever its size: its frames are read from there.
@@ -288,7 +288,7 @@ struct ChatComposer: View {
                 continue
             }
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-                refused = "Couldn't read \(url.lastPathComponent)."
+                refused = String(localized: "mobile.composer.unreadable", defaultValue: "Couldn't read \(url.lastPathComponent).", bundle: .module)
                 continue
             }
             files.append(AgentAttachment(kind: .file, name: url.lastPathComponent, data: data))

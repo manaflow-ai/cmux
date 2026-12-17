@@ -1,0 +1,12 @@
+{
+  "id": "upload-failures-localized",
+  "title": "On a German phone an attachment's failure (unreadable file, dropped connection, Mac offline) and the composers' Couldn't read read German",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileTransportTests/UploadFailuresLocalizedTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/LinkUpload.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift"
+  ]
+}
