@@ -1,4 +1,5 @@
 name: Seed SwiftPM manifests
+# Main-Twin: https://github.com/manaflow-ai/cmux/pull/84965
 
 # Seeds SwiftPM's evaluated-manifest cache (scripts/ci/swiftpm-manifest-cache.sh)
 # for the macOS 15 pool. Compile admission restores it read-only;
@@ -44,13 +45,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
       - name: Compute SwiftPM manifest cache key
         id: swiftpm-manifest-key
         run: scripts/ci/swiftpm-manifest-cache.sh key >> "$GITHUB_OUTPUT"

@@ -414,15 +414,27 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && steps.resolve.outputs.gone != 'true'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && steps.resolve.outputs.gone != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Lay ci-stable scripts/ci (RFD 0284, dispatch)
         if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && (steps.dispatch-checkout.outcome == 'success' || steps.dispatch-mirror.outcome == 'success')"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284, dispatch)
+        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && (steps.dispatch-checkout.outcome == 'success' || steps.dispatch-mirror.outcome == 'success')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
       # judges only what the change adds in its inputs, so it would have passed. The push-time jobs each gate copies
@@ -497,6 +509,18 @@ jobs:
           done
           python3 -I scripts/ci/fast_check_route.py route --workflow .github/workflows/cmux-next-fast-gates.yml --labels "$LABELS"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && format('{0}', vars.CI_FAST_COMPILE) != '0'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && format('{0}', vars.CI_FAST_COMPILE) != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A dispatch is the run whose verdict lands the pull request (the head merged with the current tip), so it compiles
       # what the change touches there too: compile-rust runs on that merge and post folds its result into the status.
       # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list (a failed
@@ -536,6 +560,18 @@ jobs:
             { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.resolve.outputs.gone != 'true' && ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.resolve.outputs.gone != 'true' && ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A local test receipt (scripts/ci/ci_receipt.py): a change tested locally counts as a CI pass, and the gates are
       # skipped. The receipt is a Fast checks run of the canonical `python3 scripts/ci/ci_receipt.py produce fast-gates`
       # on this head (`cmux-ci test`), which GitHub attests: no key. A valid receipt posts cmux-next/fast-gates success
@@ -574,7 +610,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no base to take the verifier from"; exit 1; }
-          if ! git cat-file -e "$BASE:scripts/ci/ci_receipt.py" 2>/dev/null; then
+          # The verifier comes from the laid ci-stable scripts/ci (RFD 0284 step 3: no commit carries it), which a
+          # pull request cannot change, as it could not change the base's.
+          if [ ! -f scripts/ci/ci_receipt.py ]; then
             echo "valid=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=CI receipt::the base has no receipt verifier yet; the gates run"
             exit 0
@@ -754,9 +792,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base
         id: prepare
         timeout-minutes: 8
@@ -1003,9 +1046,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
+          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci" 2>/dev/null || true
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1078,9 +1126,15 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
       # This runner is already leased and has checked out the exact merge. On the first missing record,
@@ -1109,6 +1163,18 @@ jobs:
               echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Key the fallback concurrency comparison
         id: concurrency-key
         if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -1121,6 +1187,18 @@ jobs:
             echo "key=$key" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != ''"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Reuse the fallback concurrency comparison
         id: concurrency-result
         if: ${{ steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
@@ -1132,6 +1210,18 @@ jobs:
           job: fast-static-concurrency
           key: ${{ steps.concurrency-key.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Run the checks job's guards the change reaches
         id: static-guards
         if: ${{ steps.controller.outputs.verdict != 'pass' }}
@@ -1152,6 +1242,18 @@ jobs:
           fi
           python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" ${reuse[@]+"${reuse[@]}"}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && steps.static-guards.outputs.concurrency_pass == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "success() && steps.static-guards.outputs.concurrency_pass == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Save the green fallback concurrency comparison
         if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
         continue-on-error: true
@@ -1211,9 +1313,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: The build fleet's Debug compile of the app at the head
         id: read
         timeout-minutes: 22
@@ -1318,9 +1425,15 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
         id: plan
@@ -1352,6 +1465,16 @@ jobs:
           echo "packages=$tests"
           echo "packages=$tests" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: The build fleet's test-target compile at the head
         id: read
         timeout-minutes: 26
@@ -1438,6 +1561,16 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up cmux-tui Rust
         timeout-minutes: 10
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1533,9 +1666,15 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -1545,6 +1684,18 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
       # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
       # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
@@ -1573,6 +1724,16 @@ jobs:
         continue-on-error: true
         run: echo "key=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Reuse a green compile of this merged tree
         id: tree
         timeout-minutes: 3
@@ -2047,9 +2208,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base
         id: merge
         timeout-minutes: 8
@@ -2159,9 +2325,15 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2171,6 +2343,16 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -2223,9 +2405,15 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2235,6 +2423,16 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2333,9 +2531,14 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Merge with the base
         id: prepare
         env:

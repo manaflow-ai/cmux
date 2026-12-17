@@ -88,7 +88,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
       - name: Plan the test targets covered by the compile range
@@ -202,14 +202,20 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-overlay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable scripts in the fleet client checkout (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: .fleet-client-src/scripts/ci
+          pin: ${{ steps.ci-overlay.outputs.ref }}
       - uses: ./.fleet-client-src/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: ".fleet-client-src/scripts/ci"
       - name: Compile the planned test targets on a fleet Mac
         id: compile
         env:

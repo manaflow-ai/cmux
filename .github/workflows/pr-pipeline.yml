@@ -244,14 +244,16 @@ jobs:
           key: base-red-v1-cmux-next-guards-tooling-tests-none
           restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Tooling tests red on the base right now?
         id: tooling-tests-base-red
         if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -465,15 +467,17 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
         if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       # A green receipt (scripts/ci/pr_receipt.py): an earlier run of this pull request's branch or of its base passed
       # these same inputs (the web-browser steps' inputs, the change's diff in them and the table, runner and workflow),
       # so the steps report that pass, its run linked here, and do not run again. 825 job-minutes in two days
@@ -494,6 +498,16 @@ jobs:
           find=(); [ "$FULL_CI" = true ] && find=(--no-find)
           python3 -I scripts/ci/pr_receipt.py lookup --check web-browser --branch "$HEAD_REF" --branch "$BASE_REF" \
             "${find[@]}" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The agent-pane-real-acpmux step builds acpmux on an ephemeral runner: with no cargo cache it compiled ~470
       # crates from scratch and could pass its 1800 s budget (job 138744570179, 2026-11-24). Restore the dependency
       # build agent-pane-acpmux-cache.yml saves from feat-cmux-next, only when that step is routed. Never saves here
@@ -650,18 +664,30 @@ jobs:
       # A reused workspace keeps what earlier jobs left untracked; the ignored builds stay.
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       # GitHub 403s anonymous fetches from the office Macs' address; xcodebuild's SwiftPM clones send the job token.
       - name: Authenticate github.com fetches with the job token
         continue-on-error: true
@@ -758,6 +784,16 @@ jobs:
       # A reused workspace keeps what earlier jobs left untracked; the ignored builds stay.
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Run the kit's macOS swift test (ci/steps.toml ios-kit-macos)
@@ -818,14 +854,16 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Plan the changed iOS targets
         id: plan
         env:
@@ -1037,18 +1075,30 @@ jobs:
       # A reused workspace keeps what earlier jobs left untracked; the ignored builds stay.
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       # A hosted Mac (the picker's fallback when every owned simulator Mac is busy, or a fork) has no warm
       # xcframework and no build fleet client, so scripts/ci/ios_link_ffi.sh built the FFI here: 286 s of the 645 s
       # build on cmux#61812 (2026-11-27, blacksmith-6vcpu-macos-26). ios-link-ffi-cache-seed.yml saves that framework
@@ -1242,14 +1292,16 @@ jobs:
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Route the Mac tiers
         id: tiers
         env:
@@ -1403,6 +1455,16 @@ jobs:
           fetch-depth: 2
           submodules: false
           clean: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Swift canary on a Mac (fleet fallback)

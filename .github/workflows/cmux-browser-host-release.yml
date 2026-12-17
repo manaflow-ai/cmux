@@ -66,6 +66,7 @@ jobs:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.ref_type == 'tag'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -175,13 +176,14 @@ jobs:
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
 
-      - name: Set up pinned Rust
-        uses: ./.github/actions/setup-cmux-tui-rust
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
       - name: Install Rust target and cargo-zigbuild
         shell: bash
         run: |

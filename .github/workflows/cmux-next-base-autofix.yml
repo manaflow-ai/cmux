@@ -358,6 +358,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # A teammate's pull request runs no agent gate (scripts/ci/pr_author.py; Leo, 2026-11-29: "for everybody else,
       # just keep stuff normal"), so one that adds a `super` call merges without its table row and the base's
       # crash-class rules go red until someone probes on a Mac by hand: 41 h red from #58297 and #72918
@@ -599,6 +604,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -719,6 +725,11 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Regenerate the settings exports
         id: settings
         continue-on-error: true
@@ -831,6 +842,7 @@ jobs:
           submodules: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1021,6 +1033,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1099,6 +1112,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The same paths as the autofix job's Changed areas step.
       - name: Changed areas
         id: areas
@@ -1115,12 +1133,19 @@ jobs:
             printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.areas.outputs.clippy == 'true'"
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Set up pinned cmux-tui Rust
         if: steps.areas.outputs.clippy == 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.clippy == 'true'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1239,6 +1264,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The same paths as the autofix job's Changed areas step; cargo.flags names the repairs this job ran.
       - name: Changed areas
         id: areas
@@ -1266,12 +1296,19 @@ jobs:
           # --locks alone builds nothing: cargo update only reads the registry.
           if grep -qvx -- --locks "$out/cargo.flags"; then echo "build=true" >> "$GITHUB_OUTPUT"; fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.areas.outputs.build == 'true'"
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Set up pinned cmux-tui Rust
         if: steps.areas.outputs.build == 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.build == 'true'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1352,6 +1389,12 @@ jobs:
           git diff --binary --ignore-submodules=all -- . ':(exclude)scripts/ci' > "$out/cargo.patch"
           git diff --stat --ignore-submodules=all -- . ':(exclude)scripts/ci' | tail -1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.warm.outputs.linked == 'true'"
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # keep=true is a pool miss: record keeps this job's tree for the next job (linked is only a hit). Gated on
       # linked alone, a pool miss never kept anything, so every later job missed too (job 150724571548).
       - name: Record this runner's warm cargo target
@@ -1392,6 +1435,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
       - name: Dump the package
         run: scripts/cmux-next/base-autofix-repair.sh --dump "$GITHUB_WORKSPACE" "$RUNNER_TEMP/package-dump"
 
@@ -1427,6 +1476,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The shared publisher checks Rust catalog parity on every final candidate.
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1459,12 +1513,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [[ -z "$(git status --porcelain)" ]]; then
+          if [[ -z "$(git status --porcelain --ignore-submodules=all -- . ':(exclude)scripts/ci')" ]]; then
             echo "The CI target graph is current at ${HEAD_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git add -A
+          git add -A -- . ':(exclude)scripts/ci'
           git commit --quiet -m "chore(next): base autofix at ${HEAD_SHA:0:12}" \
             -m "$(grep '^fixed: ' "$RUNNER_TEMP/graph.txt" | sed 's/^fixed: /- /')" \
             -m "scripts/cmux-next/base-autofix.sh: $RUN_URL"
@@ -1544,8 +1598,14 @@ jobs:
             scripts/cmux-next/check-objc-selectors.py
             scripts/cmux-next/objc-selector-table.json
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Probe the keys the table lacks
         run: |
           set -euo pipefail
@@ -1599,6 +1659,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # What changed since the last successful run decides the repairs: a run
       # cancelled by a newer push, one whose repair could not land, or one that
       # left its Mac exports to another run (base-autofix-since.sh passes over
@@ -1628,6 +1693,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.strings == 'true' || steps.areas.outputs.clippy == 'true'"
+        timeout-minutes: 5
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1644,6 +1710,12 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'"
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'
         shell: bash
@@ -1657,6 +1729,11 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Required for the strict parity check before every automatic push, regardless of repair area.
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust

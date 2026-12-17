@@ -124,6 +124,11 @@ jobs:
           path: tools
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
+      - name: Lay ci-stable scripts/ci for tools (RFD 0284)
+        uses: ./tools/.github/actions/ci-infra-lay
+        with:
+          path: tools/scripts/ci
+
       # On feat-cmux-next: the commit is feat-cmux-next's head or behind it. Read from git, not the REST
       # compare API: the installation's rate limit refused that call for 5 minutes and failed the plan, so the
       # helper was never signed and the Mac live file went out without one (runs 45646188220 and 45645935931,
@@ -229,16 +234,16 @@ jobs:
           ref: ${{ inputs.commit }}
           fetch-depth: 1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # The requested commit may predate the local action.
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
       # build-screen-sharing-helper.sh (arm64: the NEXT app is arm64 only), wrapped as the nightly wraps it
       # (bundle-screen-sharing-helper.sh --app) in a stub app with the nightly's id and name, signed ad hoc.
       # The bundle is "cmux NIGHTLY Helper.app" (SUFFIX, since 5167d1f0); a commit from before the rename

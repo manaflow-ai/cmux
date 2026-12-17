@@ -182,6 +182,18 @@ jobs:
             bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         if: ${{ steps.reach.outputs.hit == 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -205,6 +217,18 @@ jobs:
           key: ${{ env.ROOT }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/crates/cmux-app-ffi/Cargo.lock', 'cmux-tui/crates/cmux-app-ffi/rust-toolchain.toml', '.cargo/config.toml') }}
           save-if: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}

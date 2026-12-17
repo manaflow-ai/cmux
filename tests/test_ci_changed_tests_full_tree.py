@@ -24,11 +24,19 @@ class ChangedTestsFullTree(unittest.TestCase):
         for rel in (".node-version", "scripts/cmux-next/settings-exports.txt", ".github/actions/cache-restore/action.yml"):
             self.assertTrue((ROOT / rel).exists(), rel)
 
-    def test_changed_tests_run_from_the_pull_request_checkout(self):
+    def test_changed_tests_overlay_scripts_but_keep_the_pull_request_tests(self):
         text = (ROOT / ".github/workflows/changed-tests.yml").read_text()
+        routing_checkout = text.index("Checkout routing inputs")
+        routing_overlay = text.index("id: routing-overlay", routing_checkout)
+        candidates = text.index("Look for test paths in the complete diff", routing_overlay)
+        full_checkout = text.index("Checkout the full tree for changed tests", candidates)
+        full_overlay = text.index("Lay ci-stable scripts/ci", full_checkout)
+        route_tests = text.index("- name: Route every changed test file", full_overlay)
+        self.assertIn("path: scripts/ci", text[routing_overlay:candidates])
+        self.assertIn("path: scripts/ci", text[full_overlay:route_tests])
+        self.assertIn("pin: ${{ steps.routing-overlay.outputs.ref }}", text[full_overlay:route_tests])
         self.assertNotIn("Lay ci-stable copied tests", text)
-        self.assertNotIn("Restore changed test files from the pull request", text)
-        self.assertIn("- name: Route every changed test file", text)
+        self.assertNotIn("A rerun lays ci-infra/stable as it is now", text)
 
 
 if __name__ == "__main__":

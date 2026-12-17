@@ -107,14 +107,18 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -255,14 +259,18 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A router failure leaves the output empty, and the checks run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -378,16 +386,20 @@ jobs:
         run: python3 scripts/static-analysis/ratchet.py gitleaks --base HEAD^1 --head HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # The runner-size guards also run in the ci guard group, but a pull request into feat-cmux-next skips that group
       # unless labeled full-ci (Tier B), so #50338 and #47936 added literal blacksmith-6vcpu-macos-26 pins unseen and
       # the push's red was never fixed forward. These take about 20 s, so every pull request runs them here.
@@ -572,14 +584,18 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -680,14 +696,18 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A mini or fleet Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -809,17 +829,28 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-2
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".guard-base/scripts/ci"
+          path: .guard-base/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       # The copied tests go over the base's tests/, as the head's go over tests/: laid over scripts/ci, a base
       # re-run (base verdicts unread, HTTP 403) ran the base's own tests against the head's ci-stable copies, and
       # 57 steps were called new reds on runs whose changes held no test (runs 49159009303, 49160336776).
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".guard-base/tests"
+          path: .guard-base/tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-2.outputs.ref }}
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
       # request's run can fail has a verdict in the base's newest push run of this job, the run the merge gate's
@@ -1015,16 +1046,20 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
         if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # Traced input key, in shadow (cmuxterm-hq RFD 0148 row 9; scripts/ci/traced_inputs.py): the rows of
       # scripts/ci/receipt-inputs/static-checks.txt are what one strace'd run of every step below read (files,
       # directory listings, absent probes), not a hand-written glob, so a change to anything else keeps the key. A
@@ -1153,6 +1188,14 @@ jobs:
         timeout-minutes: 2
         run: python3 tests/test_defaults_guard.py
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.defaults-snapshot.outcome == 'success' && steps.step-keys.outputs.defaults-snapshot != '' && steps.defaults-snapshot-receipt.outputs.cache-hit != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1179,6 +1222,14 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 1
         run: python3 scripts/cmux-next/check-group-menus.py
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.group-menus.outcome == 'success' && steps.step-keys.outputs.group-menus != '' && steps.group-menus-receipt.outputs.cache-hit != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
@@ -1237,6 +1288,14 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: ""
         run: node webviews/scripts/pages/gen-strings.mjs
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.page-strings.outcome == 'success' && steps.step-keys.outputs.page-strings != '' && steps.page-strings-receipt.outputs.cache-hit != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1273,6 +1332,14 @@ jobs:
           echo "ci-receipt shadow: $line" >> "$GITHUB_STEP_SUMMARY"
           echo "would_skip=$HIT" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always()"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       # The same comparison per step: a step whose receipt was found and whose own run did not pass.
       - name: Step receipts vs this run (shadow)
         id: step-verdicts
@@ -1283,6 +1350,13 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: python3 scripts/ci/receipt_input_key.py step-verdicts static-checks --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Record the receipt (shadow)
         if: ${{ success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -1329,16 +1403,20 @@ jobs:
         run: command -v strace || sudo -n apt-get install -y -qq strace || echo "::notice::no strace on this runner; the audit reports nothing"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Trace every static-checks step and audit the committed list
         if: ${{ needs.static-checks.outputs.would_skip == 'true' }}
         timeout-minutes: 35
@@ -1349,6 +1427,14 @@ jobs:
           line=$(grep '^audit=' "$RUNNER_TEMP/audit.txt" || echo 'audit=none')
           echo "::notice title=traced-input audit::static-checks $line"
           echo "traced-input audit: static-checks $line" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && needs.static-checks.outputs.step_would_skip == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
 
       # The step receipts' half (RFD 0148 row 34): trace only the steps that have their own receipt, each against
       # its own list. `audit STEP={"missed":0,...}` is a step whose list still covers every read.
@@ -1433,6 +1519,14 @@ jobs:
           pattern='(^|/)Cargo\.(toml|lock)$|^scripts/cmux-next/remote-browser-host\.pin\.json$|^cmux-tui/build-support/notices/|^scripts/cmux-next/generate-third-party-notices\.sh$|^scripts/cmux-next/notices/|^Packages/macOS/CmuxNext/Package\.resolved$'
           if grep -qE "$pattern" <<<"$changed"; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.inputs.outputs.run == 'true'"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       # The generation runs `cargo tree` over cmux-tui (edition 2024, pinned in cmux-tui/rust-toolchain.toml) and
       # the other Rust workspaces, so it needs the pinned toolchain, not whatever cargo the runner carries. With no
       # toolchain step it used the runner's: a cmux-linux runner whose PATH has a distro cargo 1.75 and no rustup
@@ -1507,14 +1601,18 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # The pull request's own files: its merge commit against that commit's first parent, the base it was merged
       # onto. pull_request.base.sha lags that parent once the base moves, and a diff from it also lists every commit
       # merged into the base in between: run 46051655127 (cmux#62280, no shelf input) diffed fb1aef0c against a
@@ -1676,6 +1774,12 @@ jobs:
             /cmux-next-ios/UITests/
             /.gitmodules
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Every iOS placeholder has a listed bound (ios-placeholder-bounds)
         timeout-minutes: 5
         run: python3 -I tests/test_ios_placeholder_bounds.py
@@ -1741,19 +1845,29 @@ jobs:
           # A pull request's merge commit and its first parent: a red check runs again on the base's tree.
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: The spec checks' own tests
         timeout-minutes: 2
         run: python3 -I tests/test_ci_spec_checks.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-2
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-2.outputs.ref }}
       # The SDK generator tests run gofmt. A ctl-linux slot runs these steps on its pool machine, not in the image,
       # and some pool machines have no Go (2026-12-12: "Go SDK generation requires gofmt on PATH"), so the job sets Go up itself when the machine lacks it, then fails fast if gofmt is still
       # missing, naming the runner, instead of as 8 generator test errors.
@@ -1904,14 +2018,18 @@ jobs:
             scripts/ci/ci_process_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Does this change touch a workflow or the lint
         id: touched
         timeout-minutes: 1
@@ -2120,16 +2238,20 @@ jobs:
           exit "$rc"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
         if: "!cancelled()"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: cmux-next crash ratchet
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -2227,7 +2349,8 @@ jobs:
             echo "::warning::no previous tip to compare with; nothing to check"
             exit 0
           fi
-          python3 scripts/ci/generated_files_guard.py check --repo . --base "$base_ref" --head HEAD
+          python3 scripts/ci/generated_files_guard.py check --repo . --base "$base_ref" --head HEAD \
+            --trusted-overlay-root scripts/ci
 
   # A red own-change check (the size cap, the crash ratchet) or static check (page strings among them) on a pull
   # request into feat-cmux-next gets the same "red: <check>" comment as a red web check (chief 2026-10-12): ci.yml calls
@@ -2267,16 +2390,26 @@ jobs:
           path: .base-red-src
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci-infra-scripts-1
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.base-red-src/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".base-red-src/scripts/ci"
-      - name: Lay ci-stable copied tests
+          path: .base-red-src/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: ./.base-red-src/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".base-red-src/scripts/ci"
+          path: .base-red-src/tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -2319,6 +2452,12 @@ jobs:
           path: .base-red-verdict/tooling-tests.json
           key: base-red-v1-cmux-next-guards-tooling-tests-none
           restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: ".base-red-src/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Red on the base right now?
         id: decide
         env:
@@ -2384,14 +2523,18 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
-      - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -3024,14 +3167,18 @@ jobs:
           path: .base-red-src
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.base-red-src/.github/actions/ci-infra-lay
+        id: ci-infra-scripts-1
+        timeout-minutes: 5
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".base-red-src/scripts/ci"
-      - name: Lay ci-stable copied tests
-        uses: ./.base-red-src/.github/actions/ci-infra-lay
+          path: .base-red-src/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
-          path: ".base-red-src/scripts/ci"
+          path: .base-red-src/tests
           what: tests
+          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Write the verdict
         env:
           RESULT: ${{ needs.tooling-tests.result }}

@@ -115,14 +115,21 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # pass: the step exited 0. fail: a FAIL row for `rd-host fmt`, `rd-host clippy` or `rd-host test` in the
       # script's summary table, whatever the exit. Anything else (pending past the wait, no record, the controller
       # down or not yet deployed, a fleet fault, setup) is no verdict: a warning, and this check stays green.
       - name: Read cmux-rd-host's macOS fmt, clippy and tests from the fleet
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         env:
           REF: ${{ github.sha }}
           SINCE: ${{ needs.coalesce.outputs.base }}

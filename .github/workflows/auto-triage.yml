@@ -34,7 +34,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    # Runs when the overlay was skipped for an outsider's issue too; the lay step below runs only when it ran.
+    # Issue contents are inputs to the triage script. The checkout and script come from trusted refs.
     if: "${{ !cancelled() && github.event_name == 'issues' }}"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
@@ -44,10 +44,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'issues' || contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.issue.author_association)) }}"
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@88331e2a30ffc5df08b9fd3b534a4469bcc72deb
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Propose severity and area
         env:
           GH_TOKEN: ${{ github.token }}

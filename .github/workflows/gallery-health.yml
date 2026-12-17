@@ -696,6 +696,12 @@ jobs:
             exit 1
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.plan.outputs.all == 'true' || needs.plan.outputs.ids != ''"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       # GITHUB_ENV takes effect in the next step: resolve the browser before either head or base
       # renders, so both use the same executable instead of comparing Chrome with headless-shell.
       - name: Setup gallery browser

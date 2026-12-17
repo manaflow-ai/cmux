@@ -38,8 +38,14 @@ jobs:
         with:
           ref: feat-cmux-next
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            .github/actions/ci-infra-stable
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Crash the NIGHTLY and read its restart notice
         id: probe
         run: |

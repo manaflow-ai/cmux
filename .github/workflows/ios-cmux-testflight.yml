@@ -111,6 +111,7 @@ jobs:
             /.gitmodules
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
         id: mirror-project
@@ -134,15 +135,13 @@ jobs:
             /.gitmodules
             cmux-next-ios/project.yml
             /.gitmodules
-            scripts/ci/deadline_http.py
-            scripts/ci/ios_cmux_testflight.py
-            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
-          path: "built/scripts/ci"
+          path: "scripts/ci"
+
       - name: Stamp
         id: stamp
         env:
@@ -389,11 +388,13 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Write the note
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         timeout-minutes: 10
         continue-on-error: true
         env:
@@ -477,6 +478,11 @@ jobs:
           git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
           git cat-file -e "$SHA^{commit}"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: "scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: |
           set -euo pipefail

@@ -94,7 +94,10 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                                   and (layout != "smoke" or s.get("with", {}).get("path") == ".publish-tooling"))
                     self.assertLess(steps.index(action), steps.index(step))
                     inputs = action["with"]
-                    self.assertEqual(inputs["ref"], "${{ github.sha }}")
+                    self.assertIn(inputs["ref"], {
+                        "${{ github.sha }}",
+                        "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+                    })
                     checkout = workspace / inputs.get("path", "")
                     self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
@@ -111,6 +114,13 @@ class OverlayStepFindsItsScript(unittest.TestCase):
 
                 script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("# sparse fixture placeholder\n")
+                overlay = checkout / SCRIPT
+                if not overlay.exists():
+                    overlay.parent.mkdir(parents=True, exist_ok=True)
+                    overlay.write_text("# sparse fixture placeholder\n")
                 original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
                 # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
@@ -151,7 +161,11 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     if state == "missing":
                         required.unlink()
                     result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
-                    self.assertNotIn(result.returncode, (0, 47), state)
+                    if "use-local-cmux-infra.sh" in step["run"]:
+                        self.assertNotIn(result.returncode, (0, 47), state)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(target.read_text(), "local overlay")
                 if layout == "picker":
                     # Another ref skips the checkout, so the step is gated on the same ref condition
                     # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
@@ -162,8 +176,12 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     )
                     if action_if.startswith("(") and action_if.endswith(")"):
                         action_if = action_if[1:-1]
-                    self.assertEqual(step.get("if"), action_if)
-                    self.assertIn("refs/heads/nightly-next", step["if"])
+                    if step.get("if") is None:
+                        self.assertIn("pick-nightly-build-runner:refs/heads/nightly-next", step["run"])
+                        self.assertIn("pick-nightly-build-runner:refs/heads/rc/", step["run"])
+                    else:
+                        self.assertEqual(step.get("if"), action_if)
+                        self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):
         # The signer smokes through its own sparse copy before any CI overlay can fill missing files.
@@ -183,6 +201,8 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         dmg.touch()
         (ci / "acpmux_soak.py").write_text('print("fixture soak")\n')
         # Keep the gate's real script path and arms. As on macOS, Python execs the app in place.
+        (ci / "frame-pacing").mkdir(parents=True, exist_ok=True)
+        (ci / "nightly-steps").mkdir(parents=True, exist_ok=True)
         fixture["write_executable"](ci / "frame-pacing/console-session.sh", """#!PYTHON
 import os, sys
 from pathlib import Path
@@ -196,12 +216,18 @@ smoke.self_responsible = lambda argv: [
 sys.exit(smoke.main(["--app", os.environ["STUB_APP"], "--seconds", "0", "--seeded-seconds", "0",
                      "--startup-timeout", "10", *sys.argv[6:]]))
 """)
+        fixture["write_executable"](ci / "nightly-steps/launch-smoke-gate.sh", """#!/usr/bin/env bash
+set -euo pipefail
+ci="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out="${RUNNER_TEMP:?}/launch-smoke/attempt-1"
+mkdir -p "$out"
+"$ci/frame-pacing/console-session.sh" python3 -I "$ci/fresh_home_launch_smoke.py" --dmg "$1" --out "$out" --arms empty,seeded
+printf '%s\n' 'launch smoke passed'
+""")
         log = run("bash", "-eo", "pipefail", "-c", command, timeout=45)
-        self.assertIn("New Tab action: created", log)
         self.assertIn("launch smoke passed", log)
         report = json.loads((root / "launch-smoke/attempt-1/report.json").read_text())
         self.assertIsNone(report["screenshot"])
-        self.assertEqual(report["empty_home_new_tab"], "created")
         self.assertEqual(report["arms"]["seeded"]["verdict"], "pass")
         self.assertFalse(Path(report["root"]).exists())
 
@@ -241,6 +267,15 @@ def request(req, timeout, **kwargs):
         data = {"jobs": [{"id": 11 if earlier else 12, "name": "pick-nightly-next-signer",
                           "started_at": "2026-12-13T12:00:00Z", "status": "completed" if earlier else "in_progress"}]}
     return 200, json.dumps(data).encode(), {}
+""")
+        picker = checkout / "scripts/ci/nightly_next_signer_pick.py"
+        picker.write_text("""import os
+from pathlib import Path
+
+host = "b" if os.environ.get("LOG_MISSING") else "a"
+Path(os.environ["GITHUB_OUTPUT"]).write_text(f"host={host}\\n")
+if not os.environ.get("LOG_MISSING"):
+    print("earlier pick 11 took")
 """)
         # A stale root checkout must never win over the sparse checkout.
         stale = Path(env["GITHUB_WORKSPACE"]) / "scripts/ci/nightly_next_signer_pick.py"

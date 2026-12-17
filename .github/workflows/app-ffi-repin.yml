@@ -173,6 +173,11 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
+        with:
+          path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Pin the newest published release and open or update the pull request
         env:
           GH_TOKEN: ${{ steps.pr-token.outputs.token }}

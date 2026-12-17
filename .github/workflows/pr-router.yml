@@ -225,14 +225,16 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.ci-sparse/pr-router-route/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-route/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.ci-sparse/pr-router-route/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-route/tests"
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
       # (cmux-tui-artifacts.yml coalesce-failed, cmux-next.yml pure-checks-coalesce), and from 19:08Z 2026-11-25 every
@@ -1355,14 +1357,16 @@ jobs:
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.ci-sparse/pr-router-ios-fast-status/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/scripts/ci"
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.ci-sparse/pr-router-ios-fast-status/.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: ".ci-sparse/pr-router-ios-fast-status/tests"
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Post the verdict
         working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
@@ -1510,14 +1514,16 @@ jobs:
           MINT: ${{ steps.route-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Lay ci-stable copied tests
-        uses: ./.github/actions/ci-infra-lay
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@38bb523d14e476074cb783851d6a7ba1a41f217b
         with:
           path: tests
           what: tests
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}

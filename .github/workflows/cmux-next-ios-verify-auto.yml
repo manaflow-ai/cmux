@@ -851,6 +851,11 @@ jobs:
         env:
           JOB_TOKEN: ${{ github.token }}
         run: python3 main-floor/scripts/ci/job_token_floor.py cmux-next-ios-verify-auto/requeue
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.job-floor.outputs.held != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Dispatch parked heads still open
         if: steps.job-floor.outputs.held != 'true'
         env:

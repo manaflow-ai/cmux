@@ -17,38 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
-
-
-def extract_local_overlay_script() -> str:
-    lines = NIGHTLY.read_text().splitlines()
-    start = None
-    for idx, line in enumerate(lines):
-        if "&ci-infra-scripts-local" in line:
-            start = idx
-            break
-    if start is None:
-        raise AssertionError("&ci-infra-scripts-local anchor not found in nightly.yml")
-    run_idx = None
-    for idx in range(start, min(len(lines), start + 20)):
-        if lines[idx].strip() == "run: |":
-            run_idx = idx
-            break
-    if run_idx is None:
-        raise AssertionError("run: | block not found under &ci-infra-scripts-local")
-    body: list[str] = []
-    indent = None
-    for line in lines[run_idx + 1 :]:
-        if not line.strip():
-            body.append("")
-            continue
-        lead = len(line) - len(line.lstrip(" "))
-        if indent is None:
-            indent = lead
-        if lead < indent:
-            break
-        body.append(line[indent:])
-    return "\n".join(body) + "\n"
+BOOTSTRAP = ROOT / "scripts/ci-infra-local-overlay"
 
 
 def make_bare_mirror(mirror_dir: Path, sha: str, marker: str) -> None:
@@ -69,11 +38,11 @@ def make_bare_mirror(mirror_dir: Path, sha: str, marker: str) -> None:
 def run_decide(ws: Path, env: dict[str, str], ref: str = "refs/heads/nightly-next") -> subprocess.CompletedProcess:
     # The workflow now calls a checkout-relative script. Run it in the fixture,
     # never from the developer's workspace.
-    rel = Path("scripts/ci/nightly-steps/use-local-cmux-infra.sh")
+    rel = Path("scripts/ci-infra-local-overlay")
     (ws / rel).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / rel, ws / rel)
+    shutil.copyfile(BOOTSTRAP, ws / rel)
     env = dict(env, GITHUB_JOB="decide", GITHUB_REF=ref, GIT_ALLOW_PROTOCOL="file")
-    return subprocess.run(["bash", "-eo", "pipefail", "-c", extract_local_overlay_script()], cwd=ws,
+    return subprocess.run(["bash", "-eo", "pipefail", str(ws / rel)], cwd=ws,
                           env=env, capture_output=True, text=True, check=True, timeout=15)
 
 
