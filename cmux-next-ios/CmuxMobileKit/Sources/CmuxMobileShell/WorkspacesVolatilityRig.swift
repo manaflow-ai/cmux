@@ -903,6 +903,42 @@ final class WorkspacesVolatilityRig: NSObject {
                 }
             }
             if unbegun != 0 { record { $0.motionUnbegunRows += 1 } }
+            // The exact curve (`ListMotionAudit.Curve`): the model top and each additive slide or
+            // resize; any other animation of the place or size (UIKit's own) leaves it unread.
+            var slides: [ListMotionAudit.Curve.Slide] = []
+            var readable = true
+            for key in keys {
+                guard let animation = cell.layer.animation(forKey: key) else { continue }
+                guard let basic = animation as? CABasicAnimation, let path = basic.keyPath else {
+                    if animation is CAAnimationGroup { readable = false }
+                    continue
+                }
+                let property: ListMotionAudit.Curve.Slide.Property?
+                switch path {
+                case "position.y": property = .place
+                case "bounds.size.height": property = .height
+                case "opacity", "zPosition": property = nil
+                default:
+                    if path.hasPrefix("position") || path.hasPrefix("bounds") || path.hasPrefix("transform") || path == "frame" { readable = false }
+                    property = nil
+                }
+                guard let property else { continue }
+                guard basic.isAdditive, let from = basic.fromValue as? CGFloat, (basic.toValue as? CGFloat) == 0 else {
+                    readable = false
+                    continue
+                }
+                var c: (Float, Float, Float, Float) = (0, 0, 1, 1)
+                if let timing = basic.timingFunction {
+                    var p1: [Float] = [0, 0], p2: [Float] = [0, 0]
+                    timing.getControlPoint(at: 1, values: &p1)
+                    timing.getControlPoint(at: 2, values: &p2)
+                    c = (p1[0], p1[1], p2[0], p2[1])
+                }
+                slides.append(.init(property: property, from: from, begin: basic.beginTime == 0 ? nil : basic.beginTime,
+                                    duration: basic.duration,
+                                    control: (CGFloat(c.0), CGFloat(c.1), CGFloat(c.2), CGFloat(c.3))))
+            }
+            let curve = readable ? ListMotionAudit.Curve(model: cell.layer.frame.minY - list.bounds.minY, slides: slides) : nil
             let paths = keys.compactMap { (cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
                 + keys.compactMap { cell.layer.animation(forKey: $0) is CAAnimationGroup ? "position" : nil }
             // The cell, the model top against the drawn one, the applies since the last frame,
@@ -915,7 +951,7 @@ final class WorkspacesVolatilityRig: NSObject {
                 id: id, top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
                 movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
-                fadesAnimated: paths.contains("opacity"), note: note))
+                fadesAnimated: paths.contains("opacity"), note: note, curve: curve))
         }
         appliesSinceFrame = 0
         let now = CACurrentMediaTime()
@@ -927,7 +963,7 @@ final class WorkspacesVolatilityRig: NSObject {
         let frame = ListMotionAudit.Frame(
             rows: rows, visibleTop: list.adjustedContentInset.top,
             visibleBottom: list.bounds.height - list.adjustedContentInset.bottom, leaving: leavingSinceFrame,
-            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged)
+            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged, time: now)
         leavingSinceFrame = []
         let findings = audit.add(frame)
         guard !findings.isEmpty else { return }

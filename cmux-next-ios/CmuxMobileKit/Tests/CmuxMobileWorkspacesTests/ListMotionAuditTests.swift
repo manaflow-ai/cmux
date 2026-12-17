@@ -108,5 +108,67 @@ import Testing
         #expect(audit.add(frame(rows([("b", 200), ("a", 260)]), judged: false)).isEmpty)
         #expect(audit.add(frame(rows([("b", 200), ("a", 260)]))).isEmpty)
     }
+
+    // MARK: Exact curves
+
+    typealias Curve = ListMotionAudit.Curve
+
+    private func curved(_ id: String, model: CGFloat, slides: [Curve.Slide] = [], drawn: CGFloat) -> Row {
+        Row(id: id, top: drawn, height: 60, movesAnimated: !slides.isEmpty, curve: Curve(model: model, slides: slides))
+    }
+
+    private func at(_ rows: [Row], time: CFTimeInterval) -> ListMotionAudit.Frame {
+        ListMotionAudit.Frame(rows: rows, visibleTop: 100, visibleBottom: 800, time: time)
+    }
+
+    /// A row moved 800 pt in the model with a slide from its old place, read at an uneven frame
+    /// pace (16, 28, 19, 33 ms): the curve has no jump, whatever its steps (burst-40 read such a
+    /// slide as snapping 74 pt between two frames 19 ms apart, 2026-12-17).
+    @Test func aLongSlideAtAnUnevenPaceIsNoSnap() {
+        var audit = ListMotionAudit()
+        let still = (0..<5).map { curved("s\($0)", model: 100 + CGFloat($0) * 60, drawn: 100 + CGFloat($0) * 60) }
+        let slide = Curve.Slide(property: .place, from: 800, begin: nil, duration: 0.3)
+        _ = audit.add(at(still + [curved("m", model: 900, drawn: 900)], time: 10))
+        var t: CFTimeInterval = 10.016
+        var found = audit.add(at(still + [curved("m", model: 100, slides: [slide], drawn: 900)], time: t))
+        #expect(found.isEmpty, "\(found)")
+        var begun = slide
+        begun.begin = t
+        for gap in [0.028, 0.019, 0.033, 0.016, 0.040, 0.017, 0.025, 0.050, 0.016, 0.070] {
+            t += gap
+            let drawn = Curve(model: 100, slides: [begun]).top(at: t, frameTime: t)
+            found = audit.add(at(still + [curved("m", model: 100, slides: [begun], drawn: drawn)], time: t))
+            #expect(found.isEmpty, "at \(t): \(found)")
+        }
+    }
+
+    /// The same move with no slide, and a slide taken off halfway: both jump on screen.
+    @Test func aModelMoveWithNoSlideOrASlideTakenOffSnaps() {
+        var audit = ListMotionAudit()
+        let still = (0..<5).map { curved("s\($0)", model: 100 + CGFloat($0) * 60, drawn: 100 + CGFloat($0) * 60) }
+        _ = audit.add(at(still + [curved("m", model: 700, drawn: 700)], time: 1))
+        var found = audit.add(at(still + [curved("m", model: 400, drawn: 400)], time: 1.016))
+        #expect(found.contains { $0.kind == .snap && $0.id == "m" })
+
+        audit = ListMotionAudit()
+        let slide = Curve.Slide(property: .place, from: 300, begin: 2, duration: 0.3)
+        _ = audit.add(at(still + [curved("m", model: 400, slides: [slide], drawn: 550)], time: 2.15))
+        found = audit.add(at(still + [curved("m", model: 400, drawn: 400)], time: 2.166))
+        #expect(found.contains { $0.kind == .snap && $0.id == "m" })
+    }
+
+    /// A scroll moves every model top together: no row jumps against the others.
+    @Test func aScrollWithSlidesRunningIsNoSnap() {
+        var audit = ListMotionAudit()
+        let slide = Curve.Slide(property: .place, from: -61.3, begin: 5, duration: 0.3)
+        for step in 0..<12 {
+            let t = 5 + Double(step) * 0.016
+            let offset = CGFloat(step * step) * 4
+            var rows = (0..<6).map { curved("r\($0)", model: 100 + CGFloat($0) * 60 - offset, drawn: 0) }
+            rows[2] = curved("r2", model: 220 - offset, slides: [slide], drawn: 0)
+            let found = audit.add(at(rows, time: t))
+            #expect(found.isEmpty, "step \(step): \(found)")
+        }
+    }
 }
 #endif

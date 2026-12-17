@@ -38,9 +38,12 @@ public struct ListMotionAudit {
         /// What drew the row this frame (the cell, its animations, where its layer is in the model),
         /// written into a finding so a snap says which case it was.
         public var note: String
+        /// The row's model place and its own animations, when the rig read them: then a snap is
+        /// judged exactly (`Curve`), not from how its step changes from frame to frame.
+        public var curve: Curve?
 
         public init(id: String, top: CGFloat, height: CGFloat, opacity: Float = 1, movesAnimated: Bool = false,
-                    resizesAnimated: Bool = false, fadesAnimated: Bool = false, note: String = "") {
+                    resizesAnimated: Bool = false, fadesAnimated: Bool = false, note: String = "", curve: Curve? = nil) {
             self.id = id
             self.top = top
             self.height = height
@@ -49,6 +52,88 @@ public struct ListMotionAudit {
             self.resizesAnimated = resizesAnimated
             self.fadesAnimated = fadesAnimated
             self.note = note
+            self.curve = curve
+        }
+    }
+
+    /// A row as the render draws it at any time: its model top (in the list's visible bounds) and
+    /// height, plus each additive animation of its place (`position.y`) or height
+    /// (`bounds.size.height`), evaluated on its own timing curve. Between two frames a row drawn
+    /// with no discontinuity keeps `top(at:)` whatever its model did: a model move that comes with
+    /// a slide from the old place reads the same at the slide's start. A snap is a jump in it.
+    public struct Curve: Equatable {
+        public struct Slide: Equatable {
+            public enum Property: Equatable { case place, height }
+            public var property: Property
+            public var from: CGFloat
+            /// Media time it began; nil: committed this pass, begins at the frame's time.
+            public var begin: CFTimeInterval?
+            public var duration: CFTimeInterval
+            /// The timing curve's control points (x1, y1, x2, y2).
+            public var control: (CGFloat, CGFloat, CGFloat, CGFloat)
+
+            public init(property: Property, from: CGFloat, begin: CFTimeInterval?, duration: CFTimeInterval,
+                        control: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.42, 0, 0.58, 1)) {
+                self.property = property
+                self.from = from
+                self.begin = begin
+                self.duration = duration
+                self.control = control
+            }
+
+            public static func == (a: Slide, b: Slide) -> Bool {
+                a.property == b.property && a.from == b.from && a.begin == b.begin && a.duration == b.duration
+                    && a.control == b.control
+            }
+
+            /// The additive value at `time` (from `from` to 0).
+            func value(at time: CFTimeInterval, frameTime: CFTimeInterval) -> CGFloat {
+                let start = begin ?? frameTime
+                guard duration > 0 else { return 0 }
+                let x = min(max((time - start) / duration, 0), 1)
+                return from * (1 - Self.ease(CGFloat(x), control))
+            }
+
+            /// A cubic Bezier timing curve's progress at `x` (Newton, then bisection).
+            static func ease(_ x: CGFloat, _ c: (CGFloat, CGFloat, CGFloat, CGFloat)) -> CGFloat {
+                if x <= 0 { return 0 }
+                if x >= 1 { return 1 }
+                func bez(_ t: CGFloat, _ p1: CGFloat, _ p2: CGFloat) -> CGFloat {
+                    let u = 1 - t
+                    return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t
+                }
+                var lo: CGFloat = 0, hi: CGFloat = 1, t = x
+                for _ in 0..<40 {
+                    let v = bez(t, c.0, c.2)
+                    if abs(v - x) < 1e-5 { break }
+                    if v < x { lo = t } else { hi = t }
+                    t = (lo + hi) / 2
+                }
+                return bez(t, c.1, c.3)
+            }
+        }
+
+        public var model: CGFloat
+        public var slides: [Slide]
+
+        public init(model: CGFloat, slides: [Slide] = []) {
+            self.model = model
+            self.slides = slides
+        }
+
+        /// The top drawn at `time`; `frameTime` is when slides not yet begun begin.
+        public func top(at time: CFTimeInterval, frameTime: CFTimeInterval) -> CGFloat {
+            var top = model
+            for slide in slides {
+                let v = slide.value(at: time, frameTime: frameTime)
+                top += slide.property == .place ? v : -v / 2
+            }
+            return top
+        }
+
+        /// The same, with the slides not yet begun given `frameTime` as their start.
+        func resolved(_ frameTime: CFTimeInterval) -> Curve {
+            Curve(model: model, slides: slides.map { var s = $0; s.begin = s.begin ?? frameTime; return s })
         }
     }
 
@@ -63,15 +148,18 @@ public struct ListMotionAudit {
         /// An apply UIKit animates itself (deletions it fades) runs.
         public var systemAnimation: Bool
         public var judged: Bool
+        /// The media time the frame is drawn at (rows' `Curve`s are read at it).
+        public var time: CFTimeInterval
 
         public init(rows: [Row], visibleTop: CGFloat, visibleBottom: CGFloat, leaving: Set<String> = [],
-                    systemAnimation: Bool = false, judged: Bool = true) {
+                    systemAnimation: Bool = false, judged: Bool = true, time: CFTimeInterval = 0) {
             self.rows = rows
             self.visibleTop = visibleTop
             self.visibleBottom = visibleBottom
             self.leaving = leaving
             self.systemAnimation = systemAnimation
             self.judged = judged
+            self.time = time
         }
     }
 
@@ -117,7 +205,11 @@ public struct ListMotionAudit {
     /// Judges `frame` against the last one and returns what it found.
     public mutating func add(_ frame: Frame) -> [Finding] {
         defer {
-            last = Dictionary(frame.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            last = Dictionary(frame.rows.map { row in
+                var row = row
+                row.curve = row.curve?.resolved(frame.time)
+                return (row.id, row)
+            }, uniquingKeysWith: { first, _ in first })
             lastBand = (frame.visibleTop, frame.visibleBottom)
         }
         guard frame.judged, !last.isEmpty, let band = lastBand else {
@@ -134,14 +226,32 @@ public struct ListMotionAudit {
         let moves = (still.isEmpty ? common : still).map { $0.top - last[$0.id]!.top }
         let median = Self.median(moves) ?? 0
         let reach = abs(median) + Self.edgeSlack
+        // With every row's curve read: how far each row's drawn top jumped between what its last
+        // frame's model and animations draw now and what this frame's do, the whole list's jump
+        // (a scroll, the reader kept in place) taken out. No step heuristics: a slide on any
+        // curve, at any frame pace, reads 0; a model move with no slide reads its distance.
+        let exact = !common.isEmpty && common.allSatisfy { $0.curve != nil && last[$0.id]?.curve != nil }
+        var jumps: [String: CGFloat] = [:]
+        if exact {
+            for row in common {
+                let was = last[row.id]!.curve!.top(at: frame.time, frameTime: frame.time)
+                jumps[row.id] = row.curve!.top(at: frame.time, frameTime: frame.time) - was
+            }
+        }
+        let jumpMedian = Self.median(Array(jumps.values)) ?? 0
         var relative: [String: CGFloat] = [:]
         for row in common {
             let before = last[row.id]!
             let rel = (row.top - before.top) - median
             relative[row.id] = rel
-            let change = abs(rel - (lastRelative[row.id] ?? 0))
-            let bar = row.movesAnimated ? Self.animatedSnapBar : Self.snapBar
-            if abs(rel) > bar, change > bar { findings.append(Finding(kind: .snap, id: row.id, points: rel, note: "\(before.note) > \(row.note)")) }
+            if let jump = jumps[row.id] {
+                let off = jump - jumpMedian
+                if abs(off) > Self.snapBar { findings.append(Finding(kind: .snap, id: row.id, points: off, note: "\(before.note) > \(row.note)")) }
+            } else {
+                let change = abs(rel - (lastRelative[row.id] ?? 0))
+                let bar = row.movesAnimated ? Self.animatedSnapBar : Self.snapBar
+                if abs(rel) > bar, change > bar { findings.append(Finding(kind: .snap, id: row.id, points: rel, note: "\(before.note) > \(row.note)")) }
+            }
             let grew = row.height - before.height
             if abs(grew) > Self.resizeBar, !row.resizesAnimated {
                 findings.append(Finding(kind: .resize, id: row.id, points: grew))
