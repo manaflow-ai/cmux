@@ -2,7 +2,7 @@ import XCTest
 
 /// Setup's optional Share diagnostics page, on mock data with the App Store switch
 /// (`CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1`; a DEBUG simulator build otherwise sends nothing and is never asked).
-/// Each answer is stored as Settings' own switch, a saved choice is never asked about again, and a cmux team account
+/// The page's switch (off) is stored on Continue as Settings' own switch, a saved choice is never asked about again, and a cmux team account
 /// is never asked.
 final class OnboardingDiagnosticsUITests: XCTestCase {
     /// A fresh first run that never answered: setup not done, nothing restored, no stored choice.
@@ -33,9 +33,9 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
     @MainActor @discardableResult
     private func walkSetup(_ app: XCUIApplication, stopAt: Page? = nil) -> [Page] {
         var seen: [Page] = []
-        let share = app.buttons["setup.diagnostics.share"]
+        let marker = app.buttons["setup.diagnostics.continue"]
         for _ in 0..<14 where !app.shellMarker.exists {
-            if share.exists {
+            if marker.exists {
                 if seen.last != .diagnostics { seen.append(.diagnostics) }
                 if stopAt == .diagnostics { return seen }
                 // Never answered by the walk itself: a test that does not stop here expects no page.
@@ -77,26 +77,45 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
         return (app, choice)
     }
 
+    /// The switch row (`app.switches`, as the permissions page's), starting off.
+    @MainActor
+    private func diagnosticsSwitch(_ app: XCUIApplication) -> XCUIElement {
+        let row = app.switches["setup.diagnostics.toggle"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        return row
+    }
+
+    /// Turns the switch on, tapping its knob as the permissions tests do.
+    @MainActor
+    private func turnOn(_ app: XCUIApplication) {
+        let row = diagnosticsSwitch(app)
+        let inner = row.switches.firstMatch
+        if inner.exists, inner.frame != row.frame {
+            inner.tap()
+        } else {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -30, dy: 0)).tap()
+        }
+        let on = NSPredicate(format: "value == '1'")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: on, evaluatedWith: row)], timeout: 5), .completed, app.debugDescription)
+    }
+
     @MainActor
     private func assertDisclosure(_ app: XCUIApplication) {
-        let sends = app.descendants(matching: .any)["setup.diagnostics.sends"].firstMatch
-        XCTAssertTrue(sends.waitForExistence(timeout: 5), app.debugDescription)
-        let said = sends.label
-        for part in ["Usage and performance reports", "Crash reports", "Connection reports", "IP address", "approximate location"] {
-            XCTAssertTrue(said.contains(part), "the page says what is sent: \(part) (\(said))")
+        let row = diagnosticsSwitch(app)
+        XCTAssertEqual(row.value as? String, "0", "the switch starts off: nothing is shared until the person turns it on")
+        for part in ["Share diagnostics", "Usage, performance, crash and connection reports"] {
+            XCTAssertTrue(row.label.contains(part), "the switch says what it sends: \(part) (\(row.label))")
         }
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'approximate location'")).firstMatch.exists,
+                      "the page names the IP-derived approximate location")
         XCTAssertTrue(app.descendants(matching: .any)["setup.diagnostics.policy"].firstMatch.exists, "the privacy policy link")
         XCTAssertTrue(app.staticTexts["setup.diagnostics.settings"].exists, "Settings can change it")
-        // Declining is as easy as sharing: both on screen, one tap each, the same size.
-        let share = app.buttons["setup.diagnostics.share"], decline = app.buttons["setup.diagnostics.decline"]
-        XCTAssertTrue(share.isHittable && decline.isHittable)
-        XCTAssertEqual(share.frame.size.width, decline.frame.size.width, accuracy: 1)
-        XCTAssertEqual(share.frame.size.height, decline.frame.size.height, accuracy: 1)
+        XCTAssertTrue(app.buttons["setup.diagnostics.continue"].isHittable, "declining is one tap: Continue with the switch off")
     }
 
     // MARK: - States
 
-    /// No stored choice: the page shows after the other questions. Don't Share stores off, lands on the shell,
+    /// No stored choice: the page shows after the other questions. Continue with the switch off stores off, lands on the shell,
     /// Settings reads off after a relaunch, and a second first run never asks again.
     @MainActor
     func testDeclineStoresOffAndIsNotAskedAgain() {
@@ -106,12 +125,12 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
         XCTAssertEqual(seen.first, .intro)
         assertDisclosure(app)
         capture(app, "diagnostics-page-light")
-        app.buttons["setup.diagnostics.decline"].tap()
+        app.buttons["setup.diagnostics.continue"].tap()
         XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), "setup ends after the answer\n\(app.debugDescription)")
         app.terminate()
 
         let (settings, choice) = settingsSwitch()
-        XCTAssertEqual(choice.value as? String, "0", "Don't Share is Settings' switch off")
+        XCTAssertEqual(choice.value as? String, "0", "the switch left off is Settings' switch off")
         capture(settings, "settings-after-decline")
         settings.terminate()
 
@@ -123,19 +142,21 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Share Diagnostics stores on, and Settings reads on after a relaunch.
+    /// The switch turned on, then Continue, stores on, and Settings reads on after a relaunch.
     @MainActor
     func testShareStoresOn() {
         let app = launch(Self.freshFirstRun, look: "dark")
         let seen = walkSetup(app, stopAt: .diagnostics)
         XCTAssertEqual(seen.last, .diagnostics, "setup offers the page (pages: \(seen))")
         capture(app, "diagnostics-page-dark")
-        app.buttons["setup.diagnostics.share"].tap()
+        turnOn(app)
+        capture(app, "diagnostics-page-dark-on")
+        app.buttons["setup.diagnostics.continue"].tap()
         XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), app.debugDescription)
         app.terminate()
 
         let (settings, choice) = settingsSwitch(look: "dark")
-        XCTAssertEqual(choice.value as? String, "1", "Share Diagnostics is Settings' switch on")
+        XCTAssertEqual(choice.value as? String, "1", "the switch turned on is Settings' switch on")
         capture(settings, "settings-after-share")
         settings.terminate()
     }
@@ -166,7 +187,7 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE"] = "1"
         app.launchArguments += Self.freshFirstRun + ["-AppleLanguages", "(ar)", "-AppleLocale", "ar_SA"]
         app.launch()
-        let share = app.buttons["setup.diagnostics.share"]
+        let share = app.buttons["setup.diagnostics.continue"]
         for _ in 0..<14 where !share.exists {
             app.tapFirstRunSetupPage()
             for id in ["setup.pair-mac.cta", "setup.notifications.not-now"] where app.buttons[id].exists && app.buttons[id].isHittable {
@@ -175,7 +196,7 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
             _ = share.waitForExistence(timeout: 1.5)
         }
         XCTAssertTrue(share.exists, app.debugDescription)
-        XCTAssertEqual(share.label, "مشاركة بيانات التشخيص", "the page is localized")
+        XCTAssertTrue(app.switches["setup.diagnostics.toggle"].firstMatch.label.contains("مشاركة بيانات التشخيص"), "the page is localized")
         capture(app, "diagnostics-page-arabic")
         app.terminate()
     }

@@ -6,86 +6,93 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Setup's optional Share diagnostics page: only for an App Store account that is not the cmux team's and has no
-/// stored choice (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``). Nothing is sent before the
-/// person taps Share Diagnostics: the build's default is off (``TelemetryPreference/appStoreDefaultOn``), and either
-/// answer is stored through ``TelemetryPreference/setUserChoice(_:defaults:)``, the writer Settings' switch uses, so
-/// the uplink and Sentry follow it at once and setup never asks again. The two answers are the same size, style and
-/// place: declining takes exactly what sharing takes.
+/// stored choice (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``).
+///
+/// Shaped like the analytics page popular apps put in onboarding (Brave's "Make Brave Better") and like the
+/// permissions page before it: one switch in a grouped row, off, what it sends under it, then the page's usual
+/// Continue. Declining is doing nothing: Continue with the switch off. Nothing is sent before the person turns the
+/// switch on and taps Continue: the build's default is off (``TelemetryPreference/appStoreDefaultOn``), and Continue
+/// stores the switch through ``TelemetryPreference/setUserChoice(_:defaults:)``, the writer Settings' switch uses, so
+/// the uplink and Sentry follow it at once and setup never asks again. Leaving another way (Back) stores nothing.
 struct DiagnosticsStep: View {
     let next: () -> Void
-    /// Set by the first tap, so a second tap mid-push stores nothing else.
+    @State private var shares = false
+    /// Set by the first Continue, so a second tap mid-push stores nothing else.
     @State private var answered = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        SetupPage(titleText: Text(String(localized: "onboarding.diagnostics.title", defaultValue: "Share diagnostics with cmux?", bundle: .module)),
+        SetupPage(titleText: Text(String(localized: "onboarding.diagnostics.page.title", defaultValue: "Help improve cmux", bundle: .module)),
                   header: { SetupSymbol(name: "stethoscope") }) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(String(localized: "onboarding.diagnostics.intro", defaultValue: "Diagnostics help us find crashes and fix connection problems. Sharing is optional and stays off unless you turn it on.", bundle: .module))
+            VStack(spacing: 14) {
+                Text(String(localized: "onboarding.diagnostics.page.intro", defaultValue: "Diagnostics help us find crashes and fix connection problems. Sharing stays off unless you turn it on.", bundle: .module))
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(String(localized: "onboarding.diagnostics.sends", defaultValue: "If you share, cmux sends:", bundle: .module))
-                        .font(theme.type.rowSubtitle.weight(.semibold))
-                        .foregroundStyle(theme.colors.label)
-                    item("chart.bar", String(localized: "onboarding.diagnostics.usage", defaultValue: "Usage and performance reports", bundle: .module))
-                    item("exclamationmark.triangle", String(localized: "onboarding.diagnostics.crashes", defaultValue: "Crash reports", bundle: .module))
-                    item("antenna.radiowaves.left.and.right", String(localized: "onboarding.diagnostics.connection", defaultValue: "Connection reports", bundle: .module))
-                    item("location", String(localized: "onboarding.diagnostics.location", defaultValue: "Your IP address, which our crash reporting provider may use to estimate your approximate location", bundle: .module))
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("setup.diagnostics.sends")
-                VStack(alignment: .leading, spacing: 6) {
+                    .frame(maxWidth: 360)
+                switchRow
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(String(localized: "onboarding.diagnostics.ip", defaultValue: "When you share, our crash reporting provider may use your IP address to estimate your approximate location.", bundle: .module))
                     Text(String(localized: "onboarding.diagnostics.retention", defaultValue: "Usage, performance and connection reports are kept for 30 days under a random installation ID. Reports never include terminal content, messages or files.", bundle: .module))
                     Text(String(localized: "onboarding.diagnostics.settings", defaultValue: "You can change this anytime in Settings.", bundle: .module))
                         .accessibilityIdentifier("setup.diagnostics.settings")
                     if let url = URL(string: "https://cmux.com/privacy-policy") {
                         Link(String(localized: "onboarding.diagnostics.policy", defaultValue: "Privacy Policy", bundle: .module), destination: url)
                             .fontWeight(.semibold)
-                            .foregroundStyle(theme.colors.label)
-                            .underline()
                             .accessibilityIdentifier("setup.diagnostics.policy")
                     }
                 }
                 .font(theme.type.meta)
                 .foregroundStyle(theme.colors.label2)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: 520, alignment: .leading)
             }
-            .frame(maxWidth: 360, alignment: .leading)
         } actions: {
-            answer(String(localized: "onboarding.diagnostics.share", defaultValue: "Share Diagnostics", bundle: .module), shares: true)
-                .accessibilityIdentifier("setup.diagnostics.share")
-            answer(String(localized: "onboarding.diagnostics.decline", defaultValue: "Don’t Share", bundle: .module), shares: false)
-                .accessibilityIdentifier("setup.diagnostics.decline")
+            PrimaryCapsule("Continue") {
+                guard !answered else { return }
+                answered = true
+                TelemetryPreference.setUserChoice(shares)
+                next()
+            }
+            .allowsHitTesting(!answered)
+            .accessibilityIdentifier("setup.diagnostics.continue")
         }
     }
 
-    private func item(_ symbol: String, _ title: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol)
-                .frame(width: 22)
-                .foregroundStyle(theme.colors.label2)
-                .accessibilityHidden(true)
-            Text(title)
-                .foregroundStyle(theme.colors.label)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(theme.type.rowSubtitle)
-    }
-
-    /// One answer. Both use the same capsule, so neither is the page's "default" look.
-    private func answer(_ title: String, shares: Bool) -> some View {
-        Button {
-            guard !answered else { return }
-            answered = true
-            TelemetryPreference.setUserChoice(shares)
+    /// The switch, as iOS Settings draws one (HIG Toggles: a switch in a list row that says what it controls).
+    private var switchRow: some View {
+        Toggle(isOn: Binding(get: { shares }, set: { on in
             theme.haptics.selection()
-            next()
-        } label: {
-            Text(verbatim: title)
+            shares = on
+        })) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chart.bar")
+                        .font(theme.type.rowTitle)
+                        .foregroundStyle(theme.colors.label)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    UnbrokenText(String(localized: "onboarding.diagnostics.switch", defaultValue: "Share diagnostics", bundle: .module))
+                        .foregroundStyle(theme.colors.label)
+                    Text(String(localized: "onboarding.diagnostics.switch.detail", defaultValue: "Usage, performance, crash and connection reports", bundle: .module))
+                        .font(theme.type.rowSubtitle)
+                        .foregroundStyle(theme.colors.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
-        .buttonStyle(CmuxMobileCapsuleStyle(size: .large, kind: .provider))
-        .allowsHitTesting(!answered)
+        .toggleStyle(.cmuxMobileSwitch)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 520)
+        .background((colorScheme == .dark ? theme.colors.surface : theme.colors.bgGrouped).color,
+                    in: .rect(cornerRadius: theme.metrics.groupRadius, style: .continuous))
+        .accessibilityIdentifier("setup.diagnostics.toggle")
     }
 }
 #endif
