@@ -34,7 +34,7 @@ extension WindowController {
         guard multi || docking || panel != nil else { dockState.lastArrangedShownID = nil; return leaveMultiView() }
         let shown = content?.workspace.id
         let members = services.windows.registry.members(of: state.id)
-        let listed = Set(members), home = frameHome
+        let listed = Set(members)
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
         let creatingRight = dockState.pending.first { $0.value.edge == .right && $0.value.isSidebarPanel }?.key
@@ -119,7 +119,7 @@ extension WindowController {
     func arrangedFrame(of view: NSView) -> CGRect? {
         guard let content, view === content.contentView else { return nil }
         let shown = content.workspace.id, multi = SidebarTunables.multiViewOn, docking = LayoutTunables.dockedWorkspaces.value
-        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil, members = services.windows.registry.members(of: state.id), listed = Set(members)
+        let panel = chiefPanelBelongsOnScreen ? state.chiefPanel : nil, members = services.windows.registry.members(of: state.id), listed = Set(members), home = frameHome
         let alive = { (id: String) in id == shown || (listed.contains(id) && self.services.machines.workspace(id: id) != nil) }
         var docks = docking ? state.docks : WindowDocks()
         docks.prune { alive($0) && $0 != home }
@@ -236,7 +236,13 @@ extension WindowController {
     private func clearArrangement(keepDockState: Bool = false) {
         if !keepDockState { root.rightDockMotion.reset() }
         root.syncRightDockMotion()
-        let host = root.contentHost
+        let host = root.contentHost, shown = (content ?? state.workspaceID.flatMap { parked[$0] })?.contentView
+        // The shown workspace (or the one a page covers) fills the content area, also when the root sized it beside a
+        // panel that did not mount (`arrangedFrame(of:)`), so a page closing shows no half-size frame.
+        if let view = shown, view.superview === host, view.frame != host.bounds || !view.autoresizingMask.contains(.width) {
+            view.frame = host.bounds
+            view.autoresizingMask = [.width, .height]
+        }
         guard host.arrangeContent != nil else { return }
         WindowDockDivider.remove(from: host)
         host.arrangeContent = nil
@@ -245,12 +251,7 @@ extension WindowController {
             controller.contentView.isHidden = true
             controller.park(serial: controller.parkedSerial)
         }
-        // The workspace a page covers fills the content area again too, so a page closing shows no half-size frame.
-        if let view = (content ?? state.workspaceID.flatMap { parked[$0] })?.contentView {
-            view.applyDockedWorkspaceChrome(floating: false)
-            view.frame = host.bounds
-            view.autoresizingMask = [.width, .height]
-        }
+        if let view = shown { view.applyDockedWorkspaceChrome(floating: false); view.frame = host.bounds; view.autoresizingMask = [.width, .height] }
     }
 
     /// The toggle went off: back to one workspace, and nothing of the set kept.
