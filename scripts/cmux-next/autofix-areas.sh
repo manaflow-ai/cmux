@@ -78,8 +78,9 @@ area clirequests 'plans/cmux-next/action-surfaces\.json$|cmux-tui/crates/cmux-tu
 # last successful run (base-autofix-repair.sh, with the crates it can affect: cargo_affected.py).
 area clippy 'cmux-tui/.*\.rs$'
 # The iPhone app's uniffi Swift bindings (scripts/ios-ffi-bindings.sh): the FFI crate, the crates it
-# builds on, their workspace, and the committed copy itself (a merge that kept one side).
-area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
+# builds on, their workspace, and the committed copy itself (a merge that kept one side). Since RFD 0240 their
+# workspace is cmux-tui's: its Cargo.toml and Cargo.lock pin the phone crates' dependencies too.
+area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-tui/Cargo\.(toml|lock)$|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
 # The ObjC selector table's probe answers (base-autofix-repair.sh OBJC_PROBE_ANSWERS): the table itself.
 area objcprobe 'scripts/cmux-next/objc-selector-table\.json$'
 area jobinputs '\.github/workflows/|scripts/ci/(fast-check-inputs|affected-jobs|job-inputs-always|pr_router)\.json$|scripts/ci/job_inputs\.py$'

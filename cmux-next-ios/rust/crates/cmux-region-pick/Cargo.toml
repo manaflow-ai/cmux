@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+workspace = "../../../../cmux-tui"
 description = "The hub's central relay region pick (RFD 0142 O2): learned relay RTT per user network pair and region, built to wasm for the mobile Worker's TeamHub"
 
 [lints]

@@ -87,7 +87,7 @@ binary (`remote-browser-host.pin.json`) and four helper copies of it. Its Rust s
 `cmux-rbh-src-<commit, 11 characters>` holds (publish-remote-browser-host.sh pushes it). It links
 CEF's libcef_dll wrapper and loads the app's CEF (same `cef_sha256`, embed-remote-browser-host.sh),
 so it needs the CEF framework's CREDITS.html and LICENSE.txt. `bin/cmux-mobile-host` (cmux-next-ios) has its
-own section from `cmux-next-ios/rust/Cargo.lock`.
+own section from `cmux-tui/Cargo.lock`.
 
 Local-lock sections: the diff sidecar (`Native/DiffSidecar/Cargo.lock`), the Home Chief brain host
 (`Native/OptChat/optchat-chief/Cargo.lock`) and the iPhone connection host (`cmux-next-ios/rust/Cargo.lock`)
