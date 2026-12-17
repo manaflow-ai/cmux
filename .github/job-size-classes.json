@@ -4693,36 +4693,6 @@
    "runs": 3,
    "wall_p50_s": 64
   },
-  ".github/workflows/nightly-next-tick.yml|request": {
-   "class": "s",
-   "cores": 1.15,
-   "disk_gib": 7.42,
-   "mem_gib": 1.0,
-   "minutes": 611,
-   "oom": 0,
-   "runs": 138,
-   "wall_p50_s": 151
-  },
-  ".github/workflows/nightly-next-tick.yml|unstick": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 5.55,
-   "mem_gib": 1.0,
-   "minutes": 229,
-   "oom": 0,
-   "runs": 135,
-   "wall_p50_s": 59
-  },
-  ".github/workflows/nightly-next-verdict.yml|write": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 3.33,
-   "mem_gib": 1.0,
-   "minutes": 48,
-   "oom": 0,
-   "runs": 22,
-   "wall_p50_s": 49
-  },
   ".github/workflows/nightly-pr-build.yml|coalesce / coalesce": {
    "class": "s",
    "cores": 1.0,
@@ -4863,36 +4833,6 @@
    "runs": 28,
    "wall_p50_s": 56
   },
-  ".github/workflows/nightly.yml|pick-classic-prepare-runner": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 3.69,
-   "mem_gib": 1.0,
-   "minutes": 30,
-   "oom": 0,
-   "runs": 27,
-   "wall_p50_s": 41
-  },
-  ".github/workflows/nightly.yml|pick-classic-sign-runner": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 3.42,
-   "mem_gib": 1.0,
-   "minutes": 61,
-   "oom": 0,
-   "runs": 22,
-   "wall_p50_s": 59
-  },
-  ".github/workflows/nightly.yml|pick-nightly-app-runner": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 2.82,
-   "mem_gib": 1.0,
-   "minutes": 40,
-   "oom": 0,
-   "runs": 35,
-   "wall_p50_s": 47
-  },
   ".github/workflows/nightly.yml|place-nightly-next-hedge": {
    "class": "m",
    "cores": 1.0,
@@ -5022,16 +4962,6 @@
    "oom": 0,
    "runs": 36,
    "wall_p50_s": 112
-  },
-  ".github/workflows/nightly.yml|wake-nightly-next-tick": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 7.04,
-   "mem_gib": 1.0,
-   "minutes": 48,
-   "oom": 0,
-   "runs": 34,
-   "wall_p50_s": 54
   },
   ".github/workflows/pinned-files-mirror.yml|Mirror pinned files to the edge": {
    "class": "s",

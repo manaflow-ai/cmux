@@ -98,7 +98,7 @@ RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
 # The former uploads with the release App key and the latter retains dSYMs. The names keep "hosted": these jobs take an
 # ephemeral VM, never a mini, though since 2026-11-21 that VM is ours, not GitHub's.
 HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-release-notes', 'publish-nightly-reel',
-                      'publish-nightly-next-github', 'keep-published-dsyms', 'published-in', 'wake-nightly-next-tick',
+                      'publish-nightly-next-github', 'keep-published-dsyms', 'published-in',
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
                       'admit-nightly-next-source', 'release-unadopted-nightly-next-source',
                       'admit-manual-nightly-next-source', 'release-manual-nightly-next-source',
@@ -157,10 +157,8 @@ OWNED_SECRET_JOBS = {
     'decide': 'reads the routing App key (ci-routing-agent) to place early controls; a credentialed control',
     # #80293: the failure report files and closes its issue as the cmux bot App, on the tail control route.
     'report-nightly-failure': "mints the cmux bot App token (CMUX_BOT_APP_KEY) for the nightly failure issue; no signing secret",
-    'pick-nightly-build-runner': 'reads the routing App key (ci-routing-agent) to pick the build mini; a credentialed control',
     'find-nightly-next-recovery': 'reads the routing App key (ci-routing-agent) to pick the recovery signer; a credentialed control',
     'route-visual-gate-nightly': 'reads the routing App key (ci-routing-agent) to pick the visual gate mini; a credentialed control',
-    'pick-nightly-next-signer': 'reads the glaeda-route App key for a read-only token to pick the signer Mac; a credentialed control',
     'await-release-surface-ack': "retired (if: false); its environment is the release-surface ack, on the nightly-only pool",
     'promote-nightly-next': 'a main dispatch the signer refuses; ends on the nightly slot (test_no_signing_job_reads_an_owned_runner_variable)',
     'promote-nightly-next-acked': "retired (if: false) twin of promote-nightly-next, same route",
@@ -503,17 +501,6 @@ class NightlyTrustedRouting(unittest.TestCase):
                                 with self.subTest(job=name, **context):
                                     self.assertEqual(evaluate(expr, context), expected)
 
-    def test_next_push_selects_the_picked_idle_owned_mac(self):
-        picked = {'needs.pick-nightly-build-runner.outputs.owned': 'glaeda-side-std-xcode-26.6',
-                  'needs.pick-nightly-build-runner.outputs.blacksmith': 'blacksmith-6vcpu-macos-26'}
-        self.assertEqual(select(**picked), 'glaeda-side-std-xcode-26.6')
-        # No idle owned runner now: the plain nightly-only pool, never the picker's Blacksmith label, and
-        # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
-        self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
-        self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
-                         NIGHTLY_ONLY)
-
     def test_main_keeps_its_worker_and_writer_environment(self):
         changes = {'github.ref': 'refs/heads/main'}
         self.assertEqual(select(**changes), 'glaeda-trusted-std-xcode-26.6')
@@ -521,32 +508,6 @@ class NightlyTrustedRouting(unittest.TestCase):
         # nightly-next enters artifacts for the App Store signing key (CMUX_STORE_SIGNING_KEY); any other ref none.
         self.assertEqual(select('environment'), 'artifacts')
         self.assertEqual(select('environment', **{'github.ref': 'refs/heads/feat-cmux-next'}), '')
-
-    def test_next_build_never_waits_on_one_label_with_no_fallback(self):
-        # Row 3 of the 2026-10-27 nightly path audit: the build read vars.CI_NIGHTLY_NEXT_BUILD_RUNNER
-        # alone for every attempt, so two runs died at "Set up runner" and a rescue re-run went back
-        # to the label that had refused it. The variable now only feeds the picker (OWNED_LABELS), and a
-        # re-run of failed jobs (attempt 2, the rescue's), which keeps attempt 1's pick, takes the nightly-only
-        # builder pool (many minis, never one label), never Blacksmith. A re-run that picks again reads its own pick.
-        picked = {'needs.pick-nightly-build-runner.outputs.owned': 'glaeda-side-std-xcode-26.6',
-                  'needs.pick-nightly-build-runner.outputs.blacksmith': 'blacksmith-6vcpu-macos-26',
-                  'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'glaeda-dev-std-xcode-26.6'}
-        self.assertEqual(select(**{**picked, 'github.run_attempt': 2}), NIGHTLY_ONLY)
-        self.assertEqual(select(**{**picked, 'github.run_attempt': 3}), NIGHTLY_ONLY)
-        self.assertEqual(select(**{**picked, 'github.run_attempt': 2,
-                                   'needs.pick-nightly-build-runner.outputs.attempt': '2'}),
-                         'glaeda-side-std-xcode-26.6')
-        self.assertEqual(select(**{**picked, 'github.event_name': 'workflow_dispatch'}), 'glaeda-side-std-xcode-26.6')
-        # A failed pick (empty outputs) takes the plain nightly-only pool, never an unvalidated variable.
-        for variable in ('macos-26', 'macos-15', 'glaeda-side-std-xcode-26.6', 'blacksmith-12vcpu-macos-26', ''):
-            for attempt in (1, 2):
-                with self.subTest(variable=variable, attempt=attempt):
-                    self.assertEqual(select(**{'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'glaeda-dev-std-xcode-26.6',
-                                               'vars.MACOS_RUNNER_26': variable, 'github.run_attempt': attempt}),
-                                     NIGHTLY_ONLY)
-        # An unsigned resume reads its pick like a build: restore work never leaves our runners.
-        self.assertEqual(select(**{**picked, 'inputs.nightly_next_unsigned_run': '123'}), 'glaeda-side-std-xcode-26.6')
-        self.assertEqual(select(**{**picked, 'github.repository_owner': 'someone'}), 'macos-26')
 
     def test_decide_uses_only_read_permissions_for_metadata_and_placement(self):
         job = DOC['jobs']['decide']
@@ -611,75 +572,21 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The owned-only Mac signing and verify jobs end on the owned nightly slot, then the side lane, then
         # the std pool (test_nightly_sign_runner.py OWNED_ONLY_JOBS); the early native jobs
         # (build-nightly-inputs, the Ghostty helper) fall back to the nightly slot.
-        # The secret-bearing jobs and their pickers end on the signer's label instead (SIGNING_SLOT);
-        # promote-nightly-next keeps its earlier route (a main dispatch, which the signer refuses) but ends on the
-        # nightly slot's label as a literal, and its retired (if: false) acked twin shares it
+        # Secret-bearing jobs end on the signer's label. Promote-nightly-next keeps its earlier route
+        # (a main dispatch, which the signer refuses) but ends on the nightly slot's label as a literal, and its
+        # retired (if: false) acked twin shares it
         # (test_no_signing_job_reads_an_owned_runner_variable).
-        self.assertEqual(uses, ['build-nightly-ghostty-cli-helper', 'build-nightly-inputs', 'verify-final-dmg-nightly',
+        self.assertEqual(uses, ['build-nightly-app', 'build-nightly-ghostty-cli-helper', 'build-nightly-inputs',
+                                'build-nightly-remote-daemon',
+                                'nightly-next-build', 'nightly-next-prebuild', 'verify-final-dmg-nightly',
                                 'verify-recovered-nightly-next', 'verify-signed-nightly'])
         steps = sorted(name for name, job in DOC['jobs'].items() if 'CI_NIGHTLY_NEXT_BUILD_RUNNER' in str(job.get('steps', '')))
-        # Only the build's pick offers these labels; the recovery's (find-nightly-next-recovery) offers only the
-        # signing label.
-        self.assertEqual(steps, ['pick-nightly-build-runner'])
+        self.assertEqual(steps, [])
         # Their OWNED_LABELS is the signer's label as a literal: no variable chooses it.
         signing = sorted(name for name, job in DOC['jobs'].items()
                          if any((step.get('env') or {}).get('OWNED_LABELS') == SIGNING_SLOT for step in job.get('steps', [])))
         self.assertEqual(signing, ['find-nightly-next-recovery'])
         self.assertNotIn('CI_NIGHTLY_SIGNING_POOL', str(DOC['jobs']))
-
-    def test_ghostty_helper_takes_owned_macos_26_then_the_nightly_slot(self):
-        # Leo: "bro what is the point of 15???????? WHY". The helper builds with
-        # Zig 0.16.0 against the macOS 26 SDK, so it takes build-nightly-app's owned pools
-        # and falls back to the owned nightly slot: never macOS 15, never a hosted Mac, never Blacksmith.
-        def helper(**changes):
-            return evaluate(parse_expression(
-                runs_on_text(DOC['jobs']['build-nightly-ghostty-cli-helper'], 'build-nightly-ghostty-cli-helper').removeprefix('${{').removesuffix('}}')),
-                {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
-                 'github.event_name': 'push', 'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
-                 'vars.CI_PR_POOL_OWNED': '1', 'vars.CI_SIDE_LANE_RUNNER': 'glaeda-side-std-xcode-26.6',
-                 'vars.CI_SEED_TRUSTED_POOL': 'glaeda-trusted-std-xcode-26.6',
-                 # nightly-next reads pick-nightly-build-runner's owned picks
-                 # (tests/test_nightly_build_runner.py covers every combination).
-                 'needs.pick-nightly-build-runner.outputs.helper': 'glaeda-side-std-xcode-26.6',
-                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
-                 'needs.pick-nightly-build-runner.outputs.dedicated': '',
-                 'needs.pick-nightly-build-runner.outputs.blacksmith': 'blacksmith-6vcpu-macos-26', **changes})
-        self.assertEqual(helper(), 'glaeda-side-std-xcode-26.6')
-        # A retry or rescue re-run (a re-run of failed jobs keeps attempt 1's pick) leaves a busy mini for
-        # the owned nightly slot; a dispatch, or a re-run that picked again, takes its own owned pick.
-        self.assertEqual(helper(**{'github.run_attempt': 2}), NIGHTLY_SLOT)
-        self.assertEqual(helper(**{'github.event_name': 'workflow_dispatch'}), 'glaeda-side-std-xcode-26.6')
-        self.assertEqual(helper(**{'github.run_attempt': 2, 'needs.pick-nightly-build-runner.outputs.attempt': '2'}),
-                         'glaeda-side-std-xcode-26.6')
-        # The dedicated builder admits only build-nightly-app: the helper never takes it.
-        self.assertEqual(helper(**{'needs.pick-nightly-build-runner.outputs.helper': 'glaeda-trusted-next-nightly',
-                                   'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-trusted-next-nightly'}),
-                         NIGHTLY_SLOT)
-        # While the app build holds the dedicated builder, the helper takes its own idle owned pick.
-        self.assertEqual(helper(**{'needs.pick-nightly-build-runner.outputs.owned': 'glaeda-trusted-next-nightly',
-                                   'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-trusted-next-nightly'}),
-                         'glaeda-side-std-xcode-26.6')
-        self.assertEqual(helper(**{'github.ref': 'refs/heads/main'}), 'glaeda-trusted-std-xcode-26.6')
-        self.assertEqual(helper(**{'github.ref': 'refs/heads/main', 'github.event_name': 'schedule'}),
-                         'glaeda-trusted-std-xcode-26.6')
-        # No owned pick (busy fleet, no routing token): the owned nightly slot, never Blacksmith.
-        for changes in ({'github.run_attempt': 2},
-                        {'github.event_name': 'workflow_dispatch', 'needs.pick-nightly-build-runner.outputs.helper': ''},
-                        {'github.ref': 'refs/heads/main', 'vars.CI_PR_POOL_OWNED': '0'},
-                        {'needs.pick-nightly-build-runner.outputs.helper': ''},
-                        {'github.ref': 'refs/heads/main', 'vars.CI_SEED_TRUSTED_POOL': ''},
-                        {'github.ref': 'refs/heads/other'}):
-            with self.subTest(changes=changes):
-                self.assertEqual(helper(**changes), NIGHTLY_SLOT)
-        # An unsigned resume reads the helper pick like a build.
-        self.assertEqual(helper(**{'inputs.nightly_next_unsigned_run': '123'}), 'glaeda-side-std-xcode-26.6')
-        # The nightly-only reservation, when enabled, comes first on attempt 1 only.
-        self.assertEqual(helper(**{'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY,
-                                   'needs.decide.outputs.track': 'nightly-next'}), NIGHTLY_ONLY)
-        self.assertEqual(helper(**{'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY, 'github.run_attempt': 2,
-                                   'needs.decide.outputs.track': 'nightly-next'}), NIGHTLY_SLOT)
-        self.assertEqual(helper(**{'github.repository_owner': 'someone'}), 'macos-26')
-        self.assertNotIn('macos-15', nightly_expand(WORKFLOW_FILE.read_text()))
 
     def test_next_build_and_prepare_never_name_a_hosted_mac_past_the_fork_branch(self):
         for name in ('build-nightly-app',):
@@ -958,9 +865,6 @@ class NightlyTrustedRouting(unittest.TestCase):
                           job['concurrency']['group'])
         self.assertEqual(group(), 'nightly-build-app-1')
         self.assertNotEqual(group(**{'github.run_id': '2'}), group())
-        self.assertIn('glaeda-side-std-xcode-26.6', select(**{'needs.pick-nightly-build-runner.outputs.owned': 'glaeda-side-std-xcode-26.6'}))
-        self.assertEqual(select(**{'github.run_attempt': 2}), NIGHTLY_ONLY)
-        self.assertEqual(select(**{'vars.CI_SIDE_LANE_RUNNER': ''}), NIGHTLY_ONLY)
         self.assertEqual(group(**{'vars.CI_SIDE_LANE_RUNNER': '', 'github.run_id': '1'}), 'nightly-build-app-1')
         self.assertEqual(group(**{'github.run_attempt': 2}), 'nightly-build-app-1')
         self.assertEqual(group(**{'github.event_name': 'workflow_dispatch'}), 'nightly-build-app-1')
@@ -1394,7 +1298,7 @@ class SourceAdmission(unittest.TestCase):
         self.assertGreaterEqual(admission['timeout-minutes'], DOC['jobs']['nightly-next-one']['timeout-minutes'])
 
     def test_proof_skips_signing_and_retry_while_failed_admission_can_retry(self):
-        for job in ('pick-nightly-next-signer', 'nightly-next-one'):
+        for job in ('nightly-next-one',):
             for result, published, enabled in (
                 ('success', '', True), ('success', 'true', False), ('failure', '', False), ('skipped', '', True),
             ):
@@ -1407,21 +1311,6 @@ class SourceAdmission(unittest.TestCase):
         self.assertTrue(self.enabled('retry-nightly-next', skipped_signer))
         self.assertFalse(self.enabled('retry-nightly-next', {
             **skipped_signer, 'needs.admit-nightly-next-source.outputs.published': 'true',
-        }))
-
-    def test_resolver_proof_skips_signer_pick(self):
-        pick = 'pick-nightly-next-signer'
-        self.assertIn(self.job_name, DOC['jobs'][pick]['needs'])
-        skipped_admission = {'needs.admit-nightly-next-source.result': 'skipped'}
-        self.assertTrue(self.enabled(pick, skipped_admission))
-        for output in ('already_published', 'superseded'):
-            with self.subTest(output=output):
-                self.assertFalse(self.enabled(pick, {
-                    **skipped_admission,
-                    f'needs.resolve-nightly-cmux-tui-client.outputs.{output}': 'true',
-                }))
-        self.assertFalse(self.enabled(pick, {
-            **skipped_admission, 'needs.resolve-nightly-cmux-tui-client.result': 'failure',
         }))
 
     def test_force_reserves_and_a_published_source_skips_the_wait(self):
@@ -1620,26 +1509,19 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertIn('nightly_version.py marketing --track "$TRACK"', build['run'])
         self.assertIn('--next-base "$(python3 scripts/ci/nightly_version.py next-base)"', build['run'])
 
-    def test_the_daemon_takes_the_helper_pick_else_the_owned_nightly_pool(self):
-        # Nightlies never run on Blacksmith (user, Oct 30): run 41683652930 built the daemon on
-        # blacksmith-32vcpu-ubuntu-2404 because the helper pick was empty. With no helper, NEXT's first
-        # attempt takes the all-nightly reservation, and every other case our nightly-only pool.
+    def test_the_daemon_takes_the_owned_nightly_pool(self):
+        # The daemon follows the configured owned nightly pool. Forks retain their hosted Ubuntu route.
         source = runs_on_text(DOC['jobs']['build-nightly-remote-daemon'], 'build-nightly-remote-daemon').removeprefix('${{').removesuffix('}}')
-        mini = 'glaeda-side-std-xcode-26.6'
         base = {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
                 'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
                 'needs.decide.outputs.track': 'nightly-next',
                 'vars.LINUX_RUNNER': 'blacksmith-32vcpu-ubuntu-2404',
                 'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY,
-                'needs.pick-nightly-build-runner.outputs.attempt': '1',
-                'needs.pick-nightly-build-runner.outputs.helper': mini,
-                'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
-        self.assertEqual(evaluate(parse_expression(source), base), mini)
-        for changes in ({'needs.pick-nightly-build-runner.outputs.helper': ''},
-                        {'needs.pick-nightly-build-runner.outputs.dedicated': mini},
-                        {'github.run_attempt': 2},
+                'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': NIGHTLY_ONLY}
+        self.assertEqual(evaluate(parse_expression(source), base), NIGHTLY_ONLY)
+        for changes in ({'github.run_attempt': 2},
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
-                        {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
+                        {'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
                 self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), NIGHTLY_ONLY)
         self.assertNotIn('RUNNER_POOLS', source)
@@ -1659,35 +1541,6 @@ class DaemonBesideTheApp(unittest.TestCase):
     def test_the_daemon_is_a_peer_the_app_build_stops_for(self):
         peers = workflow_jobs.resolve(DOC['jobs']['build-nightly-app']).env['NIGHTLY_PUBLISH_PEERS'].split()
         self.assertIn('build-nightly-remote-daemon', peers)
-
-
-class PickerReRun(unittest.TestCase):
-    """The owned-pool rescue and the nightly-next tick re-run pick-nightly-build-runner, and with it every job
-    that needs it, so a re-run picks its runner fresh (repick_job() in cmux main's owned-pool rescue).
-    That re-runs the Ghostty helper even after it succeeded, and an artifact name it already uploaded is
-    refused unless the upload overwrites: without that, the rescue falls back to a re-run of failed jobs,
-    which keeps attempt 1's stalled pick."""
-
-    def test_the_ghostty_helper_s_uploads_overwrite(self):
-        steps = DOC['jobs']['build-nightly-ghostty-cli-helper']['steps']
-        uploads = [step for step in steps if 'actions/upload-artifact@' in str(step.get('uses', ''))]
-        self.assertTrue(uploads)
-        for step in uploads:
-            self.assertIs(step['with'].get('overwrite'), True, step['with'].get('name'))
-
-    def test_the_daemon_s_upload_overwrites(self):
-        # It builds beside the app, so a picker re-run that rescues a stuck app build re-runs it after it succeeded.
-        steps = DOC['jobs']['build-nightly-remote-daemon']['steps']
-        uploads = [step for step in steps if 'actions/upload-artifact@' in str(step.get('uses', ''))]
-        self.assertTrue(uploads)
-        for step in uploads:
-            self.assertIs(step['with'].get('overwrite'), True, step['with'].get('name'))
-
-    def test_the_picker_s_own_marker_upload_overwrites(self):
-        steps = DOC['jobs']['pick-nightly-build-runner']['steps']
-        for step in steps:
-            if 'actions/upload-artifact@' in str(step.get('uses', '')):
-                self.assertIs(step['with'].get('overwrite'), True, step['with'].get('name'))
 
 
 # Derived from nightly.yml (credentialed_control_jobs), not kept by hand: the hand list named three of the

@@ -2980,10 +2980,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_signing_secrets_need_release_environment.py
 
-      - name: Validate the nightly-next train runs only feat-cmux-next code with the release App
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_nightly_next_train_drive_pin.py
-
       - name: Validate the signing keychain is deleted before bundle code runs
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py
@@ -3527,19 +3523,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_stop_if_publish_doomed.py
 
-      - name: Validate the nightly-next tick re-runs a cancelled tip
-        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_nightly_next_cancelled_tip.py
-
-      # The rule reads main's scripts/ci/delivery_workflows.py, as the workflow does.
-      - name: Validate the nightly-next supersede drops an older run that holds the tip's group and never started
-        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: |
-          set -euo pipefail
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin main
-          git show FETCH_HEAD:scripts/ci/delivery_workflows.py > "$RUNNER_TEMP/delivery_workflows.py"
-          NIGHTLY_RULES_PY="$RUNNER_TEMP/delivery_workflows.py" python3 tests/test_nightly_next_supersede.py
-
       - name: Validate the run artifact download waits through a refused GitHub call
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_download_run_artifact_retries.py
@@ -3821,10 +3804,6 @@ jobs:
       - name: Validate the nightly-next fix-forward after a pull
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_fix_forward.py
-
-      - name: Validate the nightly-next release train, verdicts and G1' tree check
-        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_nightly_next_train.py
 
       - name: Validate the nightly-next arm64-only track
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

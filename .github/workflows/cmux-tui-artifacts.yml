@@ -5907,18 +5907,13 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
         run: scripts/cmux-next/tree-commit-marker.sh write --window 1
 
-      # Ask main's nightly-next tick now that this commit is promotable. Its
-      # workflow_run trigger fires only when this whole run ends, after the
-      # Windows legs, the daemon tests and the macOS cross checks (20-40 min
-      # later on 2026-10-28). The tick's own group keeps one running and the
-      # newest waiting, and it promotes only a commit that moves nightly-next
-      # forward, so an extra ask costs one short job.
-      - name: Ask the nightly-next tick to promote this commit
+      # Ask the publisher workflow to promote this verified source commit.
+      - name: Ask nightly.yml to promote this commit
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && steps.verify-tree-key.outcome == 'success'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref main -f promote_nightly_next_sha="$GITHUB_SHA"
 
       # CMUX-TUI-TREE-KEY-V2: still publish and verify the v2-legacy copy
       # for older clients. Only the verified v2 key gates Nightly.
