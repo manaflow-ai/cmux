@@ -55,7 +55,7 @@ extension GhosttyRuntime {
         return lines
     }
 
-    private nonisolated static func quotedFamily(_ value: String?) -> String? {
+    nonisolated static func quotedFamily(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty, value.count <= 120,
               value.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
         return value
