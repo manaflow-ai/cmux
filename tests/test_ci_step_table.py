@@ -3854,6 +3854,7 @@ class IosJobTest(unittest.TestCase):
             jobs["ios"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
+            "vars.CI_IOS_SIM_RUNNER != '' && vars.CI_IOS_SIM_RUNNER || "
             "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}")
         # The fast verdict still has its picker (tests/test_ci_ios_fast_verdict.py).
         self.assertIn("needs.ios-fast-runner.outputs.runs_on", jobs["ios-fast"]["runs-on"])
