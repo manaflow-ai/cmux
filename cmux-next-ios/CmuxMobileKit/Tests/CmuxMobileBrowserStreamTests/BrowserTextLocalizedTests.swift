@@ -6,7 +6,7 @@ import Testing
 /// The streamed browser's words ("Reopening the page…", "Your Mac stopped this page.", "Open in Safari", the key
 /// bar's VoiceOver names) read English on every phone: the module looked them up with no catalog of its own.
 /// They come from the module's catalog now; English is unchanged.
-@Suite struct BrowserTextLocalizedTests {
+@MainActor @Suite struct BrowserTextLocalizedTests {
     static var catalog: Bundle { StreamedBrowserModel.catalogBundle }
 
     @Test func englishIsUnchanged() {
