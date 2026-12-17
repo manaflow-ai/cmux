@@ -12,15 +12,21 @@ extension TerminalSurfaceView: NSTextInputClient {
         markedText.length > 0
     }
 
-    // The range answers are upstream's (empty NSRange(), not NSNotFound): input
-    // methods are tuned against them, and "better" answers changed what Zhuyin
-    // and Kotoeri do in cmux-classic (#3574).
+    // The empty answers are upstream's (NSRange(), not NSNotFound): input
+    // methods are tuned against them.
     public func markedRange() -> NSRange {
         markedText.length > 0 ? NSRange(location: 0, length: markedText.length) : NSRange()
     }
 
+    // While composing, the caret is the input method's own, inside the marked
+    // text. Answering (0,0), or a terminal selection's range, gave Korean 2-Set
+    // a caret and document that did not hold its open syllable: it committed
+    // 녀 and started a new syllable with the final ㅇ (안녕 typed, 안녀ㅇ
+    // sent). Zhuyin's candidates need the same (cmux-classic #3574). With no
+    // composition the selection answers, for dictation and Quick Look.
     public func selectedRange() -> NSRange {
-        TerminalSelection.read(surface)?.range ?? NSRange()
+        if markedText.length > 0 { return markedSelection }
+        return TerminalSelection.read(surface)?.range ?? NSRange()
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -32,6 +38,7 @@ extension TerminalSurfaceView: NSTextInputClient {
         default:
             return
         }
+        markedSelection = Self.clamped(selectedRange, to: markedText.length) ?? NSRange(location: markedText.length, length: 0)
         // Outside keyDown (for example switching layouts mid-composition)
         // the preedit must update now; inside keyDown it syncs afterwards.
         if keyTextAccumulator == nil {
@@ -50,6 +57,13 @@ extension TerminalSurfaceView: NSTextInputClient {
     }
 
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        // The marked text is the document an input method sees while it
+        // composes (see selectedRange).
+        if markedText.length > 0 {
+            guard range.length > 0, let clamped = Self.clamped(range, to: markedText.length), clamped.length > 0 else { return nil }
+            actualRange?.pointee = clamped
+            return markedText.attributedSubstring(from: clamped)
+        }
         guard let surface, range.length > 0, let selection = TerminalSelection.read(surface) else { return nil }
         var attributes: [NSAttributedString.Key: Any] = [:]
         if let fontPointer = ghostty_surface_quicklook_font(surface) {
@@ -73,13 +87,15 @@ extension TerminalSurfaceView: NSTextInputClient {
         var height = Double(cell.height)
         // Quick Look asks for the selection, not the cursor.
         var usedSelection = false
-        if range.length > 0, range != selectedRange(), let selection = TerminalSelection.read(surface) {
+        if markedText.length == 0, range.length > 0, range != selectedRange(), let selection = TerminalSelection.read(surface) {
             (x, y, usedSelection) = (selection.topLeft.x - 2, selection.topLeft.y + 2, true)
         }
         if !usedSelection {
             ghostty_surface_ime_point(surface, &x, &y, &width, &height)
         }
-        if range.length == 0, width > 0 {
+        // While composing, ime_point is already where the preedit is drawn;
+        // a caret offset in the marked text (UTF-16, not cells) would move it.
+        if range.length == 0, width > 0, markedText.length == 0 {
             // A zero-width rect places the dictation indicator at the caret.
             width = 0
             x += Double(cell.width) * Double(range.location)
@@ -131,6 +147,13 @@ extension TerminalSurfaceView: NSTextInputClient {
         // picker, dictation. Typed input, never a paste (upstream #13817).
         guard !text.isEmpty else { return }
         sendCommittedText(text, action: GHOSTTY_ACTION_PRESS)
+    }
+
+    /// `range` limited to `0..<length`, or nil when it has no location.
+    static func clamped(_ range: NSRange, to length: Int) -> NSRange? {
+        guard range.location != NSNotFound else { return nil }
+        let location = min(max(range.location, 0), length)
+        return NSRange(location: location, length: min(max(range.length, 0), length - location))
     }
 
     /// UnicodeHexInput inserts a pair as two calls; a lone trail is dropped as
