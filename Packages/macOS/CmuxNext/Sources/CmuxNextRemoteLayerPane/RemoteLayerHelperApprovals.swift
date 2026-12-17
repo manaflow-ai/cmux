@@ -138,7 +138,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
 
     /// Keeps the person's word on whether the added helper with `id` takes cmux's shortcuts (their click on the card, or
     /// its taking back); the entry as kept, nil when none has that id. `asked`: the entry the card was about; their
-    /// Allow counts only while the entry is still that code (not removed, added again or moved to a new build since).
+    /// Allow counts only while the entry is still that code (not removed, or moved to another build, since).
     @concurrent @discardableResult
     public func setTakesShortcuts(_ takes: Bool, id: String, asked: RemoteLayerAddedHelper? = nil) async -> RemoteLayerAddedHelper? {
         var kept: RemoteLayerAddedHelper?
