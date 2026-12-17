@@ -385,12 +385,6 @@ def self_test() -> int:
         assert missed["untitled"] == "6286: AXWindow/AXSystemDialog[AXGroup/-[AXStaticText/-]]", missed
     finally:
         startup.cua = real
-    sock = "/var/folders/x/T/cmux-tui-501-fd1b36f3/cmux-app-nightly.sock"
-    unreachable = {"error": json.dumps({"code": "socket.unreachable", "details": {"socket": sock}, "message": "no"})}
-    assert unreachable_socket(unreachable) == sock
-    assert unreachable_socket({"error": {"code": "socket.unreachable", "details": {"socket": sock}}}) == sock
-    assert unreachable_socket({"workspace_id": "w1"}) is None
-    assert unreachable_socket({"error": "not json"}) is None and unreachable_socket(None) is None
     print("quit_gamut_check self-test: ok")
     return 0
 
@@ -488,41 +482,6 @@ def alive(pid: int | None) -> bool:
     return bool(pid) and smoke.alive(pid)
 
 
-SETUP_OWNER_WAIT_S = 60
-
-
-def unreachable_socket(answer) -> str | None:
-    """The socket a CLI answer of `socket.unreachable` names (no owner there yet), else None."""
-    error = answer.get("error") if isinstance(answer, dict) else None
-    if isinstance(error, str):
-        try:
-            error = json.loads(error)
-        except ValueError:
-            return None
-    if not isinstance(error, dict) or error.get("code") != "socket.unreachable":
-        return None
-    return str((error.get("details") or {}).get("socket") or "") or None
-
-
-def owner_dirs(socket: str, bundle_id: str | None) -> str:
-    """For a `socket.unreachable` setup: what each cmux-tui-<uid>* runtime directory next to SOCKET holds, and the
-    daemon socket the app remembered (DaemonSocketMemory's key, in the account's defaults domain whatever HOME is).
-    The dock rows on one host failed this way twice with no clue which owner the app used (2026-11-29)."""
-    parts = []
-    base = Path(socket).parent.parent
-    try:
-        for d in sorted(base.glob(f"cmux-tui-*{os.getuid()}*"))[:8]:
-            names = sorted(p.name for p in d.iterdir())[:6] if d.is_dir() else []
-            parts.append(f"{d.name}: {','.join(names) or 'empty'}")
-    except OSError as error:
-        parts.append(f"{base}: {error}")
-    if bundle_id:
-        key = f"cmuxNext.daemonSocket.{Path(socket).stem}"
-        read = subprocess.run(["defaults", "read", bundle_id, key], capture_output=True, text=True, timeout=10)
-        parts.append(f"remembered {key}={read.stdout.strip() or 'none'}")
-    return "; ".join(parts)[:600]
-
-
 def wait_for(probe, seconds: float, every: float = 0.2):
     return l5.wait(probe, seconds, every)
 
@@ -568,17 +527,9 @@ class Gamut:
         """Makes STATE; returns what the checks need."""
         app, n = self.app, self.serial
         made = app.cli("workspace", "create", "--name", f"g{n}-{state}")
-        # boot waits for the app's control socket, not for its daemon: the app starts its owner after it answers, so
-        # the first create can find no owner yet. Wait for one (bounded); past that, say which owners exist.
-        started = time.monotonic()
-        while unreachable_socket(made) and time.monotonic() - started < SETUP_OWNER_WAIT_S:
-            time.sleep(1)
-            made = app.cli("workspace", "create", "--name", f"g{n}-{state}")
         ws = made.get("workspace_id") if isinstance(made, dict) else None
         if not ws:
-            socket = unreachable_socket(made)
-            where = f" (after {SETUP_OWNER_WAIT_S}s; {owner_dirs(socket, smoke.bundle_info(app.bundle)[0])})" if socket else ""
-            raise RuntimeError(f"workspace create: {json.dumps(made)[:300]}{where}")
+            raise RuntimeError(f"workspace create: {json.dumps(made)[:300]}")
         case = {"workspace": ws}
         if state == "many" and not self.many_made:
             for i in range(self.args.many):
