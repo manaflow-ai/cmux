@@ -7097,7 +7097,6 @@ jobs:
       deployment: false
     runs-on: ${{ 'cmux-need-secret-nightly' }}
     timeout-minutes: 15
-    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -7108,7 +7107,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 60
           filter: blob:none
-          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
@@ -7124,6 +7123,7 @@ jobs:
           SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
           SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          PUBLISH_LIVE_FEED: true
         run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: jobs/signer-shadow-compare.md
