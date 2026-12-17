@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::install::Install;
+use crate::settings::Members;
 use crate::{files, settings, workspaces};
 
 /// What an import can carry.
@@ -187,7 +188,7 @@ pub enum Write {
     CopyDisabled,
     /// JSONC members set at key paths, comments kept: `add` always,
     /// `replace` with consent.
-    Members { add: crate::settings::Members, replace: crate::settings::Members },
+    Members { add: Members, replace: Members },
     /// Array entries appended (`add`) or put at an index (`replace`).
     Entries { add: Vec<Value>, replace: Vec<(usize, Value)> },
 }
