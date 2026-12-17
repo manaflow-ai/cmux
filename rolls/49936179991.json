@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49936179991",
+  "recorded_at": "2026-12-17T00:12:51Z",
+  "reason": "cmux-tui 3e8c67d08c42 changes the image's cmux-tui (pinned 43a956e9cf6a)",
+  "dry_run": false,
+  "cmux_tui": "3e8c67d08c421991cb2b1dbe926cb2c85011e3e1",
+  "fixes": [
+    {
+      "sha": "f1990fefd522b7866ab044aa44baeadb1b4ad00b",
+      "mergedAt": "2026-12-16T23:27:13Z",
+      "subject": "acpmux: a resumed subagent's next tool call clears its stop mark (#85995)"
+    },
+    {
+      "sha": "569d91aa0beb3225973582ee2efdcb27803e3c70",
+      "mergedAt": "2026-12-16T23:27:01Z",
+      "subject": "refactor(computer-use): keep the quiet-floor baseline out of the over-budget engine.rs (#86025)"
+    },
+    {
+      "sha": "cadeb4b4da6c5a0a65f7afbf3443f613522ea8bf",
+      "mergedAt": "2026-12-16T15:25:14-08:00",
+      "subject": "Deduplicate retried terminal send batches per PTY (#49347)"
+    },
+    {
+      "sha": "f9a5204f30d6775e7e1dddcaf4db3ceebd85dd72",
+      "mergedAt": "2026-12-16T23:18:31Z",
+      "subject": "acpmux: hold dialed pipes in the pipe host so a daemon update drops no circuit (picks forward #83049) (#85974)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T00:12:51Z",
+    "snapshot_id": "sh-6af04ca120384f6bba318e7120f6ba9e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49936179991): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "17385050d2480536801f257b6f318ef62d6b3307",
+    "image": "cloud-native-auto-3e8c67d0-49936179991-1",
+    "revision": "ci-49936179991-1",
+    "at": "2026-12-17T00:12:51Z"
+  },
+  "rolled_back": false
+}
