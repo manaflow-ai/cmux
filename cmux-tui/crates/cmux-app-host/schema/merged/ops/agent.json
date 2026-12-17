@@ -24,7 +24,7 @@
     "agent.message.send": {
       "source": "local",
       "class": "mutation",
-      "digest": "60efe71f732ebf8f"
+      "digest": "168b7f33ad78c5d6"
     },
     "agent.message.unsend": {
       "source": "local",
