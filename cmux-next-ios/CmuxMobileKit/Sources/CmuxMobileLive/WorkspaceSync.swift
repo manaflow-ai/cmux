@@ -2248,6 +2248,8 @@ extension WorkspaceSync {
         }
         return await task.value
     }
+}
+
 /// Where the phone keeps what it learned of each Mac's list: whether its daemon pages
 /// (`WorkspaceSync.pagedMacsKey`, `unpagedMacsKey`) and makes snapshots (`snapshotMacsKey`), by Mac
 /// id. The app's is its standard defaults, under the same keys as before.
