@@ -58,6 +58,40 @@ fn each_route_goes_to_its_path_under_the_mount_with_the_session_the_account_toke
     assert_eq!(seen[3].json(), checkout);
 }
 
+/// New Cloud Machine and the app's machine list ask the control plane's own machine routes (the
+/// Cloud bridge's `createMachine` and `machines`), as the person, for the active team. Nothing else
+/// under `v1/machines` is sent: a machine's own actions (`pause`, `delete`, `exec`) stay the bridge's.
+#[test]
+fn the_machine_list_and_new_cloud_machine_go_to_the_control_planes_machine_routes() {
+    let (origin, seen) = fake(|_| ok(r#"{"machines":[]}"#));
+    let api = format!("{origin}{MOUNT}");
+    account(&api, json!({ "method": "GET", "path": "v1/machines" })).unwrap();
+    let create = json!({ "size": "sm", "name": "machine-3" });
+    account(&api, json!({ "method": "POST", "path": "v1/machines", "body": create.clone() })).unwrap();
+    {
+        let seen = seen.lock().unwrap();
+        let targets: Vec<_> = seen.iter().map(Seen::target).collect();
+        assert_eq!(targets, ["GET /v1/cloud/v2/v1/machines", "POST /v1/cloud/v2/v1/machines"]);
+        assert!(seen[0].body.is_empty());
+        assert_eq!(seen[1].json(), create);
+        for request in seen.iter() {
+            assert_eq!(request.header("authorization").as_deref(), Some("Bearer access"));
+            assert_eq!(request.header("x-cmux-team").as_deref(), Some("team-1"));
+        }
+    }
+    for args in [
+        json!({ "method": "POST", "path": "v1/machines" }),
+        json!({ "method": "GET", "path": "v1/machines", "body": {} }),
+        json!({ "method": "POST", "path": "v1/machines/m_1/delete", "body": {} }),
+        json!({ "method": "POST", "path": "v1/machines/m_1/exec", "body": { "cmd": ["true"] } }),
+        json!({ "method": "GET", "path": "v1/machines/m_1" }),
+    ] {
+        let refused = account(&api, args.clone());
+        assert!(matches!(refused, Err(Failure::Transport(_))), "{args}: {refused:?}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), 2, "a refused route sends nothing");
+}
+
 #[test]
 fn a_body_may_come_as_the_apps_json_text_and_no_team_sends_no_team_header() {
     let (origin, seen) = fake(|_| ok("{}"));

@@ -56,6 +56,9 @@ public nonisolated struct AgentPaneSeed: Sendable, Equatable {
     /// `/cd --on cloud`; webviews commandPlace.ts), for the new page to find what it handed over.
     /// Handed out once, with ``picksCloud``.
     public var cloudStartHandoff: String?
+    /// The Cloud v2 machine the new chat starts on (New Cloud Workspace; handshake `pickCloudMachine`), picked with
+    /// ``picksCloud``. Handed out once.
+    public var cloudMachine: AgentPaneHandshake.CloudMachinePick?
     /// The Auto Cloud start whose arrival line belongs to this seeded chat.
     public var autoCloudStartKey: String?
     /// A Sandboxed send that already ended, shown by this new page as its own (a Run notification's
@@ -257,6 +260,7 @@ public final class AgentPaneSeedSource {
         value?.showsHarnesses = false
         value?.picksCloud = false
         value?.cloudStartHandoff = nil
+        value?.cloudMachine = nil
         value?.autoCloudStartKey = nil
         // A missing folder is taken once; Choose Folder changes or clears it (cx-nn3e.1).
         if let needed = value?.folderNeeded {
@@ -294,6 +298,13 @@ extension AgentPaneSeed {
     public static func picksCloud(handoff: String?) -> AgentPaneSeed {
         var seed = AgentPaneSeed(picksCloud: true)
         seed.cloudStartHandoff = handoff
+        return seed
+    }
+
+    /// New Cloud Workspace's first chat: picks Cloud on the Cloud v2 machine `id` (named `name`).
+    public static func picksCloud(machine id: String, name: String) -> AgentPaneSeed {
+        var seed = AgentPaneSeed(picksCloud: true)
+        seed.cloudMachine = AgentPaneHandshake.CloudMachinePick(id: id, name: name)
         return seed
     }
 }

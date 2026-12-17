@@ -28,6 +28,9 @@ export type CloudMachine = {
   /// (classicCloud.ts). `team` is the team the VM belongs to, when the app says.
   classic?: true;
   team?: string;
+  /// Where the machine lives, as the app's row names it (`AgentPaneCloudMachines.Provider`: `cloud-v2`; another
+  /// provider, a classic Cloud VM, names its own). None from an older app or the Cloud bridge's rows.
+  provider?: string;
 };
 
 /// The app's word on moving the account's classic VMs to cmux Cloud (`cloudMachine.list` `classicMove`). The move
@@ -121,6 +124,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       cloudRegistryId,
       classic,
       team,
+      provider,
     } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
@@ -133,6 +137,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
       ...(classic === true ? { classic: true as const } : {}),
       ...(classic === true && typeof team === "string" && team ? { team } : {}),
+      ...(typeof provider === "string" && provider ? { provider } : {}),
     });
   }
   return machines;
