@@ -1767,6 +1767,3 @@ fn a_claude_image_row_names_its_size_from_its_header() {
     assert!(!unknown.fields.contains_key("w") && !unknown.fields.contains_key("h"));
     assert_eq!(unknown.head(), "{}");
 }
-
-#[path = "thought_rows_tests.rs"]
-mod thought_rows;

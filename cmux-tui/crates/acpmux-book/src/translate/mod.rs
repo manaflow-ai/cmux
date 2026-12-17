@@ -25,6 +25,9 @@ mod kinds;
 #[cfg(test)]
 mod kinds_tests;
 mod narration;
+mod streams;
+#[cfg(test)]
+mod thought_rows_tests;
 #[cfg(test)]
 mod tests;
 mod user;
@@ -36,6 +39,7 @@ use crate::row::{Phase, Row, RowKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Version 15 ends a thought where any other row starts (cmux#86064: a turn's thoughts went into one row).
 /// Version 14 draws no prompt coach card: an old log's `coach_offer` and `coach` records are read
 /// past, as cmux shows no prompt coach. Version 13 started the turn header's clock at the turn's
 /// start record; version 12 writes no plan rows: an agent to-do list (`plan`) is read past, as cmux shows none (acpmux `todo_tools.rs`).
@@ -44,7 +48,7 @@ use std::collections::BTreeMap;
 /// 9 wrote what a user row says of its prompt and its sender, the ask rows and their decisions,
 /// and a turn end a prompt sent now went on under (decisions 231, 235, 236). A book of any other
 /// version rebuilds from raw.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 /// The translator's segment and the queue's records together.
 pub const MAX_STATE_BYTES: usize = MAX_TRANSLATOR_BYTES + 32 * MAX_QUEUE_ENTRIES;
 /// Every held state at its cap at once, with room left for the live turn: held steers 12 KB, asks
@@ -862,12 +866,7 @@ impl State {
         }
     }
     fn row(&mut self, kind: RowKind, out: &mut input::Output<'_>) -> Result<OwnedRow, Error> {
-        // A thought ends where any other row starts: summarized thoughts carry no message id or
-        // segment, so their key never changes (cmux#86064). Its own continuations are made while
-        // its stream is out of the slot (`text`).
-        if kind != RowKind::Thinking {
-            Self::close_stream(&mut self.thought, out);
-        }
+        self.end_thought_before(kind, out);
         if !matches!(kind, RowKind::User | RowKind::Group) {
             self.bound_counted_rows(63, out);
         }
@@ -1049,39 +1048,6 @@ impl State {
         out.row(&row);
         self.group = Some(row);
         Ok(id)
-    }
-    fn close_stream(stream: &mut Option<Stream>, out: &mut input::Output<'_>) {
-        if let Some(mut stream) = stream.take()
-            && stream.row.open
-        {
-            stream.row.open = false;
-            out.row(&stream.row);
-        }
-    }
-    fn close_row(row: &mut Option<OwnedRow>, out: &mut input::Output<'_>) {
-        if let Some(mut row) = row.take() {
-            row.open = false;
-            out.row(&row);
-        }
-    }
-    fn close_text(&mut self, out: &mut input::Output<'_>) {
-        if let Some(reply) = &self.reply {
-            self.fold.reply(&reply.facts);
-        }
-        Self::close_stream(&mut self.reply, out);
-        Self::close_stream(&mut self.thought, out);
-    }
-    fn close_reply_for_work(&mut self, out: &mut input::Output<'_>) {
-        if let Some(facts) = self.reply.as_ref().map(|reply| reply.facts.clone()) {
-            self.fold.reply(&facts);
-        }
-        if let Some(reply) = &mut self.reply {
-            if reply.row.open {
-                reply.row.open = false;
-                out.row(&reply.row);
-            }
-            reply.plain_next = true;
-        }
     }
     fn mark_steer(&mut self) {
         if let Some(reply) = &self.reply {
@@ -1679,9 +1645,8 @@ impl State {
         }
         bounded(key)?;
         bounded(message)?;
-        // Words end the thought before them, also going on in a row still open.
         if !thinking {
-            Self::close_stream(&mut self.thought, out);
+            self.end_thought_before(RowKind::Text, out);
         }
         let mut slot = if thinking { self.thought.take() } else { self.reply.take() };
         if slot.as_ref().is_some_and(|s| s.key != key) {

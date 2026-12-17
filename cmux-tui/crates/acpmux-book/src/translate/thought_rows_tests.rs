@@ -5,6 +5,41 @@
     reason = "deterministic generated inputs and assertions"
 )]
 use super::*;
+
+fn quote(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+fn update(seq: u64, payload: &str) -> String {
+    format!(
+        r#"{{"seq":{seq},"at":1000,"dir":"in","kind":"session/update","msg":{{"method":"session/update","params":{{"update":{payload}}}}}}}"#
+    )
+}
+fn mux(seq: u64, kind: &str, msg: &str) -> String {
+    format!(r#"{{"seq":{seq},"at":1000,"dir":"mux","kind":"{kind}","msg":{msg}}}"#)
+}
+/// The rows as the actor keeps them: each row's latest metadata and its text.
+#[derive(Default)]
+struct Rows {
+    rows: BTreeMap<u64, OwnedRow>,
+    text: BTreeMap<u64, String>,
+}
+impl Rows {
+    fn apply(&mut self, op: &Op) {
+        match &op.change {
+            Change::Row(row) | Change::Patch(row) | Change::Leave(row) => {
+                self.rows.insert(row.id, row.clone());
+            }
+            Change::Body { id, field: BodyField::Text, append, source: BodySource::Text(s) } => {
+                let text = self.text.entry(*id).or_default();
+                if !append {
+                    text.clear();
+                }
+                text.push_str(s);
+            }
+            _ => {}
+        }
+    }
+}
 /// Summarized thoughts reach the book with no message id and no segment (claude_stdio inbound.rs:
 /// `agent_thought_chunk` from `thinking_delta`), so every thought of a turn had the key "" and the
 /// thought slot never closed: one open thinking row at the turn's top took every thought, the
@@ -63,10 +98,12 @@ fn each_thought_stretch_is_its_own_row_ended_by_the_next_row() {
     lines.push(said(next(), "Final answer.", "msgF", "t.1.9"));
     lines.push(mux(next(), "turn_result", r#"{"turnId":"t"}"#));
     let mut s = State::default();
-    let mut m = Mirror::default();
+    let mut m = Rows::default();
     let mut place = 0;
     for (index, line) in lines.iter().enumerate() {
-        m.line_at(&mut s, Harness::V1, place, line.len() as u64, line);
+        for op in translate(&mut s, Harness::V1, place, line.len() as u64, line.as_bytes()).unwrap() {
+            m.apply(&op);
+        }
         place = place.saturating_add(line.len() as u64);
         // Once a step's words start, no thought row above them is still open.
         if line.contains("agent_message_chunk") {
