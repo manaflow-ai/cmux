@@ -2064,7 +2064,7 @@ def web_unchanged(live, key: str) -> bool:
 def apply_web(key: str, sha: str, live) -> dict:
     bundles = web_bundles(key, state_dir())
     with PHASES("swap"):
-        installed = subprocess.run([str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
+        installed = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
                                     "--commit", sha], stdout=sys.stderr, stderr=sys.stderr)
     if installed.returncode != 0:
         raise RuntimeError(f"web-overlay.sh install exited {installed.returncode}")

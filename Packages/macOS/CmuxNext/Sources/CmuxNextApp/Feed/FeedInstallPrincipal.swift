@@ -60,9 +60,9 @@ final class FeedInstallPrincipal {
         let token = try await identity.installToken()
         if let install = Self.install(ofToken: token) { installID = install }
         let reply = try await FeedOwnerCall(baseURL: baseURL, credential: { token }, configuration: configuration, machineIO: machineIO(),
-                                            clientVersion: identity.requestHeaders["x-cmux-client-version"]).send(route, body)
+                                            clientVersion: identity.requestHeaders["x-cmux-client-version"]).call(route, body)
         if reply.status == 401 { await identity.invalidate() }
-        return try FeedOwnerCall.read(reply)
+        return try FeedOwnerCall.read(reply.body)
     }
 
     /// This Mac's context (environment, user, install from its token) and the

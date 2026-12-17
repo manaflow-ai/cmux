@@ -66,14 +66,35 @@ const REFUSED_KIND: &str = "refused";
 /// (`placement::reach::refused_start`).
 pub(crate) const CHAT_FOLDER_REASON: &str = "remote.chat_folder_unusable";
 
+/// `data.reason` of a `session/new` refusal of what the request asked for (a harness or preset no
+/// one by that name, a preset a start cannot use): the caller's mistake on any host, which keeps
+/// the host in the pick ([`refused_start`]).
+pub const BAD_REQUEST: &str = "session_new.bad_request";
+
 /// Why a placed host's refusal of a session start says the host cannot take work now, or
 /// `None` when the refusal is about the start itself. Counted: the host's own faults (its chat
 /// folder, `server/remote_guard/chat_folder.rs`; no harness; an agent that would not start; a
 /// start it never answered) and any refusal with no reason a caller caused. Not counted: the
 /// caller's folder, policy, trust and full-access refusals (`remote.*`, `policy*`, `trust*`),
-/// a refused or oversized request, and a link that is down, which the peer row already says.
-/// A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
+/// a request the host refused as malformed ([`BAD_REQUEST`]: an unknown harness or
+/// preset), a refused or oversized request, and a link that is down, which the peer row already
+/// says. A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
 pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
+    // A refusal of the request itself (a harness or preset no one by that name, bad preset args)
+    // is the caller's mistake on any host: the host stays in the pick. A host names it with
+    // [`BAD_REQUEST`]; one from before that reason is read by its message
+    // (`hub/resolve.rs`: an unknown harness or preset, preset args, a preset a remote start
+    // never takes).
+    // 2026-12-16: one start that asked for `gpt-6.2-sol` as a harness took the only lane host
+    // under its cap out of the pick for ten minutes, and every placement went to a host far past
+    // its cap as the overloaded fallback.
+    let said = error.message.trim_start();
+    let remote_preset = "a remote-origin session never starts with";
+    if ["unknown harness ", "unknown preset ", "args: "].iter().any(|p| said.starts_with(p))
+        || (said.starts_with("preset ") && said.contains(remote_preset))
+    {
+        return None;
+    }
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
     let data_says = |field: &str| error.data.as_ref().is_some_and(|d| d.get(field).is_some());
     let callers = |r: &str| {
@@ -84,6 +105,7 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
             || matches!(
                 r,
                 crate::rpc::NO_PEER
+                    | BAD_REQUEST
                     | "session_new.not_allowed"
                     | "session_new.method_not_found"
                     | "message.too_large"

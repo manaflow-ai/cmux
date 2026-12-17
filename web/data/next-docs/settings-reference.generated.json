@@ -709,7 +709,7 @@
           "title": "cmux Guidance for Claude Code",
           "help": "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -717,7 +717,7 @@
           "title": "cmux Guidance for Codex",
           "help": "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -725,7 +725,7 @@
           "title": "cmux Guidance for Other Agents",
           "help": "Gemini, OpenCode and agents you added get the same guidance.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Guidance and Skills"
         },
         {
@@ -2235,14 +2235,13 @@
         },
         {
           "key": "tabs.newTabTemplate",
-          "title": "New Tab Template",
-          "help": "The layout of the New Tab page. Terminal opens a terminal instead.",
+          "title": "Work Style",
+          "help": "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
           "kind": "choice",
           "default": "minimal",
           "group": "Tabs",
           "values": [
             "minimal",
-            "classic",
             "terminal"
           ]
         },

@@ -26,7 +26,7 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
-    "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
+    "publish-nightly": "write", "keep-published-dsyms": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
 }
@@ -38,6 +38,10 @@ RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "recover-nightly-next-notarization": (
+        "signs and notarizes the recovered build; it holds no GitHub token (RFD 0217): "
+        "find-nightly-next-recovery downloads its candidates and checks their lineage"
+    ),
     "nightly-next-pkg": (
         "signs the pre-warming .pkg; it takes the published variant by actions/download-artifact (RFD 0217), "
         "which writes nothing to a release, and runs no gh call"
@@ -165,8 +169,11 @@ class WorkflowTests(unittest.TestCase):
         step = steps[mint[0]]
         self.assertIn("actions/create-github-app-token@", step["uses"])
         self.assertTrue(step.get("continue-on-error"))
-        self.assertEqual(step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
-        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        # The release App's installation does not grant actions (run 49819472092: "The permissions
+        # requested are not granted to this installation"); the cmux bot App's does.
+        self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
+        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        self.assertNotIn("app-id", step["with"])
         self.assertEqual({k: v for k, v in step["with"].items() if k.startswith("permission-")},
                          {"permission-contents": "read", "permission-actions": "write"})
         self.assertEqual(steps[install[0]]["env"],

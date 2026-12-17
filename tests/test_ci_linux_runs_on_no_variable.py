@@ -38,7 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
+MAC = re.compile(r"macos|mini|xcode|ios|mac-nightly-only|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
@@ -81,7 +81,7 @@ OVERFLOW_SWITCH = re.compile(
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 NIGHTLY_MAC_RESERVATION = re.compile(
     r"(?:&[\w-]+\s+)?\${{\s*github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-xl'\s*\|\|\s*"
-    r"vars\.CI_NIGHTLY_ONLY_RUNNER\s*\|\|\s*'glaeda-nightly-only-m4pro'\s*}}",
+    r"vars\.CI_NIGHTLY_ONLY_RUNNER\s*\|\|\s*'(?:mac-nightly-only|glaeda-nightly-only-m4pro)'\s*}}",
     re.I,
 )
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")

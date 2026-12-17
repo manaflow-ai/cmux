@@ -40,7 +40,7 @@ use cmux_rd_proto::{
     MAX_DATAGRAM_DEFAULT, SERVICE_REMOTE_BROWSER, STREAM_CONTROL, STREAM_DATAGRAM,
     encode_stream_frame,
 };
-use cmux_remote_browser::proto::{Control, InputEvent, PointerKind, ScreenInfo, ViewerCaps};
+use cmux_remote_browser::proto::{Control, InputEvent, PointerKind};
 use serde_json::{Value, json};
 
 use crate::ffi::{
@@ -50,12 +50,10 @@ use crate::ffi::{
     rb_shim_surface_close,
 };
 use crate::meter::Meter;
-use crate::pump::{FrameEncoder, Pump, PumpOut};
+use crate::pump::{DEFAULT_FPS, FrameEncoder, Pump, PumpOut, open_control};
 use crate::shim_ui;
 use crate::slot_index::SlotIndex;
 use crate::tab::{DEFAULT_SCREEN, HostTab, PageChange, SurfaceOut, fork_surface_kind};
-
-const FPS: u32 = 60;
 const START_KBPS: u32 = 8000;
 /// A popup stream's first bitrate (the engine then sets its share).
 const POPUP_KBPS: u32 = 600;
@@ -139,6 +137,10 @@ impl FrameEncoder for Vt {
     fn kbps(&self) -> u32 {
         self.0.kbps()
     }
+
+    fn set_fps(&mut self, fps: u32) {
+        self.0.set_fps(fps);
+    }
 }
 
 /// What the network threads hand the UI thread, for tab `key` and viewer
@@ -167,6 +169,7 @@ struct Viewer {
     meter: Meter,
     /// Pump encode counters the meter has seen (frames, IDR).
     seen: (u64, u64),
+    caps_max_fps: Option<u32>,
 }
 
 /// One tab and its viewer.
@@ -326,13 +329,14 @@ impl Slot {
                 }
                 SurfaceOut::AddStream { surface, stream, width, height } => {
                     let Some(v) = self.viewer.as_mut() else { continue };
-                    let added = VideoToolbox::new(width, height, FPS, POPUP_KBPS, false)
-                        .map_err(|e| e.to_string())
-                        .and_then(|vt| {
-                            v.pump
-                                .add_stream(stream, width, height, Vt(vt))
-                                .map_err(|e| format!("{e:?}"))
-                        });
+                    let added =
+                        VideoToolbox::new(width, height, v.pump.max_fps(), POPUP_KBPS, false)
+                            .map_err(|e| e.to_string())
+                            .and_then(|vt| {
+                                v.pump
+                                    .add_stream(stream, width, height, Vt(vt))
+                                    .map_err(|e| format!("{e:?}"))
+                            });
                     if let Err(e) = added {
                         // The viewer cannot see it: close it in the page.
                         eprintln!("serve: surface {surface} stream {stream}: {e}");
@@ -424,14 +428,14 @@ impl Slot {
         let screen = self.tab.session.canonical_screen().unwrap_or(DEFAULT_SCREEN);
         let width = (f64::from(screen.css_width) * screen.scale).ceil() as u32;
         let height = (f64::from(screen.css_height) * screen.scale).ceil() as u32;
-        let encoder = match VideoToolbox::new(width, height, FPS, START_KBPS, false) {
+        let encoder = match VideoToolbox::new(width, height, DEFAULT_FPS, START_KBPS, false) {
             Ok(vt) => Vt(vt),
             Err(e) => {
                 eprintln!("serve: VideoToolbox: {e}");
                 return;
             }
         };
-        let cfg = EngineConfig::page(width, height, FPS, max_datagram);
+        let cfg = EngineConfig::page(width, height, DEFAULT_FPS, max_datagram);
         let now = self.now();
         self.viewer = Some(Viewer {
             conn,
@@ -440,12 +444,13 @@ impl Slot {
             pump: Pump::new(cfg, encoder, now),
             meter: Meter::default(),
             seen: (0, 0),
+            caps_max_fps: None,
         });
         self.first_frame_seen = false;
         // The stream carrier's viewer opens the tab by joining (the rd
         // hello named the service); an explicit rb.open later only updates
         // its screen.
-        let replies = self.tab.control(VIEWER, &open_control(screen), &mut self.shim());
+        let replies = self.tab.control(VIEWER, &open_control(VIEWER, screen), &mut self.shim());
         self.send_rb(replies);
         let out = self.viewer.as_mut().map(|v| v.pump.start(now)).unwrap_or_default();
         self.apply(out);
@@ -497,6 +502,9 @@ impl Slot {
                     return;
                 }
                 let Ok(msg) = serde_json::from_value::<Control>(body) else { return };
+                if let Some(v) = self.viewer.as_mut() {
+                    v.pump.apply_control_fps(&msg, &mut v.caps_max_fps);
+                }
                 let replies = self.tab.control(VIEWER, &msg, &mut self.shim());
                 self.send_rb(replies);
             }
@@ -505,22 +513,6 @@ impl Slot {
             }
             _ => {}
         }
-    }
-}
-
-fn open_control(screen: cmux_remote_browser::session::ScreenSize) -> Control {
-    Control::Open {
-        tab: "tab-1".into(),
-        profile: "remote".into(),
-        viewer: VIEWER.into(),
-        screen: ScreenInfo {
-            css_width: screen.css_width,
-            css_height: screen.css_height,
-            scale: screen.scale,
-            refresh_hz: FPS,
-            color_space: "srgb".into(),
-        },
-        caps: ViewerCaps { codecs: vec!["h264".into()], tile_codecs: vec![], max_fps: FPS },
     }
 }
 

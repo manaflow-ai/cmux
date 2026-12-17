@@ -1046,24 +1046,48 @@ fn streamed_frames_replace_free_and_evict_so_storage_stays_flat() {
     let mut last_generation = 0;
     for k in 0..300 {
         terminal.vt_write(b"\x1b[H");
-        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i=1,p=1,q=2,C=1"), &frame(k));
+        send_chunked_rgb(
+            &mut terminal,
+            &format!("a=T,f=24,s={width},v={height},i=1,p=1,q=2,C=1"),
+            &frame(k),
+        );
         let snapshot = terminal.kitty_graphics_snapshot().unwrap();
         assert_eq!(snapshot.images.len(), 1, "frame {k}: the same id replaces the image");
-        assert_eq!(snapshot.placements.len(), 1, "frame {k}: the same placement id replaces the placement");
+        assert_eq!(
+            snapshot.placements.len(),
+            1,
+            "frame {k}: the same placement id replaces the placement"
+        );
         let image = snapshot.image(1).unwrap();
         assert_eq!(&*image.data, &frame(k)[..], "frame {k}: the newest pixels");
-        assert!(image.generation > last_generation, "frame {k}: a replaced image is a new generation");
+        assert!(
+            image.generation > last_generation,
+            "frame {k}: a replaced image is a new generation"
+        );
         last_generation = image.generation;
     }
 
     for k in 0..300_u32 {
         let id = 100 + k;
         terminal.vt_write(b"\x1b[H");
-        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"), &frame(k as usize));
-        terminal.vt_write(&kitty(&format!("a=d,d=I,i={},q=2", if k == 0 { 1 } else { id - 1 }), ""));
+        send_chunked_rgb(
+            &mut terminal,
+            &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"),
+            &frame(k as usize),
+        );
+        terminal
+            .vt_write(&kitty(&format!("a=d,d=I,i={},q=2", if k == 0 { 1 } else { id - 1 }), ""));
         let snapshot = terminal.kitty_graphics_snapshot().unwrap();
-        assert_eq!(snapshot.images.iter().map(|image| image.id).collect::<Vec<_>>(), vec![id], "new id {id}");
-        assert_eq!(snapshot.placements.len(), 1, "new id {id}: the deleted image's placement went with it");
+        assert_eq!(
+            snapshot.images.iter().map(|image| image.id).collect::<Vec<_>>(),
+            vec![id],
+            "new id {id}"
+        );
+        assert_eq!(
+            snapshot.placements.len(),
+            1,
+            "new id {id}: the deleted image's placement went with it"
+        );
     }
 
     terminal.vt_write(&kitty("a=d,d=A,q=2", ""));
@@ -1072,10 +1096,20 @@ fn streamed_frames_replace_free_and_evict_so_storage_stays_flat() {
     for k in 0..300_u32 {
         let id = 1_000 + k;
         terminal.vt_write(b"\x1b[H");
-        send_chunked_rgb(&mut terminal, &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"), &frame(k as usize));
+        send_chunked_rgb(
+            &mut terminal,
+            &format!("a=T,f=24,s={width},v={height},i={id},p=1,q=2,C=1"),
+            &frame(k as usize),
+        );
         let snapshot = terminal.kitty_graphics_snapshot().unwrap();
         let stored = snapshot.images.iter().map(|image| image.data.len()).sum::<usize>();
-        assert!(stored <= limit, "undeleted id {id}: {stored} bytes stored over the {limit}-byte limit");
-        assert!(snapshot.image(id).is_some(), "undeleted id {id}: the newest frame stays, older ones are evicted");
+        assert!(
+            stored <= limit,
+            "undeleted id {id}: {stored} bytes stored over the {limit}-byte limit"
+        );
+        assert!(
+            snapshot.image(id).is_some(),
+            "undeleted id {id}: the newest frame stays, older ones are evicted"
+        );
     }
 }

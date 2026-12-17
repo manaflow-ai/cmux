@@ -200,7 +200,9 @@
   + .acpmux-row.acpmux-sinceDivider
   .cv-since[data-shown]:not([data-recap])
   .cv-since__menu {
-  top: calc(var(--cv-since-gap, var(--ds-space-4)) * 3 / 4);
+  top: calc(var(--cv-since-gap, var(--ds-space-4)) / 2);
+  height: calc(var(--cv-since-gap, var(--ds-space-4)) / 2);
+  translate: none;
 }
 /* B over the next turn's "Worked for" line (turnFoldStyle puts the line right above it, Leo
    2026-11-10): the mark draws no rule of its own. The Worked for line's own divider

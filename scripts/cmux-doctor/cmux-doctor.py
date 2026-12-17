@@ -11,7 +11,8 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from engine import DoctorReport, SEVERITY_RANK, run_doctor  # noqa: E402
+from engine import DoctorReport, SEVERITY_RANK, list_changed_files, run_doctor  # noqa: E402
+import ratchet  # noqa: E402
 from packs import BUILTIN_PACKS, load_external_packs, resolve_packs  # noqa: E402
 
 
@@ -107,6 +108,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit with code 1 if any finding meets or exceeds this severity",
     )
     p.add_argument(
+        "--ratchet",
+        action="store_true",
+        help="Compare with baseline.tsv: fail on a new finding of a blocking rule (ratchet-policy.json) or on a "
+        "fixed finding the baseline still lists; with --changed, only findings on lines the change adds count",
+    )
+    p.add_argument(
+        "--write-baseline",
+        action="store_true",
+        help="Rewrite baseline.tsv from a full scan (after fixing findings, so the baseline shrinks)",
+    )
+    p.add_argument("--baseline", default=None, help="Baseline file (default: scripts/cmux-doctor/baseline.tsv in --root, the tree judged: the pre-push hook runs this script from its trusted copy and reads the pushed tree's baseline only as data)")
+    p.add_argument("--policy", default=None, help="Rule policy file (default: ratchet-policy.json beside this script)")
+    p.add_argument(
         "--list-packs",
         action="store_true",
         help="List available packs and rules, then exit",
@@ -134,8 +148,49 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     root = pathlib.Path(args.root).resolve() if args.root else default_repo_root()
+    baseline_path = pathlib.Path(args.baseline) if args.baseline else root / ratchet.BASELINE_REL
+    policy_path = pathlib.Path(args.policy) if args.policy else ratchet.POLICY_PATH
+    # A sparse checkout (wt) leaves pack roots out: their files are not there to scan, so their baseline lines are
+    # neither fixed nor rewritten from this tree.
+    missing_roots = [r for p in packs for r in p.roots if not (root / r).is_dir()]
+    if args.write_baseline:
+        if args.changed:
+            print("cmux-doctor: --write-baseline scans the whole tree; drop --changed", file=sys.stderr)
+            return 2
+        if missing_roots:
+            print(f"cmux-doctor: --write-baseline needs every pack root; this checkout has no {', '.join(missing_roots)}"
+                  " (a sparse checkout: `git sparse-checkout add` them)", file=sys.stderr)
+            return 2
+        report = run_doctor(root, packs)
+        count = ratchet.write_baseline(report.findings, baseline_path)
+        print(f"cmux-doctor: wrote {count} finding(s) to {baseline_path}")
+        return 0
+
+    if args.ratchet and not baseline_path.is_file():
+        # A tree from before the ratchet (an old branch's push): nothing to compare with, so nothing is judged.
+        print(f"cmux-doctor: no {baseline_path}; ratchet skipped (this tree predates it)", file=sys.stderr)
+        return 0
     changed_base = args.base if args.changed else None
     report = run_doctor(root, packs, changed_base=changed_base)
+
+    if args.ratchet:
+        scanned = None
+        added = None
+        if args.changed:
+            scanned = list_changed_files(root, args.base) | ratchet.deleted_files(root, args.base)
+            added = ratchet.added_lines(root, args.base)
+        elif missing_roots:
+            scanned = ratchet.ScannedExcept(tuple(r.rstrip("/") + "/" for r in missing_roots))
+        result = ratchet.compare(
+            report.findings, ratchet.load_baseline(baseline_path), ratchet.load_policy(policy_path), scanned, added,
+        )
+        if args.json:
+            out = report.to_dict(top=args.top)
+            out["ratchet"] = result.to_dict()
+            print(json.dumps(out, indent=2))
+        else:
+            print(ratchet.format_result(result, changed=args.changed))
+        return 1 if result.failed() else 0
 
     if args.json:
         print(json.dumps(report.to_dict(top=args.top), indent=2))

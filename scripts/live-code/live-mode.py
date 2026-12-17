@@ -1058,7 +1058,8 @@ def only_app_swift_changed(tree, commit):
     An untracked file is a possible input when it sits at the top level or inside a top-level
     directory `commit` tracks (a new webviews/src/x.ts, a new package); one in a directory git has
     never tracked (a measure's rpp-out/, a scratch dir) feeds no target and leaves the build reusable."""
-    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"], capture_output=True, text=True)
+    diff = subprocess.run(["git", "-C", str(tree), "diff", "--ignore-submodules=none", "--no-renames", "--name-only", commit, "--"],
+                          capture_output=True, text=True)
     untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
     dirs = subprocess.run(["git", "-C", str(tree), "ls-tree", "-d", "--name-only", commit], capture_output=True, text=True)
     if diff.returncode != 0 or untracked.returncode != 0 or dirs.returncode != 0:

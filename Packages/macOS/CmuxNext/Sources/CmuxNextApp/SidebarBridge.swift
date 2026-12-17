@@ -205,7 +205,7 @@ final class SidebarBridge {
         model.spaceSections = { [weak windowState, spaceCache] key in
             guard let windowState else { return [] }
             return spaceCache.sections(for: key) {
-                Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id), profile: ProfileID(rawValue: key.rawValue),
+                Self.sections(machines, doc: services.sidebarDoc, members: windowState.sidebarMembers(registry), profile: ProfileID(rawValue: key.rawValue),
                               selection: windowState.selection,
                               newTabPages: Self.newTabPages(agentTabs, in: machines.local.store), muted: notifications.preferences.mutedWorkspaces,
                               top: SidebarTopProjection.make(layout, machines: machines, room: key.rawValue), pageFace: services.sidebarPageFace,
@@ -337,7 +337,7 @@ final class SidebarBridge {
                              workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                                  AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
                              }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
-        var sections = Self.sections(machines, doc: doc, members: registry.members(of: window.id), profile: window.profileID,
+        var sections = Self.sections(machines, doc: doc, members: window.sidebarMembers(registry), profile: window.profileID,
                                      selection: window.selection, newTabPages: newTabPages, rowNewTabPages: rowNewTabPages, muted: muted, mutedCells: mutedCells, top: top,
                                      pageFace: pageFace, tabTitle: tabTitle, rows: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
         // cmux.json `workspaceGroups.byCwd`: a configured group's color and icon.
@@ -448,7 +448,7 @@ final class SidebarBridge {
     }
 
     func contextMenu(for target: SidebarContextTarget) -> NSMenu? {
-        switch target {
+        guard !model.isOnboardingLocked else { return nil }; return switch target {
         // A pinned workspace's tile has its row's menu: name, colors, Unpin (a tile's
         // generic item menu had no colors, 2026-10-21), then the tile's Show/Hide Label.
         case .layoutItem(let id):
