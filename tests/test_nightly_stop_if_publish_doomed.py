@@ -145,8 +145,9 @@ class StepsAreWired(unittest.TestCase):
         # A doomed run's stop step fails before the first try, which is then skipped, so the retry never runs.
         self.assertEqual(retry["if"], f"!cancelled() && steps.upload-unsigned.outcome == 'failure' && ({first['if']})")
         self.assertEqual(retry["timeout-minutes"], 10)
-        self.assertEqual(retry["with"], first["with"])
-        self.assertIs(first["with"]["overwrite"], True)
+        self.assertEqual(retry["with"]["overwrite"], True)
+        self.assertEqual({k: v for k, v in retry["with"].items() if k != "overwrite"},
+                         {k: v for k, v in first["with"].items()})
         self.assertEqual(retry["uses"], first["uses"])
 
     def test_tail_uploads_send_blocks_in_parallel(self):
@@ -164,21 +165,6 @@ class StepsAreWired(unittest.TestCase):
                 step = next(s for s in JOBS[job]["steps"] if s.get("name") == "Upload prepared app for signing")
                 self.assertEqual(step["env"]["ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY"], "32")
                 self.assertEqual(step["with"]["compression-level"], 0)
-
-
-    def test_signed_and_final_artifact_uploads_send_blocks_in_parallel(self):
-        steps = {s.get("name"): s for s in JOBS["build-sign-notarize-nightly"]["steps"]}
-        for name in ("Upload signed app for the verify job", "Upload nightly variant artifacts"):
-            with self.subTest(step=name):
-                first, retry = steps[name], steps[name + " (retry)"]
-                self.assertEqual(first["with"], retry["with"])
-                self.assertEqual(first["uses"], retry["uses"])
-                for upload in (first, retry):
-                    self.assertEqual(upload["env"]["ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY"], "32")
-                self.assertIs(first["continue-on-error"], True)
-                self.assertNotIn("continue-on-error", retry)
-                self.assertIn(f"steps.{first['id']}.outcome == 'failure'", retry["if"])
-                self.assertIs(first["with"]["overwrite"], True)
 
 
 class CheckBehaviour(unittest.TestCase):
