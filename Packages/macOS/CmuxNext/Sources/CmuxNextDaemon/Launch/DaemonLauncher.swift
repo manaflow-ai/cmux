@@ -313,6 +313,13 @@ public struct DaemonLauncher: Sendable {
         URL(fileURLWithPath: path).pathComponents.contains("org.sparkle-project.Sparkle")
     }
 
+    /// Whether the bundled daemon has the sibling app host it resolves by default. A folded host
+    /// is a symlink beside `cmux`, so `fileExists` covers both regular and folded bundles.
+    public static func appHostAvailable(beside binary: URL) -> Bool {
+        FileManager.checked.fileExists(
+            atPath: binary.deletingLastPathComponent().appendingPathComponent("cmux-app-host").path)
+    }
+
     /// True when `binary` is `bundle`'s `Contents/Resources/bin/cmux-tui`.
     static func isBundledBinary(_ binary: URL, bundle: Bundle) -> Bool {
         guard let resources = bundle.resourceURL else { return false }
