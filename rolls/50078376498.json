@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50078376498",
+  "recorded_at": "2026-12-17T14:51:33Z",
+  "reason": "cmux-tui 5fd6b4514ac9 changes the image's cmux-tui (pinned 5e57e9989294)",
+  "dry_run": false,
+  "cmux_tui": "5fd6b4514ac9403a6b835cc654386a02ac90e217",
+  "fixes": [
+    {
+      "sha": "951a4cf33c0c2f1c63ad124392f27cb2f25e262f",
+      "mergedAt": "2026-12-17T13:58:12Z",
+      "subject": "fix(acpmux): keep agents skill focused on CLI mechanics (#86131)"
+    },
+    {
+      "sha": "b0920000c1f2a3adb46a3ae3e289925b8bebf52d",
+      "mergedAt": "2026-12-17T05:47:52-08:00",
+      "subject": "wg: the repair log's still-on lines say what was resent, lost and held (#84815)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T14:51:33Z",
+    "snapshot_id": "sh-2bccc171daec4a24a4e433dd9c074af9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50078376498): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d3d1d09424bb25555c0ca1de39655e53391d6900",
+    "image": "cloud-native-auto-5fd6b451-50078376498-1",
+    "revision": "ci-50078376498-1",
+    "at": "2026-12-17T14:51:33Z"
+  },
+  "rolled_back": false
+}
