@@ -12,12 +12,21 @@ import CmuxNextHomeModel
 @MainActor
 final class HomeRoundButtonSurface {
     private weak var button: NSButton?
+    /// The glyph in the looks without glass. Leaving the glass bezel drops the button's own glyph until
+    /// a later repaint (Glass to Solid or Elevated showed bare discs, the real app, light, 2026-12-17),
+    /// so those looks take the image off the button and draw it here, where no bezel change reaches it.
+    private let glyph = HomeRoundButtonGlyph()
+    private var symbol: NSImage?
     /// Lit: the accent fill (solid, elevated), ring (outline) or glyph (flat); glass tints the glyph.
     var lit = false { didSet { if lit != oldValue { apply() } } }
 
     init(button: NSButton) {
         self.button = button
         button.wantsLayer = true
+        symbol = button.image
+        glyph.autoresizingMask = [.width, .height]
+        glyph.isHidden = true
+        button.addSubview(glyph)
         apply()
     }
 
@@ -40,21 +49,23 @@ final class HomeRoundButtonSurface {
             layer.backgroundColor = nil
             layer.borderWidth = 0
             layer.shadowOpacity = 0
+            glyph.isHidden = true
+            if button.image == nil { button.image = symbol }
             // Today's glass lit look, unchanged.
             button.contentTintColor = lit ? .controlAccentColor : nil
             return
         }
         // A plain bezel, as the composer's borderless buttons (Materials.swift). Only on a change: apply
-        // runs on every layout. Leaving the glass bezel drops the glyph it drew (the first Glass to Solid
-        // switch in light showed bare discs until a second apply, the real app 2026-12-17), so the button
-        // takes its image again after the bezel changes and draws it the plain bezel's way.
+        // runs on every layout.
         if button.isBordered || button.bezelStyle != .regularSquare {
             button.isBordered = false
             button.bezelStyle = .regularSquare
-            let image = button.image
-            button.image = nil
-            button.image = image
         }
+        if let image = button.image { symbol = image; button.image = nil }
+        glyph.image = symbol
+        glyph.frame = button.bounds
+        glyph.isHidden = false
+        button.contentTintColor = nil
         defer { button.needsDisplay = true }
         button.performWithTheme {
             let dark = button.themeTokens.isDark
@@ -75,15 +86,15 @@ final class HomeRoundButtonSurface {
                 break
             case .solid:
                 layer.backgroundColor = (lit ? accent : step(dark ? 0.14 : 0.08)).cgColor
-                button.contentTintColor = lit ? onAccent : text
+                glyph.contentTintColor = lit ? onAccent : text
             case .outline:
                 layer.backgroundColor = nil
                 layer.borderWidth = lit ? 1.5 : pixel * 2
                 layer.borderColor = (lit ? accent : step(dark ? 0.28 : 0.2)).cgColor
-                button.contentTintColor = lit ? accent : text
+                glyph.contentTintColor = lit ? accent : text
             case .flat:
                 layer.backgroundColor = nil
-                button.contentTintColor = lit ? accent : fixed(Palette.textSecondary)
+                glyph.contentTintColor = lit ? accent : fixed(Palette.textSecondary)
             case .elevated:
                 layer.backgroundColor = (lit ? accent : dark ? step(0.14) : .white).cgColor
                 layer.borderWidth = dark || lit ? 0 : pixel
@@ -93,8 +104,23 @@ final class HomeRoundButtonSurface {
                 layer.shadowRadius = 3
                 layer.shadowOffset = CGSize(width: 0, height: -1)
                 layer.shadowPath = CGPath(ellipseIn: button.bounds, transform: nil)
-                button.contentTintColor = lit ? onAccent : text
+                glyph.contentTintColor = lit ? onAccent : text
             }
         }
     }
+}
+
+/// The round button's glyph outside glass: shows the symbol centred and leaves every click to the button.
+private final class HomeRoundButtonGlyph: NSImageView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        imageScaling = .scaleNone
+        imageAlignment = .alignCenter
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
