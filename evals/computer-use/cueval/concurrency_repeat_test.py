@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -81,6 +82,19 @@ class RepeatedComparisonTests(unittest.TestCase):
         report = summarize_pairs(inputs)
         self.assertIsNone(report["cells"][0]["steady_p95_ratio"])
         self.assertIsNotNone(report["cells"][0]["steady_throughput_ratio"])
+
+    def test_hard_links_do_not_count_as_independent_trials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right, alias = (Path(tmp) / name for name in ("base", "head", "alias"))
+            left.write_text("\n".join(map(json.dumps, receipt("base"))), encoding="utf-8")
+            right.write_text("\n".join(map(json.dumps, receipt("candidate"))), encoding="utf-8")
+            os.link(left, alias)
+            with self.assertRaisesRegex(ValueError, "reused"):
+                load_pairs([(left, alias)])
+            other = Path(tmp) / "other"
+            other.write_bytes(right.read_bytes())
+            with self.assertRaisesRegex(ValueError, "reused"):
+                load_pairs([(left, right), (alias, other)])
 
     def test_cli_receipts_and_reused_paths(self):
         with tempfile.TemporaryDirectory() as tmp:

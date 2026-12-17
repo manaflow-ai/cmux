@@ -49,6 +49,7 @@ pub mod paused_clean_apply;
 mod paused_clean_worktrees;
 pub mod policy;
 pub mod procs;
+mod repository_boundary;
 pub mod restore;
 pub mod schedule;
 pub mod store;

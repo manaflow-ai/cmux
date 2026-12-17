@@ -337,7 +337,7 @@ fn record_classified(
         "at_ms": now_ms(),
         "pid": pid,
         "cwd": cwd,
-        "tty": tty_name(),
+        "tty": tty_name().or_else(|| agent_tty().map(|path| path.to_string_lossy().into_owned())),
         "machine": machine(),
         "cmux": terminal.map(|terminal| json!({"terminal": terminal})),
         "source": "hook",
@@ -403,11 +403,52 @@ pub(crate) fn signed_report(body: &str, token: &str) -> Option<Vec<u8>> {
     Some(format!("\u{1b}]7577;{body}:mac={mac}\u{1b}\\").into_bytes())
 }
 
-/// Write `bytes` to the controlling terminal, in one write; nothing when
-/// there is none.
+/// The agent's terminal as its cmux wrapper saw it (`CMUX_TUI_AGENT_TTY`,
+/// agent_terminal_identity.rs): Claude Code runs its hooks in a new session,
+/// with no controlling terminal, so `/dev/tty` cannot be opened there.
+fn agent_tty() -> Option<std::ffi::OsString> {
+    std::env::var_os("CMUX_TUI_AGENT_TTY").filter(|path| !path.is_empty())
+}
+
+/// Write `bytes` to the terminal, in one write: this helper's controlling
+/// terminal, else the agent's (`agent_tty`), opened without becoming its
+/// controlling terminal and used only when it is a terminal. The open does
+/// not block (a FIFO named there has no reader); the write does, so a full
+/// output queue never cuts the report short. Nothing when there is neither.
 fn write_tty(bytes: &[u8]) {
     use std::io::Write as _;
-    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
+    let tty: std::io::Result<std::fs::File> =
+        std::fs::OpenOptions::new().write(true).open("/dev/tty").or_else(|_| {
+            let Some(path) = agent_tty() else {
+                return Err(std::io::ErrorKind::NotFound.into());
+            };
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::custom_flags(
+                &mut options,
+                libc::O_NOCTTY | libc::O_NONBLOCK,
+            );
+            let file = options.open(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::fd::AsRawFd as _;
+                let fd = file.as_raw_fd();
+                // SAFETY: isatty and fcntl only read and set the open fd's
+                // own state.
+                let blocking = unsafe {
+                    libc::isatty(fd) == 1 && {
+                        let flags = libc::fcntl(fd, libc::F_GETFL);
+                        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) == 0
+                    }
+                };
+                if !blocking {
+                    return Err(std::io::ErrorKind::InvalidInput.into());
+                }
+            }
+            Ok(file)
+        });
+    if let Ok(mut tty) = tty {
         let _ = tty.write_all(bytes);
     }
 }

@@ -5,6 +5,21 @@ fn identity_refusals_name_the_command_that_lists_the_ids() {
     assert!(IdentityError::InvitationExpired("x".into()).to_string().contains("enroll create"));
 }
 
+#[test]
+fn client_identity_adopts_a_legacy_key_only_on_first_creation() {
+    let directory = tempfile::tempdir().unwrap();
+    let legacy = [7_u8; 32];
+    let store =
+        ClientIdentityStore::load_or_create_with_private(directory.path(), Some(legacy)).unwrap();
+    assert_eq!(store.identity().private_key(), &legacy);
+
+    let replacement = [9_u8; 32];
+    let reloaded =
+        ClientIdentityStore::load_or_create_with_private(directory.path(), Some(replacement))
+            .unwrap();
+    assert_eq!(reloaded.identity().private_key(), &legacy);
+}
+
 use super::*;
 use crate::crypto::NetworkPeer;
 use cmux_remote_protocol::{Lane, SessionId};

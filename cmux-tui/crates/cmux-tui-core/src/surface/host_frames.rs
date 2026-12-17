@@ -44,9 +44,9 @@
 //! out, so a mint sent just before a reconnect replaced the connection is
 //! not lost to the drop's own shutdown.
 
-use std::collections::VecDeque;
 use std::io::Read;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use crate::panic_free::RecoverPoison;
 use crate::terminal_host_protocol::{Frame, MAX_FRAME_PAYLOAD, MessageKind, read_frame};
@@ -96,33 +96,9 @@ pub(super) enum HostFrame {
     Idle,
 }
 
-#[derive(Default)]
-struct QueueState {
-    frames: VecDeque<HostFrame>,
-    /// The [`queued_cost`] of the queued frames.
-    queued_bytes: usize,
-    ended: bool,
-    /// The surface's reader no longer reads this queue (`abandon` or drop).
-    abandoned: bool,
-    /// The demultiplexer was dropped with replies still owed: the thread
-    /// ends once no waiter it resolves is left, or at this deadline.
-    draining: Option<std::time::Instant>,
-    /// The link's reader is parked on the shared poller.
-    link_parked: bool,
-    /// Its place there, while parked.
-    #[cfg(unix)]
-    parked_link: Option<super::idle_links::ParkedLink>,
-    /// The surface's reader, parked until the next frame or the end.
-    consumer: Option<Box<dyn FnOnce() + Send>>,
-    /// Tests: how many times the reader thread waited for room in the queue.
-    #[cfg(test)]
-    budget_waits: usize,
-}
-
-struct Queue {
-    state: Mutex<QueueState>,
-    changed: Condvar,
-}
+#[path = "host_frames_ring.rs"]
+mod ring;
+use ring::{Queue, push_frame_slow};
 
 /// Which responses the reader thread resolves itself for one connection.
 #[derive(Clone, Copy)]
@@ -169,7 +145,14 @@ impl ConsumerSlot {
     /// caller goes on with `recv`.
     pub(super) fn park<T: Send + 'static>(&self, work: T, resume: fn(T)) -> Result<(), T> {
         let mut state = self.0.state.lock().recover_poison();
-        if !state.frames.is_empty() || state.ended || !state.link_parked || state.abandoned {
+        self.0.has_parked_consumer.store(true, Ordering::SeqCst);
+        if !self.0.ring.is_empty_seq_cst()
+            || !state.overflow.is_empty()
+            || state.ended
+            || !state.link_parked
+            || state.abandoned
+        {
+            self.0.has_parked_consumer.store(false, Ordering::Release);
             return Err(work);
         }
         state.consumer = Some(Box::new(move || resume(work)));
@@ -223,8 +206,7 @@ impl HostFrames {
         // The reader and the shutdown handle share one descriptor: a clone
         // cost every terminal one more fd for as long as its link lived.
         let stream = Arc::new(stream);
-        let queue =
-            Arc::new(Queue { state: Mutex::new(QueueState::default()), changed: Condvar::new() });
+        let queue = Arc::new(Queue::new());
         let link = LinkTask {
             name: name.clone(),
             reader: LinkReader::new(SharedStream(stream.clone())),
@@ -240,23 +222,7 @@ impl HostFrames {
 
     /// The next frame in stream order; blocks until one arrives.
     pub(super) fn recv(&self) -> HostFrame {
-        let mut state = self.queue.state.lock().recover_poison();
-        loop {
-            if let Some(frame) = state.frames.pop_front() {
-                if let HostFrame::Frame(frame) = &frame {
-                    state.queued_bytes -= queued_cost(frame);
-                }
-                self.queue.changed.notify_all();
-                return frame;
-            }
-            if state.ended {
-                return HostFrame::End;
-            }
-            if state.link_parked {
-                return HostFrame::Idle;
-            }
-            state = self.queue.changed.wait(state).recover_poison();
-        }
+        self.queue.recv()
     }
 
     /// Where the surface's reader parks while the link is parked.
@@ -269,21 +235,13 @@ impl HostFrames {
     /// never blocks. The surface's reader takes the Output frames queued
     /// behind the one it applies with this.
     pub(super) fn try_recv_if(&self, admit: impl FnOnce(&Frame) -> bool) -> Option<Frame> {
-        let mut state = self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let HostFrame::Frame(front) = state.frames.front()? else { return None };
-        if !admit(front) {
-            return None;
-        }
-        let HostFrame::Frame(frame) = state.frames.pop_front()? else { return None };
-        state.queued_bytes = state.queued_bytes.saturating_sub(queued_cost(&frame));
-        self.queue.changed.notify_all();
-        Some(frame)
+        self.queue.try_recv_if(admit)
     }
 
     /// Tests: how many frames are queued for the surface's reader.
     #[cfg(test)]
     pub(super) fn queued_frames_for_test(&self) -> usize {
-        self.queue.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).frames.len()
+        self.queue.queued_len_for_test()
     }
 
     /// The surface's reader stops reading this stream (for example at
@@ -297,18 +255,12 @@ impl HostFrames {
         let ended = {
             let mut state = self.queue.state.lock().recover_poison();
             state.abandoned = true;
-            state.queued_bytes = 0;
+            self.queue.abandoned.store(true, Ordering::SeqCst);
             // A clear-history acknowledgement already queued behind the frame
             // that ended the read still answers its requester. It is resolved
             // under the queue lock, before the thread can see `abandoned` at
             // the end of the stream and fail every waiter.
-            for frame in std::mem::take(&mut state.frames) {
-                if let HostFrame::Frame(frame) = frame
-                    && frame.kind == MessageKind::ClearHistoryAck
-                {
-                    self.control_responses.resolve_after(&frame, || {});
-                }
-            }
+            self.queue.drain_abandoned_locked(&mut state, &self.control_responses);
             self.queue.changed.notify_all();
             state.ended
         };
@@ -341,6 +293,7 @@ impl Drop for HostFrames {
             let deadline = std::time::Instant::now() + CONTROL_RESPONSE_TIMEOUT;
             if owed {
                 state.draining = Some(deadline);
+                self.queue.draining_active.store(true, Ordering::Release);
             }
             #[cfg(unix)]
             let parked_link = state.parked_link.filter(|_| owed).map(|link| (link, deadline));
@@ -700,7 +653,11 @@ fn read_frames<R: Read>(
     mut between: impl FnMut(&LinkReader<R>) -> Between,
 ) -> ReadEnd {
     loop {
-        let draining = queue.state.lock().recover_poison().draining;
+        let draining = if queue.draining_active.load(Ordering::Acquire) {
+            queue.state.lock().recover_poison().draining
+        } else {
+            None
+        };
         if draining.is_some_and(|deadline| {
             std::time::Instant::now() >= deadline
                 || !control_responses.has_waiter_where(|kind| early.resolves_after_abandon(kind))
@@ -748,33 +705,58 @@ fn read_frames<R: Read>(
             // did when the surface's reader resolved it inline.
             return ReadEnd::Ended;
         }
-        let mut state = queue.state.lock().recover_poison();
-        while !state.abandoned
-            && !state.frames.is_empty()
-            && state.queued_bytes + queued_cost(&frame) > QUEUED_BYTES_BUDGET
-        {
-            #[cfg(test)]
-            {
-                state.budget_waits += 1;
-                queue.changed.notify_all();
-            }
-            state = queue.changed.wait(state).recover_poison();
-        }
-        if state.abandoned {
+        if queue.abandoned.load(Ordering::Acquire) {
             if frame.kind == MessageKind::ClearHistoryAck {
-                drop(state);
                 control_responses.resolve_after(&frame, || {});
             }
             continue;
         }
-        state.queued_bytes += queued_cost(&frame);
-        state.frames.push_back(HostFrame::Frame(frame));
-        queue.changed.notify_all();
-        let consumer = state.consumer.take();
-        drop(state);
-        if let Some(resume) = consumer {
-            resume();
+        let cost = queued_cost(&frame);
+        let current_bytes = queue.queued_bytes.0.load(Ordering::Acquire);
+        // Lock-free SPSC fast path: budget admits this frame and no overflow
+        // backlog exists ahead of it.
+        if !queue.has_overflow.load(Ordering::Acquire)
+            && (current_bytes == 0 || current_bytes.saturating_add(cost) <= QUEUED_BYTES_BUDGET)
+        {
+            queue.queued_bytes.0.fetch_add(cost, Ordering::AcqRel);
+            match queue.ring.try_push(frame) {
+                Ok(()) => {
+                    // Dekker against `abandon()` racing with `try_push`: if
+                    // abandoned flipped concurrently, drain under `state` lock.
+                    if queue.abandoned.load(Ordering::SeqCst) {
+                        let mut state = queue.state.lock().recover_poison();
+                        queue.drain_abandoned_locked(&mut state, control_responses);
+                        continue;
+                    }
+                    // Dekker against `recv_slow` / `ConsumerSlot::park`: only
+                    // touch the mutex + condvar when the consumer is sleeping
+                    // or parked.
+                    if queue.consumer_waiting.load(Ordering::SeqCst)
+                        || queue.has_parked_consumer.load(Ordering::SeqCst)
+                    {
+                        let mut state = queue.state.lock().recover_poison();
+                        queue.changed.notify_all();
+                        let consumer = state.consumer.take();
+                        if consumer.is_some() {
+                            queue.has_parked_consumer.store(false, Ordering::Release);
+                        }
+                        drop(state);
+                        if let Some(resume) = consumer {
+                            resume();
+                        }
+                    }
+                    continue;
+                }
+                Err(frame) => {
+                    // Ring is full: undo optimistic budget add and spill via
+                    // the synchronized slow path in strict FIFO order.
+                    queue.queued_bytes.0.fetch_sub(cost, Ordering::AcqRel);
+                    push_frame_slow(queue, control_responses, frame, cost);
+                    continue;
+                }
+            }
         }
+        push_frame_slow(queue, control_responses, frame, cost);
     }
 }
 
@@ -784,6 +766,7 @@ fn finish_stream(control_responses: &ControlResponses, early: EarlyResponses, qu
     control_responses.end_clipboard_reads();
     let mut state = queue.state.lock().recover_poison();
     if state.abandoned {
+        queue.drain_abandoned_locked(&mut state, control_responses);
         drop(state);
         control_responses.fail_all();
         return;
@@ -794,12 +777,21 @@ fn finish_stream(control_responses: &ControlResponses, early: EarlyResponses, qu
     state.ended = true;
     queue.changed.notify_all();
     let consumer = state.consumer.take();
+    if consumer.is_some() {
+        queue.has_parked_consumer.store(false, Ordering::Release);
+    }
     drop(state);
     if let Some(resume) = consumer {
         resume();
     }
 }
 
+#[cfg(test)]
+use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::Condvar;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 #[cfg(test)]
 #[path = "host_frames_tests.rs"]
 mod tests;

@@ -1010,6 +1010,11 @@ pub struct Brain {
     /// Turn sessions that are not kept but still run moved work: followed
     /// until their background turn ends, then ended (`background.rs`).
     draining: Vec<background::Draining>,
+    /// The followed session (kept or draining) that runs a turn Claude Code
+    /// started on its own now (`background.rs`): `stop` ends that turn.
+    background_live: Option<String>,
+    /// That turn was ended by the Chief's `stop`: its end posts nothing.
+    background_stopped: Option<String>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1378,6 +1383,8 @@ impl Brain {
             waiting_tool: None,
             moved: None,
             draining: Vec::new(),
+            background_live: None,
+            background_stopped: None,
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
