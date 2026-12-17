@@ -78,38 +78,25 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         return lines
     }
 
-    /// `read`'s lines, or nil when it takes longer than `timeout` (it may run on; its answer is dropped).
+    /// `read`'s lines, or nil when it takes longer than `timeout`. Never joins a late read (a page
+    /// that ignores cancellation), unlike a task group: its answer goes to a finished stream.
     package static func reading(_ read: @escaping @Sendable () async -> [String]?,
                                 timeout: Duration = textTimeout) async -> [String]? {
-        let once = ResumeOnce()
-        return await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
-            once.set(continuation)
-            // task-owner: this read; its answer or the timeout resumes once, the other is dropped.
-            Task { once.resume(await read()) }
-            // task-owner: the read's deadline (a timeout, not a wait for state).
-            Task {
-                try? await Task.sleep(for: timeout)
-                once.resume(nil)
-            }
+        let (answers, sink) = AsyncStream.makeStream(of: [String]?.self)
+        // task-owner: the read; its late answer goes to a finished stream.
+        let work = Task { sink.yield(await read()); sink.finish() }
+        // task-owner: the read's deadline; cancelled by the answer.
+        let deadline = Task {
+            // wakeup-allow: one-shot deadline of one bounded read
+            try? await Task.sleep(for: timeout)
+            sink.yield(nil)
+            sink.finish()
         }
-    }
-
-    private final class ResumeOnce: @unchecked Sendable {
-        // crash-allow: guarded by `lock`.
-        private var continuation: CheckedContinuation<[String]?, Never>?
-        private let lock = NSLock()
-
-        func set(_ continuation: CheckedContinuation<[String]?, Never>) {
-            lock.withLock { self.continuation = continuation }
-        }
-
-        func resume(_ value: [String]?) {
-            let taken = lock.withLock { () -> CheckedContinuation<[String]?, Never>? in
-                defer { continuation = nil }
-                return continuation
-            }
-            taken?.resume(returning: value)
-        }
+        var first: [String]?
+        for await answer in answers { first = answer; break }
+        deadline.cancel()
+        if first == nil { work.cancel() }
+        return first
     }
 
     package nonisolated struct Content: Sendable {
