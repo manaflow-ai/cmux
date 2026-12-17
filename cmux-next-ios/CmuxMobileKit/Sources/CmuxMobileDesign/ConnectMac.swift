@@ -261,14 +261,26 @@ public struct ConnectMacSteps: View {
 
     /// An account address as the person must type it on their Mac. The sentence around it is in the
     /// phone's language, and German hyphenation split "manaflow.dev" into "manaf-low.dev", a hyphen
-    /// the address does not have. Typeset as no language (`zxx`), the address gets no hyphenation; it
-    /// still wraps where an address may break, after its own hyphens.
+    /// the address does not have (a typesetting language on the inner Text does not stop it). A word
+    /// joiner between two letters leaves the hyphenator no point to break at; a long address still
+    /// wraps after its own "@", "." or "-".
     static func address(_ email: String) -> Text {
-        Text(verbatim: email).typesettingLanguage(addressLanguage)
+        Text(verbatim: unhyphenated(email))
     }
 
-    /// No linguistic content: the typesetting language that gives an address no hyphenation.
-    static let addressLanguage = Locale.Language(identifier: "zxx")
+    static func unhyphenated(_ address: String) -> String {
+        let breaks: Set<Character> = ["@", ".", "-"]
+        var out = ""
+        var previous: Character?
+        for character in address {
+            if let previous, !breaks.contains(previous), !breaks.contains(character) {
+                out.append("\u{2060}")
+            }
+            out.append(character)
+            previous = character
+        }
+        return out
+    }
 
     /// The largest text size a step's number draws at: its circle grows with the text only on iPad.
     public static func numberTypeLimit(largeMarkers: Bool) -> DynamicTypeSize {
