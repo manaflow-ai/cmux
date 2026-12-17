@@ -122,7 +122,7 @@ public final class RemoteLayerPanes {
             guard let self, let session else { return }
             blocked(block, session: session)
         }
-        session.onAccessRequest = { [weak self, weak session] request in
+        session.access.onRequest = { [weak self, weak session] request in
             guard let self, let session else { return }
             accessRequested(request, session: session)
         }

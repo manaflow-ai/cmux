@@ -41,6 +41,11 @@ extension RemoteLayerPaneSession {
         refreshAccess()
     }
 
+    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
+    public func suspendForTesting(_ suspend: Bool) {
+        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
+    }
+
     /// What the running helper may use of cmux is read again (the person changed its level, removed it, or chose Use
     /// This Build): the control socket holds it to the new level at once, and the helper is told.
     func refreshAccess() {

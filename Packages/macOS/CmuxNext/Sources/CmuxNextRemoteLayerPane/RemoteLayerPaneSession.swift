@@ -73,9 +73,6 @@ public final class RemoteLayerPaneSession {
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
 
     let launcher: any RemoteLayerHelperLaunching
-    /// The helper asks for a level of access to cmux (``RemoteLayerPanes/accessRequested(_:session:)``).
-    var onAccessRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
-    /// What its helper may use of cmux itself (``RemoteLayerPaneSession/refreshAccess()``).
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
@@ -213,11 +210,6 @@ public final class RemoteLayerPaneSession {
         lastError = RemoteLayerStrings.didNotConnect
         endedByCmux = lastError
         forceQuit()
-    }
-
-    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
-    public func suspendForTesting(_ suspend: Bool) {
-        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
     }
 
     private func stop(reason: String?) {
@@ -358,7 +350,7 @@ public final class RemoteLayerPaneSession {
             onTitle?(tabTitle)
         case .picture(let picture): pictures.answered(picture, maxPixels: view.pixelSize)
         case .frame: view.helperCommitted()
-        case .accessRequest(let request): onAccessRequest?(request)
+        case .accessRequest(let request): access.onRequest?(request)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)

@@ -126,6 +126,8 @@ public nonisolated struct RemoteLayerCmuxHandover: Sendable {
 final class RemoteLayerPaneAccess {
     private(set) var standing = RemoteLayerHelperStanding()
     private(set) var facts: RemoteLayerCmuxFacts?
+    /// The helper asks for a level of access to cmux (``RemoteLayerPanes/accessRequested(_:session:)``).
+    var onRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
 
     func set(_ standing: RemoteLayerHelperStanding, facts: RemoteLayerCmuxFacts?) {
         self.standing = standing
