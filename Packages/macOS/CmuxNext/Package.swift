@@ -432,6 +432,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextComputerUse",
                 "CmuxNextComputerUsePreview",
                 "CmuxNextControl",
+                "CmuxNextControlConsent",
                 "CmuxNextCookieImport",
                 "CmuxNextCrashReporting",
                 "CmuxNextDaemon",
@@ -1050,6 +1051,28 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // The card that asks the person before a program uses the control socket's sensitive tier
+        // (CmuxNextControl's ControlConsentGate), and the Keychain list of the programs they allowed.
+        .target(
+            name: "CmuxNextControlConsent",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDesign",
+                "CmuxNextDevices",
+                "CmuxNextWakeups",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextControlConsentTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextControl",
+                "CmuxNextControlConsent",
+                "CmuxNextDesign",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // Header-only: the Screenshots pane's C ABI (cmux-screenshots); CCmuxAppFFI links the symbols.
         .target(name: "CCmuxScreenshots"),
         // The link order probe (include/CmuxNextLinkOrder.h): empty unless a CMUX_LINK_ORDER_PROBE build.
@@ -1619,6 +1642,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextKeysTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextControl",
                 "CmuxNextKeys",
                 "CmuxNextPages",
                 "CmuxNextSettings",

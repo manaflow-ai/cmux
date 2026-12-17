@@ -21,7 +21,7 @@ extension AppBrowserPage {
         guard refused else { return nil }
         return ControlError(
             code: "forbidden",
-            message: "Agents cannot open or script Chromium's own pages (chrome://, chrome-extension://, devtools://, chrome-untrusted://)"
+            message: "Agents cannot open or script Chromium's own pages (chrome://, chrome-extension://, devtools://, chrome-untrusted://) or local files (file://)"
         )
     }
 

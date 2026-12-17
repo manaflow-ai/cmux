@@ -101,6 +101,8 @@ public final class ControlRouter: Sendable {
         var targetResolver: TargetResolver?
         /// The local daemon's event sequence after a round trip (`after: "sync"`).
         var syncBarrier: (@Sendable () async throws -> UInt64)?
+        /// Holds a sensitive request from a socket caller until the person allows its program (ControlConsentGate).
+        var consentGate: ControlConsentGate?
     }
 
     /// Maps a validated target to the App's model id, or throws a typed
@@ -155,6 +157,14 @@ public final class ControlRouter: Sendable {
     }
 
     var syncBarrier: (@Sendable () async throws -> UInt64)? { state.withLock { $0.syncBarrier } }
+
+    /// Installs the gate that holds sensitive requests (``ControlSensitiveTier``) from socket callers. The control
+    /// service installs one before the socket accepts anything; the app replaces it with one that asks the person.
+    public func installConsentGate(_ gate: ControlConsentGate) {
+        state.withLock { $0.consentGate = gate }
+    }
+
+    public var consentGate: ControlConsentGate? { state.withLock { $0.consentGate } }
 
     /// Registered method names in registration order.
     public var methodNames: [String] { state.withLock { $0.order } }
@@ -253,7 +263,12 @@ public final class ControlRouter: Sendable {
     public func handle(_ request: ControlRequest, connection: ControlConnectionID = .inProcess) async -> Result<JSONValue, ControlError> {
         guard let method = method(named: request.method) else {
             if let error = state.withLock({ $0.unknownMethod })?(request.method) { return .failure(error) }
-            return .failure(Self.methodNotFound(request.method, appCLIPath: identity.appCLIPath))
+            return .failure(.methodNotFound(request.method, appCLIPath: identity.appCLIPath))
+        }
+        // A sensitive request waits here for the person's OK for its program, before its own deadline starts.
+        if connection != .inProcess, let gate = consentGate,
+           let refusal = await gate.refusal(for: request, connection: connection, catalog: snapshots.current.catalog) {
+            return .failure(refusal)
         }
         // The snapshot as of now: built first when a work-queue frame changed main-actor state since the last
         // publish (a lazy publish: frames with no reader build nothing).
@@ -288,25 +303,6 @@ public final class ControlRouter: Sendable {
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
-    }
-
-    /// `method_not_found`. An unknown method most often comes from an older
-    /// `cmux` (the classic app's CLI, or a cmux-next CLI from an older build)
-    /// that a shell found first on `PATH`: with a bundled CLI the message
-    /// says so and names it (also as `app_cli_path`), worded so that a typo
-    /// sent by this app's own CLI is not called old. The code stays the same.
-    static func methodNotFound(_ method: String, appCLIPath: String?) -> ControlError {
-        guard let cli = appCLIPath, !cli.isEmpty else {
-            return ControlError(code: "method_not_found",
-                                message: ControlStrings.format("control.error.unknownMethod", "Unknown method %@", method),
-                                data: ["method": .string(method)])
-        }
-        return ControlError(
-            code: "method_not_found",
-            message: ControlStrings.format("control.error.unknownMethodOlderCLI",
-                                           "Unknown method %1$@: this cmux CLI is older than this app. Use %2$@",
-                                           method, cli),
-            data: ["method": .string(method), "app_cli_path": .string(cli)])
     }
 
     static func run(_ method: ControlMethod, _ call: ControlCall, queue: MainActorWorkQueue) async throws -> JSONValue {

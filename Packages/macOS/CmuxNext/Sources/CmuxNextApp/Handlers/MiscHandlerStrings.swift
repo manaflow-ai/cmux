@@ -94,7 +94,7 @@ enum MiscHandlerStrings {
     static var checkpointNeedsFocus: String { String(localized: "handlers.misc.failed.checkpointNeedsFocus", defaultValue: "Checkpoint review requires focus. Use git.checkpoint.create for a headless capture.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var gitWriteNeedsFocus: String { String(localized: "handlers.misc.failed.gitWriteNeedsFocus", defaultValue: "Commit and push from the agent pane require focus. Use cmux git commit or cmux git push to run them headless.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static var noFile: String { String(localized: "handlers.misc.failed.noFile", defaultValue: "No file is focused.", table: "MiscHandlers", bundle: .module.inAppLanguage) }
-    static var agentChromiumPage: String { String(localized: "handlers.misc.failed.agentChromiumPage", defaultValue: "Automation cannot open Chromium's own pages (chrome://, chrome-extension://, devtools://).", table: "MiscHandlers", bundle: .module.inAppLanguage) }
+    static var agentChromiumPage: String { String(localized: "handlers.misc.failed.agentChromiumPage", defaultValue: "Automation cannot open Chromium's own pages (chrome://, chrome-extension://, devtools://) or local files (file://).", table: "MiscHandlers", bundle: .module.inAppLanguage) }
     static func unknownBrowserProfile(_ text: String) -> String {
         String(format: String(localized: "handlers.misc.failed.unknownBrowserProfile",
                               defaultValue: "%@ is not a browser profile. Use \"agent\" or the id of an existing profile.",

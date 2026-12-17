@@ -2072,6 +2072,11 @@ name = "swift:CmuxNextControl"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextControl/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextControlTests"]
 
+
+[[unit]]
+name = "swift:CmuxNextControlConsent"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextControlConsent/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextControlConsentTests"]
 [[unit]]
 name = "swift:CmuxNextCookieImport"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/**"]
@@ -2589,6 +2594,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCom
 name = "swift:CmuxNextControlTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextControlTests"]
+
+[[unit]]
+name = "swift:CmuxNextControlConsentTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextControlConsentTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextControlConsentTests"]
 
 [[unit]]
 name = "swift:CmuxNextDaemonTests"

@@ -233,9 +233,10 @@ const FORBIDDEN_SCHEMES: &[&str] = &[
     "chrome-untrusted",
 ];
 
-/// Chromium's own pages (WebUI, extensions, DevTools): an agent may not open
-/// them, run script in them or read them. The same rule as the app's
-/// `AgentURLPolicy` (CmuxNextBrowser/Core/AgentURLPolicy.swift); change both.
+/// Chromium's own pages (WebUI, extensions, DevTools) and local files: an
+/// agent may not open them, run script in them or read them. The same rule as
+/// the app's `AgentURLPolicy` (CmuxNextBrowser/Core/AgentURLPolicy.swift);
+/// change both.
 const BROWSER_PAGE_SCHEMES: &[&str] = &[
     "chrome",
     "chrome-extension",
@@ -246,6 +247,8 @@ const BROWSER_PAGE_SCHEMES: &[&str] = &[
     "view-source",
     // cmux's internal pages (cmux://history, cmux://bookmarks, ...).
     "cmux",
+    // The person's files.
+    "file",
 ];
 
 /// True when `text` names one of Chromium's own pages. Like Chromium, tabs
@@ -419,6 +422,10 @@ impl Policy {
     /// popup, fetch), or `None` when it may.
     pub fn navigation_refusal(&self, url: &str) -> Option<String> {
         if is_browser_page(url) {
+            // A local file is one of the pages agents never open, with its own reason.
+            if Url::parse(url.trim()).is_ok_and(|parsed| parsed.scheme() == "file") {
+                return Some("file: URLs are not available to agents".into());
+            }
             return Some(format!("{} is a browser page, not available to agents", url.trim()));
         }
         let parsed = match Url::parse(url) {

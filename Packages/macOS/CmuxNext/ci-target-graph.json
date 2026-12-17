@@ -366,6 +366,7 @@
         "CmuxNextComputerUse",
         "CmuxNextComputerUsePreview",
         "CmuxNextControl",
+        "CmuxNextControlConsent",
         "CmuxNextCookieImport",
         "CmuxNextCrashReporting",
         "CmuxNextDaemon",
@@ -870,6 +871,7 @@
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/",
         "Resources/Info.plist",
+        "schemas/agent-url-policy/vectors.json",
         "scripts/cmux-next/cef-manifest.json",
         "scripts/cmux-next/safe-storage-keys.json"
       ]
@@ -1153,6 +1155,29 @@
       "packages": [
         "CMUXAuthCore"
       ]
+    },
+    "CmuxNextControlConsent": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextControlConsent",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextDesign",
+        "CmuxNextDevices",
+        "CmuxNextWakeups"
+      ],
+      "packages": []
+    },
+    "CmuxNextControlConsentTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextControlConsentTests",
+      "targets": [
+        "CmuxNextControl",
+        "CmuxNextControlConsent",
+        "CmuxNextDesign"
+      ],
+      "packages": [],
+      "reads": []
     },
     "CmuxNextControlTests": {
       "kind": "test",
@@ -1872,6 +1897,8 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextKeysTests",
       "targets": [
+        "CmuxNextActions",
+        "CmuxNextControl",
         "CmuxNextKeys",
         "CmuxNextPages",
         "CmuxNextSettings"

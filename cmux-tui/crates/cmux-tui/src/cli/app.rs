@@ -33,6 +33,7 @@ pub(super) use run::{
     safe_to_resend,
 };
 
+pub(super) mod access;
 mod agent_open;
 mod batch;
 pub(super) mod call;
@@ -370,6 +371,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         }
         ("open", _) => parse_open(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
+        ("app", Some("access")) => access::parse(rest.get(1..).unwrap_or_default())?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("inner" | "cmuxception")) => AppCommand::Inner(inner::parse(
             rest.get(1..).unwrap_or_default(),
@@ -1663,8 +1665,7 @@ pub(super) fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
-/// Uid-checks the peer before writing: a shared-dir socket can't pose
-/// as the app.
+/// Uid-checks the peer before writing: a shared-dir socket can't pose as the app.
 pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
@@ -1993,8 +1994,7 @@ fn io_message(error: &std::io::Error) -> String {
     }
 }
 
-/// A dropped connection, which reconnecting may heal; others fail every
-/// time.
+/// A dropped connection, which reconnecting may heal; others fail every time.
 pub(super) fn is_dropped(message: &str) -> bool {
     message == crate::localization::catalog().app_control.closed
 }

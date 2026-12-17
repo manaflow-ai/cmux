@@ -2,9 +2,12 @@ public import Foundation
 
 /// Pages an agent-driven tab never loads, shows or scripts: Chromium's own
 /// WebUI, extension and DevTools pages (plans/cmux-next/passwords.md,
-/// section 2). `chrome://password-manager` can put a device-auth prompt in
-/// front of the person and then hand a saved password or a CSV export to its
-/// script; `chrome://extensions` and `chrome://settings` change the profile.
+/// section 2), and local files. `chrome://password-manager` can put a
+/// device-auth prompt in front of the person and then hand a saved password
+/// or a CSV export to its script; `chrome://extensions` and `chrome://settings`
+/// change the profile. A `file://` page would show a file of the person's to
+/// the agent's script with cmux's own access to it; the person opens local
+/// files themselves, and agents read files with their own access.
 /// One rule for every agent path: navigate, Back/Forward targets, reload and
 /// evaluate while one shows, and a commit that reaches one anyway.
 public nonisolated struct AgentURLPolicy {
@@ -17,6 +20,8 @@ public nonisolated struct AgentURLPolicy {
         "devtools", "chrome-devtools", "view-source",
         // cmux's internal pages (cmux://history, cmux://bookmarks, ...).
         "cmux",
+        // The person's files.
+        "file",
     ]
     /// Schemes whose inner URL names the origin.
     package static let wrapperSchemes: Set<String> = ["blob", "filesystem"]

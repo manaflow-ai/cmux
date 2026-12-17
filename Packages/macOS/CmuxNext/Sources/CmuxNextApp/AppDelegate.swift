@@ -463,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)
                 control.registerRemoteMethods(services)
-                control.service?.router.register([services.keyRequests.controlMethod]) // keys.request (Settings > Keys)
+                if let router = control.service?.router { router.register([services.keyRequests.controlMethod { [weak router] in ControlConsentGate.askerName(on: router, $0, claimed: $1) }]) } // keys.request (Settings > Keys), named by its real caller
                 control.registerUpdateMethods(services.updater, services: services)
                 control.registerInputMethods(services)
                 control.registerSettingsDebugMethods(services)

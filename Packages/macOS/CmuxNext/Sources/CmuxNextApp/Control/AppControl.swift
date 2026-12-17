@@ -5,6 +5,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
 public import CmuxNextControl
+import CmuxNextControlConsent
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
@@ -89,7 +90,7 @@ final class AppControl {
                                           logsRuns: ControlService.isDebugBuild)
         actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }
-        registerSyncBarrier(service.router, daemon: services.daemon)
+        registerSyncBarrier(service.router, daemon: services.daemon); SocketConsentPrompt.install(on: service, login: services.loginKeychain, anchor: { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }, isPersonEvent: { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) })
         service.router.register(HistoryControl.methods(services: services))
         service.router.register(TabSearchControl.methods())
         service.router.register(PaletteScopeControl.methods(services: services, router: service.router))
@@ -112,8 +113,7 @@ final class AppControl {
         service.router.register(services.externalOpen.chatAttach.controlMethods { [weak services] in services?.windows.active?.focusedPane?.shownChat })
         // `chat.capture.toChat`: Capture Screenshot to Chat's path through the system's pick; a region is refused as person-only.
         service.router.register([services.externalOpen.captureToChat.controlMethod()])
-        service.router.register(PermissionsControl.methods(services: services))
-        service.router.register(ControlMethod.notifications(services: services))
+        service.router.register(PermissionsControl.methods(services: services, router: service.router) + ControlMethod.notifications(services: services))
         service.router.register(SessionTransferControl.methods(services: services))
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)

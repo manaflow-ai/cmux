@@ -55,11 +55,16 @@ struct ControlAuthorizer: Sendable {
         case .off:
             return false
         case .automation:
-            return peer.uid == getuid()
+            // Any program of this user, but not a helper an any-content pane started, nor what it starts: a helper is
+            // another app shown in cmux, not a program the person runs (PROTOCOL.md, "Isolation and safety").
+            guard peer.uid == getuid() else { return false }
+            guard let pid = peer.pid else { return true }
+            return !ControlPeerAncestry.system.descends(pid, fromAny: configuration.untrustedProcesses())
         case .cmuxOnly:
             guard peer.uid == getuid(), let pid = peer.pid else { return false }
             return ControlPeerAncestry.system.isInside(pid, ancestor: configuration.trustedAncestor,
-                                                       executables: configuration.trustedExecutables)
+                                                       executables: configuration.trustedExecutables,
+                                                       untrusted: configuration.untrustedProcesses())
         }
     }
 

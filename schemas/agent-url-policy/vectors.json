@@ -1,5 +1,5 @@
 {
-  "description": "Shared test vectors for the agent URL rule: Swift AgentURLPolicy (CmuxNextBrowserCore/Core/AgentURLPolicy.swift, AgentURLPolicyVectorTests), C++ AgentRefusesURL (CEFShim/src/agent_url_policy.h, scripts/cmux-next/test-agent-url-policy-cpp.sh) and Rust cmux-browser-host policy::is_browser_page all read this file. Change all three implementations together. Reserved cmux page hosts (cmux-page://cmux, cmux-page://cmux.<id> and every single-label host such as cmux-page://shell) and the internal cmux:// scheme are refused too.",
+  "description": "Shared test vectors for the agent URL rule: Swift AgentURLPolicy (CmuxNextBrowserCore/Core/AgentURLPolicy.swift, AgentURLPolicyVectorTests), C++ AgentRefusesURL (CEFShim/src/agent_url_policy.h, scripts/cmux-next/test-agent-url-policy-cpp.sh) and Rust cmux-browser-host policy::is_browser_page and cmux-browser-rules agent_url::refuses all read this file. Change all four implementations together. Reserved cmux page hosts (cmux-page://cmux, cmux-page://cmux.<id> and every single-label host such as cmux-page://shell), the internal cmux:// scheme and local files (file://) are refused too.",
   "cases": [
     {
       "url": "chrome://password-manager/passwords",
@@ -247,6 +247,34 @@
     },
     {
       "url": "cmux-page://com.example.app./",
+      "refused": false
+    },
+    {
+      "url": "file:///etc/hosts",
+      "refused": true
+    },
+    {
+      "url": "FILE:///Users/me/report.html",
+      "refused": true
+    },
+    {
+      "url": " file://localhost/tmp/a.html",
+      "refused": true
+    },
+    {
+      "url": "blob:file:///tmp/a",
+      "refused": true
+    },
+    {
+      "url": "filesystem:file:///tmp/a",
+      "refused": true
+    },
+    {
+      "url": "files://x/",
+      "refused": false
+    },
+    {
+      "url": "https://example.com/file:///etc/hosts",
       "refused": false
     }
   ]

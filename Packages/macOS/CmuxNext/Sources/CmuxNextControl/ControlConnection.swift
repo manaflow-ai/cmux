@@ -23,6 +23,9 @@ final class ControlConnection: @unchecked Sendable {
     }
 
     let id: ControlConnectionID
+    /// The peer's audit token, read when the connection was accepted: it names that one process, so a check of the
+    /// caller's code made later cannot be fooled by a pid handed out again (``ControlSocketServer/realCaller(_:)``).
+    let peerAuditToken: audit_token_t?
     private let descriptor: Int32
     private let limits: Limits
     private let queue: DispatchQueue
@@ -55,6 +58,7 @@ final class ControlConnection: @unchecked Sendable {
     init(id: ControlConnectionID, descriptor: Int32, limits: Limits) {
         self.id = id
         self.descriptor = descriptor
+        self.peerAuditToken = SessionConsentPeer(connection: descriptor)?.auditToken
         self.limits = limits
         self.queue = DispatchQueue(label: "com.cmuxterm.next.control.\(id)")
     }
