@@ -134,7 +134,7 @@ runs:
             if grep -qE '^[[:space:]]*[!/]?[*]|^[[:space:]]*!' <<<"$MC_SPARSE"; then
               # Patterns (a `/*` or a `!/dir/` line), as actions/checkout with sparse-checkout-cone-mode: false
               # (.github/checkout-lean.json). Cone mode reads `/*` as a directory named `*` and the tree comes
-              # out with no scripts/ (nightly-next train, run 48034302120: nightly_next_train_drive.py missing).
+              # out with no scripts/ (the nightly publisher only needs its declared tooling).
               sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
                 | git -C "$stage" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
             else

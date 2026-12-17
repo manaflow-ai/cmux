@@ -455,14 +455,12 @@ def main(argv: list[str]) -> int:
         print(sync_issue(gh, stage, issue_body(stage, newest, now, published_sha, args.max_lag_hours, args.run_url), args.max_lag_hours, args.run_url))
         # Explicit coalescing/starvation guards. A running build is never
         # cancelled; each guard reads the branch tip when it dispatches. The
-        # tick's request job performs the shared cmux-next/tui-tree check and
-        # skips a stale or not-yet-ready candidate before promoting it.
+        # the publisher reads the source tip and promotes the requested commit directly.
         print("next starvation: " + starvation_dispatch(
             gh, now, feed=newest, published_sha=published_sha,
-            branch="feat-cmux-next", workflow="nightly-next-tick.yml", ref="main",
-            inputs={"sha": gh.ref_sha("feat-cmux-next")},
-            active_workflows=[("nightly-next-tick.yml", "main"), ("nightly-next-train.yml", "feat-cmux-next"),
-                              ("nightly.yml", "nightly-next"), ("nightly.yml", "main")]))
+            branch="feat-cmux-next", workflow="nightly.yml", ref="main",
+            inputs={"promote_nightly_next_sha": gh.ref_sha("feat-cmux-next")},
+            active_workflows=[("nightly.yml", "main"), ("nightly.yml", "nightly-next")]))
         classic_sha = published_commit_for_release(gh, "nightly")
         print("classic starvation: " + starvation_dispatch(
             gh, now, feed=classic_newest, published_sha=classic_sha,

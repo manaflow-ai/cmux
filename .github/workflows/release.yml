@@ -74,8 +74,8 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
   generate-ios-screenshots:
-    needs: pick-sign-runner
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.pick-sign-runner.outputs.tag_route == 'build' }}
+    needs: resolve-release-metadata
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.resolve-release-metadata.outputs.tag_route == 'build' }}
     name: Generate iOS App Store screenshots
     # Runs alongside the macOS build so every stable tag still ships screenshot
     # artifacts captured at the exact release ref. It is deliberately not a
@@ -101,8 +101,8 @@ jobs:
       upload: false
 
   resolve-release-ghostty-cli-helper:
-    needs: pick-sign-runner
-    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    needs: resolve-release-metadata
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.resolve-release-metadata.outputs.tag_route == 'build') }}
     permissions:
       contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -116,10 +116,10 @@ jobs:
     steps:
       - name: Fetch only the candidate's Ghostty resolver
         id: resolver
-        if: needs.pick-sign-runner.outputs.ghostty_inputs != '' && needs.pick-sign-runner.outputs.ghostty_resolver != ''
+        if: needs.resolve-release-metadata.outputs.ghostty_inputs != '' && needs.resolve-release-metadata.outputs.ghostty_resolver != ''
         continue-on-error: true
         env:
-          EXPECTED_BLOB: ${{ needs.pick-sign-runner.outputs.ghostty_resolver }}
+          EXPECTED_BLOB: ${{ needs.resolve-release-metadata.outputs.ghostty_resolver }}
         run: |
           resolver="$(mktemp "$RUNNER_TEMP/ghostty-resolver.XXXXXXXX")"
           curl -fsSL --max-time 15 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/cmux-next/release_ghostty_r2.py" -o "$resolver"
@@ -145,7 +145,7 @@ jobs:
         timeout-minutes: 2
         env:
           RESOLVER: ${{ steps.resolver.outputs.path }}
-          INPUT_MANIFEST: ${{ needs.pick-sign-runner.outputs.ghostty_inputs }}
+          INPUT_MANIFEST: ${{ needs.resolve-release-metadata.outputs.ghostty_inputs }}
         run: |
           if [[ -n "$RESOLVER" ]]; then
             python3 -IB "$RESOLVER" probe --sha "$GITHUB_SHA" --input-manifest "$INPUT_MANIFEST"
@@ -154,8 +154,8 @@ jobs:
           fi
 
   build-ghostty-cli-helper:
-    needs: [pick-sign-runner, resolve-release-ghostty-cli-helper]
-    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
+    needs: [resolve-release-metadata, resolve-release-ghostty-cli-helper]
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.resolve-release-metadata.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
     # The pinned Ghostty uses Zig 0.16.0, which links both slices on macOS 26 / Xcode 27.2.
     # Only runs on an R2 miss; use the picker's live macOS 26 runner instead of waiting on a
     # small macOS 15 pool. With no pick, the Blacksmith fallback (MACOS_RUNNER_26 /
@@ -164,7 +164,7 @@ jobs:
     # label like this file's other picker-routed jobs.
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || vars.CI_BLACKSMITH_MACOS == 'on' && (vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -279,8 +279,8 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
-    needs: [pick-sign-runner, resolve-variants]
-    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    needs: [resolve-release-metadata, resolve-variants]
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.resolve-release-metadata.outputs.tag_route == 'build') }}
     environment:
       name: ci-routing-agent
       deployment: false
@@ -342,14 +342,9 @@ jobs:
           PREPARE_TAG: ${{ inputs.prepare_tag }}
         run: python3 -IB scripts/cmux-next/release_tui_slice_preflight.py
 
-  # Leo, 2026-10-28: the release signing jobs may run on our own Macs ("we can just read the code").
-  # Picks build-sign-notarize's runner (scripts/ci/signing_runner.py): a drained owned Mac on attempt 1 while
-  # vars.CI_SIGN_OWNED is 1, held whole for the job (its claim step), else the Blacksmith macOS label
-  # whose queue moves, and the other size for a re-run. The routing App key stays in this Linux job's
-  # routing environment and is minted only on the refs the release environment allows (main, rc/**, v* tags), so
-  # no other branch's picker code ever holds it; actions: read is the queue janitor's pool snapshot. A failed pick reads as
-  # success, and build-sign-notarize then falls back to Blacksmith 6 vCPU.
-  pick-sign-runner:
+  # Resolve release metadata on Linux. Runner selection is direct in each signing job, so release metadata
+  # never waits on live runner state or a picker job.
+  resolve-release-metadata:
     if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     # This job mints the routing App token. Use the owned deployment pool
     # first and the existing owned Linux pool on reruns. Neither takes vendor overflow.
@@ -358,9 +353,8 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    # A failed tag decision must stop the run. The actual runner pick remains optional.
+    # A failed tag decision must stop the run.
     continue-on-error: ${{ github.event_name != 'push' }}
-    # Checkout, then the token mints 1 + 1 and the pick 3.
     timeout-minutes: 8
     env:
       GH_HTTP_DEADLINE_S: "420"
@@ -375,9 +369,6 @@ jobs:
       prepared_variants: ${{ steps.tag-route.outputs.prepared_variants }}
       missing_variants: ${{ steps.tag-route.outputs.missing_variants }}
       prepared_plan: ${{ steps.tag-route.outputs.prepared_plan }}
-      owned: ${{ steps.pick.outputs.owned }}
-      runner: ${{ steps.pick.outputs.runner }}
-      alternate: ${{ steps.pick.outputs.alternate }}
     steps:
       - name: Checkout the picker
         if: github.repository_owner == 'manaflow-ai'
@@ -417,51 +408,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB .github/scripts/public_release_tag.py --reuse-bridge
 
-      - name: Mint the owned-pool routing token
-        id: route-token
-        if: steps.tag-route.outputs.route != 'prepared' && github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-
-      - name: Mint the routing token without the org permission
-        id: route-token-repo
-        if: steps.route-token.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.repository_owner == 'manaflow-ai' && steps.tag-route.outputs.route != 'prepared'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      - name: Pick the signing runner
-        id: pick
-        if: github.repository_owner == 'manaflow-ai' && steps.tag-route.outputs.route != 'prepared'
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ENABLED: ${{ vars.CI_SIGN_OWNED }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
-          OWNED_LABELS: ${{ vars.CI_SIDE_LANE_RUNNER }}
-          SNAPSHOT_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
-        run: python3 scripts/ci/signing_runner.py
-
   resolve-variants:
-    needs: pick-sign-runner
-    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    needs: resolve-release-metadata
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.resolve-release-metadata.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
@@ -485,8 +434,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VARIANTS: ${{ inputs.variants }}
-          REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
-          MISSING_VARIANTS: ${{ needs.pick-sign-runner.outputs.missing_variants }}
+          REUSE_MODE: ${{ needs.resolve-release-metadata.outputs.reuse_mode }}
+          MISSING_VARIANTS: ${{ needs.resolve-release-metadata.outputs.missing_variants }}
         run: python3 -IB .github/scripts/public_release_state_machine.py resolve-variants
 
   # Compile-once fast path for multi-variant releases (all / split / multi-variant partial):
@@ -500,15 +449,15 @@ jobs:
       attestations: write
       id-token: write
     environment: release
-    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants]
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, resolve-release-metadata, resolve-variants]
     if: >-
       ${{ !cancelled() &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) &&
-      (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') &&
+      (github.event_name != 'push' || needs.resolve-release-metadata.outputs.tag_route == 'build') &&
       needs.resolve-release-ghostty-cli-helper.result == 'success' &&
       (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') &&
       needs.resolve-release-cmux-tui-client.result == 'success' &&
-      needs.pick-sign-runner.result == 'success' &&
+      needs.resolve-release-metadata.result == 'success' &&
       needs.resolve-variants.result == 'success' &&
       needs.resolve-variants.outputs.compile_once == 'true' &&
       inputs.resume_from != 'sign' &&
@@ -519,7 +468,7 @@ jobs:
       PREPARE_DRAFT: ${{ inputs.prepare_draft_id }}
       RELEASE_VARIANT: universal
       NIGHTLY_COMPILE_ARCHS: arm64 x86_64
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 60
     outputs:
       ready: ${{ (steps.presign-probe.outputs.hit == 'true' || steps.presign-save.outputs.saved == 'true') && 'true' || 'false' }}
@@ -1119,8 +1068,8 @@ jobs:
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: main, tags v*).
     environment: release
-    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-universal]
-    if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.pick-sign-runner.result == 'success' && needs.resolve-variants.result == 'success' && (needs.build-universal.result == 'success' || needs.build-universal.result == 'skipped') }}
+    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, resolve-release-metadata, resolve-variants, build-universal]
+    if: ${{ !cancelled() && needs.resolve-release-ghostty-cli-helper.result == 'success' && (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') && needs.resolve-release-cmux-tui-client.result == 'success' && needs.resolve-release-metadata.result == 'success' && needs.resolve-variants.result == 'success' && (needs.build-universal.result == 'success' || needs.build-universal.result == 'skipped') }}
     strategy: &build-sign-notarize-strategy
       fail-fast: false
       matrix:
@@ -1136,7 +1085,7 @@ jobs:
     # Ghostty CLI helper built above at the release SHA.
     # Import the Apple Developer ID intermediate chain into the build keychain
     # below so signing does not depend on mutable runner login-keychain state.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     # Notarization wait times vary on Apple's side; the app and the final DMG
     # serialize. v0.64.22 took 40 minutes with the legacy app's extra helper
     # builds and notarizations. Keep at least 25 percent above the measured
@@ -1236,8 +1185,8 @@ jobs:
       - name: Guard immutable release assets
         id: guard_release_assets
         env:
-          REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
-          PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
+          REUSE_MODE: ${{ needs.resolve-release-metadata.outputs.reuse_mode }}
+          PREPARED_PLAN: ${{ needs.resolve-release-metadata.outputs.prepared_plan }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.release-app-token.outputs.token || github.token }}
@@ -2791,28 +2740,13 @@ jobs:
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
-  build-sign-notarize-blacksmith:
-    permissions: *build-sign-notarize-permissions
-    environment: release
-    needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants, build-universal, build-sign-notarize]
-    strategy: *build-sign-notarize-strategy
-    env: *build-sign-notarize-env
-    # The same run signs on Blacksmith when the owned Mac took build-sign-notarize but its claim gate never passed
-    # (glaeda refused the job).
-    if: "!cancelled() && github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned != '' && needs.build-sign-notarize.result != 'skipped' && needs.build-sign-notarize.result != 'cancelled' && needs.build-sign-notarize.outputs.claim != 'owned'"
-    # Blacksmith only: this run's sign when the owned Mac refused the job (its claim gate).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
-    timeout-minutes: 100
-    outputs: *build-sign-notarize-outputs
-    steps: *build-sign-notarize-steps
-
   publish-release:
     permissions:
       actions: read
       contents: write
     environment: release
-    needs: [pick-sign-runner, resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
-    if: "!cancelled() && needs.pick-sign-runner.outputs.tag_route == 'build' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
+    needs: [resolve-release-metadata, resolve-variants, build-sign-notarize]
+    if: "!cancelled() && needs.resolve-release-metadata.outputs.tag_route == 'build' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.build-sign-notarize.result == 'success'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 30
     env:
@@ -2861,11 +2795,11 @@ jobs:
           path: release-stage
 
       - name: Restore verified prepared variant bundles
-        if: needs.pick-sign-runner.outputs.reuse_mode == 'partial'
+        if: needs.resolve-release-metadata.outputs.reuse_mode == 'partial'
         env:
           GH_APP_TOKEN: ${{ steps.publish-app-token.outputs.token }}
           GH_TOKEN: ${{ github.token }}
-          PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
+          PREPARED_PLAN: ${{ needs.resolve-release-metadata.outputs.prepared_plan }}
         run: python3 -IB .github/scripts/public_release_tag.py --restore-plan "$PREPARED_PLAN" --dest release-stage
 
       - name: Compose stable Sparkle appcasts
