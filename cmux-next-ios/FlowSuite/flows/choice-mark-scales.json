@@ -1,0 +1,12 @@
+{
+  "id": "choice-mark-scales",
+  "title": "At the largest accessibility text size a question option's choice mark grows with its text (to 32 pt), in the chat's card and the Feed's",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileLiveTests/ChoiceMarkSizeTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ChoiceMarkSize.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CardViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+  ]
+}
