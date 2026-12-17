@@ -138,7 +138,7 @@ public struct PushActions: Sendable {
         let plan = plan(for: payload).filter { !(replyField && $0.action == .reply && payload.kind != .chief) }
         return plan.map { button in
             // Without the composer the system field is the way to reply: say to whom.
-            let title = button.action == .reply ? payload.agent.map { String(localized: "Reply to \($0)") } ?? button.title : button.title
+            let title = button.action == .reply ? payload.agent.map(PushText.reply(to:)) ?? button.title : button.title
             return action(button.action, title: title)
         }
     }
@@ -151,7 +151,7 @@ public struct PushActions: Sendable {
                 identifier: category.rawValue,
                 actions: staticActions(category),
                 intentIdentifiers: [],
-                hiddenPreviewsBodyPlaceholder: String(localized: "Notification from your Mac"),
+                hiddenPreviewsBodyPlaceholder: PushText.hiddenPreviewsBody,
                 options: []
             )
         })
@@ -204,13 +204,13 @@ public struct PushActions: Sendable {
 
     func title(_ action: PushAction) -> String {
         switch action {
-        case .option(let index): String(localized: "Option \(index + 1)")
-        case .answer: String(localized: "Answer…")
-        case .allowOnce: String(localized: "Allow once")
-        case .allowAlways: String(localized: "Always allow")
-        case .deny: String(localized: "Deny")
-        case .reply, .terminalReply: String(localized: "Reply")
-        case .retry: String(localized: "Retry")
+        case .option(let index): PushText.option(index + 1)
+        case .answer: PushText.answer
+        case .allowOnce: PushText.allowOnce
+        case .allowAlways: PushText.allowAlways
+        case .deny: PushText.deny
+        case .reply, .terminalReply: PushText.reply
+        case .retry: PushText.retry
         }
     }
 
@@ -228,7 +228,7 @@ public struct PushActions: Sendable {
         case .reply, .terminalReply:
             return UNTextInputNotificationAction(
                 identifier: action.identifier, title: title, options: requireFaceID ? [.authenticationRequired, .foreground] : [.authenticationRequired],
-                textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Reply")
+                textInputButtonTitle: PushText.send, textInputPlaceholder: PushText.reply
             )
         }
     }

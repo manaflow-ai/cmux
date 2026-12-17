@@ -255,7 +255,7 @@ public struct PushPayload: Codable, Sendable, Equatable {
     }
 
     /// What the banner names the Mac: its name, else "your Mac".
-    public var macDisplayName: String { macName ?? String(localized: "your Mac") }
+    public var macDisplayName: String { macName ?? PushText.yourMac }
 
     /// The words a person reads for the place: the workspace title, else the folder.
     public var placeName: String? { workspace ?? place }

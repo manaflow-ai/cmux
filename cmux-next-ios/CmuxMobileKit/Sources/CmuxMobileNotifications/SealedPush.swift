@@ -89,22 +89,22 @@ public struct PushBanner: Equatable, Sendable {
 
     /// The generic banner of a sealed push before it opens (and when it can't).
     public static func generic(macName: String?) -> PushBanner {
-        PushBanner(title: "cmux", body: String(localized: "New notification from \(macName ?? String(localized: "your Mac"))"))
+        PushBanner(title: "cmux", body: PushText.newNotification(from: macName ?? PushText.yourMac))
     }
 
     static func fixedTitle(_ kind: PushKind, agent: String) -> String {
         switch kind {
-        case .question: String(localized: "\(agent) has a question")
-        case .permission: String(localized: "\(agent) needs permission")
-        case .completed: String(localized: "\(agent) finished")
-        case .failed: String(localized: "\(agent) stopped with an error")
-        case .chief: String(localized: "Chief replied")
-        case .terminal: String(localized: "Terminal")
+        case .question: PushText.hasQuestion(agent)
+        case .permission: PushText.needsPermission(agent)
+        case .completed: PushText.finished(agent)
+        case .failed: PushText.stoppedWithError(agent)
+        case .chief: PushText.chiefReplied
+        case .terminal: PushText.terminal
         }
     }
 
     public init(payload p: PushPayload) {
-        let agent = p.agent ?? String(localized: "Your agent")
+        let agent = p.agent ?? PushText.yourAgent
         let mac = p.macDisplayName
         let place = p.placeName
         let rich = p.title != nil || p.body != nil || !p.tail.isEmpty || !p.questions.isEmpty
@@ -121,27 +121,27 @@ public struct PushBanner: Equatable, Sendable {
         let body: String
         switch p.kind {
         case .question:
-            title = String(localized: "\(agent) asks")
+            title = PushText.asks(agent)
             body = p.questions.first.map(\.question).flatMap { $0.isEmpty ? nil : $0 } ?? p.title ?? ""
         case .permission:
             // As the Mac's approval prompt (`ApprovalBanner`): the Mac is in the title, the request below.
             title = ApprovalBanner.title(agent: agent, mac: mac)
             body = ApprovalBanner.detail(p) ?? ""
         case .completed:
-            title = String(localized: "\(agent) finished")
+            title = PushText.finished(agent)
             body = last ?? p.body ?? ""
         case .failed:
-            title = String(localized: "\(agent) stopped with an error")
+            title = PushText.stoppedWithError(agent)
             body = p.body ?? last ?? ""
         case .chief:
             // Chief's reply reads as a message, as the app shows it: "Chief", its
             // text without Markdown syntax, no session or Mac line (duplicate
             // Chief notifications, 2026-10-30).
-            self.init(title: String(localized: "Chief"), body: PushPlainText(markdown: p.body ?? last ?? "").text)
+            self.init(title: PushText.chief, body: PushPlainText(markdown: p.body ?? last ?? "").text)
             return
         case .terminal:
             // A program chooses its own title: it never stands where an agent's banner would (review L6).
-            title = place.map { String(localized: "Terminal · \($0)") } ?? String(localized: "Terminal")
+            title = place.map(PushText.terminal(in:)) ?? PushText.terminal
             body = [p.title, p.body].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ": ")
         }
         let subtitle = p.kind == .permission ? place : place.map { "\($0) · \(mac)" } ?? mac

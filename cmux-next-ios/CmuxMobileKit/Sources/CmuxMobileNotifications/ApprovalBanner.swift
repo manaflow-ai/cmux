@@ -30,11 +30,11 @@ public struct ApprovalBanner: Equatable, Sendable {
     /// The prompt for `payload`; nil for anything but a permission request.
     public init?(payload p: PushPayload) {
         guard p.kind == .permission else { return nil }
-        let agent = p.agent ?? String(localized: "Your agent")
+        let agent = p.agent ?? PushText.yourAgent
         title = Self.title(agent: agent, mac: p.macDisplayName)
-        scope = p.placeName.flatMap { $0.isEmpty ? nil : $0 }.map { String(localized: "Asks to run this in \($0).") }
-            ?? String(localized: "Asks to run this.")
-        detailLabel = String(localized: "Request")
+        scope = p.placeName.flatMap { $0.isEmpty ? nil : $0 }.map(PushText.asksToRun(in:))
+            ?? PushText.asksToRun
+        detailLabel = PushText.request
         detail = Self.detail(p)
         // One row per option id, in the Mac's order.
         var seen = Set<String>()
@@ -55,6 +55,6 @@ public struct ApprovalBanner: Equatable, Sendable {
 
     /// The banner title, shared with `PushBanner` and the Worker's `alert`.
     static func title(agent: String, mac: String) -> String {
-        String(localized: "\(agent) wants to act on \(mac)")
+        PushText.wantsToAct(agent, on: mac)
     }
 }
