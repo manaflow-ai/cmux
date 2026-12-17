@@ -15,6 +15,8 @@ extension RemoteLayerPaneSession {
         case .blocked(let block): "blocked: " + block.code
         }
         let previewing = preview != nil
+        // Whether the build in Preview is sealed (null: none is): one that is not is asked about at each start once used.
+        let previewSealed: Any = previewing ? !view.status.shownPreviewNotSealed as Any : NSNull() as Any
         let state: [String: Any] = ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
                 "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "last_error": lastError ?? "",
                 "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
@@ -25,15 +27,16 @@ extension RemoteLayerPaneSession {
                 "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps,
                 "frame_waits": view.frameNudge.waits, "frame_waits_in_live_resize": view.frameNudge.waitsInLiveResize,
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
-                "preview": previewing]
+                "preview": previewing, "preview_sealed": previewSealed]
         return state.merging(resizing.report) { mine, _ in mine }.merging(access.report) { mine, _ in mine }
     }
 
-    /// Shows `build` in Preview, or ends Preview (nil).
-    func setPreview(_ build: RemoteLayerHelperSigner?) {
+    /// Shows `build` in Preview, or ends Preview (nil). `notSealed`: the build's code is not sealed, which the strip
+    /// says beside Use This Build.
+    func setPreview(_ build: RemoteLayerHelperSigner?, notSealed: Bool = false) {
         preview = build
         if build != nil { previewShownAt = ProcessInfo.processInfo.systemUptime }
-        view.showPreview(build != nil)
+        view.showPreview(build != nil, notSealed: build != nil && notSealed)
     }
 
     /// The person's Use This Build: from now on the build gets their input, and what they let the helper use of cmux.

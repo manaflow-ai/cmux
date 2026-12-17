@@ -50,7 +50,7 @@ public final class RemoteLayerPaneView: NSView {
     var pinsPictureTop = true {
         didSet { placePicture() }
     }
-    private let status = RemoteLayerStatusView()
+    let status = RemoteLayerStatusView()
     /// The geometry the helper was last sent, and the newest one the view had (newer while the pacer holds one).
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var seenGeometry: RemoteLayerMessage.Geometry?
@@ -191,8 +191,8 @@ public final class RemoteLayerPaneView: NSView {
     }
 
     /// The Preview strip over a build the person has not chosen to use, or none.
-    func showPreview(_ shown: Bool) {
-        status.showPreview(shown)
+    func showPreview(_ shown: Bool, notSealed: Bool = false) {
+        status.showPreview(shown, notSealed: notSealed)
     }
 
     // MARK: Geometry, look and window state

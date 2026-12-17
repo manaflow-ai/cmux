@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextDaemonService
+import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
 import CmuxNextTabs
@@ -37,7 +38,7 @@ final class RemoteLayerPageService: InternalPageProvider {
     var page: InternalPageID { .remoteLayer }
     var title: String { panes.defaultTitle }
     var symbol: String { "square.on.square.dashed" }
-
+    var icon: IconName? { .appGeneric } // A helper with no icon of its own: the pack's app icon in the tab's ink, as an app's page shows (the dashed symbol's thin strokes were faint on a light strip).
     func makeView(for key: String, in window: WindowController?) -> NSView { panes.session(for: key).view }
     func title(for key: String) -> String { panes.title(for: key) }
     func route(for key: String) -> String? { panes.route(for: key) }
@@ -51,32 +52,31 @@ final class RemoteLayerPageService: InternalPageProvider {
         let wrapped = TabImage(image); tabImages[key] = wrapped; return wrapped
     }
 
-    /// The pane `remoteLayer.open`'s `pane` names where a window shows it, by its id or its resource id. One of a workspace
-    /// no window shows (`workspace create` makes one in the background) has none: the one daemon that holds it has its model.
-    private func shown(_ key: String, _ services: AppServices) -> PaneController? {
+    /// The pane `remoteLayer.open`'s `pane` names (its id or its resource id), where a window shows it now. One of a workspace no window shows
+    /// (`workspace create` makes one in the background) has none: the one daemon that holds it has its model (``DaemonService/uniquePane(_:)``).
+    private func mounted(_ key: String, _ services: AppServices) -> PaneController? {
         services.windows.controllers.lazy.compactMap { $0.content?.paneController(key: key) }.first
-            ?? services.machines.daemons.uniquePane(key).flatMap { services.paneController(for: $0.pane) }
     }
 
     /// `remoteLayer.open`'s refusal of a `pane` no workspace has, read before the person is asked; nil when it has a place.
     func target(_ params: [String: Any], services: AppServices) -> [String: Any]? {
-        guard let key = params["pane"] as? String, shown(key, services) == nil, services.machines.daemons.uniquePane(key) == nil else { return nil }
+        guard let key = params["pane"] as? String, mounted(key, services) == nil, services.machines.daemons.uniquePane(key) == nil else { return nil }
         return RemoteLayerControlMethods.noPane(key)
     }
 
     /// `remoteLayer.open`, its helper admitted: the tab after the pane's selected tab (a store tab where its daemon holds them); no pane named: the focused one, or beside its dock (``WorkspaceContentController/pageTabPane``).
-    /// A pane no window shows gets the tab unselected, nothing focused or raised (as ``MacScreenPageService/open(_:parkedIn:byPerson:)``).
+    /// A pane no window shows gets the tab unselected, nothing focused or raised (as ``MacScreenPageService/open(_:parkedIn:byPerson:)``): the reply says `parked`, so a `focus` it asked for is not dropped unsaid.
     func open(_ params: [String: Any], source: RemoteLayerHelperSource?, services: AppServices) -> [String: Any] {
-        let named = params["pane"] as? String
-        let key = LocalPageTab.makeKey(.remoteLayer)
-        let place = if let named { shown(named, services) } else { services.windows.active?.content?.pageTabPane ?? services.windows.controllers.first?.content?.pageTabPane }
-        guard let pane = place else {
-            guard let named, let (daemon, model) = services.machines.daemons.uniquePane(named) else { return RemoteLayerControlMethods.noPane(named) }
+        let named = params["pane"] as? String, key = LocalPageTab.makeKey(.remoteLayer)
+        // One lookup of the daemons' models: the pane a window shows needs none, and the model found serves both its controller and the parked open.
+        let shown = named.flatMap { mounted($0, services) }, held = shown == nil ? named.flatMap { services.machines.daemons.uniquePane($0) } : nil
+        guard let pane = named == nil ? services.windows.active?.content?.pageTabPane ?? services.windows.controllers.first?.content?.pageTabPane : shown ?? held.flatMap({ services.paneController(for: $0.pane) }) else {
+            guard let (daemon, model) = held else { return RemoteLayerControlMethods.noPane(named) }
             panes.prepare(key, source: source)
             if let window = services.windows.active ?? services.windows.controllersActingFirst.first,
-               services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: window, focus: false, key: key) != nil { return ["tab": key] }
+               services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: window, focus: false, key: key) != nil { return RemoteLayerControlMethods.parked(key) }
             services.pages.open(.remoteLayer, in: model.id, of: daemon.store, key: key)
-            return ["tab": key]
+            return RemoteLayerControlMethods.parked(key)
         }
         let focus = (params["focus"] as? Bool) == true
         panes.prepare(key, source: source)

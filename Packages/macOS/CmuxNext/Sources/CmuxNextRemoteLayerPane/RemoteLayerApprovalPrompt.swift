@@ -12,8 +12,10 @@ import os
 /// no click another process posts, none begun right after the card showed), and the card is left out of every capture
 /// and screen share, so no agent sees the button it would aim at. Not Now takes any press. One question shows at a time,
 /// in the order asked; questions about the same code wait on one card. A program asking again about code the person
-/// declined within ``declineMemory`` is answered no without a card, so asking cannot wear the person down. A question no
-/// one answers ends after ``lifetime``.
+/// declined within ``declineMemory`` is answered no without a card, so asking cannot wear the person down; a command the
+/// person types at a cmux terminal's prompt is asked about once more (``remembersDecline(_:)``). A question no
+/// one answers ends after ``lifetime``, and one whose asker went away (its tab closed, its request ended) leaves with it
+/// (``withdraw(owner:)``): no card outlives what asked for it.
 @MainActor
 public final class RemoteLayerApprovalPrompt {
     /// The window the card shows in (the app's active main window).
@@ -26,15 +28,25 @@ public final class RemoteLayerApprovalPrompt {
     /// How long a decline answers a program's repeat of the same question.
     var declineMemory: Duration = .seconds(120)
 
+    /// One asker waiting on a card: `owner` is the tab that asked (a pane's Add or Show Once), nil for a request.
+    private struct Waiter {
+        let id: Int
+        let owner: String?
+        let answer: CheckedContinuation<RemoteLayerApprovalAnswer, Never>
+    }
+
     private struct Pending {
         let id: Int
         let request: RemoteLayerApprovalRequest
-        var waiters: [CheckedContinuation<RemoteLayerApprovalAnswer, Never>]
+        var waiters: [Waiter]
     }
 
     private var queue: [Pending] = []
     private var nextID = 0
+    /// When the person last declined each code (by its build): on any card, and on a card a command at a cmux
+    /// terminal's prompt raised.
     private var declined: [String: ContinuousClock.Instant] = [:]
+    private var declinedAtPrompt: [String: ContinuousClock.Instant] = [:]
     private var panel: CmuxFloatingDialogPanel?
     private let click = CmuxDialogPersonClick(activationDelay: { NSEvent.doubleClickInterval })
     private let expiry = DemandTimer(owner: "remote-layer.approval-expiry")
@@ -56,27 +68,49 @@ public final class RemoteLayerApprovalPrompt {
     /// The question on screen now (tests, the debug socket).
     public var shown: RemoteLayerApprovalRequest? { queue.first?.request }
 
-    /// Asks the person about `request`; their answer, or ``RemoteLayerApprovalAnswer/timedOut``.
-    public func ask(_ request: RemoteLayerApprovalRequest) async -> RemoteLayerApprovalAnswer {
-        if request.requester != .person, let at = declined[request.signer.cdhash], ContinuousClock.now - at < declineMemory {
-            return .declinedRecently
-        }
-        return await withCheckedContinuation { waiter in
-            // The same question from the same asker waits for the same answer. A word for one start is never shared,
-            // and one asker's card never answers another's: an answer starts only what the card said asked
-            // (review of #79207: a program's opens joined the person's Show Once card, and its one click opened them all).
-            if !request.once, let index = queue.firstIndex(where: {
-                !$0.request.once && $0.request.signer == request.signer && $0.request.changed == request.changed
-                    && $0.request.requester == request.requester && $0.request.access == request.access
-                    && $0.request.widening == request.widening
-            }) {
-                queue[index].waiters.append(waiter)
-                return
+    /// Asks the person about `request`; their answer, or ``RemoteLayerApprovalAnswer/timedOut``. `owner`: the tab whose
+    /// pane asked, which takes its question back when it closes (``withdraw(owner:)``). A cancelled task's question is
+    /// taken back too: the request it served ended.
+    public func ask(_ request: RemoteLayerApprovalRequest, owner: String? = nil) async -> RemoteLayerApprovalAnswer {
+        if remembersDecline(request) { return .declinedRecently }
+        nextID += 1
+        let waiterID = nextID
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (answer: CheckedContinuation<RemoteLayerApprovalAnswer, Never>) in
+                if Task.isCancelled { return answer.resume(returning: .withdrawn) }
+                let waiter = Waiter(id: waiterID, owner: owner, answer: answer)
+                // The same question from the same asker waits for the same answer. A word for one start is never shared,
+                // and one asker's card never answers another's: an answer starts only what the card said asked
+                // (review of #79207: a program's opens joined the person's Show Once card, and its one click opened them all).
+                if !request.once, let index = queue.firstIndex(where: {
+                    !$0.request.once && $0.request.signer == request.signer && $0.request.changed == request.changed
+                        && $0.request.requester == request.requester && $0.request.access == request.access
+                        && $0.request.widening == request.widening
+                }) {
+                    queue[index].waiters.append(waiter)
+                    return
+                }
+                nextID += 1
+                queue.append(Pending(id: nextID, request: request, waiters: [waiter]))
+                if queue.count == 1 { showFirst() }
             }
-            nextID += 1
-            queue.append(Pending(id: nextID, request: request, waiters: [waiter]))
-            if queue.count == 1 { showFirst() }
+        } onCancel: {
+            // Cancelled from any thread; the questions are the main actor's. On its next turn, so a cancel made inside
+            // one of the card's own callbacks never changes the line under it.
+            MainDelivery().later { [weak self] in self?.withdraw { $0.id == waiterID } }
         }
+    }
+
+    /// Whether `request` repeats a question the person declined less than ``declineMemory`` ago, and so gets no card.
+    /// The person's own press in a pane always asks. A command at a cmux terminal's prompt (the kernel shows nothing
+    /// but shells and cmux between it and cmux: the person typed it) is refused only after a card such a command raised
+    /// was declined, so a decline of an agent's question never stops the person's own open, and a loop at a prompt
+    /// still gets one card, not one per turn. Any other program is refused after any decline.
+    func remembersDecline(_ request: RemoteLayerApprovalRequest) -> Bool {
+        guard request.requester != .person else { return false }
+        let memory = request.requester == .cmuxTerminal ? declinedAtPrompt : declined
+        guard let at = memory[request.signer.cdhash] else { return false }
+        return ContinuousClock.now - at < declineMemory
     }
 
     /// The person's answer to the question shown, or the timeout's; then the next question.
@@ -84,9 +118,35 @@ public final class RemoteLayerApprovalPrompt {
         guard let first = queue.first, id == nil || id == first.id else { return }
         queue.removeFirst()
         expiry.cancel()
-        if answer == .declined { declined[first.request.signer.cdhash] = .now }
-        first.waiters.forEach { $0.resume(returning: answer) }
+        if answer == .declined {
+            declined[first.request.signer.cdhash] = .now
+            if first.request.requester == .cmuxTerminal { declinedAtPrompt[first.request.signer.cdhash] = .now }
+        }
+        first.waiters.forEach { $0.answer.resume(returning: answer) }
         showFirst()
+    }
+
+    /// Tab `owner` closed: the questions its pane asked are taken back, answered ``RemoteLayerApprovalAnswer/withdrawn``
+    /// (not approved, and no decline is remembered), and a card no one waits on any more goes.
+    public func withdraw(owner: String) {
+        withdraw { $0.owner == owner }
+    }
+
+    /// Takes back each waiter `leaves` names. A question with waiters left stays for them.
+    private func withdraw(_ leaves: (Waiter) -> Bool) {
+        let shown = queue.first?.id
+        var gone: [Waiter] = []
+        for index in queue.indices {
+            gone += queue[index].waiters.filter(leaves)
+            queue[index].waiters.removeAll(where: leaves)
+        }
+        guard !gone.isEmpty else { return }
+        queue.removeAll { $0.waiters.isEmpty }
+        if queue.first?.id != shown {
+            expiry.cancel()
+            showFirst()
+        }
+        gone.forEach { $0.answer.resume(returning: .withdrawn) }
     }
 
     private func showFirst() {
