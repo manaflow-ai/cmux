@@ -274,6 +274,7 @@ struct RemoteLayerPaneFencesTests {
         try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "hello" } }
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
         helper.send(.ready(.init(pid: 42, name: "Stand In", fenceInbox: inbox.name)))
+        helper.send(.resized(.init(width: 480, height: 320)))
         helper.send(.context(.init(id: 77)))
         try await RemoteLayerPaneSessionTests.until { session.phase == .running }
         let context = StandInContext()
@@ -374,6 +375,7 @@ struct RemoteLayerPaneFencesTests {
         let receive = try #require(Self.checkIn(name))
         defer { mach_port_mod_refs(mach_task_self_, receive, MACH_PORT_RIGHT_RECEIVE, -1) }
         helper.send(.ready(.init(pid: getppid(), name: "Stand In", fenceInbox: name)))
+        helper.send(.resized(.init(width: 480, height: 320)))
         helper.send(.context(.init(id: 77)))
         try await RemoteLayerPaneSessionTests.until { session.phase == .running }
         #expect(session.report["fences"] as? Bool == false)

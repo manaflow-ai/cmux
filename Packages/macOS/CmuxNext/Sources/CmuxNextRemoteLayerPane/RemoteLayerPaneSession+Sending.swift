@@ -40,6 +40,7 @@ extension RemoteLayerPaneSession {
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
         } else if sizeChanged { view.fenceReleased(nil) }
         channel.send(.geometry(geometry))
+        firstPicture.sent(width: geometry.width, height: geometry.height)
     }
 
     /// The first message, once the view knows its place and look.
@@ -47,6 +48,7 @@ extension RemoteLayerPaneSession {
         guard let channel, !helloSent, var hello = view.hello() else { return }
         hello.cmux = access.hello
         helloSent = channel.send(.hello(hello))
+        firstPicture.sent(width: hello.geometry.width, height: hello.geometry.height)
         // A ping right away: a helper that never answers is not responding, even before any input.
         if helloSent { send { .ping(.init(seq: $0)) } }
     }
