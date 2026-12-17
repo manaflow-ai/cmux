@@ -44,7 +44,12 @@ final class FieldSurfacePlates {
                 if g.contentView !== button { g.contentView = button }
             } else if button.superview !== plate {
                 g.contentView = nil
+                // The glass laid the button out with constraints; on a plate its frame is the plate's
+                // bounds (without this it sat at its intrinsic size in the plate's corner).
+                button.translatesAutoresizingMaskIntoConstraints = true
+                button.autoresizingMask = [.width, .height]
                 plate.addSubview(button)
+                button.frame = plate.bounds
             }
         }
         let fieldPaint = look.paint(.field, background: background, light: light)
