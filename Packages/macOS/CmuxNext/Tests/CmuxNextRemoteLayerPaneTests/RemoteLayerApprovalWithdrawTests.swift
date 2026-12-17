@@ -44,14 +44,14 @@ struct RemoteLayerApprovalWithdrawTests {
         #expect(await panes.approvals.all().isEmpty)
 
         // No decline was recorded: a program's question about the same code gets its card.
-        let program = Task {
+        let program = Task { () -> String? in
             await RemoteLayerControlMethods.admit(.launch(path: RemoteLayerHelperApprovalTests.signed, arguments: []), panes: panes,
-                                                  asker: ControlCallerProcess(pid: 9, insideCmux: true, name: "claude"))
+                                                  asker: ControlCallerProcess(pid: 9, insideCmux: true, name: "claude"))?["code"] as? String
         }
         try await Session.until { shows.questions.count == 2 }
         #expect(panes.prompt.shown?.requester == .insideCmux("claude"))
         panes.prompt.answer(.declined)
-        #expect(await program.value?["code"] as? String == "declined")
+        #expect(await program.value == "declined")
     }
 
     /// Two tabs of the same helper wait on one card. One closing leaves the card for the other, and only the closed
