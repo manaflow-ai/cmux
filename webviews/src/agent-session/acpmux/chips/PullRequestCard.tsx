@@ -267,7 +267,7 @@ function Placeholder({ row, onAnimationEnd }: { row: PlaceholderRow; onAnimation
 }
 
 /// The pack's pull request glyph for `state`: open, merged, closed or draft.
-function prGlyph(state: string | undefined) {
+export function prGlyph(state: string | undefined) {
   if (state === "merged") return "git.pullrequest.merged" as const;
   if (state === "closed") return "git.pullrequest.closed" as const;
   if (state === "draft") return "git.pullrequest.draft" as const;
@@ -275,7 +275,7 @@ function prGlyph(state: string | undefined) {
 }
 
 /// The pack's issue glyph for `state`: open, closed (completed) or not planned.
-function issueGlyph(state: string | undefined) {
+export function issueGlyph(state: string | undefined) {
   return state === "closed" ? "git.issue.closed" : state === "not_planned" ? "git.issue.notplanned" : "git.issue";
 }
 
