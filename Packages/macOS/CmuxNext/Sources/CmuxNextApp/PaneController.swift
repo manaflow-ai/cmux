@@ -632,7 +632,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if presence != .hidden, stripModel.selectedID != nil, currentTabKey == nil || !view.hostsContent {
             // On screen: show now (a split's new pane shows with the layout change; a stand-in
             // terminal's surface follows its key's frame), within the one-surface-per-frame budget.
-            if presence == .visible, workspace?.isParked == false {
+            if presence == .visible {
                 services.presentation.showNow(self)
             } else {
                 services.presentation.setNeedsShowSelected(self)

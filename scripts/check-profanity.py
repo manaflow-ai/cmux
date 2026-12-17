@@ -367,19 +367,12 @@ def scan_diff(repo: Path, lex: Lexicon, allow: Allowlist, base: str, head: str) 
     return judge_lines(added_lines(repo, f"{base}...{head}"), lex, allow)
 
 
-def scan_commits(repo: Path, lex: Lexicon, allow: Allowlist, *revs: str, stdin: list[str] | None = None,
-                 first_parent: bool = False) -> list[dict]:
+def scan_commits(repo: Path, lex: Lexicon, allow: Allowlist, *revs: str, stdin: list[str] | None = None) -> list[dict]:
     if stdin is not None:  # many commits: on stdin, never one argv past the system's limit
         out = git(repo, "log", "--format=%H%x00%B%x01", "--no-walk", "--stdin", *revs,
                   stdin="".join(f"{sha}\n" for sha in stdin).encode()).decode(errors="replace")
     else:
-        log_args = ["log", "--format=%H%x00%B%x01"]
-        if first_parent:
-            # A PR can merge its moving base. Its second-parent commits are already in the base
-            # history and are not commits authored by the PR, so commit-message checks must stay
-            # on the PR's first-parent path just like the push mode's boundary handling.
-            log_args.append("--first-parent")
-        out = git(repo, *log_args, *revs).decode(errors="replace")
+        out = git(repo, "log", "--format=%H%x00%B%x01", *revs).decode(errors="replace")
     hits: list[dict] = []
     for record in out.split("\x01"):
         sha, _, body = record.strip("\n").partition("\x00")
@@ -466,8 +459,6 @@ def _main(argv: list[str] | None = None) -> int:
     # with none of them, nor --text or --pre-push, the whole tree is scanned.
     parser.add_argument("--diff", metavar="BASE", help="scan only lines added since BASE (merge base with --head)")
     parser.add_argument("--commits", metavar="RANGE", help="scan commit messages in RANGE, such as BASE..HEAD")
-    parser.add_argument("--first-parent", action="store_true",
-                        help="when scanning a range, follow only the first-parent PR history")
     parser.add_argument("--title", metavar="TEXT", help="scan TEXT as a pull request title")
     parser.add_argument("--text", metavar="FILE", help="scan free text from FILE, or - for stdin")
     parser.add_argument("--pre-push", metavar="REMOTE",
@@ -502,7 +493,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.diff:
             hits += scan_diff(repo, lex, allow, args.diff, args.head)
         if args.commits:
-            hits += scan_commits(repo, lex, allow, args.commits, first_parent=args.first_parent)
+            hits += scan_commits(repo, lex, allow, args.commits)
         if args.title is not None:
             hits += scan_text(args.title, "PR title", lex, allow)
     else:

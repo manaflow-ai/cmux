@@ -1,0 +1,29 @@
+ci-step local-cmux35-29956984-1-fd429f6473fc: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext AppMainThreadStallBudgetTests at d585d459829453001b029a08430dddcc7b7b35b6: exit 1
+==> same-tree cmux-tui: source=published fallback_seconds=0 total_seconds=12
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m442 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m456 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m515 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m143 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+✘ Test appWorkAtElevenHundredWorkspacesNeverStallsTheMainThreadPastBudget() recorded an issue at AppMainThreadStallBudgetTests.swift:141:17: Expectation failed: worst < budget
+✘ Test appWorkAtElevenHundredWorkspacesNeverStallsTheMainThreadPastBudget() failed after 9.368 seconds with 1 issue.
+✘ Suite AppMainThreadStallBudgetTests failed after 9.369 seconds with 1 issue.
+✘ Test run with 1 test in 1 suite failed after 9.369 seconds with 1 issue.
+::error title=Swift suite failed::AppMainThreadStallBudgetTests in Packages/macOS/CmuxNext: failed (exit 1) after 28s
+AppMainThreadStallBudgetTests                    failed (exit 1)              28s
+1 of 1 suites failed or gave no result.
+ci-step local-cmux35-29956984-1-fd429f6473fc exited 1

@@ -213,39 +213,14 @@ jobs:
               fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
           }
           fetch --depth=20 pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || fetch --depth=20 pr-head "$BASE_SHA" "$HEAD_SHA"
-          # A shallow merge-base can be a boundary commit, which is only a provisional answer until the
-          # missing parent history is fetched. Accept a direct base ancestor immediately, then require
-          # every other candidate to be outside the shallow boundary before judging the PR from it.
-          merge_base_is_complete() {
-            local candidate="$1" git_dir shallow
-            [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || return 1
-            shallow="$(git -C pr-head rev-parse --git-path shallow)"
-            if [[ "$shallow" != /* ]]; then
-              git_dir="$(git -C pr-head rev-parse --absolute-git-dir)"
-              shallow="$git_dir/${shallow#./}"
-            fi
-            [[ ! -s "$shallow" ]] || ! grep -Fxq "$candidate" "$shallow"
-          }
           merge_base=""
-          deepen=6400
-          if git -C pr-head merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
-            merge_base="$BASE_SHA"
-          else
-            for deepen in 100 400 1600 6400; do
-              candidate="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
-              if merge_base_is_complete "$candidate"; then
-                merge_base="$candidate"
-                break
-              fi
-              merge_base=""
-              fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
-            done
-          fi
-          if ! merge_base_is_complete "$merge_base"; then
-            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          for deepen in 100 400 1600 6400; do
             merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
-          fi
-          if ! merge_base_is_complete "$merge_base"; then
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          done
+          merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
               # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
               # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
               (
