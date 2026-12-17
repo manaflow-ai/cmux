@@ -6,6 +6,7 @@ execute the candidate. A mismatch leaves the local product untouched.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -80,7 +81,7 @@ def compare_bundle(archive, app, executable_hash):
             if stat.S_ISDIR(local.st_mode):
                 require(entry.isdir(), entry.name)
             elif stat.S_ISLNK(local.st_mode):
-                require(entry.issym() and entry.linkname == str(path.readlink()), entry.name)
+                require(entry.issym() and entry.linkname == os.readlink(path), entry.name)
             else:
                 require(stat.S_ISREG(local.st_mode) and entry.isfile() and entry.size == local.st_size,
                         f"type or size {entry.name}")

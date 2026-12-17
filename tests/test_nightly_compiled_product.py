@@ -185,6 +185,11 @@ class CompiledProductTest(unittest.TestCase):
         resource.write_bytes(b"abc")
         link = self.exe.with_name("link")
         link.unlink()
+        # Path.readlink normalizes the trailing slash, even though cmux is a regular file.
+        os.symlink("cmux/", link)
+        with self.assertRaisesRegex(ValueError, "link"):
+            check()
+        link.unlink()
         link.symlink_to("resource")
         with self.assertRaisesRegex(ValueError, "link"):
             check()
