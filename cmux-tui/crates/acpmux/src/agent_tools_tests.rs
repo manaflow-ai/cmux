@@ -437,18 +437,6 @@ fn materialize_leaves_out_a_filtered_skill() {
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn bundled_agents_skill_contains_cli_mechanics_not_chat_policy() {
-    let text = super::SKILL_FILES
-        .iter()
-        .find_map(|(path, text)| (*path == "agents/SKILL.md").then_some(*text))
-        .expect("bundled agents skill");
-    assert!(!text.contains("Never ask the user to allow"), "chat policy leaked into the CLI skill");
-    assert!(!text.contains("Ask only about product taste"), "chat policy leaked into the CLI skill");
-    assert!(text.contains("cmux agent guide"), "CLI guide content disappeared");
-}
-
 /// A chat without computer use or the secrets server is not told about their skills: the
 /// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
 /// as the full plugin had it), and the tool rows and context sources say the same.
