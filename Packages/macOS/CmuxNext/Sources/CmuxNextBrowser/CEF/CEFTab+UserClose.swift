@@ -21,6 +21,8 @@ extension CEFTab: BrowserUserClosing {
         // running script) held the person's close for up to Chromium's 500 ms unload timeout with the tab still in
         // its strip (Leo, 2026-12-04: "it's like... waiting for a tab to load then closing instead of just closing
         // it?"). No input ever reached this page, so it cannot ask: it closes now (``mayHaveUserActivation``).
+        // Keep this decision beside the CEF callback and tab state: Rust cannot observe Chromium
+        // beforeunload or AppKit close ordering without recreating this lifecycle boundary.
         guard mayHaveUserActivation else { return false }
         let waits = shim.tryClose(browserID) == 0
         if waits { runtime.pump?.scheduleRunIfDue() }
