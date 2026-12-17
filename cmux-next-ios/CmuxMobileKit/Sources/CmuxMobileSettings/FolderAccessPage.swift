@@ -6,8 +6,8 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Folders on Macs: whether this iPhone may browse each Mac's folders (`MacFolderAccess`).
-/// Allow All Macs on top (onboarding's "Access all folders on your Macs"), then one row per Mac
-/// with its choice (Default, Allow, Don't Allow), as iOS Settings > Privacy & Security lists each
+/// Allow All Macs on top (on by default, T99), then one row per Mac with its choice (Allow, Ask
+/// First, Don't Allow), as iOS Settings > Privacy & Security lists each
 /// app's access. The Mac keeps its own record and switch; the Mac's page says what it allows.
 struct FolderAccessPage: View {
     let store: AppStore
@@ -25,7 +25,7 @@ struct FolderAccessPage: View {
                 }
                 .accessibilityIdentifier("settings.folders.allMacs")
             } footer: {
-                Text("Every Mac without a choice of its own below shows its folders on this iPhone without asking.")
+                Text("Every Mac without a choice of its own below shows its folders on this \(CmuxMobileDevice.name) without asking.")
             }
             Section {
                 // While the account's Macs are on their way the section stays empty (last-known
@@ -44,7 +44,7 @@ struct FolderAccessPage: View {
             } header: {
                 Text("Macs")
             } footer: {
-                Text("This iPhone can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
+                Text("This \(CmuxMobileDevice.name) can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
             }
         }
         .settingsPage("Folders on Macs")
@@ -58,7 +58,7 @@ struct FolderAccessPage: View {
     }
 }
 
-/// Settings → Folders on Macs → one Mac: Default, Allow or Don't Allow, and whether the Mac lets
+/// Settings → Folders on Macs → one Mac: Allow, Ask First or Don't Allow, and whether the Mac lets
 /// iPhones browse its folders at all.
 struct FolderAccessMacPage: View {
     let macID: String
@@ -109,7 +109,7 @@ struct FolderAccessMacPage: View {
                     .accessibilityIdentifier("settings.folders.choice.\(choice.rawValue)")
                 }
             } header: {
-                Text("Folders on This iPhone")
+                Text("Folders on This \(CmuxMobileDevice.name)")
             } footer: {
                 Text(macSwitch)
                     .accessibilityIdentifier("settings.folders.macSwitch")

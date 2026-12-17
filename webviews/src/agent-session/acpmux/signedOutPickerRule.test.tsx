@@ -109,6 +109,7 @@ async function mountPicker({
   onAddAgent,
   sessionAuth,
   onHarness,
+  onRefresh,
 }: {
   entries: Entry[];
   harness?: string;
@@ -119,6 +120,7 @@ async function mountPicker({
   onAddAgent?: () => void;
   sessionAuth?: ModelPickerProps["sessionAuth"];
   onHarness?: (id: string) => void;
+  onRefresh?: () => void;
 }) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("./ModelPicker");
@@ -146,7 +148,7 @@ async function mountPicker({
       {...(onAddAgent ? { onAddAgent } : {})}
       {...(signedOut ? { signedOut } : {})}
       {...(sessionAuth ? { sessionAuth } : {})}
-      catalogRefresh={{ status: catalogRefreshStatus, refresh: () => undefined }}
+      catalogRefresh={{ status: catalogRefreshStatus, refresh: onRefresh ?? (() => undefined) }}
     />
   );
   await act(async () =>
@@ -424,6 +426,63 @@ test("a signed-in harness that lists no models still says No models yet, with no
   expect(popup.textContent).toContain("No models yet");
   expect(popup.textContent).not.toContain("Sign in to use");
   expect(action(popup, /^Log In$/)).toBeUndefined();
+});
+
+// 2026-12-16: Antigravity's check answered no model while `agy` waited on macOS for its keychain,
+// and the tab read "No models yet" with nothing to press. A checked harness with no model offers
+// Refresh models, which checks it again.
+test("a signed-in harness whose check answered no model offers Refresh models beside No models yet", async () => {
+  const agy: Entry = { id: "antigravity", name: "Antigravity", family: "antigravity", kind: "acp", models: [] };
+  const { open } = await mountPicker({ entries: [claude, agy], signIn: { harnessAuth: { antigravity: "signedIn" } } });
+  const popup = await openTab(open, "Antigravity");
+  expect(popup.textContent).toContain("No models yet");
+  expect(action(popup, /^Refresh models$/)).toBeDefined();
+  expect(action(popup, /^Log In$/)).toBeUndefined();
+});
+
+// 2026-12-16: Antigravity's model check waited 7 min in acpmux's background queue. Showing a tab
+// with no model while its check is pending asks for it at once, through Refresh models (a person's
+// ask): once per opening, never for a tab that lists models or one that is not shown.
+test("showing an empty tab whose check is pending asks for its models once per opening", async () => {
+  let asked = 0;
+  const kiro: Entry = { id: "kiro", name: "Kiro", models: [], checking: true };
+  const { open, chip } = await mountPicker({
+    entries: [claude, kiro],
+    signIn: { harnessAuth: { kiro: "signedIn" } },
+    onRefresh: () => void (asked += 1),
+  });
+  // Opens on Claude Code, which lists models: nothing is asked.
+  let popup = await open();
+  expect(asked).toBe(0);
+  popup = await openTab(async () => popup, "Kiro");
+  expect(asked).toBe(1);
+  // Away and back in one opening: no second ask.
+  await openTab(async () => popup, "Claude");
+  await openTab(async () => popup, "Kiro");
+  expect(asked).toBe(1);
+  // Closed, then opened again (on the chat's tab) and Kiro shown: one more.
+  await act(async () => chip().click());
+  await settle();
+  expect(dom.window.document.querySelector(".acpmux-cols")).toBeNull();
+  popup = await open();
+  expect(asked).toBe(1);
+  await openTab(async () => popup, "Kiro");
+  expect(asked).toBe(2);
+});
+
+test("a tab that lists models, or offers Log In, asks for no models on show", async () => {
+  let asked = 0;
+  const kiro: Entry = { id: "kiro", name: "Kiro", models: [], checking: true };
+  const { open } = await mountPicker({
+    entries: [claude, kiro],
+    signIn: { harnessAuth: { kiro: "signedOut" } },
+    onRefresh: () => void (asked += 1),
+  });
+  const popup = await open();
+  await openTab(async () => popup, "Kiro");
+  expect(action(popup, /^Log In$/)).toBeDefined();
+  await openTab(async () => popup, "Claude");
+  expect(asked).toBe(0);
 });
 
 test("a harness acpmux's health has not checked keeps No models yet: nothing says it is signed out", async () => {

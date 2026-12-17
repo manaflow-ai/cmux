@@ -1,5 +1,4 @@
 import CMUXAuthCore
-import CryptoKit
 import Foundation
 import Testing
 @testable import CmuxAuthRuntime

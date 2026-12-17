@@ -36,10 +36,18 @@ pub struct RepairNote {
     pub on: bool,
     /// What turned it (see above).
     pub why: &'static str,
-    /// What the turn counted: segments sent again, counters known lost, counters skipped.
+    /// What the turn counted: segments sent again, counters known lost, counters skipped. On
+    /// the line while it stays on: what the tunnel counted since the line before.
     pub resent: u64,
     pub lost: u64,
     pub gaps: u64,
+    /// Segments sent again that turned out not to be loss, since the line before.
+    pub taken_back: u64,
+    /// The connection with the most data waiting behind its delay window now: that window
+    /// and its bytes on the wire, and the segments waiting (all zero with none waiting).
+    pub window: u64,
+    pub flight: u64,
+    pub queued: u64,
     /// The tunnel's counters now: times Auto turned on, datagrams rebuilt, repair and data bytes.
     pub turned_on: u64,
     pub rebuilt: u64,
@@ -48,7 +56,14 @@ pub struct RepairNote {
 }
 
 impl RepairNote {
-    fn new(turned: bool, on: bool, why: &'static str, counted: (u64, u64, u64), stats: UltraStats) -> Self {
+    fn new(
+        turned: bool,
+        on: bool,
+        why: &'static str,
+        counted: (u64, u64, u64),
+        stats: UltraStats,
+        before: UltraStats,
+    ) -> Self {
         Self {
             turned,
             on,
@@ -56,6 +71,10 @@ impl RepairNote {
             resent: counted.0,
             lost: counted.1,
             gaps: counted.2,
+            taken_back: stats.taken_back.saturating_sub(before.taken_back),
+            window: stats.held_window,
+            flight: stats.held_flight,
+            queued: stats.held_queued,
             turned_on: stats.auto_on,
             rebuilt: stats.recovered,
             repair_bytes: stats.overhead_bytes,
@@ -73,11 +92,14 @@ pub struct RepairFeed {
     /// This end's own Auto is on; this end sends repair data (also on the peer's ask).
     auto: bool,
     sending: bool,
+    /// The tunnel's counters at the note before.
+    before: UltraStats,
 }
 
 impl RepairFeed {
     fn new(watch: RepairWatch) -> Self {
-        Self { watch, beat: None, why: "clean", auto: false, sending: false }
+        let before = watch.stats().unwrap_or_default();
+        Self { watch, beat: None, why: "clean", auto: false, sending: false, before }
     }
 
     /// The next note; `None` once the tunnel is gone. Safe to drop and call again.
@@ -107,11 +129,21 @@ impl RepairFeed {
                     cmux_wg::RepairWhy::Stopped => "stopped",
                 };
                 let counted = (state.resent, state.lost, state.gaps);
-                Some(RepairNote::new(true, state.on, self.why, counted, state.stats))
+                // A turn's counters are those of its moment; the gauges are read now.
+                let now = self.watch.stats().unwrap_or(state.stats);
+                let before = std::mem::replace(&mut self.before, now);
+                Some(RepairNote::new(true, state.on, self.why, counted, now, before))
             }
             Err(_) => {
                 self.beat = Some(Instant::now() + BEAT);
-                Some(RepairNote::new(false, true, self.why, (0, 0, 0), self.watch.stats()?))
+                let now = self.watch.stats()?;
+                let before = std::mem::replace(&mut self.before, now);
+                let counted = (
+                    now.resent.saturating_sub(before.resent),
+                    now.lost.saturating_sub(before.lost),
+                    now.gaps.saturating_sub(before.gaps),
+                );
+                Some(RepairNote::new(false, true, self.why, counted, now, before))
             }
         }
     }
@@ -145,6 +177,10 @@ pub(super) fn log<E>(started: Result<WgNet, E>) -> Result<WgNet, E> {
                     resent = note.resent,
                     lost = note.lost,
                     gaps = note.gaps,
+                    taken_back = note.taken_back,
+                    window = note.window,
+                    flight = note.flight,
+                    queued = note.queued,
                     turned_on = note.turned_on,
                     rebuilt = note.rebuilt,
                     repair_bytes = note.repair_bytes,

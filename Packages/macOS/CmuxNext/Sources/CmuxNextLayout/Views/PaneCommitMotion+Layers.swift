@@ -51,14 +51,38 @@ extension PaneCommitMotion {
     }
 
     /// Adds a move to `layer`: it shows `origin` away from its place and `size` larger than its size, and goes to
-    /// both. The animations add to the layer's values, so a move that is already on the layer goes on under this one.
+    /// both. An interrupted move is retargeted from the exact value the render server shows now, so its old springs
+    /// cannot compose with the new bounds and leave the pane outside its legal envelope.
     func move(_ layer: CALayer, _ token: MotionSpring, origin: CGPoint, size: CGSize) {
+        let owedPosition = takeOver(layer, "position")
+        let owedSize = takeOver(layer, "bounds.size")
         let anchor = layer.anchorPoint
-        let point = CGPoint(x: origin.x + anchor.x * size.width, y: origin.y + anchor.y * size.height)
+        let combinedSize = CGSize(width: size.width + owedSize.x, height: size.height + owedSize.y)
+        // `owedPosition - anchor * owedSize` is the current frame residual. Adding the new size's anchor
+        // contribution turns that residual into the new position animation's starting value.
+        let point = CGPoint(x: origin.x + owedPosition.x + anchor.x * size.width,
+                            y: origin.y + owedPosition.y + anchor.y * size.height)
         if point != .zero { add("position", from: NSValue(point: point), to: NSValue(point: .zero), on: layer, token) }
-        guard size != .zero else { return }
-        add("bounds.size", from: NSValue(size: size), to: NSValue(size: .zero), on: layer, token)
-        hideUntilItHasRoom(layer, token, size: size)
+        guard combinedSize != .zero else { return }
+        add("bounds.size", from: NSValue(size: combinedSize), to: NSValue(size: .zero), on: layer, token)
+        hideUntilItHasRoom(layer, token, size: combinedSize)
+    }
+
+    /// Takes the additive value of this pane motion at the current media time and removes its old animations.
+    /// Other animations on the layer remain untouched. The returned value is relative to the layer's model value.
+    private func takeOver(_ layer: CALayer, _ keyPath: String) -> CGPoint {
+        let owned = Set(moved.compactMap { entry -> String? in
+            guard entry.layer === layer, let animation = layer.animation(forKey: entry.key),
+                  let path = (animation as? CAPropertyAnimation)?.keyPath,
+                  path == keyPath || path.hasPrefix(keyPath + ".") else { return nil }
+            return entry.key
+        })
+        guard !owned.isEmpty else { return .zero }
+        let now = CACurrentMediaTime()
+        let owed = MotionPath.offset(of: layer, keyPath, at: now) { owned.contains($0) }
+        for key in owned { layer.removeAnimation(forKey: key) }
+        moved.removeAll { $0.layer === layer && owned.contains($0.key) }
+        return owed
     }
 
     /// A layer that a move starts with less than no room shows nothing until the move gives it room.

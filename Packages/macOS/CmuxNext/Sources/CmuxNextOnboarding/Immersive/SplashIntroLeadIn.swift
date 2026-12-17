@@ -26,7 +26,7 @@ enum SplashIntroLeadIn {
     static let postPromptFadeMs: Double = 70
     static let postCursorTurnMs: Double = 420
     /// The text breaks apart here. Only the page plays it.
-    static let breakStartMs: Double = printStartMs + 900
+    static let breakStartMs: Double = printStartMs + 480
     /// A page that joined holds its timeline here, on the printed banner, until the app has the page on
     /// screen in the terminal's place (`JOIN_HOLD_AT` in the page).
     static let pageHoldAtMs: Double = breakStartMs - 30

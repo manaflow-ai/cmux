@@ -102,25 +102,66 @@
   // Punctuation-only text between two texts joins them ("a | b"); next to an
   // element it is dropped, and so are punctuation tokens at the edge of a
   // text that borders an element.
+  function onlyRoleAndChildren(n) {
+    for (const k in n) if (k !== "role" && k !== "children") return false;
+    return true;
+  }
+
   function foldPunctuation(input) {
+    const len = input.length;
+    if (len === 0) return input;
+    if (len === 1) {
+      const only = input[0];
+      if (typeof only !== "string" || !PUNCTUATION.test(only)) return input;
+      return [];
+    }
     // Punctuation tokens at the edge of a text that borders an element
     // (") 10 points by" after a link) go too.
-    const list = input.map((item, i) => {
-      if (typeof item !== "string") return item;
-      const words = item.split(" ");
-      if (i > 0 && typeof input[i - 1] !== "string") while (words.length > 1 && PUNCTUATION.test(words[0])) words.shift();
-      if (i < input.length - 1 && typeof input[i + 1] !== "string") while (words.length > 1 && PUNCTUATION.test(words[words.length - 1])) words.pop();
-      return words.join(" ");
-    });
+    let list = null;
+    for (let i = 0; i < len; i++) {
+      const item = input[i];
+      if (typeof item !== "string") {
+        if (list) list[i] = item;
+        continue;
+      }
+      const trimStart = i > 0 && typeof input[i - 1] !== "string";
+      const trimEnd = i < len - 1 && typeof input[i + 1] !== "string";
+      let next = item;
+      if (trimStart || trimEnd) {
+        const words = item.split(" ");
+        if (words.length > 1) {
+          let lo = 0;
+          let hi = words.length;
+          if (trimStart) while (hi - lo > 1 && PUNCTUATION.test(words[lo])) lo++;
+          if (trimEnd) while (hi - lo > 1 && PUNCTUATION.test(words[hi - 1])) hi--;
+          if (lo > 0 || hi < words.length) next = words.slice(lo, hi).join(" ");
+        }
+      }
+      if (list) list[i] = next;
+      else if (next !== item) {
+        list = input.slice();
+        list[i] = next;
+      }
+    }
+    const src = list || input;
+    let hasPunct = false;
+    for (let i = 0; i < len; i++) {
+      const item = src[i];
+      if (typeof item === "string" && PUNCTUATION.test(item)) {
+        hasPunct = true;
+        break;
+      }
+    }
+    if (!hasPunct) return src;
     const out = [];
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
+    for (let i = 0; i < len; i++) {
+      const item = src[i];
       if (typeof item !== "string" || !PUNCTUATION.test(item)) {
         out.push(item);
         continue;
       }
       const prev = out[out.length - 1];
-      const next = list[i + 1];
+      const next = src[i + 1];
       if (typeof prev === "string" && typeof next === "string" && !PUNCTUATION.test(next)) {
         out[out.length - 1] = `${prev} ${item} ${next}`;
         i++;
@@ -154,18 +195,24 @@
       if (!n.name || squash(cells.join("")) === squash(n.name)) delete n.name;
       n.value = cells.join(" | ");
       delete n.children;
-    } else if (n.name && n.children && squash(textOf(n.children)) === squash(n.name)) {
-      // A name from content repeats the children. Keep the children when
-      // they carry refs or the name is too long to print, else the name.
-      // A control with its own ref keeps its name, so it can be told apart
-      // (a <summary> disclosure around a link).
-      if (hasRef(n.children)) {
-        if (!n.ref) delete n.name;
-      } else if (n.name.length > CONTENT_NAME_LIMIT) delete n.name;
-      else {
-        delete n.children;
-        // The name is the content now, so it prints whole.
-        n.contentName = true;
+    } else if (n.name && n.children) {
+      const singleText = n.children.length === 1 && typeof n.children[0] === "string";
+      const sameAsName = singleText
+        ? (n.children[0] === n.name || squash(n.children[0]) === squash(n.name))
+        : squash(textOf(n.children)) === squash(n.name);
+      if (sameAsName) {
+        // A name from content repeats the children. Keep the children when
+        // they carry refs or the name is too long to print, else the name.
+        // A control with its own ref keeps its name, so it can be told apart
+        // (a <summary> disclosure around a link).
+        if (!singleText && hasRef(n.children)) {
+          if (!n.ref) delete n.name;
+        } else if (n.name.length > CONTENT_NAME_LIMIT) delete n.name;
+        else {
+          delete n.children;
+          // The name is the content now, so it prints whole.
+          n.contentName = true;
+        }
       }
     }
     // A lone text the name already says (an aria-label that extends the
@@ -186,14 +233,14 @@
     // An unnamed landmark or group directly around one of its own kind
     // adds nothing.
     if (!n.name && !n.ref && n.children && n.children.length === 1 && typeof n.children[0] !== "string" &&
-        n.children[0].role === n.role && Object.keys(n).every((k) => k === "role" || k === "children")) {
+        n.children[0].role === n.role && onlyRoleAndChildren(n)) {
       out.push(n.children[0]);
       return;
     }
     // An unnamed list item or table cell around one element prints as
     // that element.
     if (TRANSPARENT_WRAPPERS.has(n.role) && !n.name && !n.ref && n.children && n.children.length === 1 &&
-        typeof n.children[0] !== "string" && Object.keys(n).every((k) => k === "role" || k === "children")) {
+        typeof n.children[0] !== "string" && onlyRoleAndChildren(n)) {
       out.push(n.children[0]);
       return;
     }
@@ -276,8 +323,14 @@
     return { lines, kids };
   }
 
+  const INDENTS = [""];
+  function indentStr(depth) {
+    while (INDENTS.length <= depth) INDENTS.push(INDENTS[INDENTS.length - 1] + "  ");
+    return INDENTS[depth];
+  }
+
   function render(nodes, options = {}, depth = 0, lines = []) {
-    const stack = [{ list: nodes, i: 0, indent: "  ".repeat(depth) }];
+    const stack = [{ list: nodes, i: 0, indent: indentStr(depth) }];
     while (stack.length) {
       const f = stack[stack.length - 1];
       if (f.i >= f.list.length) {
@@ -339,7 +392,7 @@
         continue;
       }
       const n = f.list[f.i++];
-      const indent = "  ".repeat(f.depth);
+      const indent = indentStr(f.depth);
       const item = { parent: f.parent, depth: f.depth, index: items.length, children: null, lines: null, refs: 0, total: 1, ref: null, sig: "text", include: false, tier: 1, run: null };
       items.push(item);
       f.out.push(item);
@@ -351,13 +404,22 @@
         item.ref = n.ref || null;
         item.role = n.role;
         item.node = n;
-        const kinds = new Set();
-        for (const c of own.kids) kinds.add(typeof c === "string" ? "text" : c.role);
-        item.sig = n.role + "(" + [...kinds].sort().join(",") + ")";
+        const kids = own.kids;
+        if (kids.length === 0) {
+          item.sig = n.role + "()";
+        } else if (kids.length === 1) {
+          item.sig = n.role + "(" + (typeof kids[0] === "string" ? "text" : kids[0].role) + ")";
+        } else {
+          const kinds = new Set();
+          for (let k = 0; k < kids.length; k++) kinds.add(typeof kids[k] === "string" ? "text" : kids[k].role);
+          item.sig = n.role + "(" + (kinds.size === 1 ? kinds.values().next().value : [...kinds].sort().join(",")) + ")";
+        }
         item.children = [];
-        stack.push({ list: own.kids, i: 0, depth: f.depth + 1, parent: item, out: item.children });
+        if (kids.length) stack.push({ list: kids, i: 0, depth: f.depth + 1, parent: item, out: item.children });
       }
-      item.cost = item.lines.reduce((a, l) => a + l.length + 1, 0);
+      let cost = 0;
+      for (let k = 0; k < item.lines.length; k++) cost += item.lines[k].length + 1;
+      item.cost = cost;
       item.total = item.lines.length;
       item.refs = item.ref ? 1 : 0;
       item.subCost = item.cost;
@@ -374,8 +436,9 @@
   }
 
   function condense(nodes, maxChars, options = {}) {
-    const full = render(nodes, options);
-    const fullLength = full.reduce((a, l) => a + l.length + 1, 0) - (full.length ? 1 : 0);
+    const full = options._full || render(nodes, options);
+    let fullLength = full.length ? -1 : 0;
+    for (let i = 0; i < full.length; i++) fullLength += full[i].length + 1;
     if (!(maxChars < fullLength)) return full;
     const { roots, items } = buildItems(nodes, options);
     const scope = options._scope || null;
@@ -432,23 +495,43 @@
     };
     const markRuns = (list) => {
       const n = list.length;
+      if (n < RUN_MIN) return;
       for (let i = 0; i < n;) {
         let best = null;
-        for (let period = 1; period <= 8 && i + period < n; period++) {
+        let bestLen = 0;
+        const rem = n - i;
+        for (let period = 1; period <= 8 && i + period * RUN_MIN <= n; period++) {
+          if (best && Math.floor(rem / period) * period <= bestLen) continue;
+          let hasBlock = false;
+          for (let k = i; k < i + period; k++) {
+            const r = list[k].role;
+            if (r && !INLINE_ROLES.has(r)) {
+              hasBlock = true;
+              break;
+            }
+          }
+          // Prose (text between links) repeats too, but is read in order: a
+          // run needs a block in its unit (an item, a row, a heading).
+          if (!hasBlock) continue;
           let j = i;
           while (j + period < n && list[j].sig === list[j + period].sig) j++;
           const repeats = Math.floor((j - i + period) / period);
-          // Prose (text between links) repeats too, but is read in order: a
-          // run needs a block in its unit (an item, a row, a heading).
-          if (repeats < RUN_MIN || !list.slice(i, i + period).some((it) => it.role && !INLINE_ROLES.has(it.role))) continue;
-          if (!best || repeats * period > best.repeats * best.period) best = { period, repeats };
+          if (repeats < RUN_MIN) continue;
+          const runLen = repeats * period;
+          if (runLen > bestLen) {
+            best = { period, repeats };
+            bestLen = runLen;
+            if (bestLen === rem) break;
+          }
         }
         if (!best) {
           i++;
           continue;
         }
-        const run = { period: best.period, kinds: list.slice(i, i + best.period).map((it) => it.role || "text") };
-        const end = i + best.repeats * best.period;
+        const kinds = new Array(best.period);
+        for (let k = 0; k < best.period; k++) kinds[k] = list[i + k].role || "text";
+        const run = { period: best.period, kinds };
+        const end = i + bestLen;
         for (let k = i; k < end; k++) list[k].run = run;
         for (let k = i + RUN_KEEP * best.period; k < end; k++) if (list[k].tier !== 0) demote(list[k]);
         i = end;
@@ -522,7 +605,7 @@
       const flush = (f) => {
         const skipped = f.skipped;
         if (!skipped.length) return;
-        const indent = "  ".repeat(skipped[0].depth);
+        const indent = indentStr(skipped[0].depth);
         const refs = skipped.reduce((a, s) => a + s.refs, 0);
         const run = skipped[0].run;
         const sameRun = run && skipped.every((s) => s.run === run) && skipped.length % run.period === 0;
@@ -727,17 +810,28 @@
   // The kept name of the old export: a full-array diff.
   const myers = diffOps;
 
-  const indentOf = (line) => /^ */.exec(line)[0].length;
+  function indentOf(line) {
+    let i = 0;
+    const n = line.length;
+    while (i < n && line.charCodeAt(i) === 32) i++;
+    return i;
+  }
 
   // The nearest line above each line with a smaller indent, or -1.
   function parentsOf(lines) {
-    const parent = new Int32Array(lines.length);
-    const stack = [];
-    for (let i = 0; i < lines.length; i++) {
+    const n = lines.length;
+    const parent = new Int32Array(n);
+    const stackIdx = [];
+    const stackIndent = [];
+    for (let i = 0; i < n; i++) {
       const indent = indentOf(lines[i]);
-      while (stack.length && indentOf(lines[stack[stack.length - 1]]) >= indent) stack.pop();
-      parent[i] = stack.length ? stack[stack.length - 1] : -1;
-      stack.push(i);
+      while (stackIndent.length && stackIndent[stackIndent.length - 1] >= indent) {
+        stackIndent.pop();
+        stackIdx.pop();
+      }
+      parent[i] = stackIdx.length ? stackIdx[stackIdx.length - 1] : -1;
+      stackIdx.push(i);
+      stackIndent.push(indent);
     }
     return parent;
   }
@@ -746,10 +840,24 @@
   // or "~ " (changed, new version).
   // Empty when equal.
   function diffLines(previous, current) {
-    const ops = diffOps(previous, current);
+    const aLen = previous.length;
+    const bLen = current.length;
+    let prefix = 0;
+    while (prefix < aLen && prefix < bLen && previous[prefix] === current[prefix]) prefix++;
+    if (prefix === aLen && prefix === bLen) return [];
+    let aEnd = aLen;
+    let bEnd = bLen;
+    while (aEnd > prefix && bEnd > prefix && previous[aEnd - 1] === current[bEnd - 1]) {
+      aEnd--;
+      bEnd--;
+    }
+    const suffixShift = bLen - aLen;
+    const ops = [];
+    diffSpan(previous, prefix, aEnd, current, prefix, bEnd, ops);
     const equalA = new Map();
     const equalB = new Set();
-    for (const op of ops) {
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
       if (op.type === "equal") {
         equalA.set(op.a, op.b);
         equalB.add(op.b);
@@ -763,7 +871,14 @@
       const parents = isOld ? parentsA || (parentsA = parentsOf(previous)) : parentsB || (parentsB = parentsOf(current));
       const chain = [];
       for (let j = parents[index]; j >= 0; j = parents[j]) {
-        const key = isOld ? equalA.get(j) : equalB.has(j) ? j : undefined;
+        let key;
+        if (isOld) {
+          if (j < prefix) key = j;
+          else if (j >= aEnd) key = j + suffixShift;
+          else key = equalA.get(j);
+        } else {
+          if (j < prefix || j >= bEnd || equalB.has(j)) key = j;
+        }
         if (key === undefined) continue;
         // An ancestor already printed means the rest of the chain was too.
         if (printed.has(key)) break;
@@ -939,7 +1054,7 @@
       // Over budget: condense the tree. A diff that did not fit is on .diff.
       const extra = [...(this.usesDiff ? [DIFF_NOTE] : []), ...this._trailer];
       const room = max - [...this._header, ...extra].reduce((a, l) => a + l.length + 1, 0);
-      const options = Object.assign({}, this._renderOptions, { _scope: this._scope });
+      const options = Object.assign({}, this._renderOptions, { _scope: this._scope, _full: this._body });
       const body = this._nodes && room > 0 ? condense(this._nodes, room, options) : cutLines(this._body, Math.max(room, 0), this._body.join("\n").length);
       if (this.usesDiff) body.unshift(DIFF_NOTE);
       body.push(...this._trailer);

@@ -9,11 +9,14 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 
 RECIPE = "tests/test_docs_deploy_auth_guard.py"
 STEP = "Validate docs deployment authentication guard"
 PHASES = ("preparation", "parsing", "typechecking", "tests", "packaging", "live")
 STATES = {"passed", "failed", "skipped", "unsupported", "interrupted"}
+SOURCE_OBSERVATION_TIMEOUT = 30
+TOOLCHAIN_PROBE_TIMEOUT = 5
 
 
 def digest(data):
@@ -77,7 +80,7 @@ def assess(result):
     # This slice does not establish immutable materialization, even with clean equal HEADs.
     reasons.append("exact_snapshot_not_established")
     before, after = source["before"], source["after"]
-    if before and after and before != after:
+    if before and after and before.get("commit") and after.get("commit") and before != after:
         reasons.append("source_drift_observed")
     if not before or not after or before.get("clean") is not True or after.get("clean") is not True:
         reasons.append("dirty_or_unknown_source")
@@ -105,15 +108,27 @@ def assess(result):
 
 
 def observe(repo):
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    """Collect bounded source observations; incomplete probes yield unknown source."""
+    deadline = monotonic() + SOURCE_OBSERVATION_TIMEOUT
+
+    def git(*args, text=True):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("git source observation", SOURCE_OBSERVATION_TIMEOUT)
+        return subprocess.check_output(["git", "-C", str(repo), *args],
+                                       text=text, timeout=remaining)
+
     try:
-        status = git("status", "--porcelain", "--untracked-files=normal")
+        status = git("status", "--porcelain", "--untracked-files=normal").strip()
         # Path names and raw diffs never enter the public receipt.
-        diff = subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD", "--binary"])
-        return {"commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+        diff = git("diff", "HEAD", "--binary", text=False)
+        return {"commit": git("rev-parse", "HEAD").strip(),
+                "tree": git("rev-parse", "HEAD^{tree}").strip(),
                 "clean": not bool(status), "tracked_diff_sha256": digest(diff),
                 "status_sha256": digest(status.encode())}
+    except subprocess.TimeoutExpired:
+        return {"commit": None, "tree": None, "clean": None,
+                "reason": "git_observation_timeout"}
     except (subprocess.CalledProcessError, OSError):
         return {"commit": None, "tree": None, "clean": None}
 
@@ -132,8 +147,9 @@ def local(repo):
         return assess(r)
     r["recipe"]["revision"] = "sha256:" + digest(recipe.read_bytes())
     try:
-        toolchain = subprocess.check_output(["python3", "--version"], text=True).strip()
-    except (OSError, subprocess.CalledProcessError):
+        toolchain = subprocess.check_output(["python3", "--version"], text=True,
+                                               timeout=TOOLCHAIN_PROBE_TIMEOUT).strip()
+    except (OSError, subprocess.SubprocessError):
         toolchain = None
     r["environment"].update(platform=platform.system(), architecture=platform.machine(),
                              toolchain=toolchain)
