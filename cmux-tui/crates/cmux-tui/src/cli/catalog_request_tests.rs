@@ -71,6 +71,11 @@ fn cases() -> Vec<Case> {
             values: vec![("argument:helper", json!("hlp_1"))],
         },
         Case {
+            id: "helper.access",
+            argv: &["helper", "access", "hlp_1", "see"],
+            values: vec![("argument:helper", json!("hlp_1")), ("argument:access", json!("see"))],
+        },
+        Case {
             id: "helper.check",
             argv: &["helper", "check", "--socket", "/tmp/helper.sock"],
             values: vec![("argument:socket", json!("/tmp/helper.sock"))],

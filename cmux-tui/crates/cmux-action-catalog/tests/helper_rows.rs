@@ -3,8 +3,9 @@
 //! the same params (cmux-tui's `catalog_request_matches_cli` compares each with its CLI verb).
 //!
 //! These pin what the rows promise: the method and params each sends, which ones the palette
-//! offers, that the two that wait on cmux's approval card get the person deadline, that none is
-//! person-only, destructive or kept from MCP, and that every title is translated.
+//! offers, that the three that wait on cmux's card (Open, Add, and Access when it raises a level)
+//! get the person deadline, that none is person-only, destructive or kept from MCP, and that
+//! every title is translated.
 
 use cmux_action_catalog::request::list_source;
 use cmux_action_catalog::{
@@ -24,6 +25,7 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
     ("helper.list", "helper list", "remoteLayer.helpers.list", &[]),
     ("helper.remove", "helper remove", "remoteLayer.helpers.remove", &["helper"]),
     ("helper.reload", "helper reload", "remoteLayer.helpers.reload", &["helper"]),
+    ("helper.access", "helper access", "remoteLayer.helpers.access", &["helper", "access"]),
     ("helper.check", "helper check", "remoteLayer.helpers.check", &["path", "socket"]),
     ("helper.state", "helper state", "remoteLayer.state", &["tab"]),
     ("helper.tree", "helper tree", "remoteLayer.tree", &["tab"]),
@@ -33,7 +35,7 @@ const ROWS: &[(&str, &str, &str, &[&str])] = &[
 
 /// The rows the palette lists: the ones a person can finish there (a path to type, an added
 /// helper to pick). The rest need a tab's key, or answer data the palette cannot show (Reload
-/// answers the tabs it restarted).
+/// answers the tabs it restarted, Access the helper's level).
 const IN_PALETTE: &[&str] = &["helper.open", "helper.add", "helper.remove"];
 
 fn row(id: &str) -> &'static Action {
@@ -117,12 +119,12 @@ fn the_palette_lists_the_rows_a_person_can_finish_there() {
     assert!(argument(row("helper.add"), "path").required);
 }
 
-/// Open and Add wait for the person's answer on the approval card, so `action.run` gives them the
-/// person deadline; the checks that read a signature, an accessibility tree or restart a process
+/// Open and Add wait for the person's answer on the approval card, and so does Access when it
+/// raises a level, so `action.run` gives them the person deadline; the checks that read a signature, an accessibility tree or restart a process
 /// get the waited-run one.
 #[test]
 fn waits_match_the_work() {
-    for id in ["helper.open", "helper.add"] {
+    for id in ["helper.open", "helper.add", "helper.access"] {
         assert!(row(id).waits_for_person, "{id} waits for the approval card");
     }
     for id in ["helper.check", "helper.tree", "helper.restart", "helper.reload"] {
@@ -149,10 +151,34 @@ fn arguments_have_their_kinds() {
     }
 }
 
-/// Remove and Reload pick an added helper from the app's own list, by id, titled by name.
+/// Access reads without a level and sets one of the three; no other word is a level. Its
+/// description tells an agent what the CLI's usage tells a person: lowering asks nothing, raising
+/// waits for the person's click, which the agent cannot make.
+#[test]
+fn access_takes_one_of_three_levels_and_says_who_grants_it() {
+    let action = row("helper.access");
+    let access = argument(action, "access");
+    assert!(!access.required, "without a level the run reads it");
+    let ArgKind::Enumeration(cases) = access.kind else { panic!("access is one of its levels") };
+    assert_eq!(cases.iter().map(|c| c.value).collect::<Vec<_>>(), ["none", "see", "control"]);
+    let description = action.description.expect("a description");
+    for words in [
+        "Lowering asks nothing and takes effect at once",
+        "Raising shows the person cmux's card",
+        "you cannot make for them",
+        "CMUXHelperAccess",
+        "not_stated",
+        "declined",
+        "timed_out",
+    ] {
+        assert!(description.contains(words), "{words:?}: {description}");
+    }
+}
+
+/// Remove, Reload and Access pick an added helper from the app's own list, by id, titled by name.
 #[test]
 fn the_helper_argument_lists_the_added_helpers() {
-    for id in ["helper.remove", "helper.reload"] {
+    for id in ["helper.remove", "helper.reload", "helper.access"] {
         let helper = argument(row(id), "helper");
         assert!(helper.required, "{id}");
         let suggestions = helper.suggestions.expect("suggestions");
@@ -170,6 +196,11 @@ fn every_title_has_a_value_in_every_language() {
         ROWS.iter().map(|(id, ..)| row(id).title).collect();
     texts.push(argument(row("helper.remove"), "helper").title);
     texts.push(argument(row("helper.open"), "socket").title);
+    let access = argument(row("helper.access"), "access");
+    texts.push(access.title);
+    if let ArgKind::Enumeration(cases) = access.kind {
+        texts.extend(cases.iter().map(|case| case.title));
+    }
     for text in texts {
         assert_eq!(strings::lookup(text.table, text.key, 0), Some(text.en), "{} in en", text.key);
         for (index, locale) in LOCALES.iter().enumerate().skip(1) {

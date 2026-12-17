@@ -8,6 +8,12 @@
 //! Adding a helper app, and opening one that is not added yet, waits for the person's answer on
 //! cmux's own approval card: the card is the person-only step, so no row is person-only.
 //! Removing a helper only narrows what cmux trusts, so it asks nothing.
+//!
+//! `helper.access` reads or sets what an added helper may do with cmux itself (none, see,
+//! control). Lowering it narrows, so it asks nothing; raising it waits for the person's click on
+//! the same card, so it is not person-only either. The app never gives a helper more than its
+//! signed Info.plist states (`CMUXHelperAccess`), and a helper cannot run this row for itself:
+//! widening any helper's access is on the app's person-only list for helpers.
 
 use super::args;
 use crate::model::*;
@@ -26,6 +32,13 @@ const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog",
 /// (`op:remoteLayer.helpers.list`).
 #[rustfmt::skip]
 const HELPER: Argument = Argument { name: "helper", title: t("ActionCatalog", "argument.helper.helper", "Helper App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:remoteLayer.helpers.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `helper access`'s `access`: what the helper may do with cmux itself. Left out, the run reads it.
+#[rustfmt::skip]
+const ACCESS: Argument = Argument { name: "access", title: t("ActionCatalog", "argument.helper.access", "Access to cmux"), kind: ArgKind::Enumeration(&[
+    EnumCase { value: "none", title: t("ActionCatalog", "argument.helper.access.none", "No Access") },
+    EnumCase { value: "see", title: t("ActionCatalog", "argument.helper.access.see", "See Workspaces, Tabs and Agent Status") },
+    EnumCase { value: "control", title: t("ActionCatalog", "argument.helper.access.control", "Control cmux") },
+]), required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
 /// A param that sends the action's argument of the same name.
 const fn arg(name: &'static str) -> RequestParam {
@@ -38,6 +51,7 @@ const SOCKET_PARAM: RequestParam = arg("socket");
 const PANE: RequestParam = arg("pane");
 const FOCUS: RequestParam = arg("focus");
 const HELPER_PARAM: RequestParam = arg("helper");
+const ACCESS_PARAM: RequestParam = arg("access");
 const TAB: RequestParam = arg("tab");
 
 #[rustfmt::skip]
@@ -78,7 +92,7 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.list",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.list", "List Helper Apps"),
-        description: Some("Lists the helper apps added to cmux: each one's id, name, path, bundle identifier, team id, whether it was built on this Mac, and when it was added."),
+        description: Some("Lists the helper apps added to cmux: each one's id, name, path, bundle identifier, team id, whether it was built on this Mac, when it was added, and its access to cmux itself (access: none, see or control)."),
         keywords: &["helper", "app", "list", "added", "trusted"],
         category: "pane",
         symbol: "list.bullet",
@@ -122,11 +136,29 @@ pub static ACTIONS: &[Action] = &[
         request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.reload", params: &[HELPER_PARAM] }),
         ..Action::DEFAULT
     },
+    // Not in the palette: it answers the helper's level, which the palette cannot show. Not
+    // destructive: lowering only narrows what a helper may do.
+    Action {
+        id: "helper.access",
+        group: GROUP,
+        title: t("ActionCatalog", "action.helper.access", "Set Helper App Access to cmux"),
+        description: Some("Reads what an added helper app (helper: its id, name or path) may do with cmux itself, or sets it with access: none, see (read workspaces, panes, tabs, titles, folders and agents' status; no terminal or chat text, no changes) or control (what the cmux command line can do, except what only the person may do). Lowering asks nothing and takes effect at once. Raising shows the person cmux's card, and the run waits for their click, which you cannot make for them; without it the run fails (declined, timed_out). A level above what the app itself states (CMUXHelperAccess in its Info.plist) fails with not_stated. Returns the helper with its access, and changed when a level was given."),
+        keywords: &["helper", "app", "access", "permission", "allow", "see", "control", "revoke"],
+        category: "pane",
+        symbol: "hand.raised",
+        surfaces: KEYBOARD,
+        surface_plan: SurfacePlan { palette: Decision::Exempt("noObject"), cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[HELPER, ACCESS],
+        cli_name: "helper access",
+        waits_for_person: true,
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.helpers.access", params: &[HELPER_PARAM, ACCESS_PARAM] }),
+        ..Action::DEFAULT
+    },
     Action {
         id: "helper.check",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.check", "Check Helper App"),
-        description: Some("Says whether cmux would accept a helper app (path) or a helper listening on a Unix socket (socket): whether it is signed, its identifier and team, whether it is added, and how to fix what is missing. Give one of path and socket. Changes nothing."),
+        description: Some("Says whether cmux would accept a helper app (path) or a helper listening on a Unix socket (socket): whether it is signed, its identifier and team, whether it is added, the access to cmux itself its app states (access_stated) and has (access, when added), and how to fix what is missing. Give one of path and socket. Changes nothing."),
         keywords: &["helper", "app", "check", "signed", "signature", "team", "verify"],
         category: "pane",
         symbol: "checkmark.seal",
@@ -142,7 +174,7 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.state",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.state", "Show Helper Pane State"),
-        description: Some("A helper pane's state (tab: its tab's key), else every helper pane's: phase, name, title, pid, starts, exits, error, input sent and acknowledged, and what the pane shows. Changes nothing."),
+        description: Some("A helper pane's state (tab: its tab's key), else every helper pane's: phase, name, title, pid, starts, exits, error, input sent and acknowledged, what the pane shows, and the helper's access to cmux itself (access: the level in effect; access_stated; access_blocked: preview or not_sealed when a granted level is held back; calls and calls_refused: its control requests). Changes nothing."),
         keywords: &["helper", "app", "pane", "state", "status", "pid"],
         category: "pane",
         symbol: "info.circle",

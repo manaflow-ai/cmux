@@ -70,6 +70,30 @@ fn each_verb_sends_its_method_and_params() {
             Some(WAITING_RUN_TIMEOUT),
         ),
         (
+            &["helper", "access", "Helper"],
+            "remoteLayer.helpers.access",
+            json!({ "helper": "Helper" }),
+            Some(READ_TIMEOUT),
+        ),
+        (
+            &["helper", "access", "--helper", "hlp_1"],
+            "remoteLayer.helpers.access",
+            json!({ "helper": "hlp_1" }),
+            Some(READ_TIMEOUT),
+        ),
+        (
+            &["helper", "access", "Helper", "control"],
+            "remoteLayer.helpers.access",
+            json!({ "helper": "Helper", "access": "control" }),
+            None,
+        ),
+        (
+            &["helper", "access", "hlp_1", "--access=none"],
+            "remoteLayer.helpers.access",
+            json!({ "helper": "hlp_1", "access": "none" }),
+            None,
+        ),
+        (
             &["helper", "check", "/Applications/Helper.app"],
             "remoteLayer.helpers.check",
             json!({ "path": "/Applications/Helper.app" }),
@@ -149,6 +173,10 @@ fn paths_are_made_absolute() {
     assert_eq!(params["path"], cwd_joined("Helper"));
     let (_, params, _) = sent(&["helper", "remove", "build/Helper.app"]);
     assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "access", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
+    let (_, params, _) = sent(&["helper", "access", "./Helper.app", "see"]);
+    assert_eq!(params, json!({ "helper": cwd_joined("Helper.app"), "access": "see" }));
     let (_, params, _) = sent(&["helper", "reload", "My Helper"]);
     assert_eq!(params["helper"], "My Helper");
     let (_, params, _) = sent(&["helper", "add", "~/Helper.app"]);
@@ -197,6 +225,8 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
         (&["helper", "add"][..], "cmux helper add <path>"),
         (&["helper", "remove"][..], "cmux helper remove <helper>"),
         (&["helper", "reload", "--helper", ""][..], "cmux helper reload <helper>"),
+        (&["helper", "access"][..], "cmux helper access <helper> [none|see|control]"),
+        (&["helper", "access", "--helper", ""][..], "cmux helper access <helper>"),
         (&["helper", "tree"][..], "cmux helper tree <tab>"),
         (&["helper", "restart"][..], "cmux helper restart <tab>"),
         (&["helper", "quit"][..], "cmux helper quit <tab>"),
@@ -211,6 +241,31 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
     assert!(refused(&["helper", "state", "rl_1", "--tab", "rl_2"]).contains("helper state"));
 }
 
+/// `access` takes one of its three levels: any other word, a level given twice or a third word
+/// is the verb's usage error, and nothing is sent.
+#[test]
+fn access_takes_only_its_three_levels() {
+    for level in ["none", "see", "control"] {
+        let (method, params, timeout) = sent(&["helper", "access", "Helper", level]);
+        assert_eq!(method, "remoteLayer.helpers.access");
+        assert_eq!(params, json!({ "helper": "Helper", "access": level }));
+        assert_eq!(timeout, None, "{level}: a raise waits for the person, as `add` does");
+    }
+    for words in [
+        &["helper", "access", "Helper", "all"][..],
+        &["helper", "access", "Helper", "Control"][..],
+        &["helper", "access", "Helper", "read"][..],
+        &["helper", "access", "Helper", "--access", "admin"][..],
+        &["helper", "access", "Helper", "--access", ""][..],
+        &["helper", "access", "Helper", "see", "--access", "see"][..],
+        &["helper", "access", "Helper", "see", "control"][..],
+        &["helper", "access", "Helper", "--helper", "Other"][..],
+    ] {
+        let error = refused(words);
+        assert_eq!(error, "usage: cmux helper access <helper> [none|see|control]", "{words:?}");
+    }
+}
+
 /// Another `helper` word is not this file's: it takes the generic `<noun> <verb>` route, which
 /// runs the app action of that CLI name (and says so when there is none).
 #[test]
@@ -220,9 +275,9 @@ fn another_helper_word_runs_the_app_action_of_that_name() {
     assert_eq!(params["action"], "helper frobnicate");
 }
 
-/// Open and Add wait for the person's answer on the approval card: the CLI waits for the app's
-/// answer with no deadline of its own (the card ends itself), and `cmux mcp`'s `action.run` of the
-/// two rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
+/// Open and Add wait for the person's answer on the approval card, and so does Access when it
+/// raises a level: the CLI waits for the app's answer with no deadline of its own (the card ends
+/// itself), and `cmux mcp`'s `action.run` of the three rows gets the person deadline, as every row the catalog marks `waits_for_person` does.
 #[test]
 fn the_approval_verbs_wait_for_the_person() {
     let rows: Vec<_> = cmux_action_catalog::actions()
@@ -230,7 +285,7 @@ fn the_approval_verbs_wait_for_the_person() {
         .collect();
     assert_eq!(
         rows.iter().map(|action| action.id).collect::<Vec<_>>(),
-        ["helper.open", "helper.add"]
+        ["helper.open", "helper.add", "helper.access"]
     );
     for action in rows {
         assert_eq!(waiting_run_timeout(action.id), PERSON_RUN_TIMEOUT, "{}", action.id);
@@ -238,6 +293,9 @@ fn the_approval_verbs_wait_for_the_person() {
     }
     assert_eq!(sent(&["helper", "open", "/h"]).2, None);
     assert_eq!(sent(&["helper", "add", "/h"]).2, None);
+    // Reading a level asks no one; setting one may raise it, which waits for the card.
+    assert_eq!(sent(&["helper", "access", "h"]).2, Some(READ_TIMEOUT));
+    assert_eq!(sent(&["helper", "access", "h", "control"]).2, None);
     assert_eq!(waiting_run_timeout("helper list"), WAITING_RUN_TIMEOUT);
 }
 
@@ -291,4 +349,44 @@ fn an_empty_list_says_no_helper_is_added() {
     let listed = json!({"helpers": [{"name": "viewer"}]});
     assert_eq!(super::human_line("remoteLayer.helpers.list", &listed), None);
     assert_eq!(super::human_line("remoteLayer.state", &json!({"helpers": []})), None);
+}
+
+/// The help says who grants access and that lowering it needs no one.
+#[test]
+fn the_help_says_how_access_is_lowered_and_raised() {
+    let help = crate::cli::extra_help::text(&args(&["helper", "--help"])).expect("helper help");
+    for words in [
+        "cmux helper access <helper> [none|see|control]",
+        "lowering asks nothing and takes effect at once",
+        "raising shows cmux's card and waits for your click",
+        "no\ncommand can make for you",
+        "CMUXHelperAccess",
+    ] {
+        assert!(help.contains(words), "{words:?}\n{help}");
+    }
+}
+
+/// `access` answers in one sentence: the helper, what it may do with cmux, and whether the call
+/// changed it. A level this CLI does not know prints as the app sent it.
+#[test]
+fn access_answers_in_one_sentence() {
+    let line = |result: Value| super::human_line("remoteLayer.helpers.access", &result);
+    assert_eq!(
+        line(json!({"helper": {"id": "hlp_1", "name": "Pilot", "access": "none"}})).as_deref(),
+        Some("Pilot has no access to cmux.\n")
+    );
+    assert_eq!(
+        line(json!({"helper": {"name": "Pilot", "access": "see"}, "changed": false})).as_deref(),
+        Some("Pilot can see your workspaces, tabs and agent status (unchanged).\n")
+    );
+    assert_eq!(
+        line(json!({"helper": {"id": "hlp_1", "access": "control"}, "changed": true})).as_deref(),
+        Some("hlp_1 can now read and type into your terminals and chats, and run commands.\n")
+    );
+    assert_eq!(
+        line(json!({"helper": {"name": "Pilot", "access": "none"}, "changed": true})).as_deref(),
+        Some("Pilot now has no access to cmux.\n")
+    );
+    assert_eq!(line(json!({"helper": {"name": "Pilot", "access": "all"}})), None);
+    assert_eq!(line(json!({"helper": {"name": "Pilot"}})), None);
 }
