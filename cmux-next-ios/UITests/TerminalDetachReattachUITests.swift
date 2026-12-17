@@ -218,6 +218,10 @@ final class TerminalDetachReattachUITests: XCTestCase {
         let field = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer\n\(app.debugDescription)")
         field.tap()
+        // A draft an earlier test left is kept across launches (the draft store): clear it first.
+        if let left = field.value as? String, !left.isEmpty, left != field.placeholderValue {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
+        }
         field.typeText("!detach \(step)")
         app.buttons["terminal.composer.send"].firstMatch.tap()
         dismissKeyboard(app)
