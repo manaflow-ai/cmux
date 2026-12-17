@@ -137,7 +137,7 @@ pub fn detect(
 /// In an acpmux session, whose caller token proves where a send came from.
 fn in_session(env: &impl Fn(&str) -> Option<String>) -> bool {
     let set = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
-    set("ACPMUX_SESSION_ID") && set(crate::hub::person::CALLER_TOKEN_ENV)
+    set("ACPMUX_SESSION_ID") && set(crate::person_tokens::CALLER_TOKEN_ENV)
 }
 
 /// Claude Code's or Codex's markers. With both (a Codex run from a Claude shell inherits

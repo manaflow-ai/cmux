@@ -174,4 +174,4 @@ The other spinners are mostly in-flight actions the person started (send, connec
 
 ## Proof
 
-Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/try.sh PR` on the phone, screen-recorded from launch and from a workspace switch).
+Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/review.sh --tag <task-slug>` on the phone, screen-recorded from launch and from a workspace switch).

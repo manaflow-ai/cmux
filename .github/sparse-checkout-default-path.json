@@ -91,7 +91,6 @@
   "cmux-next-ios-kit.yml:kit-sim-pool-mac",
   "cmux-next-ios-kit.yml:link-ffi-fleet",
   "cmux-next-ios-kit.yml:runner",
-  "cmux-next-ios-try-ahead.yml:build-ahead",
   "cmux-next-ios-verify-requeue.yml:requeue",
   "cmux-next-iphone-clips.yml:plan",
   "cmux-next-iphone-clips.yml:publish",

@@ -40,7 +40,7 @@ import Testing
         "browserBack", "browserForward", "browserReload", "browserHardReload", "focusBrowserAddressBar",
         "browserZoomIn", "browserZoomOut", "browserZoomReset", "markdownZoomIn", "markdownZoomOut", "markdownZoomReset",
         "toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole", "toggleBrowserFocusMode",
-        "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+        "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
         "saveFilePreview", "toggleFileEditorWordWrap", "openDiffViewer",
         // Sidebar
         "toggleSidebar",

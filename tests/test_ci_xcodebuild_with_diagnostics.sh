@@ -292,11 +292,13 @@ fi
 # A build that stops (no output, no new process, no CPU) is ended with status 124,
 # as run 43673773157's deadlocked build service should have been, instead of
 # heartbeating until the job's timeout. Without the watchdog this fixture sleeps
-# 30 seconds and exits 0.
+# 120 seconds and exits 0. The bound below (60 s) sits well under that sleep and
+# well over the 2 s window, so a loaded land-gates host (22 s at 8b598f94da0c,
+# #78606) still passes while a missing watchdog still fails.
 cat >"$TMP_DIR/fake-stalled.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "SwiftDriver MessagesLabHome normal arm64 (in target 'MessagesLabHome' from project 'CmuxMessagesLab')"
-python3 -c 'import time; time.sleep(30)'
+python3 -c 'import time; time.sleep(120)'
 echo "fake stalled build finished"
 EOF
 chmod +x "$TMP_DIR/fake-stalled.sh"
@@ -312,7 +314,7 @@ if [[ "$status" -ne 124 ]]; then
   cat "$TMP_DIR/stalled.log" >&2
   exit 1
 fi
-if [[ "$stall_took" -ge 20 ]]; then
+if [[ "$stall_took" -ge 60 ]]; then
   echo "FAIL: the stalled build must end soon after its stall window, took ${stall_took}s" >&2
   exit 1
 fi

@@ -11511,14 +11511,6 @@
       "service": "tabs"
     },
     {
-      "capability": "try-pr-v1",
-      "description": "Try a pull request's build.",
-      "kind": "request",
-      "name": "link/try-pr",
-      "params": true,
-      "service": "try-pr"
-    },
-    {
       "description": "A file from the phone to the Mac.",
       "kind": "request",
       "name": "link/upload",

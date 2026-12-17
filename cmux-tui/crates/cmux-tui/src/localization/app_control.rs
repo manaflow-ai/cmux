@@ -300,6 +300,8 @@ pub(crate) struct TryMessages {
     pub left_out_no_daemon_from: &'static str,
     pub plan_full: &'static str,
     pub plan_full_nearest: &'static str,
+    /// The live plan took a later commit's live build that contains the one asked for.
+    pub plan_live_nearest: &'static str,
     pub have: &'static str,
     pub plan_none: &'static str,
     pub never_builds: &'static str,
@@ -639,6 +641,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         left_out_past_floor: "the Swift, resources and web merged after {app_commit} up to {commit} (the whole-app floor is {floor}) wait for a new app",
         left_out_no_daemon_from: "this live file predates daemon_from, so compatibility comes from live_from",
         plan_full: "Full app: installs build {build} of {commit} the way `cmux nightly install` does; cmux restarts with every session (build {from} now).",
+        plan_live_nearest: "{commit} has no live build of its own (CI builds one commit per window), so this takes {built}'s, the nearest later one that contains it.",
         plan_full_nearest: "Full app: {commit} has no nightly build of its own, so this installs build {build} (at {built}), the nearest nightly that contains it, the way `cmux nightly install` does; cmux restarts with every session (build {from} now).",
         have: "This app's build {build} (at {built}) already contains {commit}; nothing to install.",
         plan_none: "No build of {commit} this app can take:",

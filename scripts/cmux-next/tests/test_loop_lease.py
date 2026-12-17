@@ -86,6 +86,123 @@ class LeaseIds(unittest.TestCase):
         self.assertTrue(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now - 1}}, now))
         self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": {"expires_at": now + 60}}, now))
         self.assertFalse(loop.lease_free({"slot": "a", "ready": False, "lease": None}, now))
+        # A slot that lacks what a lease needs is never handed out, though it is set up and unleased.
+        self.assertFalse(loop.lease_free({"slot": "a", "ready": True, "lease": None, "state": "unhealthy",
+                                          "unhealthy": ["no side-instance.sh"]}, now))
+
+
+class StandaloneCopy(unittest.TestCase):
+    """loop.py runs as one file on a slot Mac (~/.cache/cmux-loop/loop-HASH.py) and in warm-slot's state folder: the
+    lease died on FileNotFoundError ~/.cache/measure/unattended_capture.py when it read the gate beside a checkout."""
+
+    ENVS = ({}, {"CI": "true"}, {"CI": "false"}, {"CMUX_CI_JOB_ID": "j"}, {"GITHUB_ACTIONS": "true"},
+            {"CI": "1", "CMUX_CAPTURE_ATTENDED": "1"}, {"CI": "0"})
+
+    def test_inline_rule_matches_the_gate(self):
+        gate_path = SCRIPT.parents[1] / "measure/unattended_capture.py"
+        spec = importlib.util.spec_from_file_location("unattended_capture_ref", gate_path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        with tempfile.TemporaryDirectory() as raw:
+            plist = Path(raw) / "managed.plist"
+            import plistlib
+            for bypass in (None, True, False):
+                if bypass is None:
+                    managed = Path(raw) / "missing.plist"
+                else:
+                    plist.write_bytes(plistlib.dumps({gate.BYPASS_KEY: bypass}))
+                    managed = plist
+                for env in self.ENVS:
+                    self.assertEqual(loop.capture_refusal_inline(env, managed), gate.capture_refusal(env, managed),
+                                     (env, bypass))
+        self.assertEqual(loop._CAPTURE_BYPASS_KEY, gate.BYPASS_KEY)
+        self.assertEqual(loop._CAPTURE_MANAGED, gate.MANAGED)
+
+    def test_a_lone_copy_answers_and_reads_its_slot_healthy(self):
+        import shutil
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            lone = home / ".cache/cmux-loop/loop-0123456789abcdef.py"
+            lone.parent.mkdir(parents=True)
+            shutil.copy2(SCRIPT, lone)
+            probe = ("import importlib.util, json, sys\n"
+                     "spec = importlib.util.spec_from_file_location('lone', sys.argv[1])\n"
+                     "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                     "p = m.slot_paths('a')\n"
+                     "(p['checkout'] / 'scripts/cmux-next').mkdir(parents=True)\n"
+                     "(p['checkout'] / 'scripts/cmux-next/side-instance.sh').write_text('')\n"
+                     "print(json.dumps({'gate': str(m.capture_gate_path()), 'refusal': m.capture_refusal(),"
+                     " 'unmet': m.slot_unmet(p, {'ready': True})}))\n")
+            env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI": "true"}
+            done = subprocess.run([sys.executable, "-I", "-c", probe, str(lone)], env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual(out["gate"], "None")
+            self.assertEqual(out["unmet"], [])
+            self.assertIn("unattended Mac", out["refusal"] or "")
+
+    def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
+        with tempfile.TemporaryDirectory() as raw:
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = raw
+            saved = loop.capture_refusal
+            try:
+                p = loop.slot_paths("a")
+                p["cache"].mkdir(parents=True)
+                loop.save_state(p, {"slot": "a", "ready": True})
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    loop.remote_status(argparse.Namespace(fast=True, json=True))
+                row = json.loads(buf.getvalue())["slots"][0]
+                self.assertEqual(row["state"], "unhealthy")
+                self.assertIn("side-instance.sh", row["unhealthy"][0])
+                self.assertFalse(loop.lease_free(dict(row, host="h"), time.time()))
+
+                (p["checkout"] / "scripts/cmux-next").mkdir(parents=True)
+                (p["checkout"] / "scripts/cmux-next/side-instance.sh").write_text("")
+
+                def broken():
+                    raise FileNotFoundError("unattended_capture.py")
+                loop.capture_refusal = broken
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:1", holder="x", branch="b", pr=None,
+                                                                sha=None, release=False, ttl=60))
+                out = json.loads(buf.getvalue())
+                self.assertEqual(code, loop.EXIT_NONE_FREE)
+                self.assertIn("capture gate does not load", out["error"])
+                self.assertIn("next", out)
+                self.assertIsNone(loop.read_lease(p), "a refused lease takes nothing")
+                # A gate that breaks mid-lease skips the capture instead of raising.
+                self.assertTrue(loop.shot(p, "a", str(Path(raw) / "x.png"))["skipped"])
+
+                # Any crash after the lease was written gives the slot back instead of leaving it leased.
+                loop.capture_refusal = saved
+                saved_fetch, saved_preempt = loop.fetch_target, loop.preempt_keep_warm
+                loop.preempt_keep_warm = lambda p: None
+
+                def crash(p, args):
+                    raise FileNotFoundError("~/.cache/measure/unattended_capture.py")
+                loop.fetch_target = crash
+                try:
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:2", holder="x", branch="b",
+                                                                    pr=None, sha=None, release=False, ttl=60))
+                finally:
+                    loop.fetch_target, loop.preempt_keep_warm = saved_fetch, saved_preempt
+                self.assertEqual(code, 1)
+                self.assertIn("given back", json.loads(buf.getvalue().strip().splitlines()[-1])["error"])
+                self.assertIsNone(loop.read_lease(p), "a crashed lease leaves no lease behind")
+            finally:
+                loop.capture_refusal = saved
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
 
 
 class LeaseFileAndKeepWarm(unittest.TestCase):

@@ -181,6 +181,8 @@ export class Control {
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
   /** The wake under way of each machine, for its resume sample (`resumeSamples`). */
   private wakes = new Map<string, Wake>();
+  /** Each machine's last finished wake whose provider had not answered yet: the answer still marks its sample. */
+  private wakesDone = new Map<string, Wake>();
   /** The chat request waiting for each machine now: what a wake that begins meanwhile is timed from. */
   private wakeFor = new Map<string, { via: ResumeVia; threadId: string; promptId?: string; at: number; t0: number }>();
   /** Machines a new thread's start is waiting for: their wake is that start's (`marks.path`), not a resume sample. */
@@ -518,7 +520,7 @@ export class Control {
           onStarted();
         },
       });
-      if (w) this.wakeMark(m.id, "provider_resumed");
+      if (w) this.wakeProviderAnswered(m.id, w);
     } catch (e) {
       if (w) this.wakeLost(m.id, w);
       // The provider no longer has the VM: the machine is gone, and its chats are told so.
@@ -570,6 +572,23 @@ export class Control {
     return w;
   }
 
+  /**
+   * The provider answered the wake. An agent that dialed in before that answer finished a wake no prompt waited on,
+   * and the sample was written without `provider_resumed`: the census could not split it into restore and link, so
+   * most production wakes named no stage. The late answer now marks the written sample.
+   */
+  private wakeProviderAnswered(machineId: string, w: Wake) {
+    if (this.wakes.get(machineId) === w) {
+      this.wakeMark(machineId, "provider_resumed");
+      return;
+    }
+    if (this.wakesDone.get(machineId) !== w) return;
+    this.wakesDone.delete(machineId);
+    if (w.marks.provider_resumed !== undefined) return;
+    w.marks.provider_resumed = Math.round((performance.now() - w.t0) * 10) / 10;
+    this.o.store.sql.run("UPDATE resume_samples SET marks = ? WHERE machine_id = ? AND at = ?", JSON.stringify(w.marks), machineId, w.at);
+  }
+
   /** The wake failed: no sample. */
   private wakeLost(machineId: string, w?: Wake) {
     if (!w || this.wakes.get(machineId) === w) this.wakes.delete(machineId);
@@ -606,6 +625,8 @@ export class Control {
       JSON.stringify(w.marks),
     );
     this.o.store.sql.run("DELETE FROM resume_samples WHERE at < ?", Date.now() - RESUME_KEEP_MS);
+    if (w.marks.provider_resumed === undefined) this.wakesDone.set(machineId, w);
+    else this.wakesDone.delete(machineId);
     this.log(`machine ${machineId} resume (${w.via}) ready in ${Math.round(ready)} ms: ${JSON.stringify(w.marks)}`);
     for (const f of this.features) {
       try {
@@ -795,7 +816,7 @@ export class Control {
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
     const wake = (async () => {
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-      if (w) this.wakeMark(machineId, "provider_resumed");
+      if (w) this.wakeProviderAnswered(machineId, w);
     })().catch(async (e) => {
       if (w) this.wakeLost(machineId, w);
       throw (await this.vmGone(m, e)) ? machineDeleted() : e;
@@ -832,7 +853,7 @@ export class Control {
     const wake = (async () => {
       try {
         await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-        if (w) this.wakeMark(machineId, "provider_resumed");
+        if (w) this.wakeProviderAnswered(machineId, w);
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         if (w) this.wakeLost(machineId, w);
@@ -1159,7 +1180,7 @@ export class Control {
         const w = this.wakeBegin(m.id);
         p = (async () => {
           await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-          if (w) this.wakeMark(m.id, "provider_resumed");
+          if (w) this.wakeProviderAnswered(m.id, w);
         })();
         if (w) p.catch(() => this.wakeLost(m.id, w));
         // One wake for each machine, shared with `wakeUnlinked`: held until the wait below has seen it, so that

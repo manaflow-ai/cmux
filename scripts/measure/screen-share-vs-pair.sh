@@ -74,6 +74,8 @@
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
 # timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
 #             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
+# partner=self  host and viewer both on this Mac over 127.0.0.1 (--via local): no ssh, no LAN, no second Mac; the
+#             leg's --link is `loopback`. With the rate leg's args it reads the encoder and send path alone.
 # mode=encode-ab  no viewer and no partner=: run cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh on this Mac
 #             (VideoToolbox encode back to back vs 150 ms key-press gaps, the power hint unset/0/1) and put its
 #             encode-gap-ab.jsonl and log in report.tgz.
@@ -219,6 +221,12 @@ if [[ -n "$peer_token" ]]; then
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
   rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+elif [[ "$partner" == self ]]; then
+  # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
+  # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
+  # `python3 ROOT/screen-share-vs.py clock-serve` died at its argv (2026-12-09: "clock-serve
+  # did not start: None" three times). A fresh space-free root instead, removed on exit like the peer one.
+  rig_root=$(mktemp -d /tmp/ssvp-rd.XXXXXX)
 fi
 # The rig root screen-share-vs.py uses on both Macs. Over peer-serve the two steps run in different homes (a
 # worker's step home, the bench account's), so its home-relative default fails "different homes". Absolute, the
@@ -281,6 +289,9 @@ fi
 target=""
 [[ -n "$peer_token" ]] && [[ -z "$partner_ip" ]] && { echo "peer-token= needs partner-ip=" >&2; exit 2; }
 via_args=(--via ssh)
+# partner=self: host and viewer on this Mac over 127.0.0.1 (--via local), no ssh, no LAN: what the encoder and the
+# send path give with no network between them, beside a pair's run of the same args.
+[[ "$partner" == self ]] && target="$self" via_args=(--via local)
 if [[ -n "$peer_token" && "$source" == screen ]]; then
   # source=screen: the rig (it starts the host and posts the input) runs in the launcher app's grants, which a
   # step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root. It starts before the
@@ -343,7 +354,7 @@ PY
   [[ "$got" == "$partner_short"* ]] && target="$partner" viewer_url="$url" \
     via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
 fi
-[[ -n "$peer_token" ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
+[[ -n "$peer_token" || "$partner" == self ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)
   rc=$?
   echo "SSVP ssh $t rc=$rc out=${got:0:160}" | tee -a "$work/probe.txt"
@@ -356,10 +367,13 @@ fi
 [[ "$mode" == probe ]] && { pack; exit 0; }
 
 viewer_ip="$partner_ip"
-[[ -n "$peer_token" ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
+[[ "$partner" == self ]] && viewer_ip=127.0.0.1
+[[ -n "$peer_token" || "$partner" == self ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
 echo "SSVP pair host $self ${self_ip:-?} -> viewer $target ${viewer_ip:-?}" | tee -a "$work/probe.txt"
-[[ -n "$self_ip" ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
+# partner=self dials 127.0.0.1 and needs no LAN address (a Mac with none exited 3 here: 2026-12-09).
+[[ -n "$self_ip" || "$partner" == self ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
 dial_ip="$self_ip"
+[[ "$partner" == self ]] && dial_ip=127.0.0.1
 if [[ "$host_ip_kind" == tailnet ]]; then
   # This Mac's tailnet address, from its interfaces (no tailscale CLI needed): the first inet in 100.64.0.0/10.
   dial_ip=$(ifconfig 2>/dev/null | awk '$1 == "inet" && $2 ~ /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./ {print $2; exit}')
@@ -417,6 +431,7 @@ fi
 
 link=wired loss_args=() profile_args=() suffix=
 [[ "$host_ip_kind" == tailnet ]] && link=wired-tailnet
+[[ "$partner" == self ]] && link=loopback
 [[ -n "$profile" ]] && { profile_args=(--encode-profile "$profile"); suffix="-$profile"; }
 env_args=() rate_args=()
 [[ -n "$scene" ]] && rate_args+=(--synthetic-scene "$scene")

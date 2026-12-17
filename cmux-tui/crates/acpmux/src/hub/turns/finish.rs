@@ -178,6 +178,14 @@ impl Hub {
                 let text = h.get("text").and_then(Value::as_str).unwrap_or("");
                 let text =
                     if text.is_empty() { "the harness reported an error" } else { text }.to_owned();
+                let text = match super::super::turn_retry::http_status(
+                    h.get("code").unwrap_or(&Value::Null),
+                ) {
+                    Some(status) if !text.contains(&status.to_string()) => {
+                        format!("{text} (HTTP {status})")
+                    }
+                    _ => text,
+                };
                 let data = json!({"errorSource": h.get("source"), "errorCode": h.get("code"), "stopReason": v.get("stopReason")});
                 Some(RpcError::new(-32000, text).with_data(data))
             }

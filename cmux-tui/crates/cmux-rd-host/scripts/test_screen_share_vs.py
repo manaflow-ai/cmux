@@ -583,15 +583,17 @@ class TailnetHostIpTests(unittest.TestCase):
     def clock_failure(self, host_ip):
         import queue
         import types
-        srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
-        srv.lines.put('{"listening": 4000}')
+        def serve(cmd):  # a fresh clock server per try, each saying it listens
+            srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
+            srv.lines.put('{"listening": 4000}')
+            return srv
 
         def fail(cmd, timeout=120):
             raise RuntimeError("viewer: clock-probe: exit 1: no clock replies")
         me = types.SimpleNamespace(
             a=types.SimpleNamespace(host="mac-a", host_ip=host_ip, clock_count=5),
             py="python3", me="screen-share-vs.py",
-            host=types.SimpleNamespace(popen=lambda cmd: srv),
+            host=types.SimpleNamespace(popen=serve),
             viewer=types.SimpleNamespace(run=fail), CLOCK_TRIES=2)
         me.clock_over_peer = lambda: False
         me.clock_once = lambda: vs.Orchestrator.clock_once(me)
@@ -606,6 +608,53 @@ class TailnetHostIpTests(unittest.TestCase):
 
     def test_a_clock_failure_on_a_lan_host_ip_is_left_as_is(self):
         self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
+
+
+class ClockServeStartFailure(unittest.TestCase):
+    """A clock server that prints no `listening` line: the error says how it ended and its stderr."""
+
+    def test_a_dead_clock_server_names_its_exit_and_stderr(self):
+        import types
+        srv = vs.Remote("here", "local").popen("echo 'cannot open file /Library/Application' >&2; exit 2")
+        me = types.SimpleNamespace(a=types.SimpleNamespace(host="mac-a", host_ip="127.0.0.1"),
+                                   py="python3", me="x.py", host=types.SimpleNamespace(popen=lambda cmd: srv))
+        me.clock_over_peer = lambda: False
+        with self.assertRaises(RuntimeError) as cm:
+            vs.Orchestrator.clock_once(me)
+        msg = str(cm.exception)
+        self.assertIn("did not start: None; exit 2, stderr: cannot open file /Library/Application", msg)
+
+    def test_a_silent_clock_server_says_no_stderr(self):
+        srv = vs.Remote("here", "local").popen("exit 0")
+        self.assertEqual(vs.popen_failure(srv), "; exit 0, no stderr")
+
+
+class RootQuoting(unittest.TestCase):
+    """--root goes unquoted into remote commands: setup refuses one a shell would split."""
+
+    def setup_with(self, root):
+        import types
+        r = types.SimpleNamespace(run=lambda cmd: "/Library/Application Support/w/home", put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root=root, me=f"{root}/screen-share-vs.py", host=r, viewer=r,
+                                   a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        return vs.Orchestrator.setup(me)
+
+    def test_a_home_with_a_space_is_refused_by_name(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.setup_with("cmux-rd-test")
+        self.assertIn("Application Support/w/home/cmux-rd-test", str(cm.exception))
+
+    def test_a_tmp_root_passes(self):
+        import types
+        calls = []
+        r = types.SimpleNamespace(run=calls.append, put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root="/tmp/ssvp-rd.Ab12_x", me="/tmp/ssvp-rd.Ab12_x/screen-share-vs.py",
+                                   host=r, viewer=r, a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None,
+                                                                              cua_vnc=None, rfb_viewer="/nonexistent"),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        vs.Orchestrator.setup(me)
+        self.assertTrue(calls)
 
 
 class BudgetInputTests(unittest.TestCase):
@@ -1481,6 +1530,7 @@ class ClockOverPeerTcp(unittest.TestCase):
                                    py="python3", me="screen-share-vs.py", viewer=viewer, host=host)
         me.clock_over_peer = lambda: vs.Orchestrator.clock_over_peer(me)
         me.clock_once_tcp = lambda: vs.Orchestrator.clock_once_tcp(me)
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         return me
 
     def test_a_pair_job_probes_the_viewer_over_tcp_and_flips_the_sign(self):
@@ -1600,6 +1650,7 @@ class LocalnetProbe(unittest.TestCase):
         me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="v", host="h", host_ip="172.20.21.199"),
                                    py="python3", me="screen-share-vs.py", viewer=viewer, synthetic=False,
                                    log=logged.append, rig=lambda req: {"ok": True, "localnet": host_reply})
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         vs.Orchestrator.localnet_check(me)
         return logged
 

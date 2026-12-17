@@ -283,7 +283,13 @@ impl Hub {
         }
         if meta.remote_origin {
             let cfg = self.config.read().await;
-            super::resolve::admit_remote_profile(&cfg, &meta.harness, &mut p, defaults_env)?;
+            super::resolve::admit_remote_profile(
+                &cfg,
+                &meta.harness,
+                &mut p,
+                defaults_env,
+                Some(meta.cwd.as_path()),
+            )?;
         }
         let home = dirs::home_dir().unwrap_or_default();
         let model = meta.model_request.clone().unwrap_or_default();

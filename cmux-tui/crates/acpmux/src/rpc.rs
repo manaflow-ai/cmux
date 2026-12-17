@@ -1413,3 +1413,10 @@ mod bounded_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "rpc_line_tests.rs"]
 mod line_tests;
+/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller, so a lane's
+/// report of the turn does not reach the same session again.
+pub(crate) const READS_REPLY_META: &str = "readsReply";
+
+/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
+/// for it.
+pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";

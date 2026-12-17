@@ -967,6 +967,22 @@ print("; ".join(bad))
   logs)
     app_of >/dev/null
     printf '%s\n%s\n' "$dir/app.stdout.log" "$dir/app.stderr.log"
+    # The copy's agent daemon log too. The app keeps its acpmux home under the account's home (Swift reads the
+    # account's home, never HOME), so a caller's own "$HOME"/.acpmux glob finds nothing under a --fresh HOME
+    # (cloud-move-matrix runs 48264688618 and 48289103416 kept no daemon log). The account's first, then HOME's.
+    key="$(sed -n 's/^key=//p' "$marker")"
+    if [[ -n "$key" ]]; then
+      account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+      homes=("${account:-$HOME}")
+      if [[ -n "$account" && "$account" != "$HOME" ]]; then homes+=("$HOME"); fi
+      for h in "${homes[@]}"; do
+        for b in ${key:+"$key"} ${bundle:+"$bundle"}; do
+          for f in "$h/.acpmux/builds/$b/daemon.log.1" "$h/.acpmux/builds/$b/daemon.log"; do
+            if [[ -f "$f" ]]; then echo "$f"; fi
+          done
+        done
+      done
+    fi
     ;;
   list)
     [[ -d "$root" ]] || exit 0

@@ -37,7 +37,8 @@ dispatch() {
   shift
   local -a toks=("${GH_TOKEN:-}")
   read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
-  toks+=("${spares[@]}")
+  # ${a[@]+...}: bash 3.2 (a Mac) reads an empty array under set -u as unbound.
+  toks+=(${spares[@]+"${spares[@]}"})
   for tok in "${toks[@]}"; do
     n=$((n + 1))
     [[ -n "$tok" ]] || continue
