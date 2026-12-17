@@ -71,8 +71,9 @@ public final class HomeNativeTranscriptView: NSView {
     /// The pane's drop target state: its highlight, the current drag's answer, drops on their way.
     let drop = HomeDropState()
     private(set) var stopped = false
-    /// The composer rect toasts last moved clear of (posted on change).
-    private var lastToastAvoidance = NSRect.zero
+    /// The composer rect (window coordinates) and window toasts last moved clear of (+ToastRoom.swift).
+    var lastToastAvoidance = NSRect.zero
+    weak var lastToastAvoidanceWindow: NSWindow?
     /// Where the window's toasts rest (window coordinates), nil when none shows (+ToastRoom.swift).
     var toastsRect: NSRect?
     /// False while the owner is unreachable (H17: offline Send is off; the
@@ -547,6 +548,7 @@ public final class HomeNativeTranscriptView: NSView {
         if firstRun.frame != panel { firstRun.frame = panel }
         layoutChiefOnboarding(in: panel)
         layoutNotice()
+        toastAvoidanceMoved()
         layoutFind()
         followToasts()
     }
@@ -563,11 +565,6 @@ public final class HomeNativeTranscriptView: NSView {
         if noticeAction != nil {
             let w = min(width, ceil(noticeButton.intrinsicContentSize.width))
             noticeButton.frame = CGRect(x: (bounds.width - w) / 2, y: noticeLabel.frame.maxY, width: w, height: action)
-        }
-        let avoided = toastAvoidanceRect
-        if avoided != lastToastAvoidance {
-            lastToastAvoidance = avoided
-            if let window { CmuxToastAvoidance.avoidanceChanged(in: window) }
         }
     }
 
@@ -612,6 +609,9 @@ public final class HomeNativeTranscriptView: NSView {
         paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 
+    public override func viewDidHide() { super.viewDidHide(); toastAvoidanceMoved() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); toastAvoidanceMoved() }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observers = []
@@ -620,6 +620,8 @@ public final class HomeNativeTranscriptView: NSView {
         if let linkPreviews {
             if window == nil || stopped { linkPreviews.coordinator.unregister(linkPreviews) } else { linkPreviews.coordinator.register(linkPreviews) }
         }
+        // Notify the window left (unmounted) and/or entered so shown toasts drop or lift at once.
+        toastAvoidanceMoved()
         guard let window else { return }
         // The toasts may have come or gone while the tab was out of the window.
         CmuxToastAvoidance.reservingViewMoved(self, to: window)
@@ -664,15 +666,6 @@ public final class HomeNativeTranscriptView: NSView {
             noticeLabel.textColor = active.secondaryText.nsColor
         }
         drop.highlight.applyTheme()
-    }
-}
-
-/// Toasts stay clear of the composer and its buttons (the area below the
-/// field's top edge).
-extension HomeNativeTranscriptView: CmuxToastAvoiding {
-    public var toastAvoidanceRect: NSRect {
-        let top = transcript.fieldTop
-        return NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
     }
 }
 
