@@ -883,6 +883,8 @@ final class WorkspacesVolatilityRig: NSObject {
         guard let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
         let listLayer = list.layer.presentation() ?? list.layer
         var rows: [ListMotionAudit.Row] = []
+        lastMotionNotes = motionNotes
+        motionNotes = [:]
         for path in list.indexPathsForVisibleItems {
             guard let id = source.itemIdentifier(for: path), let cell = list.cellForItem(at: path), !cell.isHidden else { continue }
             let layer = cell.layer.presentation() ?? cell.layer
@@ -891,15 +893,15 @@ final class WorkspacesVolatilityRig: NSObject {
             // time is still 0): the render server begins it at this commit's time, from its first
             // value, so the row is drawn there; the presentation copy draws it at its model place.
             var unbegun: CGFloat = 0
-            var ages: [String] = []
+            var ages: [Double] = []
             for key in keys {
                 guard let move = cell.layer.animation(forKey: key) as? CABasicAnimation, move.keyPath == "position.y",
                       move.isAdditive, let from = move.fromValue as? CGFloat else { continue }
                 if move.beginTime == 0 {
                     unbegun += from
-                    ages.append("u")
+                    ages.append(.nan)
                 } else {
-                    ages.append(String(format: "%.0f", (CACurrentMediaTime() - move.beginTime) * 1000))
+                    ages.append((CACurrentMediaTime() - move.beginTime) * 1000)
                 }
             }
             if unbegun != 0 { record { $0.motionUnbegunRows += 1 } }
@@ -941,19 +943,17 @@ final class WorkspacesVolatilityRig: NSObject {
             let curve = readable ? ListMotionAudit.Curve(model: cell.layer.frame.minY - list.bounds.minY, slides: slides) : nil
             let paths = keys.compactMap { (cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
                 + keys.compactMap { cell.layer.animation(forKey: $0) is CAAnimationGroup ? "position" : nil }
-            // The cell, the model top against the drawn one, the applies since the last frame,
-            // and the live animations by rule (`live.slide.N.why`).
-            let whys = keys.map { $0.split(separator: ".").last.map(String.init) ?? $0 }
-            // The cell's place against its row's laid-out place (a cell that lags the layout).
-            let lag = (list.layoutAttributesForItem(at: path)?.frame.minY).map { cell.layer.frame.minY - $0 } ?? .nan
-            let note = String(format: "c%03d m%.1f L%.1f a%d %@ t%@", ObjectIdentifier(cell).hashValue & 0x3ff,
-                              Double(cell.layer.frame.minY - list.bounds.minY), Double(lag), appliesSinceFrame, whys.joined(separator: ","),
-                              ages.joined(separator: ","))
+            // What a finding's note says of the row (`MotionNote`), kept raw: formatted only for a
+            // row in a finding, not for every row every frame (the rig's own time is the app's).
+            motionNotes[id] = MotionNote(cell: ObjectIdentifier(cell).hashValue & 0x3ff,
+                                         model: cell.layer.frame.minY - list.bounds.minY,
+                                         lag: (list.layoutAttributesForItem(at: path)?.frame.minY).map { cell.layer.frame.minY - $0 } ?? .nan,
+                                         applies: appliesSinceFrame, keys: keys, ages: ages)
             rows.append(ListMotionAudit.Row(
                 id: id, top: layer.frame.minY + unbegun - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
                 movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
                 resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
-                fadesAnimated: paths.contains("opacity"), note: note, curve: curve))
+                fadesAnimated: paths.contains("opacity"), curve: curve))
         }
         let appliesThisFrame = appliesSinceFrame
         appliesSinceFrame = 0
@@ -970,6 +970,11 @@ final class WorkspacesVolatilityRig: NSObject {
         leavingSinceFrame = []
         var findings = audit.add(frame)
         guard !findings.isEmpty else { return }
+        for index in findings.indices {
+            let id = findings[index].id
+            let before = lastMotionNotes[id]?.text ?? "-"
+            findings[index].note = findings[index].kind == .vanish ? before : "\(before) > \(motionNotes[id]?.text ?? "-")"
+        }
         // A vanish says where its row went: gone from the list, or laid out where (its top on
         // screen) with its cell in what state, and the applies since the last frame.
         for index in findings.indices where findings[index].kind == .vanish {
@@ -1005,6 +1010,26 @@ final class WorkspacesVolatilityRig: NSObject {
 
     /// Workspaces applies since the last frame was measured (a snap's note).
     private var appliesSinceFrame = 0
+
+    /// A row as one frame drew it, for a finding's note: its cell, its model top in the list's
+    /// bounds, how far the cell sat from its laid-out place, the applies since the last frame, the
+    /// layer's animation keys and each slide's age in ms (NaN: not begun).
+    private struct MotionNote {
+        var cell: Int
+        var model: CGFloat
+        var lag: CGFloat
+        var applies: Int
+        var keys: [String]
+        var ages: [Double]
+
+        var text: String {
+            let whys = keys.map { $0.split(separator: ".").last.map(String.init) ?? $0 }.joined(separator: ",")
+            let ages = ages.map { $0.isNaN ? "u" : String(format: "%.0f", $0) }.joined(separator: ",")
+            return String(format: "c%03d m%.1f L%.1f a%d %@ t%@", cell, Double(model), Double(lag), applies, whys, ages)
+        }
+    }
+    private var motionNotes: [String: MotionNote] = [:]
+    private var lastMotionNotes: [String: MotionNote] = [:]
 
     /// The next frame is not judged (the rig moved the list at once).
     private var motionUnjudged = false
