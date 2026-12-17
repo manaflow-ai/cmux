@@ -50,8 +50,8 @@ const TEXT_BYTES: usize = 3000;
 const GOAL_BYTES: usize = 600;
 /// The longest summary the notice shows, in characters.
 pub(in crate::hub) const SUMMARY_CHARS: usize = 200;
-/// Reads that run at once (`complete.rs` has 4 slots for every caller).
-const SLOTS: usize = 2;
+/// Reads that run at once in one hub (`complete.rs` has 4 slots for every caller).
+pub(in crate::hub) const SLOTS: usize = 2;
 /// Summaries kept.
 const CACHE_CAP: usize = 4096;
 
@@ -94,8 +94,6 @@ impl Cache {
 }
 
 static CACHE: std::sync::LazyLock<StdMutex<Cache>> = std::sync::LazyLock::new(Default::default);
-static READS: std::sync::LazyLock<tokio::sync::Semaphore> =
-    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(SLOTS));
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner())
@@ -344,7 +342,7 @@ impl Hub {
         prompt: String,
     ) -> (Duration, Result<String, String>) {
         let queued = Instant::now();
-        let slot = READS.acquire().await;
+        let slot = self.inbox_reads.acquire().await;
         let waited = queued.elapsed();
         let _slot = match slot {
             Ok(slot) => slot,
@@ -375,6 +373,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_reader_tests.rs"]
 mod tests;

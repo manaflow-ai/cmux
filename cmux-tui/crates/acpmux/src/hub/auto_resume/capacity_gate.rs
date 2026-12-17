@@ -23,16 +23,27 @@
 //!   configured wait, doubling, at most the last (capped at [`super::CAPACITY_MAX_WAIT_MS`]).
 //!   So a host spends one full-context resend per back-off on a dead pool, not one per chat.
 //!   A probe whose attempt never reached the model (Stop, close, refused) frees the slot at once.
-//! - **Recovery.** The first sign the model answers a background chat on this host (any work
-//!   it streams: a message, a thought, a tool call; or a turn that ends well) ends the outage.
-//!   The holders go in a doubling stream: 1, then 2, 4, 8 ... per half of the first configured
-//!   wait (5 s by default), so 100 chats are all back within about 35 s, and a cut among them
-//!   starts the next outage, holding the rest again.
+//! - **Recovery.** The probe's own chat answering (any work it streams: a thought, a tool call;
+//!   or a turn that ends well) ends the outage. Not any other chat's: on a busy host some lane
+//!   always streams from a turn the model admitted before the outage, and on 2026-12-15 those
+//!   streams ended every outage within seconds of its cut, so each failed probe was followed
+//!   at once by the next and the back-off never ran (21 of 28 running sessions on one lane
+//!   host, 14 of 22 on another, were `~resume` attempts, most after "capacity error upstream",
+//!   holding both hosts past their lane cap). The holders go in a doubling stream: 1, then 2,
+//!   4, 8 ... per half of the first configured wait (5 s by default), and a cut among them
+//!   starts the next outage, holding the rest again. A failed probe's back-off is jittered per
+//!   chat and failure, so hosts that saw the same outage do not probe in step.
+//! - **Host slots.** However the gate reads, at most [`resume_slots`] background continuations
+//!   (capacity and rate limit) resend their context at once on this host: a slot is taken when
+//!   one goes and given back when the model answers it or its attempt ends. So N chats a 529 or
+//!   429 cut together never become N simultaneous full-context resends (RFD 0205 §3.5: "at
+//!   most a few sessions per minute per host"). `ACPMUX_RESUME_SLOTS` sets the number; by
+//!   default a quarter of the host's cores, 2 to 16.
 //! - **Who it never holds.** A person's chat, a coordinator, a leader, Chief, a priority lane
 //!   (the subrouter class `interactive`, `subrouter_priority.rs`): they have the gateway's
 //!   reserve, so their calls are no sign of the background pool and they never wait on it.
-//!   Nor a person's own Retry (`_acpmux/retry`), nor a rate limit (its own hold,
-//!   `rate_hold.rs`), nor a full disk.
+//!   Nor a person's own Retry (`_acpmux/retry`), nor a full disk. A rate limit keeps its own
+//!   hold (`rate_hold.rs`) and waits only for a host slot.
 //!
 //! Each holder logs `capacity_gate_held` once ({reason, attempt, promptId, turnId, family}),
 //! and `capacity_gate_released` with `heldMs` when it goes on; the probe logs
@@ -42,7 +53,7 @@ use super::Hub;
 use super::Session;
 use crate::protocol::session::RetryReason;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -84,6 +95,81 @@ impl Timing {
         let shift = failed.saturating_sub(1).min(20);
         self.probe_base.saturating_mul(1u32 << shift).min(self.probe_max)
     }
+
+    /// [`Timing::backoff`], up to a fifth later, by `session` and `failed`.
+    fn jittered_backoff(&self, failed: u32, session: &str) -> Duration {
+        let ms = u64::try_from(self.backoff(failed).as_millis()).unwrap_or(u64::MAX);
+        Duration::from_millis(super::staggered(ms, &format!("{session}#probe{failed}")))
+    }
+}
+
+/// How many background continuations may resend at once on this host: `ACPMUX_RESUME_SLOTS`,
+/// else a quarter of its cores, 2 to 16.
+pub(in crate::hub) fn resume_slots() -> usize {
+    std::env::var("ACPMUX_RESUME_SLOTS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| {
+            let cores = std::thread::available_parallelism().map_or(8, std::num::NonZeroUsize::get);
+            (cores / 4).clamp(2, 16)
+        })
+}
+
+/// The host's resend slots: which chats' continuations resend now.
+#[derive(Debug)]
+pub(in crate::hub) struct Slots {
+    cap: usize,
+    held: HashSet<String>,
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self::with_cap(resume_slots())
+    }
+}
+
+impl Slots {
+    pub(in crate::hub) fn with_cap(cap: usize) -> Self {
+        Self { cap: cap.max(1), held: HashSet::new() }
+    }
+
+    /// Whether `session` holds a slot or one is free.
+    fn has_room(&self, session: &str) -> bool {
+        self.held.contains(session) || self.held.len() < self.cap
+    }
+
+    fn take(&mut self, session: &str) {
+        self.held.insert(session.to_owned());
+    }
+
+    /// Gives back `session`'s slot. True when it held one.
+    pub(in crate::hub) fn release(&mut self, session: &str) -> bool {
+        self.held.remove(session)
+    }
+
+    fn busy(&self) -> bool {
+        !self.held.is_empty()
+    }
+}
+
+/// One decision for a background continuation whose wait ended at `now`: a host slot first,
+/// then (for a capacity cut, `gate`) its family's gate. A slot is taken only when it goes.
+pub(in crate::hub) fn admit(
+    slots: &mut Slots,
+    gate: Option<&mut State>,
+    session: &str,
+    now: Instant,
+    t: &Timing,
+) -> Verdict {
+    if !slots.has_room(session) {
+        return Verdict::Hold(None);
+    }
+    let verdict = gate.map_or(Verdict::Go(None), |s| s.decide(session, now, t));
+    if matches!(verdict, Verdict::Go(_)) {
+        slots.take(session);
+    }
+    verdict
 }
 
 /// One family's gate.
@@ -165,15 +251,18 @@ impl State {
         if probing {
             self.probe = None;
             self.failed_probes += 1;
-            self.next_probe_at = Some(now + t.backoff(self.failed_probes));
+            self.next_probe_at = Some(now + t.jittered_backoff(self.failed_probes, session));
         }
     }
 
-    /// The model answered a background chat at `now`. True when that ended an outage.
-    pub(in crate::hub) fn answered(&mut self, now: Instant) -> bool {
-        if self.outage_since.take().is_none() {
+    /// The model answered background chat `session` at `now`. True when that ended an outage:
+    /// only the probe's answer does. Another chat's stream may come from a turn the model
+    /// admitted before the outage, and says nothing about whether a resend gets in now.
+    pub(in crate::hub) fn answered(&mut self, session: &str, now: Instant) -> bool {
+        if self.outage_since.is_none() || self.probe.as_ref().is_none_or(|(s, _)| s != session) {
             return false;
         }
+        self.outage_since = None;
         self.probe = None;
         self.failed_probes = 0;
         self.next_probe_at = None;
@@ -197,9 +286,13 @@ impl State {
 #[derive(Default)]
 pub(crate) struct CapacityGate {
     families: StdMutex<HashMap<String, State>>,
+    /// The host's resend slots, across families. Taken before `families` when both are.
+    slots: StdMutex<Slots>,
     changed: Notify,
     /// Any family in an outage: the hot path (every streamed update) reads only this.
     any_outage: AtomicBool,
+    /// Any slot held: the hot path reads only this too.
+    any_slot: AtomicBool,
     /// The pacing the last admitted waiter read from the config, for a cut, which runs on the
     /// turn's path and must land before the probe's permit drops.
     timing: StdMutex<Option<Timing>>,
@@ -218,6 +311,29 @@ impl CapacityGate {
         self.any_outage.load(Ordering::Acquire)
     }
 
+    /// Gives back `session`'s slot. True when it held one.
+    fn release_slot(&self, session: &str) -> bool {
+        if !self.any_slot.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let released = slots.release(session);
+        self.any_slot.store(slots.busy(), Ordering::Release);
+        released
+    }
+
+    /// [`admit`] under both locks: slots, then the family's gate (`gated`: a capacity cut).
+    fn admit(&self, family: &str, gated: bool, session: &str, t: &Timing) -> Verdict {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let verdict = if gated {
+            self.with(family, |s| admit(&mut slots, Some(s), session, Instant::now(), t))
+        } else {
+            admit(&mut slots, None, session, Instant::now(), t)
+        };
+        self.any_slot.store(slots.busy(), Ordering::Release);
+        verdict
+    }
+
     fn timing(&self) -> Timing {
         let cached = *self.timing.lock().unwrap_or_else(|e| e.into_inner());
         cached.unwrap_or_else(|| Timing::from_delays(&super::DEFAULT_DELAYS_MS))
@@ -225,19 +341,29 @@ impl CapacityGate {
 }
 
 /// A capacity continuation the gate let go. Dropped when its attempt ends: a probe's slot goes
-/// back unless the attempt's own outcome already decided it.
+/// back unless the attempt's own outcome already decided it, and so does its host slot unless
+/// the model's answer already gave it back.
 pub(in crate::hub) struct Permit {
     hub: std::sync::Weak<Hub>,
     family: String,
     probe: Option<u64>,
+    /// The chat whose host slot this holds.
+    slot: Option<String>,
 }
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        let (Some(n), Some(hub)) = (self.probe, self.hub.upgrade()) else {
+        let Some(hub) = self.hub.upgrade() else {
             return;
         };
-        if hub.capacity_gate.with(&self.family, |s| s.probe_done(n)) {
+        let mut changed = false;
+        if let Some(session) = &self.slot {
+            changed |= hub.capacity_gate.release_slot(session);
+        }
+        if let Some(n) = self.probe {
+            changed |= hub.capacity_gate.with(&self.family, |s| s.probe_done(n));
+        }
+        if changed {
             hub.capacity_gate.changed.notify_waiters();
         }
     }
@@ -253,9 +379,10 @@ impl Hub {
     /// sent the last prompt: a lane a coordinator made stays background when a person prompts it.
     fn gated(&self, session: &Session) -> bool {
         let meta = session.meta();
-        let for_person = super::super::host_level::made_for_a_person(
+        let for_person = super::super::host_level::starts_as_persons(
             meta.created_by.as_ref(),
             session.person.load(Ordering::SeqCst),
+            meta.opened_for_person,
         );
         self.subrouter_priority(session, &meta, for_person) == crate::subrouter_priority::BACKGROUND
     }
@@ -277,14 +404,18 @@ impl Hub {
         self.capacity_gate.changed.notify_waiters();
     }
 
-    /// The model answered `session` (a streamed update of work, or a turn that ended well).
-    /// Costs one atomic read unless an outage is on.
+    /// The model answered `session` (a streamed update of work, or a turn that ended well): its
+    /// host slot goes back, and its answer as the probe ends an outage. Costs two atomic reads
+    /// unless a slot is held or an outage is on.
     pub(in crate::hub) fn capacity_gate_answered(&self, session: &Session) {
+        if self.capacity_gate.release_slot(&session.id) {
+            self.capacity_gate.changed.notify_waiters();
+        }
         if !self.capacity_gate.any_outage() || !self.gated(session) {
             return;
         }
         let family = family_of(session);
-        if self.capacity_gate.with(&family, |s| s.answered(Instant::now())) {
+        if self.capacity_gate.with(&family, |s| s.answered(&session.id, Instant::now())) {
             tracing::info!(session = %session.id, family, "capacity gate: the model answers again");
             self.capacity_gate.changed.notify_waiters();
         }
@@ -303,12 +434,20 @@ impl Hub {
         fired_gen: u64,
     ) -> Option<Permit> {
         let family = family_of(session);
-        let permit = |probe| {
-            Some(Permit { hub: std::sync::Arc::downgrade(self), family: family.clone(), probe })
+        let permit = |probe, slot: Option<String>| {
+            Some(Permit {
+                hub: std::sync::Arc::downgrade(self),
+                family: family.clone(),
+                probe,
+                slot,
+            })
         };
-        if reason != RetryReason::Capacity || !self.gated(session) {
-            return permit(None);
+        // A person's chat, a coordinator, Chief and a priority lane go first: no slot, no gate.
+        let paced = matches!(reason, RetryReason::Capacity | RetryReason::RateLimit);
+        if !paced || !self.gated(session) {
+            return permit(None, None);
         }
+        let capacity = reason == RetryReason::Capacity;
         let t = self.gate_timing().await;
         *self.capacity_gate.timing.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
         let mut held_at: Option<Instant> = None;
@@ -326,8 +465,7 @@ impl Hub {
             let changed = self.capacity_gate.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let verdict =
-                self.capacity_gate.with(&family, |s| s.decide(&session.id, Instant::now(), &t));
+            let verdict = self.capacity_gate.admit(&family, capacity, &session.id, &t);
             let until = match verdict {
                 Verdict::Go(probe) => {
                     let msg = |extra: serde_json::Value| {
@@ -349,7 +487,7 @@ impl Hub {
                     if probe.is_some() {
                         self.append(session, "mux", "capacity_gate_probe", msg(json!({})));
                     }
-                    return permit(probe);
+                    return permit(probe, Some(session.id.clone()));
                 }
                 Verdict::Hold(until) => until,
             };
@@ -379,6 +517,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "capacity_gate_tests.rs"]
 mod tests;

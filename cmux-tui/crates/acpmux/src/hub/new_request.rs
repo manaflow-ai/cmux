@@ -4,6 +4,7 @@
 use super::*;
 
 /// The agent name, or `agent-N` for the first N not taken in `sessions`.
+#[cfg(test)]
 pub(super) fn unique_name_among(
     sessions: &HashMap<String, Arc<Session>>,
     evicted: &[String],
@@ -21,20 +22,31 @@ pub(super) fn unique_name_among(
     unreachable!()
 }
 
+/// The agent name, or `agent-N` for the first N not taken in `sessions` or `evicted` (`O(log N)`
+/// per probe against the incremental evicted name index, without cloning all evicted names).
+pub(super) fn unique_name_with_evicted(
+    sessions: &HashMap<String, Arc<Session>>,
+    evicted: &super::evict::Tier,
+    agent: &str,
+) -> String {
+    let resident: std::collections::HashSet<String> =
+        sessions.values().map(|s| s.read_meta(|m| m.name.clone())).collect();
+    evicted.first_free_agent_name(&resident, agent)
+}
+
 /// The `_meta.acpmux.ifNameTaken` value that keeps a taken name with a `-N` suffix.
 pub const SUFFIX_TAKEN_NAME: &str = "suffix";
 
-/// `name` when no session in `sessions` has it, else `name-N` for the first N from 2 not taken:
-/// the requested name kept, never the agent's.
-pub(super) fn suffixed_name_among(
+/// `name` when no session in `sessions` or `evicted` has it, else `name-N` for the first N from 2
+/// not taken (`O(log N)` per probe against the incremental evicted name index).
+pub(super) fn suffixed_name_with_evicted(
     sessions: &HashMap<String, Arc<Session>>,
-    evicted: &[String],
+    evicted: &super::evict::Tier,
     name: &str,
 ) -> String {
-    let mut taken: Vec<String> =
+    let resident: std::collections::HashSet<String> =
         sessions.values().map(|s| s.read_meta(|m| m.name.clone())).collect();
-    taken.extend_from_slice(evicted);
-    suffixed_name(&taken, name)
+    evicted.first_free_suffixed_name(&resident, name)
 }
 
 /// [`suffixed_name_among`] over the names `taken`.
@@ -90,6 +102,33 @@ pub fn profile_takes_model_at_spawn(profile: &HarnessProfile) -> bool {
         || profile.env.values().any(|v| v.contains("${model}"))
 }
 
+/// [`NewRequest::adopt_shown`]: sends `_acpmux/adopt_shown`'s params to the creating connection.
+/// Shared, not boxed: a request is cloned for a second try and still tells the same connection.
+#[derive(Clone)]
+pub struct AdoptShown(Arc<dyn Fn(Value) + Send + Sync>);
+
+impl AdoptShown {
+    /// A `session/new` that adopts a Claude Code chat wrote the chat's past into its log and now
+    /// starts the harness (`hub/adoption.rs`): `{sessionId, harness, agentSessionId}`, to the
+    /// creating connection only, once. The session can be read from then on; the reply follows
+    /// on its own once the harness runs, and a start that fails removes the session.
+    pub const METHOD: &'static str = crate::rpc::method::MUX_ADOPT_SHOWN;
+
+    pub fn new(tell: impl Fn(Value) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(tell))
+    }
+
+    pub(super) fn tell(&self, shown: Value) {
+        (self.0)(shown);
+    }
+}
+
+impl std::fmt::Debug for AdoptShown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdoptShown")
+    }
+}
+
 /// What `session/new` carries: `harness` is a family or profile name
 /// (the head of `-m HEAD/MODEL`), `preset` a `presets` entry. Explicit
 /// values win over the preset, which wins over the defaults chain.
@@ -116,6 +155,9 @@ pub struct NewRequest {
     pub vm_boundary: bool,
     /// A harness session to resume instead of starting a new one.
     pub adopt: Option<crate::adopt::AdoptRequest>,
+    /// Tells the caller, once, that an adopted Claude Code chat's past is in its log, before
+    /// its harness starts (`_acpmux/adopt_shown`, `adoption.rs`); None where nobody listens.
+    pub adopt_shown: Option<AdoptShown>,
     /// Per-session env (`session_env.rs`), already checked by the caller.
     pub env: std::collections::BTreeMap<String, String>,
     /// The session's cmux workspace (`session_env::workspace_id`), already
@@ -158,6 +200,9 @@ pub struct NewRequest {
     /// `_meta.acpmux.restricted` (`restricted.rs`): read-only work in a folder the person chose
     /// not to trust; its policy was already held to review by the caller.
     pub restricted: bool,
+    /// `_meta.acpmux.openedForPerson` from a local connection (`host_level.rs`): the
+    /// chat opens in the app as one of the person's, so it starts as theirs does.
+    pub opened_for_person: bool,
     /// The person asks for this chat (`Session::person`): this host's app, or a connection that
     /// proved it is the person (`server/requests.rs` `person_asks`), never an agent's or a lane's
     /// create. Its start waits as long as its harness works on it (`lifecycle.rs`).
@@ -177,6 +222,10 @@ pub struct NewRequest {
     /// The creator's key (`_meta.acpmux.createKey`, local socket only, `create_key.rs`): a
     /// create sent again with it, after a restart cut its reply, gets the session it made.
     pub create_key: Option<String>,
+    /// The start mode the request names, with who asks it (`Hub::start_mode_ask`): a fresh
+    /// Claude Code chat spawns in it when the start's own checks allow it
+    /// (`start_mode.rs` `claude_spawn_asked_mode`); `Hub::start_in_mode` sets it either way.
+    pub start_mode_ask: Option<super::person::StartModeAsk>,
     /// `_meta.acpmux.placedBy` (`SessionMeta::placed_by`): only `autoCloud` is kept.
     pub placed_by: Option<String>,
     /// `_meta.acpmux.tags.priority` (`asked_tag`): kept on the chat before
@@ -200,7 +249,9 @@ pub(super) fn claude_resume_refusal(
     profile: &HarnessProfile,
     sid: &str,
 ) -> Option<&'static str> {
-    if meta.claude_unstored {
+    if meta.claude_unstored
+        && !super::claude_keep::stored_with_prompt(&meta.claude_store(&profile.env), sid)
+    {
         return Some("never finished a turn");
     }
     let store = meta.claude_store(&profile.env);
@@ -217,6 +268,6 @@ pub(super) fn claude_resume_refusal(
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "claude_resume_tests.rs"]
 mod claude_resume_tests;

@@ -342,7 +342,10 @@ fn frecency_score(store: Option<&Frecency>, key: Option<&str>, now: f64) -> f64 
     let Some(entry) = store.entries.as_ref().and_then(|entries| entries.get(key)) else {
         return 0.0;
     };
-    let half_life = store.half_life.unwrap_or(DEFAULT_HALF_LIFE);
+    decayed_frecency(entry, now, store.half_life.unwrap_or(DEFAULT_HALF_LIFE))
+}
+
+fn decayed_frecency(entry: &crate::FrecencyEntry, now: f64, half_life: f64) -> f64 {
     let elapsed = (now - entry.last_used).max(0.0);
     entry.score * 2f64.powf(-elapsed / half_life)
 }
@@ -356,18 +359,31 @@ fn frecency_boost(store: Option<&Frecency>, key: Option<&str>, now: f64) -> i64 
 }
 
 fn top_frecency_keys(store: Option<&Frecency>, limit: usize, now: f64) -> Vec<String> {
-    let Some(entries) = store.and_then(|store| store.entries.as_ref()) else { return Vec::new() };
+    if limit == 0 {
+        return Vec::new();
+    }
+    let Some(store) = store else { return Vec::new() };
+    let Some(entries) = store.entries.as_ref() else { return Vec::new() };
+    let half_life = store.half_life.unwrap_or(DEFAULT_HALF_LIFE);
     let mut scored: Vec<(&String, f64)> = entries
-        .keys()
-        .map(|key| (key, frecency_score(store, Some(key), now)))
+        .iter()
+        .filter(|(key, _)| !key.is_empty())
+        .map(|(key, entry)| (key, decayed_frecency(entry, now, half_life)))
         .filter(|(_, score)| *score >= 0.05)
         .collect();
-    scored.sort_by(|a, b| {
+    let order = |a: &(&String, f64), b: &(&String, f64)| {
         b.1.partial_cmp(&a.1)
             .filter(|order| order.is_ne())
             .unwrap_or_else(|| js_string_cmp(a.0, b.0))
-    });
-    scored.into_iter().take(limit).map(|(key, _)| key.clone()).collect()
+    };
+    // The score filter excludes NaN, and distinct keys have a unique UTF-16 order.
+    // Select the same prefix as a full sort, then sort only the retained keys.
+    if scored.len() > limit {
+        scored.select_nth_unstable_by(limit, order);
+        scored.truncate(limit);
+    }
+    scored.sort_unstable_by(order);
+    scored.into_iter().map(|(key, _)| key.clone()).collect()
 }
 
 /// The rows that may lift for `raw`, strongest first.
@@ -576,29 +592,44 @@ pub(crate) fn rank_kept(
         .map(|hidden| hidden.iter().map(String::as_str).collect())
         .unwrap_or_default();
     let now = request.now.unwrap_or(0.0);
-    let mut kept: Vec<(usize, f64)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            keeps(entry) && !entry.frecency_key.as_deref().is_some_and(|key| hidden.contains(key))
-        })
-        .map(|(index, entry)| (index, frecency_score(store, entry.frecency_key.as_deref(), now)))
-        .collect();
-    kept.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    let (mut order, mut rows_by_section) = group(kept.into_iter().map(|(index, _)| {
-        let entry = &entries[index];
-        (entry.typing_section_index.or(entry.section_index).unwrap_or(0), row(index))
-    }));
-    section_order(&mut order, request.section_orders.as_deref().unwrap_or_default());
-    let mut left = limit;
-    for section in &order {
-        if let Some(rows) = rows_by_section.get_mut(section) {
-            rows.truncate(left);
-            left -= rows.len();
+    // Section order takes precedence over usage. Group the eligible entries before
+    // scoring, so sections beyond the row limit need no frecency work at all.
+    let mut by_section: HashMap<i64, Vec<(usize, &Entry)>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if keeps(entry) && !entry.frecency_key.as_deref().is_some_and(|key| hidden.contains(key)) {
+            let section = entry.typing_section_index.or(entry.section_index).unwrap_or(0);
+            by_section.entry(section).or_default().push((index, entry));
         }
     }
-    order.retain(|section| rows_by_section.get(section).is_some_and(|rows| !rows.is_empty()));
-    sections_of(order, rows_by_section)
+    let mut order: Vec<_> = by_section.keys().copied().collect();
+    section_order(&mut order, request.section_orders.as_deref().unwrap_or_default());
+    let mut left = limit;
+    let mut sections = Vec::new();
+    for section in order {
+        if left == 0 {
+            break;
+        }
+        let Some(entries) = by_section.remove(&section) else { continue };
+        let mut scored: Vec<_> = entries
+            .into_iter()
+            .map(|(index, entry)| {
+                (index, frecency_score(store, entry.frecency_key.as_deref(), now))
+            })
+            .collect();
+        let compare = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        // The provider index breaks every tie, so partial selection preserves the full-sort prefix.
+        if scored.len() > left {
+            scored.select_nth_unstable_by(left, compare);
+            scored.truncate(left);
+        }
+        scored.sort_unstable_by(compare);
+        left = left.saturating_sub(scored.len());
+        sections.push(RankedSection {
+            section_index: Some(section),
+            rows: scored.into_iter().map(|(index, _)| row(index)).collect(),
+        });
+    }
+    sections
 }
 
 struct Scored {
@@ -673,7 +704,7 @@ pub(crate) fn rank(
             prepared.shortcuts[index].as_deref().is_some_and(|row| shortcut::matches(chord, row))
         })
     };
-    let mut scored: Vec<Scored> = Vec::new();
+    let mut scored: Vec<Scored> = Vec::with_capacity(entries.len());
     // Scores `rows`; with `keep`, also collects the rows a query extending this one may match in
     // this pass (see `Narrowing`).
     let rank_pass = |allows_typo: bool,
@@ -1000,3 +1031,7 @@ pub(crate) fn rank(
     }
     RankAnswer { sections: sections_of(order, rows_by_section), strict_matches }
 }
+
+#[cfg(test)]
+#[path = "rank_tests.rs"]
+mod tests;

@@ -244,6 +244,7 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
             None,
             None,
             Default::default(),
+            None,
         )
         .await?;
     Ok(json!({
@@ -268,6 +269,6 @@ fn write_script(run_id: &str, script: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "run_elsewhere_tests.rs"]
 mod tests;

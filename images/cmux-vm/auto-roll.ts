@@ -492,6 +492,12 @@ export type SettleInput = {
    * known no-start retries.
    */
   workerDeployRan?: boolean;
+  /**
+   * Whether the product create failed on the VM provider, not the image: a 503 ServiceUnavailable whose cause is a
+   * provider call that got no response, before any VM existed (smoke-production's `create_unavailable` output,
+   * written by workers/cmux-vm/scripts/smoke-product.ts). Absent counts as not.
+   */
+  createUnavailable?: boolean;
   /** Production's first entry in the deployed commit's wrangler.jsonc. */
   deployedFirst: string;
   /** Production's first entry at the feat-cmux-next tip now. */
@@ -543,6 +549,12 @@ export function settle(s: SettleInput): Settle {
     // a smoke that started and failed, at any step, still rolls back.
     if (s.deploy === "success" && s.smokeRan === false && s.product === "" && s.attempt < ROLLBACK_DEPLOYS)
       return done("retry", `${s.image}'s production smoke never started on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying and smoking the roll again`, s.attempt + 1);
+    // The deploy ran and the smoke's create got the provider's 503 before any VM existed (cloud-native-auto-617b0a89,
+    // 2026-12-14, run 49372874033: `vm-provider.recoverCreateVm (no response)` while journey-production booted the same
+    // image green): nothing booted, so nothing is known against the image. Deploy and smoke it again within the same
+    // bound; a create that failed any other way, or a VM that failed to boot, still rolls back.
+    if (s.deploy === "success" && s.product === "failure" && s.createUnavailable === true && s.bootImage === "" && s.attempt < ROLLBACK_DEPLOYS)
+      return done("retry", `${s.image}'s production smoke create got the provider's 503 before any VM existed on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying and smoking the roll again`, s.attempt + 1);
     return done("rollback", `${s.image} is not proven in production (${seen})`);
   }
   if (smokeGreen && !s.deployedHas && s.deployedFirst !== "" && s.bootImage === s.deployedFirst)
@@ -592,6 +604,22 @@ const fixCommits = (range: string, paths: string[]): FixCommit[] => {
     return { sha: sha!, mergedAt: mergedAt!, subject: subject! };
   });
 };
+
+/** Subjects of the roll's own bot commits: they change the lock (an image input) but are the bake's output, not input. */
+export const ROLL_COMMIT_SUBJECT = /^cmux-vm: image (roll|rollback|widen) /u;
+
+/**
+ * Image-input commits on TIP's first-parent line that no promoted roll baked, newest first: those after the newest
+ * roll commit's Image-Roll-Source trailer (the commit its bake checked out), less the roll's own commits. A roll
+ * commit from before the trailer counts as its own source. No roll commit on TIP: none (nothing to bound the range).
+ */
+export function unbakedImageChanges(tip: string): FixCommit[] {
+  const last = git(["log", "--first-parent", "-1", "--format=%H%x1f%(trailers:key=Image-Roll-Source,valueonly,separator=)", "-E", "--grep", "^cmux-vm: image roll ", tip]);
+  const [rollSha, source] = (last.status === 0 ? last.stdout.trim() : "").split("\x1f");
+  if (!rollSha) return [];
+  const from = source && /^[0-9a-f]{40}$/u.test(source.trim()) && gitOk(["cat-file", "-e", `${source.trim()}^{commit}`]) ? source.trim() : rollSha;
+  return fixCommits(`${from}..${tip}`, IMAGE_PATHS).filter((c) => !ROLL_COMMIT_SUBJECT.test(c.subject));
+}
 
 export type Plan = { roll: boolean; reason: string; pin: string; cmuxTui: string; dryRun: boolean; fixes: FixCommit[]; fixesTruncated: boolean };
 
@@ -810,7 +838,23 @@ async function plan(opts: { event: string; commit: string; before: string; dryRu
     // 2026-11-28 the lock pinned c6cd14b5 from 09:21Z to 18:48Z (11.2 h behind at promotion) and 11 of 19 rolls
     // failed with nothing to retry them until the next trigger. Nothing newer: nothing rolls.
     const newer = (await channelPin(pinned, opts.tip, opts.lock, opts.channel)) ?? (await newestPublished(pinned, opts.tip, opts.lock));
-    if (newer.pin === "") return none(newer.why);
+    if (newer.pin === "") {
+      // No newer build, but image inputs no promoted roll baked: rebake the tip with the pinned cmux-tui. A push roll
+      // waits in the one shared concurrency group, and GitHub keeps one waiting run per group, so a later request
+      // replaces it before its plan runs. 2026-12-01 04:30Z: this tick's dispatch 46576213112 replaced push roll
+      // 46576095314 for #70928's smoke fix, then planned "cmux-tui stays", and no later roll baked the fix.
+      const unbaked = dryRun ? [] : unbakedImageChanges(opts.tip);
+      if (unbaked.length === 0) return none(newer.why);
+      return {
+        roll: true,
+        reason: `${unbaked.length} image-input commit(s) after the last promoted roll's source are not baked yet; ${newer.why}`,
+        pin: "",
+        cmuxTui: pinned,
+        dryRun,
+        fixes: unbaked,
+        fixesTruncated: unbaked.length >= FIX_LIMIT,
+      };
+    }
     opts = { ...opts, commit: newer.pin };
   }
   if (opts.commit === "") {
@@ -955,6 +999,8 @@ async function main(argv: string[]): Promise<number> {
       // --worker-deploy is deploy-production's worker_deploy output (the Worker deploy step's outcome): "" or "skipped"
       // when the step never ran; absent reads as ran.
       workerDeployRan: !["", "skipped"].includes(arg(rest, "--worker-deploy", "unknown")),
+      // --create-unavailable is smoke-production's create_unavailable output: "true" only for the provider's 503.
+      createUnavailable: arg(rest, "--create-unavailable", "") === "true",
       deployedFirst: deployed.prod[0] ?? "",
       tipFirst: tip.prod[0] ?? "",
       tipHas: tip.prod.includes(image) || tip.staging.includes(image),

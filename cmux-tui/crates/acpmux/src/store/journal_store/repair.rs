@@ -219,7 +219,9 @@ impl Inner {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some((chat, journaled)) = work.get(at) else { break };
                         let repaired = self.repair(chat, journaled);
-                        *slots[at].lock_or_recover() = Some(repaired);
+                        if let Some(slot) = slots.get(at) {
+                            *slot.lock_or_recover() = Some(repaired);
+                        }
                     }
                 });
             }

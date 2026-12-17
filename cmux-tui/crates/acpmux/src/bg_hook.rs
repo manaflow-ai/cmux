@@ -26,15 +26,15 @@
 //! fleet things we shipped into the app and remove them"). With it off, a command still in the
 //! foreground after five minutes goes to the background on its own (`hub/auto_background.rs`).
 //!
-//! With it on, a CI wait (`glaeda-gh wait`, `lane-gh call ci_wait`, `gh run watch`) in the foreground is
+//! With it on, a CI wait (`cmux-gh wait`, `lane-gh call ci_wait`, `gh run watch`) in the foreground is
 //! rewritten too, a subagent's included, so no wait runs as a shell under the harness. Before,
-//! a background subagent's foreground `glaeda-gh wait` (with a 90-minute Bash `timeout`, so
+//! a background subagent's foreground `cmux-gh wait` (with a 90-minute Bash `timeout`, so
 //! neither `hub/auto_background.rs` nor Claude Code moved it) kept its chat's idle harness up:
 //! the lead's turn had ended, no turn, queue or command ran, and the idle census saw a bash
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
 //! shell to the daemon; only the hook, before it starts, can. A wait whose own bound is short
 //! (`--timeout 60`, [`QUICK_WAIT_SECS`]) is a read and runs as asked. Leo, on 60 such chats of
-//! about 190 awake on the fleet: "thats extremely dumb. simply clear th bullshit. theres noway
+//! about 190 awake on the fleet: "thats extremely dumb. simply clear th nonsense. theres noway
 //! tere's >100 of actually needed stuff much less >400".
 
 use cmux_json::JsonSet as _;
@@ -110,6 +110,7 @@ const SLOW: &[(&str, Option<&str>, Option<&str>, &str)] = &[
     ("xcodebuild", None, None, "an Xcode build"),
     ("gh", Some("run"), Some("watch"), "a CI wait"),
     ("gh", Some("pr"), Some("--watch"), "a CI wait"),
+    ("cmux-gh", Some("wait"), None, "a CI wait"),
     ("glaeda-gh", Some("wait"), None, "a CI wait"),
     ("lane-gh", Some("call"), Some("ci_wait"), "a CI wait"),
     ("tail", None, Some("-f"), "a follow that never ends on its own"),
@@ -214,9 +215,9 @@ pub fn slow_reason(command: &str) -> Option<&'static str> {
             if program == "tail" && rest.iter().any(|w| w.starts_with("--pid")) {
                 continue;
             }
-            // `glaeda-gh wait ... --timeout 60 --json` reads the state now: a wait whose own
+            // `cmux-gh wait ... --timeout 60 --json` reads the state now: a wait whose own
             // bound is short holds the turn no longer than a read.
-            if program == "glaeda-gh" && short_bound(rest) {
+            if matches!(program, "cmux-gh" | "glaeda-gh") && short_bound(rest) {
                 continue;
             }
             if !rest.iter().any(|w| QUICK.contains(w)) {
@@ -372,6 +373,63 @@ as asked."
     Some(json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "updatedInput": tool_input,
+    }}))
+}
+
+/// Claude Code's own tool that stops its background shells and agents.
+pub const TASK_STOP_TOOL: &str = "TaskStop";
+
+/// The task id a caller names, given as the id itself (`bg-3f2a9c1d0e4b`) or as the canonical
+/// reference chats and tools print for it (`bg:3f2a9c1d0e4b`, cmux-github-refs `agent_refs`). Any
+/// other text comes back as it was, trimmed. Leo, 2026-12-12: "a more canonical
+/// representation/reference schema for helpers and such in acpmux/cmux".
+#[must_use]
+pub fn task_id_from_ref(given: &str) -> String {
+    let given = given.trim();
+    match given.strip_prefix("bg:") {
+        Some(rest) if !rest.is_empty() && !rest.starts_with("bg-") => format!("bg-{rest}"),
+        Some(rest) if !rest.is_empty() => rest.to_owned(),
+        _ => given.to_owned(),
+    }
+}
+
+/// Whether `id` is a daemon task's id ([`crate::bg_run`]): `bg-` and 12 lowercase hex digits.
+pub fn daemon_task_id(id: &str) -> bool {
+    id.strip_prefix("bg-").is_some_and(|hex| {
+        hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The hook's answer to a TaskStop call naming a daemon task, or None to let the call run.
+///
+/// A task acpmux runs (`bg_start`, or a Bash call this hook moved into one, [`decide`]) is the
+/// daemon's, not Claude Code's: TaskStop answers that it knows no such task, and the agent had
+/// no other way to stop it when its chat lists no `bg_stop` (a Chief subagent left three CI
+/// waiters running, 2026-12-03). The call is turned away with the one that stops it: the
+/// `acpmux bg stop` CLI, which every agent's shell has and which, like `bg_stop`, reaches only a
+/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked. Claude Code
+/// 2.1.335 checks TaskStop's id before its hooks run, so a `bg-` id fails there and this answer
+/// is not asked for (measured 2026-12-03, docs/hibernation.md); the start's answer
+/// (`cli/process.rs`) and the subagent rules name `acpmux bg stop` instead.
+pub fn task_stop_answer(input: &Value) -> Option<Value> {
+    if input.get("tool_name").and_then(Value::as_str) != Some(TASK_STOP_TOOL) {
+        return None;
+    }
+    let named = |key: &str| input.pointer(&format!("/tool_input/{key}")).and_then(Value::as_str);
+    let id = task_id_from_ref(named("task_id").or_else(|| named("shell_id"))?);
+    let id = id.as_str();
+    if !daemon_task_id(id) {
+        return None;
+    }
+    let reason = format!(
+        "Not run: {id} is a background task the acpmux daemon runs, not one of Claude Code's, so \
+TaskStop cannot stop it. Stop it from your shell with `acpmux bg stop {id}` (Bash); it stops only \
+a task you started. `acpmux bg list` lists your tasks and `acpmux bg output {id}` reads its output."
+    );
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
     }}))
 }
 
@@ -554,36 +612,8 @@ pub fn without_subagent_mark(command: &str) -> &str {
     if marked { rest } else { command }
 }
 
-/// The answer to a subagent's `PostToolUse` (its Bash or acpmux MCP call ended): the notices the
-/// daemon left for it (`subagent_notice.rs`: reports of turns it asked for without waiting), taken
-/// once, as `additionalContext`, which Claude Code adds to that subagent's own context. None for
-/// the lead's own call (no `agent_id`) or when none waits.
-pub fn subagent_notices(home: &std::path::Path, session: &str, input: &Value) -> Option<Value> {
-    let agent = input.get("agent_id").and_then(Value::as_str)?;
-    let dir = crate::subagent_notice::agent_dir(home, session, agent)?;
-    let texts: Vec<String> = crate::subagent_notice::take_all(&dir)
-        .iter()
-        .filter_map(|n| n.get("text").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    (!texts.is_empty()).then(|| {
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": texts.join("\n\n"),
-        }})
-    })
-}
-
-/// A subagent's `SubagentStop`: it reads no more notices, so the daemon gives the ones left for it
-/// to its lead (`hub/lane_report_subagents.rs`), and none of its tool calls runs any more
-/// (`subagent_call.rs`). Prints nothing: blocking the stop to hand one over would make the
-/// subagent's answer to it its last message, the result its lead reads.
-pub fn subagent_stopped(home: &std::path::Path, session: &str, input: &Value) {
-    let Some(agent) = input.get("agent_id").and_then(Value::as_str) else { return };
-    if let Some(dir) = crate::subagent_notice::agent_dir(home, session, agent) {
-        let _ = crate::subagent_notice::mark_stopped(&dir);
-    }
-    crate::subagent_call::end_agent(home, session, agent);
-}
+/// A subagent's notices and stop mark: `subagent_notice.rs`.
+pub use crate::subagent_notice::{subagent_notices, subagent_runs, subagent_stopped};
 
 /// The MCP tools through which an agent reaches acpmux without Bash: acpmux's own server, and
 /// cmux's in front of it (its listed tools, and `cmux_exec`, whose script calls them). acpmux's
@@ -658,6 +688,7 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         }
         Some("PostToolUseFailure") => {
             subagent_call_ends(home, session, &input);
+            subagent_runs(home, session, &input);
             return None;
         }
         Some("SubagentStop") => {
@@ -667,6 +698,20 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         Some("PreToolUse") if mcp_call(&input) => {
             subagent_call_starts(home, session, &input);
             return None;
+        }
+        // TaskStop on a daemon task: the call that does stop it ([`task_stop_answer`]).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str) == Some(TASK_STOP_TOOL) =>
+        {
+            return task_stop_answer(&input);
+        }
+        // The lead's message to a subagent its stop cut says the stop was no person's
+        // (`stop_note.rs`).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str)
+                == Some(crate::stop_note::SEND_MESSAGE_TOOL) =>
+        {
+            return crate::stop_note::send_message_answer(&input);
         }
         // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
         // model names the one its kind is routed to.
@@ -678,6 +723,12 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     input.pointer("/tool_input/command").and_then(Value::as_str)?;
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
+    }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
+    if let Some(refusal) = crate::bg_run::wait_command::bash_refusal(&input) {
+        return Some(refusal);
     }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
@@ -927,6 +978,9 @@ fn edit_keys<R>(
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
 
-#[cfg(test)]
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]
 mod tests;

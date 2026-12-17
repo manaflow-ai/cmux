@@ -30,6 +30,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
+from nightly_workflow_text import nightly_text, step_body  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -40,7 +42,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+JOBS = yaml.safe_load(nightly_text())["jobs"]
 WARM_STEP = "Checkout build ref (warm nightly-next builder)"
 RECORD = "glaeda-mirror-borrow.json"
 
@@ -79,7 +81,15 @@ exec "$SHIM_REAL_GIT" "$@"
 
 
 def step(job: str, name: str) -> dict:
-    return next(s for s in JOBS[job]["steps"] if s.get("name") == name)
+    found = next(s for s in JOBS[job]["steps"] if s.get("name") == name)
+    # The token and submodule guards inspect the script that the pinned jobs stage,
+    # just as nightly_text expands the direct invocation on build-nightly-app.
+    script = "scripts/ci/nightly-steps/warm-checkout.sh"
+    call = 'bash "$stage/warm-checkout.sh"'
+    run = found.get("run", "")
+    if name == WARM_STEP and f"cp .publish-tooling/{script} " in run and call in run:
+        return {**found, "run": run.replace(call, step_body(script))}
+    return found
 
 
 class WarmCheckoutBorrowsMirrorTest(unittest.TestCase):

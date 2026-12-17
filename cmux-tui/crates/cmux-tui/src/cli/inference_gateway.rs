@@ -1162,6 +1162,7 @@ const UPSTREAM_RETRIES: u32 = 3;
 /// The wait before each such retry: uniform in this range (ms), so calls the provider shed do not return at once.
 const UPSTREAM_RETRY_WAIT_MS: std::ops::RangeInclusive<u64> = 500..=2500;
 /// No retry starts past this much of the call's own time: past it the 529 goes to the machine, whose agent waits it out.
+// timeout: a cap on starting more retries, not on the call; past it the 529 goes to the machine, whose agent waits it out.
 const UPSTREAM_RETRY_BUDGET: Duration = Duration::from_secs(10);
 
 /// The wait before sending a call again whose provider answered `status`, after `retries` retries and `elapsed`
@@ -1282,6 +1283,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         }
     }
     send(tx, &json!({"v": 1, "t": "head", "id": id, "status": status, "headers": headers})).await;
+    let refusal = refusal_note(status, response.headers());
     let mut body = response.bytes_stream();
     loop {
         let chunk = match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, body.next()).await {
@@ -1331,7 +1333,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
     }
     let timing =
         CallTiming { total_ms: started.elapsed().as_millis(), head_ms, first_ms, taken_at };
-    log(&call_line(&machine, &call.method, &path, status, &timing));
+    log(&format!("{}{refusal}", call_line(&machine, &call.method, &path, status, &timing)));
     send(tx, &json!({"v": 1, "t": "end", "id": id})).await;
 }
 
@@ -1351,6 +1353,7 @@ fn start_warm(
 /// An answered call's times: the whole call, the provider's head and first body bytes (ms from `taken_at`), and
 /// `taken_at` itself, the wall clock (unix ms) when the gateway took the call.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 struct CallTiming {
     total_ms: u128,
     head_ms: u128,
@@ -1369,6 +1372,22 @@ fn call_line(machine: &str, method: &str, path: &str, status: u16, timing: &Call
         "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at})",
         printable(method)
     )
+}
+
+/// A refused answer's (4xx, 5xx) Retry-After, as the provider sent it, for the end of its call line: how long the
+/// machine's agent will wait before it sends again (unbounded for a 429). A Cloud chat's first reply waited about 60 s
+/// per fast 429 with no Retry-After on its line. Empty for any other answer or one without the header. It goes after
+/// the line's closing paren so the `-> STATUS (TOTAL ms` readers are unchanged, cut to 8 characters so a vm_
+/// machine's line stays within the 200 characters the Cloud probe keeps.
+fn refusal_note(status: u16, headers: &reqwest::header::HeaderMap) -> String {
+    if status < 400 {
+        return String::new();
+    }
+    headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| format!(" retry-after {}", printable(v).chars().take(8).collect::<String>()))
+        .unwrap_or_default()
 }
 
 /// The login this gateway holds, and how a call reaches the provider with it.

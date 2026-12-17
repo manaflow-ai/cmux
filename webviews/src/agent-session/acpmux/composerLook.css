@@ -19,7 +19,8 @@
 /* The trust stack is the composer's sibling, so it shares the active look's radius here. */
 .acpmux-composer[data-composer-look="codex"],
 .acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-look="codex"]) {
-  --grid-composer-radius: calc(22px * var(--acpmux-density));
+  /* Leo's 22 is Instrument's corner.composer: its source of truth is this fallback (instrument.json). */
+  --acpmux-composer-radius: calc(var(--instrument-corner-composer, 22px) * var(--acpmux-density));
 }
 :where(:root:not([data-top-strip="plain"])) .acpmux-composer[data-composer-look="codex"] > .acpmux-composer-strip {
   position: relative;
@@ -134,6 +135,20 @@
   margin: 0 0 var(--acpmux-codex-row-bottom);
   padding-inline: 0;
 }
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  .acpmux-composer-inner
+  > :not(.acpmux-composer-actions),
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  .acpmux-composer-inner
+  > .acpmux-composer-actions,
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  > .acpmux-chrome-area
+  > .acpmux-composer-foot {
+  grid-row: 4;
+}
 /* The ring leads the right-hand group, before the model, then the mic and Send (Leo 2026-11-08:
    "put the context ring to the left of the model picker"; it ended the row after the model before).
    The mode keeps the row's left (its own order, composerLocation.css); the ring (a row item: its
@@ -217,7 +232,7 @@
 }
 .acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"],
 .acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-variant="studio"]) {
-  --grid-composer-radius: calc(20px * var(--acpmux-density));
+  --acpmux-composer-radius: calc(20px * var(--acpmux-density));
 }
 /* A fourth column: the chips span the first two, the paperclip takes the third, Send the fourth. */
 .acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"] > .acpmux-composer-box[data-composer-grid] {

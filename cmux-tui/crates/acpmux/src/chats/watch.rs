@@ -51,6 +51,16 @@ const QUIET: Duration = Duration::from_millis(300);
 /// ...or after this long, so a harness that writes without pause still
 /// shows its progress.
 const MAX_BURST: Duration = Duration::from_secs(2);
+/// After an index pass that took `t`, the next pass starts no sooner than `PACE * t` after it
+/// ends (the changes meanwhile gather into that pass), so the chat watch thread spends at most
+/// 1 / (PACE + 1) of a core however often a root changes. A pass that rescans a database store
+/// (Codex: ~6,500 rollouts and its state database) took about 2 s, and a running Codex writes
+/// that database several times a second, so without this the thread rescanned without pause:
+/// one whole core of the daemon (5 of 5 s in each `sample` of a busy Mac, 2026-12-14). Cheap
+/// passes (a few ms) keep their pace.
+const PACE: u32 = 4;
+/// The longest a change waits for its pass because of [`PACE`].
+const MAX_REST: Duration = Duration::from_secs(20);
 /// macOS: how long FSEvents gathers the changes of a busy folder into one delivery (`fsevents.rs`).
 /// The smallest latency that brought the watch of 170 agents' Claude Code projects (340 writes a
 /// second) to about 20 ms of CPU per 12 s on a fleet Mac (`watch_bench_tests.rs`, 2026-11-12:
@@ -499,6 +509,34 @@ impl Burst {
             self.paths.push(path);
         }
     }
+
+    /// Adds what `message` names; false for a Stop.
+    fn take(&mut self, message: Message) -> bool {
+        match message {
+            Message::Paths { paths, rescan } => {
+                self.rescan |= rescan;
+                for path in paths {
+                    self.add_path(path);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Message::RootEntries(at) if !self.entries.contains(&at) => self.entries.push(at),
+            #[cfg(target_os = "macos")]
+            Message::RootEntries(_) => {}
+            // Each folder once, and none below another: its listing lists them too.
+            #[cfg(not(target_os = "macos"))]
+            Message::Folder(folder)
+                if !self.folders.iter().any(|seen| folder.starts_with(seen)) =>
+            {
+                self.folders.retain(|seen| !seen.starts_with(&folder));
+                self.folders.push(folder);
+            }
+            #[cfg(not(target_os = "macos"))]
+            Message::Folder(_) => {}
+            Message::Stop => return false,
+        }
+        true
+    }
 }
 
 /// Where the chat watch thread's messages come from, and its clock: the channel and the real
@@ -536,40 +574,21 @@ impl Source for Channel {
 }
 
 /// Gathers what `source` sends into bursts: a burst ends after [`QUIET`] with no message, or
-/// [`MAX_BURST`] after its first. `on_burst` gets each one (false: stop). Returns on a Stop
+/// [`MAX_BURST`] after its first, and never before the rest the last pass earned ([`PACE`]).
+/// `on_burst` gets each one and returns how long its pass took (None: stop). Returns on a Stop
 /// message or a closed source; a burst in progress then is dropped with the service.
-fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> bool) {
+fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> Option<Duration>) {
+    let mut rest_until: Option<Instant> = None;
     loop {
         let Next::Message(first) = source.next(None) else { return };
         let end = source.now() + MAX_BURST;
         let mut burst = Burst::default();
         let mut next = Some(first);
         loop {
-            match next.take() {
-                Some(Message::Paths { paths, rescan }) => {
-                    burst.rescan |= rescan;
-                    for path in paths {
-                        burst.add_path(path);
-                    }
-                }
-                #[cfg(target_os = "macos")]
-                Some(Message::RootEntries(at)) if !burst.entries.contains(&at) => {
-                    burst.entries.push(at)
-                }
-                #[cfg(target_os = "macos")]
-                Some(Message::RootEntries(_)) => {}
-                // Each folder once, and none below another: its listing lists them too.
-                #[cfg(not(target_os = "macos"))]
-                Some(Message::Folder(folder))
-                    if !burst.folders.iter().any(|seen| folder.starts_with(seen)) =>
-                {
-                    burst.folders.retain(|seen| !seen.starts_with(&folder));
-                    burst.folders.push(folder);
-                }
-                #[cfg(not(target_os = "macos"))]
-                Some(Message::Folder(_)) => {}
-                None => {}
-                Some(Message::Stop) => return,
+            if let Some(message) = next.take()
+                && !burst.take(message)
+            {
+                return;
             }
             let now = source.now();
             if now >= end {
@@ -581,9 +600,20 @@ fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> bool) {
                 Next::Closed => return,
             }
         }
-        if !on_burst(burst) {
-            return;
+        // The rest the last pass earned: what comes meanwhile joins this burst.
+        while let Some(until) = rest_until.filter(|until| source.now() < *until) {
+            match source.next(Some(until)) {
+                Next::Message(message) => {
+                    if !burst.take(message) {
+                        return;
+                    }
+                }
+                Next::Timeout => break,
+                Next::Closed => return,
+            }
         }
+        let Some(took) = on_burst(burst) else { return };
+        rest_until = Some(source.now() + took.saturating_mul(PACE).min(MAX_REST));
     }
 }
 
@@ -595,6 +625,7 @@ fn run(
     trees: &Trees,
 ) {
     coalesce(source, |mut burst| {
+        let started = Instant::now();
         // A root watched by its folders: its own files as they are now, and, when what it
         // holds changed, the root again.
         let entries = std::mem::take(&mut burst.entries);
@@ -643,18 +674,18 @@ fn run(
         }
         // Folders that held nothing the index reads: no pass.
         if burst.paths.is_empty() && !burst.rescan {
-            return true;
+            return Some(started.elapsed());
         }
-        let Some(service) = service.upgrade() else { return false };
+        let service = service.upgrade()?;
         service.paths_changed(&burst.paths, burst.rescan);
-        true
+        Some(started.elapsed())
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "watch_tests.rs"]
 mod tests;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
 #[path = "watch_bench_tests.rs"]
 mod bench;

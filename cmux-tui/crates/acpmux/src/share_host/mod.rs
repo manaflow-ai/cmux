@@ -42,6 +42,8 @@ mod hub_read;
 mod link;
 #[cfg(unix)]
 pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+mod readiness;
 #[cfg(unix)]
 mod records;
 #[cfg(unix)]
@@ -53,7 +55,7 @@ mod state;
 #[cfg(unix)]
 mod verbs;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests;
 
 /// The pids the session records of `home` name, read only: a daemon that came through a restart's
@@ -113,10 +115,20 @@ pub(crate) fn recheck() {
 /// Waits for the next join check of a daemon whose join is `watched` ([`watch_join`]).
 #[cfg(unix)]
 pub(crate) async fn next_join_check(watched: bool) {
+    join_check_on(&RECHECK, watched).await;
+}
+
+/// [`next_join_check`] on `recheck`: a test waits on its own, since the daemon's is one per
+/// process and any test whose `share-host status` finds a join stores a wake in it.
+#[cfg(unix)]
+async fn join_check_on(recheck: &tokio::sync::Notify, watched: bool) {
     if watched {
-        RECHECK.notified().await;
+        recheck.notified().await;
     } else {
-        next_check(JOIN_CHECK_EVERY).await;
+        tokio::select! {
+            () = tokio::time::sleep(JOIN_CHECK_EVERY) => {}
+            () = recheck.notified() => {}
+        }
     }
 }
 
@@ -358,6 +370,8 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
 #[cfg(unix)]
 fn serve(scope: &cmux_scope::Scope, home: PathBuf, hub: cmux_hub_host::hub::Hub) {
     let shared = state::Shared::install(home.clone(), hub);
+    #[cfg(target_os = "macos")]
+    scope.spawn_until_cancelled("share-host-readiness", readiness::refresh(shared.clone()));
     scope.spawn_until_cancelled(
         "share-host-device-channel",
         channel::serve(shared.clone(), dir(&home).join(SOCKET)),

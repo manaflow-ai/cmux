@@ -9,15 +9,15 @@ import Testing
 /// the tap lands.
 @Suite struct PairMacCallToActionTests {
     @Test func oneIdentityAcrossTheMacComingOnline() {
-        let waiting = PairMacCallToAction(macOnline: false)
-        let online = PairMacCallToAction(macOnline: true)
+        let waiting = PairMacCallToAction(macReady: false)
+        let online = PairMacCallToAction(macReady: true)
         #expect(waiting.id == online.id)
         #expect(waiting.id == PairMacCallToAction.accessibilityIdentifier)
     }
 
     @Test func labelAndEmphasisFollowTheState() {
-        let waiting = PairMacCallToAction(macOnline: false)
-        let online = PairMacCallToAction(macOnline: true)
+        let waiting = PairMacCallToAction(macReady: false)
+        let online = PairMacCallToAction(macReady: true)
         #expect(waiting.title == "Not now")
         #expect(waiting.emphasis == .text)
         #expect(online.title == "Continue")
@@ -29,8 +29,8 @@ import Testing
     /// the state at touch-up, and both states advance.
     @Test(arguments: [(false, true), (true, false), (false, false), (true, true)])
     func actionResolvedAtTouchUpAlwaysAdvances(down: Bool, up: Bool) {
-        var cta = PairMacCallToAction(macOnline: down)
-        cta = PairMacCallToAction(macOnline: up)
+        var cta = PairMacCallToAction(macReady: down)
+        cta = PairMacCallToAction(macReady: up)
         #expect(cta.action == .advance)
     }
 }

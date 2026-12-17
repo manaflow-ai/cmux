@@ -37,6 +37,7 @@ import mmap
 import select
 import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -90,6 +91,17 @@ CHROMIUM_PREWARM = ("prewarm-chromium-moved", "prewarm-update-moved")
 # 2026-11-28 launched at load 7-60, partly from the prewarm's own Chromium start, so the idle row never filled.
 SETTLE_LOAD = 5.0
 SETTLE_MAX_S = 90.0
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S) -> dict:
@@ -286,7 +298,7 @@ def wait_for_page(smoke, process: subprocess.Popen, marks_fd: int, marks_path: P
             left = end - time.monotonic()
             if left <= 0:
                 return
-            ready, _, _ = select.select([marks_fd], [], [], min(left, 1.0))
+            ready, _, _ = (_readable([marks_fd], min(left, 1.0)), [], [])
             if not ready:
                 continue
             try:
@@ -361,7 +373,7 @@ def prewarm_until_main(smoke, root: Path, app: Path, executable: str, home_root:
         seen, buf = None, b""
         try:
             while time.monotonic() - started < 60 and process.poll() is None:
-                ready, _, _ = select.select([marks_read], [], [], 0.25)
+                ready, _, _ = (_readable([marks_read], 0.25), [], [])
                 if ready:
                     chunk = os.read(marks_read, 1 << 16)
                     if not chunk:
@@ -735,6 +747,17 @@ def round_once(smoke, mount_app: Path, bundle_id: str, executable: str, seconds:
     return rows
 
 
+
+def exit_on_signals() -> None:
+    """SIGTERM, SIGHUP and SIGINT end the run through its finally blocks: each round stops the app it launched and
+    deletes its /tmp/cmux-nfl-* root. A caller's timeout or a closed ssh sends SIGTERM or SIGHUP, which by default
+    end Python at once; the launched app (its parent is then launchd) kept running for days on a fleet mini and
+    held its memory (2026-12-09..12-13: three NIGHTLY copies and 38 processes)."""
+    def leave(signum: int, _frame) -> None:
+        raise SystemExit(128 + signum)
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, leave)
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dmg", required=True)
@@ -746,6 +769,7 @@ def main(argv: list[str] | None = None) -> int:
                              "the PREWARM_ARMS; update: the UPDATE_ARMS only, no base arm; premain: the PREMAIN_ARMS and a log "
                              "stream of every launch")
     args = parser.parse_args(argv)
+    exit_on_signals()
     more = {"extra": EXTRA_ARMS, "prewarm": PREWARM_ARMS, "adhoc": ADHOC_ARMS, "update": UPDATE_ARMS,
             "premain": PREMAIN_ARMS}.get(args.arms, ())
     os.umask(0o022)

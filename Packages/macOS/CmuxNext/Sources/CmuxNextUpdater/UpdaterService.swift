@@ -53,6 +53,9 @@ public final class UpdaterService {
     }
     /// A newer build already installed in this app's bundle on disk (``checkInstalledBuild()``).
     public internal(set) var installedNewerBuild: InstalledBuild?
+    /// Verified release notes for the newer build already on disk, loaded once when it is detected.
+    public internal(set) var installedBuildNotes: ReleaseNotes?
+    @ObservationIgnored var installedBuildNotesTask: (build: String, task: Task<Void, Never>)?
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
     @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }
@@ -257,7 +260,9 @@ public final class UpdaterService {
     /// Sparkle's cancel of the staged installer alone; it returns whether an installer was held and is now cancelled.
     /// Callers use ``cancelStagedUpdate()``, which stops the staged build's pre-warm first.
     @ObservationIgnored var cancelStaged: () -> Bool = { false }
-    @ObservationIgnored var acceptAvailable: () -> Void = {}
+    @ObservationIgnored var acceptAvailable: (_ byPerson: Bool) -> Bool = { _ in false } // true: it waits for a click (``UpdateController/acceptAvailableUpdate(byPerson:)``)
+    /// Replacing this app needs an administrator's password (``UpdateController/installNeedsPassword``). Replaced by tests.
+    @ObservationIgnored var installNeedsPassword: () -> Bool = { false }
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -386,7 +391,8 @@ public final class UpdaterService {
                 pausesAutomaticUpdates: Bool = false,
                 now: @escaping () -> Date = Date.init,
                 clock: any Clock<Duration> = ContinuousClock(),
-                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater")) {
+                work: BackgroundWork = BackgroundWork(label: "com.cmuxterm.next.work.updater"),
+                lastUpdateStore: WhatsNewLastUpdateStore? = nil) {
         self.now = now
         self.work = work
         self.pausesAutomaticUpdates = pausesAutomaticUpdates
@@ -403,7 +409,7 @@ public final class UpdaterService {
         self.prober = prober
         self.defaults = defaults
         self.switcher = switcher
-        let lastUpdates = recordsUpdates ? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier) : nil
+        let lastUpdates = recordsUpdates ? (lastUpdateStore ?? WhatsNewLastUpdateStore.app(bundleIdentifier: identity.bundleIdentifier)) : nil
         self.lastUpdates = lastUpdates
         starPrompt = StarPromptCenter(defaults: defaults, now: now)
         whatsNew = WhatsNewCenter(currentVersion: identity.shortVersion, currentBuild: identity.build, defaults: defaults,
@@ -445,7 +451,12 @@ public final class UpdaterService {
             controller.downloadsUpdatesInBackground = false
             // Paused: Sparkle reads `SUEnableAutomaticChecks` at start, before the settings apply, for its
             // launch check and its schedule. ``configure`` writes the setting's own value back once unpaused.
-            if pausesAutomaticUpdates { defaults.set(false, forKey: UpdateSettings.automaticChecksKey) }
+            // A launch whose own arguments already read false (``AutomaticUpdatePause/launchTurnsOffAutomaticChecks(arguments:)``)
+            // writes nothing: its off is this launch's only, never the person's.
+            let checksKey = UpdateSettings.automaticChecksKey
+            if pausesAutomaticUpdates, defaults.object(forKey: checksKey) == nil || defaults.bool(forKey: checksKey) {
+                defaults.set(false, forKey: checksKey)
+            }
             self.controller = controller
         } else {
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -457,7 +468,8 @@ public final class UpdaterService {
         if let controller {
             installStaged = { [weak controller] in controller?.installStagedUpdate() }
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
-            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate() }
+            acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: $0) ?? false }
+            installNeedsPassword = { [weak controller] in controller?.installNeedsPassword ?? false }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()
@@ -491,7 +503,6 @@ public final class UpdaterService {
         killSwitchReader = reader
         reader.follow()
     }
-
     /// Why Sparkle does not run right now, or nil.
     public var disabledReason: UpdateDisabledReason? {
         if controller == nil, let reason = identity.sparkleDisabledReason(managedPolicyDisablesUpdates: policy.disablesUpdates) {
@@ -522,12 +533,7 @@ public final class UpdaterService {
             return
         }
         controller.actionDelegate = self
-        // A found build known pulled never downloads, even when downloads are automatic.
-        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
-        controller.prepareUpdate = { [weak self] in
-            guard let self else { return }
-            await self.pulledWatch.refresh().value
-        }
+        wireSparkleUpdateGates(on: controller)
         let pulledListReady = pulledWatch.start(controller: controller)
         // Do not let Sparkle's launch/background check race the pulled-build list. Until that
         // read completes, a pulled appcast item is not yet known to ``refusesUpdate`` and could
@@ -655,10 +661,24 @@ public final class UpdaterService {
     /// flow, so never a stale version) whose progress and result show on the
     /// notice card; a found update downloads and waits as the staged update
     /// card (Restart to Update).
-    public func installAvailableUpdate() throws {
+    ///
+    /// `byPerson`: a person at this Mac asked (a click, a menu, the palette), not a command from the CLI, MCP,
+    /// a script or another client.
+    public func installAvailableUpdate(byPerson: Bool = true) throws {
         // The bundle may have been replaced since the last read (an update cycle or activation).
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
+        // A command would start the download that asks for the password on the main thread, with maybe nobody at
+        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already; any
+        // other phase (installing included) runs a fresh attempt below. The live phase: ``flow`` syncs later.
+        if !byPerson, installNeedsPassword() {
+            switch indicatorPhase {
+            case .ready, .downloading: break
+            case .hidden, .checking, .available, .installing, .note:
+                log.append("install command refused: installing needs an administrator's password; it waits for a click")
+                throw UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)
+            }
+        }
         guard let controller, disabledReason == nil else { throw UpdaterUnavailable(reason: disabledReason) }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("install_clicked")

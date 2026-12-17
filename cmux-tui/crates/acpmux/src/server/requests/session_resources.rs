@@ -78,6 +78,6 @@ pub(crate) fn describe(root: Option<Option<u32>>) -> Value {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "session_resources_tests.rs"]
 mod tests;

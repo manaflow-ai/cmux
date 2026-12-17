@@ -1,93 +1,36 @@
 import CoreGraphics
 
 /// The grid the phone claims, and how the page shows it while the soft
-/// keyboard is up (Leo, 2026-11-12: "the resizing is so wack when j tap the
-/// thijg"; 2026-11-15: "i meant previously there was the thing that stopped
-/// the resizing when you closed the ios built in keyboard").
+/// keyboard is up.
 ///
-/// - The rows are those of the keyboard-down layout, the toolbar's bottom to
-///   the composer stack's resting top, for a shell and a full-screen TUI
-///   alike. The soft keyboard showing or closing never resizes the remote
-///   PTY: a resize makes the Mac reset the mirror and the app (Claude Code,
-///   Codex, vim) redraw, which reads as the content jumping on every keyboard
-///   tap. Only the page's own size (rotation, split view, window size), its
-///   chrome (Hide Toolbar, the composer, a tab's insets) and the font change
-///   the rows, and `TerminalResizeSettle` debounces and deduplicates what
-///   reaches the Mac.
-/// - With the keyboard up, a TUI's grid keeps its rows and is inset instead:
-///   its bottom rides the composer stack inside the keyboard's own animation
-///   (Auto Layout on the keyboard layout guide), its top is clipped under the
-///   toolbar, and `keyboardLift` moves it down only as far as the cursor's row
-///   needs to stay on screen.
-/// - The top exception (Leo, 2026-11-15: "just... add the thing? add the top
-///   exception? why roll the whole thing back"): while the keyboard clips a
-///   full-screen app's top, its first `headerRows` rows (Claude Code's header
-///   box, htop's meters, vim's first lines) stay pinned at the top of the
-///   area, drawn from the same frame, over a body that keeps the cursor's row
-///   in view (`keyboardPlacement`). Nothing is resized: the phone shows the
-///   rows it already has, twice.
+/// - A shell's rows are those of the keyboard-down layout, the toolbar's
+///   bottom to the composer stack's resting top: the keyboard covers the
+///   bottom of its document, which scrolls, and never resizes the PTY.
+/// - A full-screen app (Claude Code, Codex, vim, htop) gets the rows above
+///   the stack as it is now: with the soft keyboard up, the rows above the
+///   keyboard. That is a real resize (Aziz, 2026-12-04, reversing the
+///   2026-11-15 no-resize call: "never do anything artificial like this since
+///   TUI programs constantly change"): the app redraws its own screen, its
+///   header included, for the rows it has. Until that redraw arrives, the page
+///   shows the grid it has, as it is: bottom-pinned to the composer stack (it
+///   rides the keyboard's animation), its top clipped under the toolbar, and
+///   `keyboardLift` moves it down only as far as the cursor's row needs. What
+///   is on screen is always one contiguous slice of the real grid; nothing is
+///   pinned, composed from other rows or predicted.
+/// - `TerminalResizeSettle` debounces and deduplicates what reaches the Mac:
+///   a keyboard shown and hidden inside the settle sends nothing.
 public struct TerminalGridSizing: Equatable, Sendable {
     public var cellHeight: CGFloat
-    /// The app's rows pinned above the body while the keyboard clips its top.
-    /// A fixed count: the header box of Claude Code and Codex is three rows,
-    /// and the phone does not see the app's scroll margins (Ghostty keeps
-    /// them). Capped at a third of the visible rows, so the body keeps two
-    /// thirds of the area.
-    public var headerRows: Int
 
-    public static let defaultHeaderRows = 3
-
-    public init(cellHeight: CGFloat, headerRows: Int = TerminalGridSizing.defaultHeaderRows) {
+    public init(cellHeight: CGFloat) {
         self.cellHeight = cellHeight
-        self.headerRows = headerRows
     }
 
-    /// Where a full-screen app's grid sits while the keyboard clips it.
-    public struct KeyboardPlacement: Equatable, Sendable {
-        /// How far the grid moves down (points, whole rows or the whole clipped part).
-        public var lift: CGFloat
-        /// The grid's first rows pinned at the top of the area (0: none).
-        public var headerRows: Int
-
-        public init(lift: CGFloat, headerRows: Int) {
-            self.lift = lift
-            self.headerRows = headerRows
-        }
-    }
-
-    /// The top exception: the header rows stay at the top of the area and the
-    /// body under them is lifted only as far as the cursor's row needs. No
-    /// header while the grid fits, while the lift already shows the grid's
-    /// top (the cursor is near it), or when the cursor is in the header rows
-    /// (the grid's top is shown as it is).
-    ///
-    /// `areaRows`: the area's rows (the host, bottom-pinned to the stack) when
-    /// the grid is shorter and sits at its top (a Mac grid smaller than the
-    /// page). The empty rows under the grid are lifted out first, so the grid
-    /// keeps its place under the toolbar and only what is still clipped moves.
-    public func keyboardPlacement(gridRows: Int, visibleHeight: CGFloat, cursorRow: Int?,
-                                  areaRows: Int? = nil) -> KeyboardPlacement {
-        guard cellHeight > 0, gridRows > 0 else { return KeyboardPlacement(lift: 0, headerRows: 0) }
-        if let areaRows, areaRows > gridRows {
-            let blank = max(0, min(CGFloat(areaRows) * cellHeight - max(0, visibleHeight),
-                                   CGFloat(areaRows - gridRows) * cellHeight))
-            var placement = keyboardPlacement(gridRows: gridRows, visibleHeight: visibleHeight, cursorRow: cursorRow)
-            placement.lift += blank
-            return placement
-        }
-        let clipped = CGFloat(gridRows) * cellHeight - max(0, visibleHeight)
-        guard clipped > 0.5 else { return KeyboardPlacement(lift: 0, headerRows: 0) }
-        let header = max(0, min(headerRows, Int(floor(max(0, visibleHeight) / cellHeight)) / 3))
-        if let cursorRow, cursorRow < header { return KeyboardPlacement(lift: clipped, headerRows: 0) }
-        // The header covers the area's first rows: the body is that much shorter.
-        let lift = keyboardLift(gridRows: gridRows, visibleHeight: visibleHeight - CGFloat(header) * cellHeight, cursorRow: cursorRow)
-        guard lift < clipped - 0.5 else { return KeyboardPlacement(lift: clipped, headerRows: 0) }
-        return KeyboardPlacement(lift: lift, headerRows: header)
-    }
-
-    /// The rows for the PTY: keyboard-down geometry only.
-    public func rows(restingStackTop: CGFloat, chromeTop: CGFloat) -> Int {
-        max(1, Int(floor((restingStackTop - chromeTop) / max(1, cellHeight))))
+    /// The rows for the PTY: the content's top to `stackTop`, the composer
+    /// stack's top (its resting top for a shell, its top now for a
+    /// full-screen app).
+    public func rows(stackTop: CGFloat, chromeTop: CGFloat) -> Int {
+        max(1, Int(floor((stackTop - chromeTop) / max(1, cellHeight))))
     }
 
     /// How far a TUI's grid (bottom-pinned to the composer stack's top) moves

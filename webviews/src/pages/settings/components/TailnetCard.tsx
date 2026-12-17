@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
-import { useStore, useSettingsState, useRowState } from "../context";
+import { deepEqual, useStore, useSettingsSelector, useRowState } from "../context";
 import type { TailnetVMReply } from "../ops";
 import { TAILNET_KEY, tailnetQuery } from "../sectionQueries";
 import "../tailnetJoin.css";
@@ -137,8 +137,8 @@ export function TailnetRows({
 
 export function TailnetCard() {
   const store = useStore();
-  const settings = useSettingsState();
   const enabled = useRowState("tailnet.join.enabled").value === true;
+  const machines = useSettingsSelector((s) => (enabled ? (s.host?.machines ?? null) : null), deepEqual);
   const client = useQueryClient();
   const query = useQuery(tailnetQuery(store));
   const [busy, setBusy] = useState(false);
@@ -203,7 +203,7 @@ export function TailnetCard() {
           </div>
         </section>
       )}
-      {enabled && <TailnetVMCard machines={settings.host?.machines ?? []} />}
+      {enabled && <TailnetVMCard machines={machines ?? []} />}
     </>
   );
 }
@@ -237,32 +237,36 @@ function TailnetVMCard({ machines }: { machines: Array<{ id: string; title: stri
       <div className="rows">
         {!selected && (
           <div className="row" data-tailnet-vm-connect-row="">
-            <div className="row-label">
-              <div className="row-title">{t("settingsPage.tailnet.connect")}</div>
-              <div className="row-help">{t("settingsPage.tailnet.connectHelp")}</div>
-            </div>
-            <div className="accounts-buttons">
-              <Button className="button" data-tailnet-vm-connect="" onClick={() => setConnecting(true)}>
-                {t("settingsPage.tailnet.connect")}
-              </Button>
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title">{t("settingsPage.tailnet.connect")}</div>
+                <div className="row-help">{t("settingsPage.tailnet.connectHelp")}</div>
+              </div>
+              <div className="row-control accounts-buttons">
+                <Button className="button" data-tailnet-vm-connect="" onClick={() => setConnecting(true)}>
+                  {t("settingsPage.tailnet.connect")}
+                </Button>
+              </div>
             </div>
           </div>
         )}
         <div className="row">
-          <div className="row-label">
-            <div className="row-title">{selected?.node?.dnsName ?? t("settingsPage.tailnet.cloudTitle")}</div>
-            <div className="row-help">{selected ? tailnetFacts(selected) : t("settingsPage.tailnet.cloudHelp")}</div>
-          </div>
-          <div className="accounts-buttons">
-            {selected ? (
-              <Button className="button" data-tailnet-vm-leave="" onClick={() => void leave()}>
-                {t("settingsPage.tailnet.leave")}
-              </Button>
-            ) : (
-              <Button className="button" data-tailnet-vm-join="" onClick={() => setOpen(true)}>
-                {t("settingsPage.tailnet.join")}
-              </Button>
-            )}
+          <div className="row-main">
+            <div className="row-label">
+              <div className="row-title">{selected?.node?.dnsName ?? t("settingsPage.tailnet.cloudTitle")}</div>
+              <div className="row-help">{selected ? tailnetFacts(selected) : t("settingsPage.tailnet.cloudHelp")}</div>
+            </div>
+            <div className="row-control accounts-buttons">
+              {selected ? (
+                <Button className="button" data-tailnet-vm-leave="" onClick={() => void leave()}>
+                  {t("settingsPage.tailnet.leave")}
+                </Button>
+              ) : (
+                <Button className="button" data-tailnet-vm-join="" onClick={() => setOpen(true)}>
+                  {t("settingsPage.tailnet.join")}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>

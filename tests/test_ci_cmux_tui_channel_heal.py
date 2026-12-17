@@ -40,6 +40,29 @@ class Decide(unittest.TestCase):
                                 conclusion=None, event="workflow_dispatch")], NOW)
         self.assertEqual((a, rid), ("waiting", 2))
 
+    def test_cancelled_run_with_red_daemon_tests_is_rerun_though_pushes_are_in_flight(self):
+        # 2026-12-16 run 49775095675: the daemon-tests job timed out, the run ended cancelled, queued push runs held
+        # every tick at "waiting", and the channel sat on 841ebf74 for 2 h until a hand rerun.
+        runs = [run(5, status="queued", conclusion=None), run(4), run(3, conclusion="cancelled"),
+                run(2, conclusion="cancelled")]
+        a, rid, _ = heal.decide(91, runs, NOW, daemon_red=lambda i: i == 3)
+        self.assertEqual((a, rid), ("rerun", 3))
+
+    def test_cancelled_run_without_a_red_daemon_job_is_not_rerun(self):
+        a, _, _ = heal.decide(91, [run(5, status="queued", conclusion=None), run(3, conclusion="cancelled")], NOW)
+        self.assertEqual(a, "waiting")
+
+    def test_a_cancelled_run_out_of_attempts_or_too_old_is_not_rerun(self):
+        runs = [run(5, status="queued", conclusion=None), run(3, conclusion="cancelled", attempt=3),
+                run(2, conclusion="cancelled", age_h=8)]
+        self.assertEqual(heal.decide(91, runs, NOW, daemon_red=lambda i: True)[0], "waiting")
+
+    def test_only_a_few_cancelled_runs_are_read_per_tick(self):
+        seen = []
+        runs = [run(i, conclusion="cancelled") for i in range(10, 0, -1)]
+        heal.decide(91, [run(11, status="queued", conclusion=None)] + runs, NOW, daemon_red=lambda i: seen.append(i) or False)
+        self.assertEqual(len(seen), heal.DAEMON_RED_READS)
+
     def test_newest_failed_run_is_rerun(self):
         a, rid, _ = heal.decide(120, [run(3, conclusion="failure"), run(2)], NOW)
         self.assertEqual((a, rid), ("rerun", 3))
@@ -86,6 +109,22 @@ class Alarm(unittest.TestCase):
         self.assertTrue(line.startswith("::error"))
         self.assertIn("run 7", line)
 
+    def test_mac_live_lag_has_its_own_alarm(self):
+        # 2026-12-01: mac-live.json named an 08:03Z commit at 10:30Z and nothing watched it.
+        line = heal.mac_live_alarm(200, [run(5, conclusion="failure")], 180)
+        self.assertIn("Mac live channel stalled", line)
+        self.assertIn("mac-live.json", line)
+        self.assertIsNone(heal.mac_live_alarm(100, [], 180))
+        self.assertIsNone(heal.mac_live_alarm(None, [], 180))
+
+    def test_the_tick_acts_on_the_channel_furthest_behind(self):
+        self.assertEqual(heal.worst_lag(10, 150), 150)
+        self.assertEqual(heal.worst_lag(None, 150), 150)
+        self.assertEqual(heal.worst_lag(30, None), 30)
+        self.assertIsNone(heal.worst_lag(None, None))
+        # a fresh acpmux channel with a stalled Mac live file still dispatches
+        self.assertEqual(heal.decide(heal.worst_lag(5, 300), [run(1)], NOW)[0], "dispatch")
+
     def test_lag_under_the_bound_is_quiet(self):
         self.assertIsNone(heal.alarm(120, [run(7, conclusion="failure")], 180))
 
@@ -94,8 +133,8 @@ class Alarm(unittest.TestCase):
         self.assertIsNone(heal.alarm(24 * 60, [], 0))
 
 
-def built(i, conclusion="failure", attempt=1, minutes=14.0, status="completed", age_h=1.0):
-    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, minutes)
+def built(i, conclusion="failure", attempt=1, minutes=14.0, status="completed", age_h=1.0, event="push"):
+    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, minutes, event)
 
 
 class CloudMachine(unittest.TestCase):
@@ -114,6 +153,10 @@ class CloudMachine(unittest.TestCase):
         runs = [built(3, status="in_progress", conclusion=None, attempt=2), built(2)]
         self.assertEqual(heal.cloud_candidate(40, runs, NOW)[:2], ("waiting", 3))
 
+    def test_a_heal_dispatch_in_flight_waits(self):
+        runs = [built(3, status="queued", conclusion=None, event="workflow_dispatch"), built(2)]
+        self.assertEqual(heal.cloud_candidate(40, runs, NOW)[:2], ("waiting", 3))
+
     def test_a_rerun_once_is_enough(self):
         self.assertEqual(heal.cloud_candidate(40, [built(3, attempt=2)], NOW)[0], "none")
 
@@ -130,6 +173,10 @@ class CloudMachine(unittest.TestCase):
             {"name": "request the Cloud VM image roll for this machine build", "conclusion": "failure"}]}
         self.assertEqual(len(heal.build_failed(jobs)), 1)
         self.assertEqual(heal.build_failed({"jobs": [{"name": "twin-x86_64", "conclusion": "failure"}]}), [])
+
+    def test_cancelled_run_without_a_failed_build_dispatches(self):
+        self.assertEqual(heal.cloud_recovery_action("candidate", []), "dispatch")
+        self.assertEqual(heal.cloud_recovery_action("candidate", ["build-machine-channel x86_64"]), "rerun")
 
     def test_parse_runs_reads_the_attempt_length(self):
         runs = heal.parse_runs({"workflow_runs": [{"id": 9, "status": "completed", "conclusion": "cancelled",
@@ -160,6 +207,28 @@ class Gh(unittest.TestCase):
                 os.environ.pop("GH_BUDGET_WAIT_ATTEMPTS", None)
         self.assertIn("rate limit exceeded", str(ctx.exception))
         self.assertIn("exited 1", str(ctx.exception))
+
+
+class LagAlarm(unittest.TestCase):
+    """--lag-alarm needs no GitHub call: 2026-12-09 the heal ticks held on the GITHUB_TOKEN floor (0 of 5000 left) and
+    stayed green while the Cloud machine channel sat behind newer cmux-tui builds for about 2 h."""
+
+    BOUNDS = {"Cloud machine": 90.0, "acpmux": 180.0}
+
+    def test_fresh_channels_say_nothing(self):
+        self.assertEqual(heal.lag_alarm_lines({"Cloud machine": 10.0, "acpmux": 0.0}, self.BOUNDS), [])
+
+    def test_cloud_machine_past_its_bound_is_an_error(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": 130.0, "acpmux": 5.0}, self.BOUNDS)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error title=Cloud machine channel behind"))
+
+    def test_unknown_lag_warns_not_fails(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": None}, self.BOUNDS)
+        self.assertTrue(lines[0].startswith("::warning"))
+
+    def test_a_zero_bound_turns_a_channel_off(self):
+        self.assertEqual(heal.lag_alarm_lines({"acpmux": 999.0}, {"acpmux": 0.0}), [])
 
 
 if __name__ == "__main__":

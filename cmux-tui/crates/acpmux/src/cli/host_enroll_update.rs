@@ -11,7 +11,7 @@
 
 use super::hosts;
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::Remote;
+use crate::hosts::Remote;
 
 /// Starts each line of [`probe_script`], so a login banner is not read as one.
 const MARK: &str = "ACPMUX_AU=";
@@ -210,7 +210,7 @@ pub(crate) fn parse(stdout: &str) -> Found {
     found
 }
 
-const EVERY: &str = "updates itself to the newest build every 15 minutes (acpmux-update.timer)";
+const EVERY: &str = "updates itself to the newest build every 5 minutes (acpmux-update.timer)";
 
 /// The step. With `fix`, a Linux host without the timer gets it, under the
 /// host's update lock; without `fix` nothing changes. `cmux_own`: the path of
@@ -402,6 +402,6 @@ fn warn(detail: impl Into<String>, again: Option<&str>) -> StepResult {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_enroll_update_tests.rs"]
 mod tests;

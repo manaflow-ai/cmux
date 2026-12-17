@@ -22,6 +22,9 @@ import importlib.util
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/media/reel.py"
+GIT_FIXTURE_SPEC = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests/git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(GIT_FIXTURE_SPEC)
+GIT_FIXTURE_SPEC.loader.exec_module(git_fixture_env)
 # fc-match: drawtext needs fontconfig's default font, or the cards come out blank.
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe") and shutil.which("fc-match"))
 HAS_OPENSSL = bool(shutil.which("openssl"))
@@ -121,6 +124,49 @@ class FfmpegEnvTests(unittest.TestCase):
         self.assertFalse({"PR_MEDIA_PRIVATE_TERMS", "GH_TOKEN"} & set(seen))
 
 
+class ClipCountTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("media_reel_count", SCRIPT)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        if not hasattr(self.module, "count_clips"):
+            self.skipTest("the Nightly workflow's clip-count companion change has not landed")
+
+    def count(self, **folders):
+        repository = {"ref": {"name": "pr-media"}, **folders}
+        with mock.patch.object(self.module, "gh", return_value=json.dumps({
+            "data": {"repository": repository},
+        })) as gh:
+            count = self.module.count_clips("manaflow-ai/cmux", [11, 22])
+        gh.assert_called_once()
+        self.assertIn("pr-media:11", gh.call_args.args[0][3])
+        self.assertIn("pr-media:22", gh.call_args.args[0][3])
+        self.assertEqual(gh.call_args.kwargs["timeout"], 15)
+        return count
+
+    def test_missing_folders_and_non_video_files_produce_zero(self):
+        self.assertEqual(self.count(p11=None, p22={"__typename": "Tree", "entries": [
+            {"name": "readme.md", "type": "blob"},
+        ]}), 0)
+
+    def test_counts_manual_and_nested_tour_clips(self):
+        manual = {"__typename": "Tree", "entries": [{"name": "clip.mp4", "type": "blob"}]}
+        tour = {"__typename": "Tree", "entries": [
+            {"name": "aaaaaaaa", "type": "tree", "object": {"entries": [
+                {"name": "next-core-after", "type": "tree", "object": {"entries": [
+                    {"name": "tour.mp4", "type": "blob"},
+                ]}},
+            ]}},
+        ]}
+        self.assertEqual(self.count(p11=manual, p22=tour), 2)
+
+    def test_an_incomplete_response_does_not_report_zero(self):
+        with self.assertRaises(KeyError):
+            self.count(p11=None)
+        with self.assertRaisesRegex(RuntimeError, "complete clip listing"):
+            self.count(ref=None, p11=None, p22=None)
+
+
 class PrivateTitleTests(unittest.TestCase):
     """A title naming a fleet host or a listed private term is withheld before it reaches the
     log, reel.json or the page, so it cannot refuse the whole reel (nightly run 46309573249)."""
@@ -128,7 +174,7 @@ class PrivateTitleTests(unittest.TestCase):
     def test_a_private_name_in_a_title_or_author_is_withheld_from_the_report(self):
         notes = {"build": "100", "items": [
             {"title": "Tabs keep their order", "author": "Ada", "pr": 11},
-            {"title": "fix the cmux12 runner's cache", "author": "Bob", "pr": 22},
+            {"title": "fix the cmux72 runner's cache", "author": "Bob", "pr": 22},
             {"title": "Sidebar: quieter", "author": "glow-box", "pr": 33},
         ]}
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,7 +187,7 @@ class PrivateTitleTests(unittest.TestCase):
                                   capture_output=True, text=True, timeout=240, env=env)
             self.assertEqual(done.returncode, 0, done.stderr)
             text = (tmp / "out/reel.json").read_text(encoding="utf-8")
-        for private in ("cmux12", "glow-box"):
+        for private in ("cmux72", "glow-box"):
             self.assertNotIn(private, text)
             self.assertNotIn(private, done.stdout + done.stderr)
         prs = {p["pr"]: p for p in json.loads(text)["prs"]}
@@ -264,21 +310,6 @@ class BuildTests(unittest.TestCase):
         self.assertLess(max(green, blue), 80, pixel)
 
 
-# gh: every read is a 404 (nothing published yet); every contents PUT is logged
-# with its body and succeeds. Nothing reaches GitHub.
-FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-if "PUT" in args:
-    with open(os.environ["FAKE_GH_LOG"], "a") as log:
-        log.write(json.dumps({"route": args[-3], "body": json.loads(sys.stdin.read())}) + "\n")
-    print("{}")
-else:
-    sys.stderr.write("gh: Not Found (HTTP 404)\n")
-    sys.exit(1)
-'''
-
-
 class PublishTests(unittest.TestCase):
     @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg, ffprobe and fontconfig")
     def test_publish_uploads_the_reel_page_and_report_to_the_build_folder(self):
@@ -289,9 +320,8 @@ class PublishTests(unittest.TestCase):
                             str(tmp / "a.mp4")], check=True)
             gh = tmp / "bin/gh"
             gh.parent.mkdir()
-            gh.write_text(FAKE_GH, encoding="utf-8")
+            gh.write_text("#!/bin/sh\necho 'gh: Not Found (HTTP 404)' >&2\nexit 1\n", encoding="utf-8")
             gh.chmod(0o755)
-            log = tmp / "gh.jsonl"
             notes = {"build": "100", "items": [{"title": "Tabs keep their order", "author": "Ada", "pr": 11}]}
             out = tmp / "out"
             # As inside .github/actions/pr-media-publish: a made-up terms list instead
@@ -299,24 +329,39 @@ class PublishTests(unittest.TestCase):
             ocr = tmp / "bin/ocr"
             ocr.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             ocr.chmod(0o755)
-            env = dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ.get('PATH', '')}", FAKE_GH_LOG=str(log),
-                       GITHUB_ACTIONS="true", PR_MEDIA_PUBLISH_GATE="1", PR_MEDIA_PRIVACY_OCR=str(ocr),
-                       PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
+            remote = tmp / "media.git"
+            env = git_fixture_env.fixture_env(dict(
+                os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                GITHUB_ACTIONS="true", PR_MEDIA_PUBLISH_GATE="1", PR_MEDIA_PRIVACY_OCR=str(ocr),
+                PR_MEDIA_PRIVATE_TERMS='["glow-box"]', PR_MEDIA_REMOTE_URL=remote.as_uri(),
+                PR_MEDIA_CACHE_DIR=str(tmp / "media-cache"),
+            ))
+
+            def git(repo, *args):
+                return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                                      capture_output=True, env=env, timeout=30).stdout
+
+            git_fixture_env.init_repo(remote, "--bare", env=env)
+            git(remote, "config", "uploadpack.allowFilter", "true")
+            git(remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+            seed = git_fixture_env.init_repo(tmp / "seed", "-b", "pr-media", env=env)
+            git(seed, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "-m", "Initialize media", "--allow-empty")
+            git(seed, "push", remote.as_uri(), "pr-media")
             done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
                                    "--notes", str(write(tmp / "notes.json", notes)), "--allow-unsigned",
                                    "--clips", str(write(tmp / "clips.json", {"11": str(tmp / "a.mp4")})),
                                    "--out", str(out), "--publish"],
                                   capture_output=True, text=True, timeout=240, env=env)
             self.assertEqual(done.returncode, 0, done.stderr)
-            puts = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-            uploaded = {put["route"]: put["body"] for put in puts}
+            folder = "nightly-next/100"
             for name in ("index.html", "reel.json", "reel.mp4"):
-                body = uploaded[f"repos/manaflow-ai/cmux/contents/nightly-next/100/{name}"]
-                self.assertEqual(body["branch"], "pr-media")
-                self.assertEqual(base64.b64decode(body["content"]), (out / name).read_bytes())
-                self.assertIn(f"{RAW}nightly-next/100/{name}", done.stdout)
+                self.assertEqual(git(remote, "show", f"pr-media:{folder}/{name}"), (out / name).read_bytes())
+                self.assertIn(f"{RAW}{folder}/{name}", done.stdout)
             # The page goes up last, so it never links a reel that failed to upload.
-            self.assertEqual([put["route"].rsplit("/", 1)[1] for put in puts], ["reel.mp4", "reel.json", "index.html"])
+            paths = git(remote, "log", "--reverse", "--format=", "--name-only", "pr-media", "--", folder)
+            self.assertEqual(paths.decode().split(), [f"{folder}/{name}" for name in ("reel.mp4", "reel.json", "index.html")])
 
     def test_publish_is_refused_with_a_dry_run(self):
         done = reel("--build", "100", "--out", "/nonexistent", "--dry-run", "--publish")
@@ -341,7 +386,7 @@ class SignatureTests(unittest.TestCase):
             key, public = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--public-key", public,
                         "--tree", str(write(tmp / "t.json", TREE)), "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -355,7 +400,7 @@ class SignatureTests(unittest.TestCase):
             key, _ = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--tree", str(write(tmp / "t.json", TREE)),
                         "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 1)
@@ -419,6 +464,44 @@ class RefusalTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertTrue(json.loads((tmp / "out/reel.json").read_text())["treeTruncated"])
 
+
+class ListingTests(unittest.TestCase):
+    def test_the_listing_reads_only_the_wanted_folders_never_the_whole_branch(self):
+        # Runs 47165552366, 47179796371, 47184506219: the branch's recursive listing passed GitHub's
+        # 10 s limit (HTTP 500, "unexpected end of JSON input"), so every reel failed.
+        spec = importlib.util.spec_from_file_location("media_reel_listing", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        top = {"truncated": False, "tree": [
+            {"path": ".cmux-pr-media-retention.json", "type": "blob", "sha": "r"},
+            {"path": "11", "type": "tree", "sha": "s11"},
+            {"path": "22", "type": "tree", "sha": "s22"},
+            {"path": "99", "type": "tree", "sha": "s99"},
+            {"path": "nightly-next", "type": "tree", "sha": "snn"},
+        ]}
+        subtrees = {
+            "s11": {"truncated": False, "tree": [{"path": "aaaaaaaa", "type": "tree"},
+                                                 {"path": "aaaaaaaa/next-core-after/tour.mp4", "type": "blob"}]},
+            "s22": {"truncated": True, "tree": [{"path": "cccccccc/next-core-after/tour.mp4", "type": "blob"}]},
+        }
+        calls = []
+
+        def gh(args):
+            calls.append(args[1])
+            self.assertNotIn("pr-media?recursive", args[1])
+            if args[1] == "repos/manaflow-ai/cmux/git/trees/pr-media":
+                return json.dumps(top)
+            return json.dumps(subtrees[args[1].split("/")[-1].split("?")[0]])
+
+        args = module.argparse.Namespace(tree=None, repo="manaflow-ai/cmux")
+        with mock.patch.object(module, "gh", side_effect=gh):
+            tree = module.load_tree(args, {11, 22, 33})
+        self.assertEqual(calls, ["repos/manaflow-ai/cmux/git/trees/pr-media",
+                                 "repos/manaflow-ai/cmux/git/trees/s11?recursive=1",
+                                 "repos/manaflow-ai/cmux/git/trees/s22?recursive=1"])
+        self.assertTrue(tree["truncated"])
+        self.assertEqual([n["path"] for n in tree["tree"] if n["type"] == "blob"],
+                         ["11/aaaaaaaa/next-core-after/tour.mp4", "22/cccccccc/next-core-after/tour.mp4"])
 
 if __name__ == "__main__":
     unittest.main()

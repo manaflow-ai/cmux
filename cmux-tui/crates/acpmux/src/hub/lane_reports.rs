@@ -837,19 +837,6 @@ impl Hub {
         self.capture_report(session, turn, started, for_subagent)
     }
 
-    /// The report of `session`'s turn `turn`, which just ended, for the session that asked it a
-    /// question without waiting (`question_replies.rs`), and the asking subagent, if any.
-    /// `started` as in [`Hub::lane_capture`]: a turn whose agent never got the prompt has no reply.
-    pub(super) fn lane_capture_reply(
-        &self,
-        session: &Session,
-        turn: u64,
-        started: bool,
-        for_subagent: Option<Value>,
-    ) -> Report {
-        self.capture_report(session, turn, started, for_subagent)
-    }
-
     /// [`Hub::lane_capture`] with the subagent the report is for.
     fn capture_report(
         &self,
@@ -1170,6 +1157,6 @@ fn replace_ready_seen(mut newer: Report, queued: Option<Report>, reported: &[Str
 #[path = "lane_links_file.rs"]
 mod links_file;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "lane_reports_tests.rs"]
 mod tests;

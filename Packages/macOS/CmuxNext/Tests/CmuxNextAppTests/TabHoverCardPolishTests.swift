@@ -5,7 +5,7 @@ import CmuxNextResources
 import Foundation
 import Testing
 
-/// The #64979 readback of Leo's "this hover preview is a bit shit" (ask-41ab071a20): an agent chat's status keeps its
+/// The #64979 readback of Leo's "this hover preview is a bit stuff" (ask-41ab071a20): an agent chat's status keeps its
 /// model whole (on a second line when the row is too narrow, never "Needs input · 40s · O…"), and a quiet tab's memory
 /// row draws no 1 pt bar specks at its trailing edge.
 @MainActor @Suite(.serialized) struct TabHoverCardPolishTests {
@@ -29,13 +29,16 @@ import Testing
     }
 
     @Test func aQuietTabDrawsNoBarSpecks() {
-        let item = TabItem(id: TabID("t-quiet"), title: "Chat", subtitle: "~/x", icon: .icon(.agentChat))
+        // A chat's card (a tab of no kind has no memory row, `TabHoverCardLines.memory`, and so no bars to hide).
+        var item = TabItem(id: TabID("t-quiet"), title: "Chat", subtitle: "~/x", icon: .icon(.agentChat))
+        item.hover = TabHoverFacts(kind: .agentChat, activity: .idle, since: Date(), model: "O5")
         let card = TabHoverCardView()
         card.configure(.tab(item))
         let usage = ResourceUsage(cpu: 0.01, memoryBytes: 40 << 20)
         card.setResources(ResourceReport(tabs: [TabResourceReport(id: item.id.rawValue, title: "", kind: .webkit, usage: usage,
                                                                   processCount: 1, sharedWithTabs: 0, available: true)],
                                          total: usage, processCount: 1))
+        #expect(!card.memoryRow.isHidden, "a chat's card has no memory row")
         #expect(card.memoryRow.accessoryView.isHidden, "1% of a core draws no bars")
     }
 }

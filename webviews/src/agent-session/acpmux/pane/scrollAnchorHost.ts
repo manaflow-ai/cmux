@@ -1,11 +1,18 @@
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { callNative } from "../callNative";
+import { hasNativeHost } from "../native";
 import { type ScrollAnchor } from "../VirtualTranscript";
+import { anchorSeq } from "../transcript/scrollAnchors";
 
 /// Where chat `sessionId` rests, kept by its tab so a relaunch reopens it there (cx-6bgzj): the host
 /// knows the pane's tab and keeps the place under it (AgentPaneScrollAnchors.swift).
 export const postScrollAnchor = (sessionId: string, anchor: ScrollAnchor | null) => {
-  const place = { sessionId, rowId: anchor?.rowId ?? null, offset: anchor?.offset ?? 0 };
+  const place = {
+    sessionId,
+    rowId: anchor?.rowId ?? null,
+    offset: anchor?.offset ?? 0,
+    ...(anchor ? anchorSeq(anchor.seq) : {}),
+  };
   const write = anchorWrites.get(sessionId) ?? {
     sent: 0,
     kept: 0,
@@ -24,7 +31,7 @@ type AnchorWrite = {
   inFlight: number;
   /// The newest write was refused: the next ask sends it again.
   failed: boolean;
-  place: { sessionId: string; rowId: string | null; offset: number };
+  place: { sessionId: string; rowId: string | null; offset: number; seq?: number };
 };
 /// Per chat, so one chat's write never stands in for another's.
 const anchorWrites = new Map<string, AnchorWrite>();
@@ -56,20 +63,75 @@ holdWebSwap(() => {
   }
   return reason;
 });
+/// `anchor` with the record its row was made by (`seq`), as the shown chat's client knows it: a reopen
+/// reads the page around that record before it draws (direct.ts `openAround`).
+/// A row the client draws itself (a turn's "Worked for" line, a divider) has no record of its own: the
+/// nearest row above it in the drawn `rows` that has one stands in, else the nearest below, so its
+/// turn's page is still the one read.
+export const withRecord = (
+  anchor: ScrollAnchor | null,
+  client: { rowSeq(id: string): number | undefined } | undefined,
+  rows: readonly { id: string; seq?: number }[] = [],
+): ScrollAnchor | null => {
+  if (!anchor || !client) return anchor;
+  const seqOf = (row: { id: string; seq?: number } | undefined) =>
+    row ? (client.rowSeq(row.id) ?? anchorSeq(row.seq).seq) : undefined;
+  let seq = client.rowSeq(anchor.rowId);
+  if (seq === undefined) {
+    const at = rows.findIndex((row) => row.id === anchor.rowId);
+    // ends: each walk stops at the list's end or at the first row with a record
+    for (let i = at; at >= 0 && i >= 0 && seq === undefined; i -= 1) seq = seqOf(rows[i]);
+    for (let i = at + 1; at >= 0 && i < rows.length && seq === undefined; i += 1) seq = seqOf(rows[i]);
+  }
+  return { ...anchor, ...anchorSeq(seq) };
+};
+
 /// A host that does not answer `chat.scrollAnchor.get` (the gallery, an older app) never holds up the chat.
 const SCROLL_ANCHOR_READ_MS = 250;
 
 /// Where chat `sessionId` rested when it was last shown; undefined when nothing is kept.
 const fetchScrollAnchor = async (sessionId: string): Promise<(ScrollAnchor & { sessionId: string }) | undefined> => {
   const anchor = await Promise.race([
-    callNative<{ rowId?: unknown; offset?: unknown } | null>("chat.scrollAnchor.get", {
+    callNative<{ rowId?: unknown; offset?: unknown; seq?: unknown } | null>("chat.scrollAnchor.get", {
       sessionId,
     }).catch(() => null),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), SCROLL_ANCHOR_READ_MS)),
   ]);
   return typeof anchor?.rowId === "string" && typeof anchor.offset === "number"
-    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset }
+    ? { sessionId, rowId: anchor.rowId, offset: anchor.offset, ...anchorSeq(anchor.seq) }
     : undefined;
 };
 
-export { fetchScrollAnchor };
+/// The place a fresh handshake carries (AgentPaneHandshake.swift `place`): where the reader left the
+/// chat in this tab, or null when the host keeps none (the chat opens at its latest message).
+/// Undefined when the handshake carries no usable one (an older app, a host with no place store):
+/// the page asks.
+export function carriedPlace(place: unknown): ScrollAnchor | null | undefined {
+  if (typeof place !== "object" || place === null) return undefined;
+  const anchor = (place as { scrollAnchor?: unknown }).scrollAnchor;
+  if (anchor === undefined || anchor === null) return null;
+  const { rowId, offset, seq } = anchor as { rowId?: unknown; offset?: unknown; seq?: unknown };
+  return typeof rowId === "string" && rowId && typeof offset === "number" && Number.isFinite(offset)
+    ? { rowId, offset, ...anchorSeq(seq) }
+    : undefined;
+}
+
+/// Where a fresh page opens chat `sessionId`: the place its handshake carries, with no host round
+/// trip, else the host's answer. The read is a round trip raced against `SCROLL_ANCHOR_READ_MS`,
+/// and the page's client connects only after it, so a carried place starts the connect at once.
+const openingAnchor = async (
+  sessionId: string,
+  place: unknown,
+): Promise<(ScrollAnchor & { sessionId: string }) | undefined> => {
+  const carried = carriedPlace(place);
+  if (carried === undefined) return fetchScrollAnchor(sessionId);
+  return carried ? { sessionId, ...carried } : undefined;
+};
+
+/// Where the reader left chat `sessionId`, read before an in-page switch draws it (`chat.select`), so the
+/// transcript opens there from its first frame; undefined, synchronously, when nothing can answer (no
+/// app: the gallery, a test page), so such a switch draws in its own turn as before.
+const placeBeforeSwitch = (sessionId: string) =>
+  window.cmuxAcpmuxActions?.["chat.scrollAnchor.get"] || hasNativeHost() ? fetchScrollAnchor(sessionId) : undefined;
+
+export { fetchScrollAnchor, openingAnchor, placeBeforeSwitch };

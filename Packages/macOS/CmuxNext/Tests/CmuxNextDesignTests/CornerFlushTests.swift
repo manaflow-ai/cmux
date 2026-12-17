@@ -2,11 +2,12 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The flush corner (`chrome.cornerFlush`, Thunderdome r2 A): `flush`, no goo, by default, and the card's wedge on
 /// the sidebar's side goes while the selected first tab rises from that corner.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CornerFlushTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct CornerFlushTests {
     /// Leo, 2026-11-13: "lawrence wanted no goo by default". The flush frame stays; goo is a Debug Settings choice.
     @Test func flushWithoutGooIsTheDefault() {
         #expect(CornerFlush.tunable.defaultValue == .flush)
@@ -23,18 +24,19 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle)
         defer { (design.densityTokens, design.chromeStyle) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        for style in [ChromeStyle.flat, .default] {
+        for style in [ChromeStyle.shell, .connectedTabSheet] {
             design.chromeStyle = style
             #expect(CornerFlush.current == .flush, "\(style)")
         }
-        design.chromeStyle = .floating
-        #expect(CornerFlush.current == .off, "floating panes keep their cards")
         design.chromeStyle = .flat
-        design.densityTokens = .compact
-        #expect(CornerFlush.current == .off, "compact keeps the pill")
+        #expect(CornerFlush.current == .off, "flat keeps edge-to-edge panes")
     }
 
     @Test func tightHasNoGapOnTheSidebarSide() {
+        let design = DesignSettings.shared
+        let before = design.chromeStyle
+        defer { design.chromeStyle = before }
+        design.chromeStyle = .flat
         #expect(CornerFlush.tight.sidebarGap == 0)
         #expect(CornerFlush.flush.sidebarGap == CornerFlush.flush.gap)
         #expect(CornerFlush.off.sidebarGap == nil)
@@ -74,16 +76,24 @@ import Testing
     }
 
     /// The first tab squares the card's leading corner whichever side the sidebar is on (tabs run from minX).
+    ///
+    /// Since the window styles (#76900, Lucas 2026-12-07) the frame's shade alone draws around each pane's card: it
+    /// cuts each card out as one rounded island (`MainPaneChromeShadeView.IslandCutout`), and the chrome's old wedge
+    /// layer draws nothing. The selected first tab connects into the card only on Connected Tab Sheet
+    /// (`TabLayoutStyle.connectsActiveTab`); Flat keeps edge-to-edge panes, so the corner is held there.
     @Test(arguments: [1.0, 2.0])
     func transparentCornersReceiveOneShade(scale: Double) throws {
         let design = DesignSettings.shared
-        let before = (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
-        defer { (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
+        let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
+        defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        design.chromeStyle = .flat
+        design.chromeStyle = .connectedTabSheet
+        design.cornerFlush = .flush
         design.tabBarPosition = .top
         design.titleAreaContrast = 1
         design.titleAreaTone = .subtleTone
+        try #require(CornerFlush.isShellActive, "Connected Tab Sheet draws the shell")
+        try #require(TabLayoutStyle.current.connectsActiveTab, "Connected Tab Sheet connects the selected tab")
 
         _ = NSApplication.shared
         let window = CornerWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 500),
@@ -113,53 +123,45 @@ import Testing
         let top = content.frame.maxY - stripHeight
         let left = CGPoint(x: content.frame.minX + 0.5, y: top - 0.5)
         let right = CGPoint(x: content.frame.maxX - 0.5, y: top - 0.5)
-        func coverage(at point: CGPoint) -> Int {
-            [ground, wedges].filter { $0.path?.contains(point, using: .evenOdd) == true }.count
-        }
+        func shaded(_ point: CGPoint) -> Bool { ground.path?.contains(point, using: .evenOdd) == true }
 
         for leading in [false, true, false] {
             strip.selectsLeadingTab = leading
             #expect(CornerFlushChrome.stripDidChange(strip))
-            #expect(coverage(at: left) == (leading ? 0 : 1))
-            #expect(coverage(at: right) == 1)
-            #expect(coverage(at: CGPoint(x: content.frame.minX - 2, y: top - 0.5)) == 1)
-            #expect(coverage(at: CGPoint(x: content.frame.midX, y: top - 0.5)) == 0)
+            #expect(wedges.path == nil, "the shade alone draws the corners: one shade, no wedge over it")
+            // This strip reports no folder tab (`selectedFolderGeometry` nil), and the shade squares the card's corner only
+            // around a folder tab (`CornerFlushChrome.islandPath`): the card's rounded corner keeps its shade either way,
+            // and the content's clip (below) is what squares under the selected first tab.
+            #expect(shaded(left), "leading \(leading): the card's rounded top-leading corner")
+            #expect(shaded(right), "leading \(leading): the card's rounded top-trailing corner")
+            #expect(shaded(CGPoint(x: content.frame.minX - 2, y: top - 0.5)), "leading \(leading): the frame beside the card")
+            #expect(!shaded(CGPoint(x: content.frame.midX, y: top - 0.5)), "leading \(leading): the card's own top")
             let mask = try #require(area.layer?.mask)
             let path = CGPath(roundedRect: mask.frame, cornerWidth: mask.cornerRadius,
                               cornerHeight: mask.cornerRadius, transform: nil)
-            #expect(path.contains(area.convert(left, from: root)) == leading)
+            let square = mask.maskedCorners != [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            #expect(square == leading, "leading \(leading): the content's clip squares its top-leading corner")
             #expect(!path.contains(area.convert(right, from: root)))
         }
         area.setFrameSize(content.bounds.size)
         #expect(area.layer?.mask == nil, "a page sharing the tab row keeps its tools visible")
         area.setFrameSize(CGSize(width: content.bounds.width, height: content.bounds.height - stripHeight))
         #expect(area.layer?.mask != nil, "switching back to a page under the row restores its clip")
-        design.titleAreaContrast = 0
-        chrome.apply(content: content, radius: 12, isDark: true, page: false, shade: shade, in: root)
-        #expect(wedges.path == nil)
-        #expect(area.layer?.mask == nil, "single-color chrome keeps the card's own rounded corners")
-        design.titleAreaContrast = 1
-        chrome.apply(content: content, radius: 12, isDark: true, page: false, shade: shade, in: root)
-        #expect(area.layer?.mask != nil, "folder tabs restore the content clip")
-        design.titleAreaTone = .oneColor
-        chrome.apply(content: content, radius: 12, isDark: true, page: false, shade: shade, in: root)
-        #expect(wedges.path == nil)
-        #expect(area.layer?.mask == nil, "one-color chrome clears the folder-tab clip")
-        design.titleAreaTone = .subtleTone
-        chrome.apply(content: content, radius: 12, isDark: true, page: false, shade: shade, in: root)
-        #expect(area.layer?.mask != nil)
+        for tone in [TitleAreaTone.oneColor, .subtleTone] {
+            design.titleAreaTone = tone
+            chrome.apply(content: content, radius: 12, isDark: true, page: false, shade: shade, in: root)
+            #expect(wedges.path == nil, "\(tone): no wedge over the shade")
+        }
         strip.isHidden = true
         #expect(CornerFlushChrome.stripDidChange(strip))
         #expect(wedges.path == nil)
-        #expect(area.layer?.mask == nil)
-        #expect(coverage(at: left) == 0 && coverage(at: right) == 0)
     }
 }
 
 /// Lawrence, 2026-11-13: "get rid of border between tabs and omnibar, at all density levels." The tab row's divider
 /// leaves out a pane whose content starts with a toolbar row (a browser's omnibar), so its tabs and its omnibar read as
 /// one surface, and still runs under a pane whose content starts right under its tabs (a terminal).
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabRowDividerOverToolbarTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabRowDividerOverToolbarTests {
     @Test(arguments: DensityPreset.allCases, [false, true])
     func noDividerBetweenTabsAndOmnibar(density: DensityPreset, isDark: Bool) throws {
         let design = DesignSettings.shared
@@ -232,7 +234,7 @@ import Testing
 /// Lawrence, 2026-11-15: "we still have the line below tabs which is very bad." No tab row line by default: none under
 /// a terminal's tabs, a browser's, a chat's or a Markdown page's, and none past the strips (under the docked Home's
 /// header), at every density, light and dark, under either title area tone and any contrast.
-@MainActor @Suite(.serialized, .closesItsWindows) struct NoLineUnderTabsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct NoLineUnderTabsTests {
     @Test(arguments: DensityPreset.allCases, [false, true])
     func noLineUnderAnyTabStrip(density: DensityPreset, isDark: Bool) throws {
         let design = DesignSettings.shared
@@ -309,7 +311,7 @@ import Testing
 }
 
 /// The goo value's fillets: only `flush-goo` draws them.
-@MainActor @Suite(.closesItsWindows) struct CornerFlushGooTests {
+@MainActor @Suite(.designSettingsHeld, .closesItsWindows) struct CornerFlushGooTests {
     @Test func onlyGooHasFeet() {
         #expect(CornerFlush.goo.feetRadius > 0)
         for value in [CornerFlush.off, .flush, .tight] { #expect(value.feetRadius == 0) }

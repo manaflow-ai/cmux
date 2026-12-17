@@ -64,7 +64,7 @@ extension ConversationViewController {
     /// Hides the arrow once the first unread message is at or below the top
     /// of the visible transcript; shows it while that message is above.
     func updateCatchUp() {
-        guard store.catchUpMarker != nil, hasPositionedInitially else {
+        guard store.catchUpMarker != nil, hasPositionedInitially, !store.catchUpIsBelowWindow else {
             setCatchUpVisible(false)
             return
         }
@@ -117,7 +117,7 @@ extension ConversationViewController {
 
     @objc private func catchUpTapped() {
         catchUpButton.isEnabled = false
-        ConversationHaptics.impact(.light)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task { [weak self] in
             guard let self else { return }
             let rowID = await self.store.loadCatchUpTarget()
@@ -149,7 +149,7 @@ extension ConversationViewController {
     /// The unread count of every other conversation, shown in the back button.
     public func setBackUnreadCount(_ count: Int) {
         backUnreadCount = count
-        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) }
+        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) } else { configureHeaderPlaceholder() }
     }
 }
 #endif

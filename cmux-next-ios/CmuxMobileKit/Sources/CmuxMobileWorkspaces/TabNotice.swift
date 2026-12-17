@@ -60,15 +60,15 @@ public struct TabNotice: Equatable, Sendable {
         let cause = cause(of: reason)
         switch action {
         case .open(let optionTitle):
-            let (isAgent, thing) = subject(ofOption: optionTitle)
+            let thing = subject(ofOption: optionTitle).thing
             switch cause {
             case .folderNotAllowed:
-                // An older Mac, a folder acpmux has not been told of yet, or a symlink out.
-                if isAgent { return "\(macName) doesn't allow agent chats in this folder from your iPhone." }
-                return "Can't open \(thing) in this folder from your iPhone."
+                // An older Mac that still refused the folder: the Mac's refusal, never a phone
+                // rule (T45, Aziz: "Everything should be allowed by default.").
+                return "\(macName) didn't open \(thing) in this folder."
             case .offline: return "Connect to \(macName) first."
             case .gone: return "This workspace is no longer on \(macName)."
-            case .notAllowed: return "\(macName) didn't allow \(thing) from your iPhone."
+            case .notAllowed: return "\(macName) didn't open \(thing)."
             case .other: return "Couldn't open \(thing) on \(macName)."
             }
         case .group(let actionTitle):

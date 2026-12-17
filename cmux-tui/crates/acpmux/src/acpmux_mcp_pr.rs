@@ -155,7 +155,7 @@ fn valid_repo(repo: &str) -> bool {
     matches!(repo.split_once('/'), Some((o, r)) if part(o) && part(r))
 }
 
-/// `OWNER/REPO#N` as (`OWNER/REPO`, `N`): the shape glaeda-gh, the land queue and every published row print,
+/// `OWNER/REPO#N` as (`OWNER/REPO`, `N`): the shape cmux-gh, the land queue and every published row print,
 /// so a caller pasting one back gets an answer instead of a usage error.
 fn parse_ref(raw: &str) -> Option<(String, String)> {
     let (repo, n) = raw.split_once('#')?;
@@ -753,6 +753,6 @@ pub(crate) fn pr_state(pr: &Value) -> (String, Value) {
     (lines.join("\n"), structured)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_pr_tests.rs"]
 mod tests;

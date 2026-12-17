@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -170,6 +172,9 @@ class PendingPopups {
   // Chrome's user-activation lifetime (a gesture is spent after that).
   static constexpr int64_t kLifetimeMs = 5000;
   static constexpr size_t kLimit = 8;
+  // The popup id of a link the page opened through Chromium's OpenURLFromTab
+  // (a Command-click or middle click on a link): it has no popup id.
+  static constexpr int kLinkOpen = -1;
 
   void Remember(int opener, PendingPopup popup) {
     Expire(popup.at_ms);
@@ -197,19 +202,70 @@ class PendingPopups {
   }
 
   // The popup of `opener` a new tab belongs to: the oldest live one whose
-  // target URL is exactly `url`. False when `url` is unknown (empty) or no
-  // live popup has it: a tab that cannot be matched gets no popup, so no
+  // target URL is exactly `url`, a popup before a link open (a page's
+  // window.open of the URL its link opens takes its own popup; the link open
+  // stays for the link's tab). False when `url` is unknown (empty) or no live
+  // record has it: a tab that cannot be matched gets no popup, so no
   // disposition and no user gesture (never a guess).
   bool Take(int opener, const std::string& url, int64_t now_ms, PendingPopup* out) {
     Expire(now_ms);
     if (url.empty()) return false;
+    for (const bool link_open : {false, true}) {
+      for (size_t i = 0; i < entries_.size(); ++i) {
+        const Entry& entry = entries_[i];
+        if (entry.opener != opener || entry.popup.url != url || (entry.popup.popup_id == kLinkOpen) != link_open) continue;
+        *out = std::move(entries_[i].popup);
+        entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The link open (kLinkOpen) a tab with no opener belongs to: the oldest live
+  // one of any page whose URL is exactly `url`; `opener` gets its page. False
+  // for an unknown (empty) URL, as for Take. Popups are never taken here: a
+  // popup goes only with a tab its own page opened.
+  bool TakeLinkOpen(const std::string& url, int64_t now_ms, int* opener, PendingPopup* out) {
+    Expire(now_ms);
+    if (url.empty()) return false;
     for (size_t i = 0; i < entries_.size(); ++i) {
-      if (entries_[i].opener != opener || entries_[i].popup.url != url) continue;
+      if (entries_[i].popup.popup_id != kLinkOpen || entries_[i].popup.url != url) continue;
+      *opener = entries_[i].opener;
       *out = std::move(entries_[i].popup);
       entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
       return true;
     }
     return false;
+  }
+
+  // Non-destructively finds the opener of a live link open matching `url`, so OnBeforeBrowse on
+  // a Command-clicked tab can inherit the opener's navigation guard before ForkObserver inserts it.
+  int PeekLinkOpenOpener(const std::string& url, int64_t now_ms) {
+    Expire(now_ms);
+    if (url.empty()) return 0;
+    for (const Entry& entry : entries_) {
+      if (entry.popup.popup_id == kLinkOpen && entry.popup.url == url) return entry.opener;
+    }
+    return 0;
+  }
+
+  // The one live popup of `opener` (not a link open), for a tab whose URL is
+  // still unknown when it is inserted (a window.open: the opener's renderer
+  // starts the load later). False when it has none or more than one: two
+  // cannot be told apart without a URL.
+  bool TakeOnly(int opener, int64_t now_ms, PendingPopup* out) {
+    Expire(now_ms);
+    size_t found = entries_.size();
+    for (size_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].opener != opener || entries_[i].popup.popup_id == kLinkOpen) continue;
+      if (found != entries_.size()) return false;
+      found = i;
+    }
+    if (found == entries_.size()) return false;
+    *out = std::move(entries_[found].popup);
+    entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(found));
+    return true;
   }
 
   // The opener closed.
@@ -244,5 +300,62 @@ class PendingPopups {
 
   std::vector<Entry> entries_;
 };
+
+// A tab Chromium made with no URL yet at its AFTER_CREATED takes no popup
+// there: a Command-click's tab (no opener; Chromium starts its navigation
+// only after it made the tab) and a window.open's from a Command-click (its
+// opener is known). It gets its popup or link open when Chromium inserts it
+// into a window, where its URL is known: AFTER_CREATED's packing, with the
+// popup's features and URL, for the popup of `opener` (or, with no opener,
+// the link open of any page) whose URL is `visible`, or with no URL yet the
+// only popup of `opener`, its gesture dropped; else 0 (nothing to change). Only a tab noted at its creation
+// (`unmatched`: the time it was noted; it leaves it) is matched, only once, and only within a record's lifetime
+// of its note (a tab noted, placed, then moved much later takes nothing).
+inline int64_t TakeInsertedCreatedBy(PendingPopups& popups, std::map<int, int64_t>& unmatched, int browser, int opener,
+                                     const std::string& visible, int64_t now_ms, std::string* features,
+                                     std::string* url) {
+  const auto noted = unmatched.find(browser);
+  if (noted == unmatched.end()) return 0;
+  const int64_t age = now_ms - noted->second;
+  unmatched.erase(noted);
+  if (age > PendingPopups::kLifetimeMs || age < 0) return 0;
+  PendingPopup popup;
+  bool found = opener > 0 ? popups.Take(opener, visible, now_ms, &popup)
+                           : popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  // No URL yet (a window.open): the page's only popup, without its gesture,
+  // since nothing but the page ties the two.
+  if (!found && opener > 0 && visible.empty() && popups.TakeOnly(opener, now_ms, &popup)) {
+    found = true;
+    popup.user_gesture = false;
+  }
+  if (!found) return 0;
+  *features = popup.features;
+  *url = popup.url;
+  const int disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
+  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
+}
+
+// What a tab Chromium created itself says at its AFTER_CREATED: b's packing,
+// opener << 32 | user_gesture << 16 | disposition, with the popup's window
+// features and target URL. `opener` is the new tab's opener (0 when it has
+// none) and `visible` its pending URL. A tab with no opener is the tab of a
+// link its page opened (Command-click, middle click: OpenURLFromTab, which
+// gives the new tab no opener) when a live link open has its URL: it names
+// that page, the click's disposition and gesture. Any other tab with no
+// opener gets 0.
+inline int64_t TakeCreatedBy(PendingPopups& popups, int opener, const std::string& visible, int64_t now_ms,
+                             std::string* features, std::string* url) {
+  PendingPopup popup;
+  bool found = false;
+  if (opener <= 0) found = popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
+  if (opener <= 0) return 0;
+  int disposition = 0;
+  if (found || popups.Take(opener, visible, now_ms, &popup)) {
+    disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
+    *features = popup.features;
+    *url = popup.url;
+  }
+  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
+}
 
 }  // namespace cmux_shim

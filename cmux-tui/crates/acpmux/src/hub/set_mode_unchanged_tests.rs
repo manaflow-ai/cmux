@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `set_mode` to the mode the chat already runs (a start's, a wake's or a policy's set of the
 //! same mode) tells the harness but logs no `mode` record (idle-gpu-disk; Leo, 2026-11-18: "disk
 //! growth too i feel like").
@@ -7,7 +8,7 @@ use super::*;
 #[tokio::test]
 async fn set_mode_preserves_the_harness_reported_mode() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": [
             "/usr/bin/env", "FAKE_SET_MODE_ACTUAL=strict", "python3", fake
@@ -35,7 +36,7 @@ async fn set_mode_preserves_the_harness_reported_mode() {
 #[tokio::test]
 async fn the_same_mode_set_twice_logs_one_record() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;

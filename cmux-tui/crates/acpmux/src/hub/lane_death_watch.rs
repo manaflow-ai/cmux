@@ -7,7 +7,9 @@
 //! [`TICK`] after a pass that left a notice unsent. With no peers it never wakes: a pass every
 //! [`TICK`] woke the idle daemon (daemon_idle, 2026-11-29). One pass reads this daemon's peer rows
 //! (`remote_sessions`, kept live by every peer's list stream, and marked `unreachable` when a
-//! peer's link drops) and this daemon's live sessions. A dead row whose starter tag names a
+//! peer's link drops) and this daemon's live sessions. A machine whose rows read `unreachable`
+//! is down only when no other route hears it either (`Hub::answers_elsewhere`: the mesh hub's
+//! heartbeat; `Watch::pass`: another row of it that reads alive). A dead row whose starter tag names a
 //! session here (its id, its name, or `HOST/NAME` with this machine's name) puts one hub-set
 //! prompt in that session's chat, steered into a running turn: `{kind: "lane_death", from,
 //! fromName, to, host, why, since, route}`, with the step the product's recovery decision
@@ -56,6 +58,24 @@ fn local_idents(sessions: &[Arc<Session>], hosts: &[String]) -> HashMap<String, 
     out
 }
 
+impl Session {
+    pub(crate) fn turn_progress_at(&self, now: u64) -> Option<u64> {
+        if self.has_pending_permissions() || self.waits_below() {
+            return None;
+        }
+        let guard = self.turn.lock().unwrap_or_else(|error| error.into_inner());
+        let turn = guard.as_ref().filter(|turn| turn.started_at > 0)?;
+        let mut latest = turn
+            .started_at
+            .max(self.last_model_at.load(Ordering::Relaxed))
+            .max(self.last_progress_at.load(Ordering::SeqCst));
+        if turn.doing.tool_in_flight() {
+            latest = latest.max(turn.doing.past_bound_since(now)?);
+        }
+        Some(latest)
+    }
+}
+
 impl Hub {
     /// Starts the watch once per daemon (module docs).
     pub(crate) fn start_lane_death_watch(self: &Arc<Self>) {
@@ -65,6 +85,7 @@ impl Hub {
         }
         let weak = Arc::downgrade(self);
         let changes = self.remote_sessions.changes();
+        let health_changes = crate::peer_health::changes();
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
             // A machine is down for this daemon from its start, not from a cached `lastSeen`.
             let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
@@ -82,9 +103,13 @@ impl Hub {
                     match wait {
                         Some(at) => tokio::select! {
                             () = changes.notified() => {}
+                            () = health_changes.notified() => {}
                             () = tokio::time::sleep_until(at) => {}
                         },
-                        None => changes.notified().await,
+                        None => tokio::select! {
+                            () = changes.notified() => {}
+                            () = health_changes.notified() => {}
+                        },
                     }
                     // A burst of peer writes is one pass a `TICK`, as the timer's passes were;
                     // the wait is only after a change, so an idle daemon has no deadline.
@@ -120,12 +145,13 @@ impl Hub {
         let rows = self.remote_sessions.snapshot();
         let values: Vec<(String, String, Value)> =
             rows.iter().map(|(key, r)| (key.clone(), r.peer.clone(), r.summary.value())).collect();
+        let values = self.annotate_no_progress(values, now_ms);
         let notices = watch.pass(
             values.iter().map(|(k, h, v)| (k.as_str(), h.as_str(), v)),
             now_ms,
             GRACE_MS,
             |p| local.contains_key(p),
-            |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
+            |host| self.answers_elsewhere(host, now_ms),
         );
         if let Some((down, held)) = watch.outage_began() {
             tracing::warn!(
@@ -137,6 +163,8 @@ impl Hub {
                  fewer are"
             );
         }
+        let mut notices = self.without_link_only_deaths(notices).await;
+        self.overloaded_not_dead(&mut notices);
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
@@ -150,7 +178,7 @@ impl Hub {
             match self.lane_death_to_parent(parent, &n, now_ms).await {
                 Ok(()) => {
                     tracing::info!(lane = %n.key, host = %n.host, parent = %n.parent,
-                        why = n.dead.why, "lane death told to its starter");
+                        why = n.why(), "lane death told to its starter");
                     watch.told(&n);
                 }
                 Err(e) => {
@@ -164,6 +192,112 @@ impl Hub {
         due.into_iter().chain(retry).min()
     }
 
+    pub(super) fn annotate_no_progress(
+        &self,
+        values: Vec<(String, String, Value)>,
+        now_ms: u64,
+    ) -> Vec<(String, String, Value)> {
+        values
+            .into_iter()
+            .map(|(key, host, mut row)| {
+                if let Some(stalled) = crate::lane_death_watch::stalled_turn_since(&row)
+                    && let Some((at, health)) = self.latest_health(&host)
+                    && at.saturating_sub(stalled) >= GRACE_MS
+                    && let Some(since) = crate::lane_death_watch::no_progress_since(
+                        &health,
+                        at,
+                        now_ms,
+                        crate::peer_health::HEALTH_FRESH_MS,
+                        GRACE_MS,
+                    )
+                {
+                    row["stuckReason"] = json!("host_no_progress");
+                    row["stuckSince"] = json!(since.max(stalled));
+                }
+                (key, host, row)
+            })
+            .collect()
+    }
+
+    fn latest_health(&self, host: &str) -> Option<(u64, Value)> {
+        let direct = self.peer_by_name(host).map(|p| p.summary()).and_then(|r| {
+            let at = r.get("healthAt").and_then(Value::as_u64)?;
+            let health = r.get("health").filter(|h| !h.is_null())?;
+            Some((at, health.clone()))
+        });
+        let hub = self.mesh_book_last_health(host);
+        match (direct, hub) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// `notices` without the deaths of lanes whose machine answers a second route.
+    ///
+    /// An `unreachable` row is this daemon's link gone stale. Before its lane is told dead, each
+    /// machine is read over a fresh ssh login (`Peer::second_route_answers`). One that answers is
+    /// up: the verdict is "peer link down, machine up", the peer is asked to reconnect now, and no
+    /// death is told (the next pass reads again, and the row reads alive when the link is back).
+    /// One that does not answer stays as it was: unknown, told with the notice's own hedged line.
+    async fn without_link_only_deaths(self: &Arc<Self>, notices: Vec<Notice>) -> Vec<Notice> {
+        let mut hosts: Vec<String> =
+            notices.iter().filter(|n| n.dead.host_down).map(|n| n.host.clone()).collect();
+        hosts.sort();
+        hosts.dedup();
+        if hosts.is_empty() {
+            return notices;
+        }
+        let mut probes = tokio::task::JoinSet::new();
+        for host in hosts {
+            let Some(peer) = self.peer_by_name(&host) else { continue };
+            probes.spawn(async move {
+                let up = peer.second_route_answers().await == Some(true);
+                if up {
+                    peer.want();
+                }
+                (host, up)
+            });
+        }
+        let mut up = std::collections::HashSet::new();
+        while let Some(Ok((host, true))) = probes.join_next().await {
+            up.insert(host);
+        }
+        notices
+            .into_iter()
+            .filter(|n| {
+                let link_only = n.dead.host_down && up.contains(&n.host);
+                if link_only {
+                    tracing::info!(lane = %n.key, host = %n.host,
+                        "lane-death-false: its machine answers a second route; this daemon's \
+                         link is down, not the machine; reconnecting, no death told");
+                }
+                !link_only
+            })
+            .collect()
+    }
+
+    /// Each notice whose machine does not answer, told overloaded instead when that machine's last
+    /// health reading, through its direct link or the mesh hub, was at or past its cores
+    /// (`lane_death_watch::overloaded_why`).
+    fn overloaded_not_dead(&self, notices: &mut [Notice]) {
+        for n in notices.iter_mut().filter(|n| n.dead.host_down) {
+            n.overloaded = self.latest_health(&n.host).and_then(|(at, health)| {
+                crate::lane_death_watch::overloaded_why(&health, Some(at))
+            });
+        }
+    }
+
+    /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
+    /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
+    /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
+    /// The same second signal `peer_link::offline_verdict` asks for before calling a peer offline.
+    fn answers_elsewhere(&self, host: &str, now_ms: u64) -> bool {
+        self.peer_by_name(host).is_some_and(|peer| peer.idle_parked())
+            || self
+                .mesh_book_beat(host)
+                .is_some_and(|at| now_ms.saturating_sub(at) <= crate::peer_link::BEAT_FRESH_MS)
+    }
+
     /// Puts notice `n` in its starter `p`'s chat as a hub-set prompt; done once it is accepted.
     async fn lane_death_to_parent(
         self: &Arc<Self>,
@@ -173,7 +307,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let provenance = json!({
             "kind": KIND, "from": n.key, "fromName": n.name, "to": p.id, "host": n.host,
-            "why": n.dead.why, "since": n.dead.since_ms, "route": n.route,
+            "why": n.why(), "since": n.dead.since_ms, "route": n.route,
         });
         let blocks = vec![json!({"type": "text", "text": n.text(now_ms)})];
         let (tx, rx) = oneshot::channel();

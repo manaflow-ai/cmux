@@ -65,6 +65,8 @@ impl Store {
         }
         let Some(c) = self.copies.get_mut(key) else { return json!({}) };
         c.used = now_ms();
+        self.sync_copy(key);
+        let Some(c) = self.copies.get(key) else { return json!({}) };
         let all = c.records.as_ref().map_or(0, BTreeMap::len);
         let (mut events, mut bytes) = (Vec::new(), 0usize);
         for r in c.records.iter().flat_map(|r| r.values().rev()) {
@@ -113,6 +115,37 @@ impl Store {
 }
 
 impl Hub {
+    /// `_acpmux/history {sessionId, limit?}` of a peer chat whose peer did not answer: the turns
+    /// this daemon's copy holds, `stale`, with the times their `turn_result`s carry
+    /// (`history_timing.rs`), as the peer's own log would give them. None when it holds no turn.
+    /// One copy, at most [`SESSION_EVENTS`] records: no log is read.
+    pub(crate) fn peer_history_kept(&self, params: &Value) -> Option<Value> {
+        let key = params.get("sessionId").and_then(Value::as_str)?;
+        let (peer, mux, row) = self.resolve_remote(key)?;
+        let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20);
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        let copy = self.peer_snapshots.read(
+            (&peer.name, &mux),
+            (SESSION_EVENTS, usize::MAX),
+            created_at(&row),
+            None,
+        );
+        let events = copy.get("events").and_then(Value::as_array)?;
+        let kinds = crate::hub::history_fold::history_kinds();
+        let records = events
+            .iter()
+            .filter_map(|e| serde_json::from_value::<crate::store::EventRecord>(e.clone()).ok())
+            .filter(|e| kinds.contains(&e.kind.as_str()));
+        let turns = crate::hub::history_fold::history_turns(limit, records);
+        if turns.is_empty() {
+            return None;
+        }
+        Some(json!({
+            "sessionId": mux, "turns": turns, "peer": peer.name, "stale": true,
+            "capturedAt": copy["capturedAt"],
+        }))
+    }
+
     /// `_acpmux/peer_snapshot {sessionId, host?, limit?, maxBytes?}`: this daemon's copy of a peer
     /// session's events, answered whether or not the peer is reachable, always `stale`.
     /// `sessionId` is an id or `HOST/name`, or with `host` the peer's own id (a lease that ended).
@@ -154,6 +187,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "read_tests.rs"]
 mod tests;

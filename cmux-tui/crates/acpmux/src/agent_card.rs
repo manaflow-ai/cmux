@@ -13,7 +13,7 @@
 //! has it. The text puts what never changes first and this machine's numbers last, so a prompt
 //! cache keeps everything above them. [`refresh`] rewrites the numbers at every spawn (after a
 //! resize, or a move to another machine). `cmux capabilities` and `cmux machine info` print the
-//! same card and facts on demand, and `cmux capabilities` adds every Cloud size with its price
+//! default profile's capabilities and machine facts on demand, including Cloud sizes and prices
 //! ([`can_get`]: what the agent can get beyond this machine and how to ask). [`SWITCH_ENV`]`=0` turns the card off.
 
 use std::collections::BTreeMap;
@@ -70,6 +70,10 @@ pub struct MachineFacts {
     pub gpus: Option<Vec<String>>,
     /// The tools of [`TOOLS`] found on `PATH`, in that order.
     pub tools: Vec<String>,
+    /// Whether a heavy build or test run started here goes to a run VM (a fork of this machine,
+    /// `placement/run_vm.rs`): a Cloud machine with an id and the run-VM switch on, the same
+    /// test the Bash hook routes by (`bg_hook.rs`). False on the person's own computer.
+    pub run_vms: bool,
 }
 
 /// Tools worth naming when found on `PATH`.
@@ -90,6 +94,9 @@ impl MachineFacts {
             disk_total_bytes: total,
             gpus: gpus(),
             tools: tools_on_path(std::env::var_os("PATH").as_deref()),
+            run_vms: place != Place::Local
+                && crate::placement::run_vm::run_vms_on()
+                && crate::placement::sub_fork::this_machine().is_some(),
         }
     }
 
@@ -144,7 +151,7 @@ impl MachineFacts {
         }
         let ram = self.ram_bytes?;
         let mut text = format!(
-            "A build or test run needing more than {} RAM gets killed here: before a big one, resize this machine (`cmux vm resize`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
+            "A build or test run needing more than {} RAM gets killed here: before a big one, grow this machine from here (`cmux machine request --vcpu N --for \"why\"`) or cap its jobs (e.g. `cargo build -j{}`, `make -j{}`).",
             gb(ram),
             self.vcpus,
             self.vcpus
@@ -241,7 +248,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn ram_bytes() -> Option<u64> {
-    crate::server::peer_status::ram_total()
+    crate::hub_parts::ram_total()
 }
 
 /// Free (to an unprivileged user) and total bytes of the filesystem holding `path`, or its
@@ -291,7 +298,7 @@ const CAPABILITIES: &[Capability] = &[
         server: Some(agent_tools::DESKTOP_LEASE_SERVER),
         places: &[],
         line: "Use a leased desktop with screen, keyboard and mouse (computer use).",
-        detail: "The cmux-desktop tools drive a desktop leased for this chat.",
+        detail: "The cmux-desktop tools drive a desktop leased for a chat.",
     },
     Capability {
         id: "ask",
@@ -311,22 +318,22 @@ const CAPABILITIES: &[Capability] = &[
         id: "background",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
-        line: "Run long jobs in the background (bg_start, bg_output) and keep working.",
-        detail: "bg_start runs a command detached; it survives a restart, and bg_output reads it.",
+        line: "Run long jobs in the background (bg_start, bg_output, bg_stop) and keep working.",
+        detail: "bg_start runs a command detached; it survives a restart, bg_output reads it and bg_stop (or `acpmux bg stop ID`) stops it.",
     },
     Capability {
         id: "helpers",
         server: Some(crate::acpmux_mcp_names::SERVER_NAME),
         places: &[],
         line: "Fork this chat or start helper agents (fork, new, send) for side work.",
-        detail: "fork copies this conversation into a new chat; new starts another agent (any harness); send and inbox talk to them.",
+        detail: "fork copies a conversation into a new chat; new starts another agent (any harness); send and inbox talk to them.",
     },
     Capability {
         id: "sub-sessions",
         server: Some(crate::subsession_mcp::SERVER_NAME),
         places: &[],
         line: "Start sub-sessions the person sees in the chat (start_session).",
-        detail: "Sub-session tools start child chats shown under this one.",
+        detail: "Sub-session tools start child chats under the parent chat.",
     },
     Capability {
         id: "offers",
@@ -342,19 +349,21 @@ const CAPABILITIES: &[Capability] = &[
         line: "Reach the person's other machines (machines, machine_exec, machine_read) and start a Cloud machine (machine_start).",
         detail: "machines lists the person's linked machines; machine_exec, machine_read and machine_edit work on them; machine_start makes a cmux Cloud machine of a size you pick.",
     },
+    // Agents can move this chat between Local, Cloud and AutoCloud. AutoCloud keeps the same
+    // checkout projected between the person's Mac and its Cloud machine while the Mac sleeps.
     Capability {
         id: "move",
         server: None,
         places: &[],
         line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
-        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
+        detail: "`cmux chat move --on PLACE` moves the calling chat when SESSION is omitted: local is this Mac, cloud stays in cmux Cloud, and auto follows the Mac's availability; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",
         server: None,
         places: CLOUD,
-        line: "This machine grows on demand: when a build needs more CPU, RAM or disk, just run it, or have it resized (`cmux vm resize NAME --size small|medium|large|xlarge` or `--disk GIB`, up to 16 vCPU, 24 GB RAM, 256 GB disk; the person confirms). Never call it too small.",
-        detail: "Sizes: small 2 vCPU/4 GB, medium 4/8, large 8/16, xlarge 16/24; disk 4 to 256 GB in 4 GB steps.",
+        line: "This machine resizes from inside, no sign-in: `cmux machine resize L --for \"why\"` (or machine_resize) sets its size (S, M, L, L+, XL, 2XL) within the person's plan and spending cap; a grow is live, a shrink restarts its processes and asks you to confirm first (--apply now, or --apply pause for the next pause). `cmux machine request --vcpu N [--mem GIB] --for \"why\"` (or machine_request) asks for at least N vCPU; `cmux machine info` reads its Cloud record (name, size, idle pause). Never call it too small.",
+        detail: "The machine speaks for itself (its own Cloud install, never a person's token) and only for itself. Sizes: sm 2 vCPU/4 GiB, md 4/8, lg 8/16, lgx 12/24, xl 16/32, 2xl 32/64; past 32 vCPU the answer is a fan-out of machines. `cmux machine keep-warm --hours N --for \"why\"` keeps it awake past an idle pause.",
     },
     Capability {
         id: "folders",
@@ -403,13 +412,26 @@ pub struct Enabled {
 
 /// The capabilities enabled for a chat at `place` whose tool servers are `servers` (none when
 /// the chat gets no tools).
+///
+/// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
+/// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
+/// that name a command (no tool server) and the browser pane's (a pane in the person's window,
+/// which a Cloud machine has none of) give way to the table's verbs, among them the browser host's
+/// headless REPL there, so the card never names a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
-    CAPABILITIES
+    let cloud = CLOUD.contains(&place);
+    let mut out: Vec<Enabled> = CAPABILITIES
         .iter()
         .filter(|c| c.places.is_empty() || c.places.contains(&place))
+        .filter(|c| !cloud || (c.server.is_some() && c.id != "browser"))
         .filter(|c| c.server.is_none_or(|s| servers.iter().any(|n| n == s)))
         .map(|c| Enabled { id: c.id, line: c.line, detail: c.detail })
-        .collect()
+        .collect();
+    if cloud {
+        let verbs = cmux_host::cloud::agent_scope::working();
+        out.extend(verbs.map(|v| Enabled { id: v.id, line: v.line, detail: v.line }));
+    }
+    out
 }
 
 /// The tool servers a new chat with profile env `env` gets, read now: none for a remote origin
@@ -437,17 +459,33 @@ fn intro(place: Place) -> &'static str {
     }
 }
 
+/// What a Cloud agent is told about where its heavy work runs (Leo, 2026-12-01: "agent home vm /
+/// their work vm / them knowing what is going on"). Constant per machine, so it sits before the
+/// numbers without costing the prompt cache.
+pub const RUN_VMS_LINE: &str = "This machine is your home: it runs you and your tools. Builds and test runs you start (cargo build or test, swift, go, xcodebuild, bun, npm or pnpm test, pytest and the like) run on a run VM, a fork of this machine cmux makes for that one call; their output streams back and the files they change land here before the call returns, so run them as usual. If no run VM can be had, the command runs here and says why.";
+
 /// The card's text: what never changes first, then what the agent can get
 /// ([`can_get::CanGet::lines`]), then this machine's numbers.
 pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanGet) -> String {
+    let mut tools =
+        String::from("What cmux lets you do in this chat (details: `cmux capabilities`):\n");
+    for c in enabled {
+        tools.push_str("- ");
+        tools.push_str(c.line);
+        tools.push('\n');
+    }
+    card(facts, &tools, can_get)
+}
+
+fn card(facts: &MachineFacts, tools: &str, can_get: &can_get::CanGet) -> String {
     let mut text = String::from("<where-you-are>\n");
     text.push_str(intro(facts.place));
-    text.push_str("\nWhat cmux lets you do in this chat (details: `cmux capabilities`):\n");
-    for c in enabled {
-        text.push_str("- ");
-        text.push_str(c.line);
-        text.push('\n');
+    if facts.run_vms {
+        text.push(' ');
+        text.push_str(RUN_VMS_LINE);
     }
+    text.push('\n');
+    text.push_str(tools);
     text.push_str(&can_get.lines());
     // Only numbers that change with the machine itself: the card is in the system prompt, with
     // no cache breakpoint before it, so any per-chat number here costs every first turn its
@@ -476,23 +514,39 @@ pub fn for_session(
     for_env(&env, cwd, remote_origin, auto)
 }
 
+/// Minimal two-fact session card injected into every new chat:
+/// 1. It runs in a cmux chat, with visible local panes or a headless Cloud browser if enabled.
+/// 2. Which machine it runs on (the person's computer or a Cloud Linux VM).
+/// Carries zero workflow directives; `cmux capabilities` and `cmux machine info` remain on demand.
+pub fn session_card(place: Place) -> String {
+    format!("<where-you-are>\n{}\n</where-you-are>", session_facts(place))
+}
+
+fn session_facts(place: Place) -> &'static str {
+    match place {
+        Place::Local => {
+            "You're in a cmux chat on the person's computer; they see panes you open in cmux, and your edits land in their folder directly."
+        }
+        Place::Cloud => {
+            "You're in a cmux chat on a Cloud Linux VM. This folder syncs back to the person's Mac automatically. If enabled, browser tools run headlessly on this VM."
+        }
+        Place::AutoCloud => {
+            "You're in a cmux chat on an AutoCloud Linux VM. This folder syncs back to the person's Mac automatically, and the chat moves back when their Mac returns. If enabled, browser tools run headlessly on this VM."
+        }
+    }
+}
+
 /// [`for_session`] for a chat whose profile env is `env`.
 pub fn for_env(
     env: &BTreeMap<String, String>,
-    cwd: &Path,
+    _cwd: &Path,
     remote_origin: bool,
     auto: bool,
 ) -> Option<String> {
     if remote_origin || off(env) {
         return None;
     }
-    let place = Place::here(auto);
-    let facts = MachineFacts::read(place, cwd);
-    Some(render(
-        &facts,
-        &enabled(place, &servers_for(remote_origin, env)),
-        &can_get::CanGet::read(),
-    ))
+    Some(session_card(Place::here(auto)))
 }
 
 /// The card as a context part on `channel`.
@@ -530,8 +584,8 @@ pub fn refresh(
     true
 }
 
-/// `cmux capabilities [--json]` and `cmux machine info [--json]` on this machine, for a chat
-/// in `cwd` with the daemon's own env.
+/// The CLI has the machine's environment but no chat profile. Keep the default tool list
+/// distinct from the scoped instructions a chat receives through [`for_session`].
 pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
     let auto = std::env::var("CMUX_AUTOCLOUD").is_ok_and(|v| v == "1");
     let place = Place::here(auto);
@@ -545,17 +599,21 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
         (_, true) => serde_json::to_string_pretty(&serde_json::json!({
             "place": place,
             "machine": facts,
+            "capability_scope": "default_profile",
             "capabilities": caps,
             "can_get": more,
         }))
         .unwrap_or_default(),
         _ => {
-            let mut out = render(&facts, &caps, &more);
-            out.push_str("\n\nDetails:\n");
+            let mut tools = String::from(
+                "Default capabilities for a new cmux chat on this machine. \
+                 Check the tools connected to your session before using them.\n\nDetails:\n",
+            );
             for c in &caps {
-                out.push_str(&format!("- {}: {}\n", c.id, c.detail));
+                tools.push_str(&format!("- {}: {}\n", c.id, c.detail));
             }
-            out.push('\n');
+            let mut out = card(&facts, &tools, &more);
+            out.push_str("\n\n");
             out.push_str(&more.table());
             out
         }
@@ -565,6 +623,6 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
 #[path = "agent_card_can_get.rs"]
 pub mod can_get;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_card_tests.rs"]
 mod tests;

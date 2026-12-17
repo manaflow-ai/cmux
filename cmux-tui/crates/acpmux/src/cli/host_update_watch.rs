@@ -1,6 +1,6 @@
 //! The daemon's watch on its channel: a fleet host takes a new feat-cmux-next
 //! build within a minute of it being published, not at the next tick of
-//! `acpmux-update.timer` (every 15 minutes, plus up to 2 of jitter).
+//! `acpmux-update.timer` (every 5 minutes, plus up to 2 of jitter).
 //!
 //! Leo, 2026-11-25: "so this is why we need the split-off of the stripped down
 //! rust binary or whateevr the transport protocol situatoin. the bundling that
@@ -349,6 +349,6 @@ pub(crate) async fn run() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_update_watch_tests.rs"]
 mod tests;

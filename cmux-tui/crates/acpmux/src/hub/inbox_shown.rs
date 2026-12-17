@@ -60,6 +60,6 @@ pub(super) fn display_sender_name(sender: &Value, fallback: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_shown_tests.rs"]
 mod tests;

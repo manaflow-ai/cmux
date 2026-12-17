@@ -211,7 +211,8 @@ pub fn tick(force: bool) -> Result<Tick, String> {
         },
     );
     let report = care::run(&config, Some(&look));
-    if let Err(error) = claim.finish(now_ms()) {
+    let freed = report.as_ref().ok().map(|r| r.freed);
+    if let Err(error) = claim.finish_freed(now_ms(), freed) {
         eprintln!("acpmux: could not record the care pass: {error}");
     }
     report.map(|r| Tick::Ran(Box::new(r)))
@@ -368,6 +369,6 @@ fn whoami() -> String {
     std::env::var("USER").unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "care_machine_tests.rs"]
 mod tests;

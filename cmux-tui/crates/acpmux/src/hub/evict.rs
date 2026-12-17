@@ -20,6 +20,9 @@
 
 use super::*;
 
+#[path = "evict_index.rs"]
+mod index;
+
 /// The env var that sets eviction's period: seconds of no use after which an idle chat leaves
 /// memory (0: off; unset or unreadable: [`DEFAULT_EVICT_IDLE_SECS`]).
 pub(crate) const EVICT_IDLE_ENV: &str = "ACPMUX_EVICT_IDLE_SECS";
@@ -74,6 +77,9 @@ pub(crate) struct EvictedKeys {
     pub(super) former_names: Vec<String>,
     pub(super) create_key: Option<String>,
     pub(super) agent_session_id: Option<String>,
+    /// Its summary's `hasDraft` ([`super::views::has_draft`]) when it left: a census's
+    /// `activeOnly` keeps it by this, unbuilt (an evicted chat has no work below).
+    pub(super) has_draft: bool,
 }
 
 impl EvictedKeys {
@@ -88,6 +94,7 @@ impl EvictedKeys {
             former_names: m.former_names.clone(),
             create_key: m.create_key.clone(),
             agent_session_id: m.agent_session_id.clone(),
+            has_draft: super::views::has_draft(m),
         }
     }
 }
@@ -185,11 +192,17 @@ impl Evicted {
     pub(super) fn rows_held(&self) -> usize {
         self.list.held() + self.full.held()
     }
+
+    #[cfg(test)]
+    pub(super) fn from_keys_for_test(keys: EvictedKeys) -> Self {
+        let empty: Arc<str> = Arc::from("{}");
+        Self { keys, list: PackedRow::Plain(empty.clone()), full: PackedRow::Plain(empty) }
+    }
 }
 
 /// The evicted chats, by id.
 pub(crate) struct Tier {
-    rows: StdMutex<HashMap<String, Arc<Evicted>>>,
+    rows: StdMutex<index::EvictedIndex>,
     /// Idle period after which a chat leaves, in hub clock nanoseconds; 0: never.
     after_ns: AtomicU64,
     pub(super) evictions: AtomicU64,
@@ -200,6 +213,8 @@ pub(crate) struct Tier {
     rehydrate_us: StdMutex<std::collections::VecDeque<u64>>,
     /// The last pass stopped at [`EVICT_AT_ONCE`]: due chats remain that nothing kept.
     pub(super) more_due: AtomicBool,
+    /// A partial pass left candidates it never tried. Allow a bounded pause before continuing.
+    overflow_retry: AtomicBool,
     /// The row every evicted row is packed against ([`PackedRow`]): the first one evicted.
     row_dict: StdMutex<Option<Arc<RowDict>>>,
 }
@@ -226,13 +241,14 @@ impl Default for Tier {
             ),
             rehydrate_us: Default::default(),
             more_due: AtomicBool::new(false),
+            overflow_retry: AtomicBool::new(false),
             row_dict: StdMutex::new(None),
         }
     }
 }
 
 impl Tier {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Evicted>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, index::EvictedIndex> {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -301,9 +317,9 @@ impl Tier {
         }
     }
 
-    /// How many evicted chats are not closed: they count as live, as they did in memory.
+    /// How many evicted chats are not closed: they count as live, as they did in memory (`O(1)`).
     pub(super) fn live_len(&self) -> usize {
-        self.lock().values().filter(|row| row.keys.status != SessionStatus::Closed).count()
+        self.lock().live_len()
     }
 
     pub(super) fn contains(&self, id: &str) -> bool {
@@ -314,24 +330,47 @@ impl Tier {
         self.lock().get(id).cloned()
     }
 
+    /// Whether any evicted chat carries exact `name` (`O(log N)`).
+    pub(super) fn has_name(&self, name: &str) -> bool {
+        self.lock().has_name(name)
+    }
+
     /// Every evicted row, in no order.
     pub(super) fn rows(&self) -> Vec<Arc<Evicted>> {
-        self.lock().values().cloned().collect()
+        self.lock().rows()
     }
 
-    /// Whether any evicted chat's keys answer `pred`: the whole-set reads' other half.
-    pub(super) fn any_keys(&self, mut pred: impl FnMut(&EvictedKeys) -> bool) -> bool {
-        self.lock().values().any(|row| pred(&row.keys))
+    /// Every non-closed evicted row, newest first (`O(K)`).
+    pub(super) fn open_rows(&self) -> Vec<Arc<Evicted>> {
+        self.lock().open_rows()
     }
 
-    /// Every evicted chat's name: the taken names a new chat's name avoids.
+    /// Up to `most` non-closed evicted rows with `updated_at <= from`, newest first (`O(log K + most)`).
+    pub(super) fn open_rows_from(&self, from: Option<u64>, most: usize) -> Vec<Arc<Evicted>> {
+        self.lock().open_rows_from(from, most)
+    }
+
+    /// Every evicted chat's name: used for not-found close-match suggestions.
     pub(super) fn names(&self) -> Vec<String> {
-        self.lock().values().map(|row| row.keys.name.clone()).collect()
+        self.lock().names()
     }
 
-    /// The ids of the evicted chats whose keys answer `pred`.
-    pub(super) fn ids_where(&self, mut pred: impl FnMut(&EvictedKeys) -> bool) -> Vec<String> {
-        self.lock().values().filter(|row| pred(&row.keys)).map(|row| row.keys.id.clone()).collect()
+    /// First unused `agent` or `agent-N` across `resident` and evicted names (single lock, zero `names()` clone).
+    pub(super) fn first_free_agent_name(
+        &self,
+        resident: &std::collections::HashSet<String>,
+        agent: &str,
+    ) -> String {
+        self.lock().first_free_agent_name(resident, agent)
+    }
+
+    /// `name` if unused across `resident` and evicted names, else first unused `name-N` (single lock).
+    pub(super) fn first_free_suffixed_name(
+        &self,
+        resident: &std::collections::HashSet<String>,
+        name: &str,
+    ) -> String {
+        self.lock().first_free_suffixed_name(resident, name)
     }
 }
 
@@ -376,35 +415,37 @@ impl Hub {
     /// last name segments, or a prefix of id, name or alias), so a resolve by key picks among the
     /// same chats it did before any left memory (`Hub::resolve_here` and the other name reads).
     pub(super) fn rehydrate_named(&self, key: &str) {
-        if key.is_empty() || self.evicted.len() == 0 {
+        if key.is_empty() {
             return;
         }
         let qualified = SessionReceipt::split_qualified_id(key)
             .filter(|(host, _)| *host == LOCAL_HOST_ID)
             .map(|(_, id)| id);
-        let bare = !key.contains('/');
-        let ids = self.evicted.ids_where(|m| {
-            let alias = m.alias.as_deref();
-            qualified == Some(m.id.as_str())
-                || m.id.starts_with(key)
-                || m.name.starts_with(key)
-                || alias.is_some_and(|alias| alias.starts_with(key))
-                || m.handle.as_deref().is_some_and(|h| h.starts_with(key))
-                || m.former_names.iter().any(|n| n.starts_with(key))
-                || (bare && crate::session_name::ends_with_segments(&m.name, key))
-        });
+        let ids = self.evicted.lock().ids_matching_named(key, qualified);
         for id in ids {
             self.rehydrate(&id);
         }
     }
 
-    /// Brings back every evicted chat whose keys answer `pred` (a create's id, key, name or
-    /// adopted session: the checks that pick or refuse it read the map).
-    pub(super) fn rehydrate_where(&self, pred: impl FnMut(&EvictedKeys) -> bool) {
-        if self.evicted.len() == 0 {
-            return;
+    /// Brings back any evicted chat created under `key` (`O(1)` via `by_create_key`).
+    pub(super) fn rehydrate_by_create_key(&self, key: &str) {
+        let ids = self.evicted.lock().ids_by_create_key(key);
+        for id in ids {
+            self.rehydrate(&id);
         }
-        for id in self.evicted.ids_where(pred) {
+    }
+
+    /// Brings back any evicted chat that `session/new` may collide with by `id`, `create_key`,
+    /// `name`, or adopted `agent_session_id` (`O(1)` / `O(log N)` across exact indexes).
+    pub(super) fn rehydrate_for_create(
+        &self,
+        id: &str,
+        create_key: Option<&str>,
+        name: Option<&str>,
+        agent_session_id: Option<&str>,
+    ) {
+        let ids = self.evicted.lock().ids_for_create(id, create_key, name, agent_session_id);
+        for id in ids {
             self.rehydrate(&id);
         }
     }
@@ -479,7 +520,13 @@ impl Hub {
         // With a cap set, look at the count every [`CAP_LOOK`].
         let cap_look = self.evicted.cap().map(|_| now + CAP_LOOK);
         let Some(after) = self.evicted.after() else { return cap_look };
-        let retry = if self.evicted.more_due.load(Ordering::Relaxed) { now } else { now + after };
+        let retry = if self.evicted.more_due.load(Ordering::Relaxed) {
+            now
+        } else if self.evicted.overflow_retry.load(Ordering::Relaxed) {
+            now + after.min(CAP_LOOK)
+        } else {
+            now + after
+        };
         self.session_handles()
             .iter()
             .filter(|s| s.child.try_lock().is_ok_and(|c| c.is_none()))
@@ -541,13 +588,13 @@ impl Hub {
             .collect();
         // The least recently tried go first (never tried: 0), so more than a batch of kept
         // chats cannot take every batch from the chats behind them in the map's order.
-        if due.len() > EVICT_AT_ONCE {
+        let overflow = due.len() > EVICT_AT_ONCE;
+        if overflow {
             due.select_nth_unstable_by_key(EVICT_AT_ONCE, |s| {
                 s.evict_tried_at.load(Ordering::Relaxed)
             });
             due.truncate(EVICT_AT_ONCE);
         }
-        let full = due.len() == EVICT_AT_ONCE;
         // Each handle moves into `evict`: a clone kept here would count as a third holder. Each
         // is marked tried first; one that leaves takes the mark with it.
         let evicted = due
@@ -560,8 +607,11 @@ impl Hub {
             })
             .filter(Result::is_ok)
             .count();
-        // More are due at once only when this pass was full and every chat in it left.
-        self.evicted.more_due.store(full && evicted == EVICT_AT_ONCE, Ordering::Relaxed);
+        // A held handle should delay its own retry by the idle period, without imposing
+        // that delay on untried chats. Only drain immediately when the entire batch left.
+        let drained = evicted == EVICT_AT_ONCE;
+        self.evicted.more_due.store(overflow && drained, Ordering::Relaxed);
+        self.evicted.overflow_retry.store(overflow && !drained, Ordering::Relaxed);
         evicted
     }
 
@@ -599,6 +649,7 @@ impl Hub {
         drop(sessions);
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");
@@ -641,7 +692,7 @@ impl Hub {
             return false;
         }
         Self::order_evict(&mut order, id, &row);
-        rows.insert(id.to_owned(), row);
+        rows.replace_same_keys(id, row);
         true
     }
 
@@ -725,6 +776,10 @@ pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "evict_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "evict_ivm_tests.rs"]
+mod ivm_tests;

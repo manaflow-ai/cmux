@@ -1,22 +1,32 @@
-import Foundation
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
+import UIKit
 #endif
 
-/// cmux's own symbols: drawings from the icon pack (`design/icons/source`) as SF Symbols
-/// templates in this module's asset catalog, so they take the text's size and weight like the
-/// system symbols beside them in a menu.
+/// Symbols cmux draws itself, beside SF Symbols. A name in the `cmux.` namespace is a custom
+/// symbol in `Symbols/Symbols.xcassets`, which the app target carries (so it lives in the main
+/// bundle), and it scales with the font and weight as an SF Symbol does.
 public enum CmuxSymbol {
-    /// Fork a chat (Fork Conversation…): the pack's `agent.fork`, the split arrow Claude and Codex
-    /// draw for branching a chat, the drawing the Mac and the web show for the same rows.
-    /// `Assets.xcassets/cmux.fork.symbolset`; ForkSymbolTests keeps it on the pack's path.
-    public static let fork = "cmux.fork"
+    /// The agent's mark everywhere: buddy, the terminal's block cursor with two eyes cut out (Aziz,
+    /// 2026-12-15: it replaces the four-point sparkle). `Symbols/buddy-template.py` draws it.
+    public static let agent = "cmux.buddy"
 
-    /// The bundle whose asset catalog holds these symbols.
-    public static var bundle: Bundle { .module }
+    public static func isCustom(_ name: String) -> Bool { name.hasPrefix("cmux.") }
 
-    #if canImport(SwiftUI)
-    /// `fork` as an image resource, for SwiftUI's `Menu(_:image:)`, `Button(_:image:)` and `Label(_:image:)`.
-    public static var forkImage: ImageResource { ImageResource(name: fork, bundle: .module) }
-    #endif
+#if canImport(UIKit)
+    /// `name` as a UIKit image: the custom symbol, or the SF Symbol.
+    public static func image(_ name: String, configuration: UIImage.Configuration? = nil) -> UIImage? {
+        isCustom(name) ? UIImage(named: name, in: .main, with: configuration)
+            : UIImage(systemName: name, withConfiguration: configuration)
+    }
+#endif
 }
+
+#if canImport(UIKit)
+public extension Image {
+    /// `name` as a SwiftUI image: the custom symbol, or the SF Symbol.
+    init(symbol name: String) {
+        if CmuxSymbol.isCustom(name) { self.init(name, bundle: .main) } else { self.init(systemName: name) }
+    }
+}
+#endif

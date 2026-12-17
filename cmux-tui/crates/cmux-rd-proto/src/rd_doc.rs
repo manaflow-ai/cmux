@@ -30,6 +30,67 @@ pub struct RdDocument {
     pub current_display: Option<usize>,
     /// Answer: each display's CGDirectDisplayID, in `displays` order (macOS hosts).
     pub display_ids: Vec<u32>,
+    /// Offer: one window to show instead of a display (a CGWindowID on macOS, an X window id on
+    /// Linux): the app pane. The host streams that window alone and drives its app in the
+    /// background (cmux-rd-host `mac/input.rs` `Route::Window`). A host that predates it shows
+    /// the display.
+    pub window: Option<u32>,
+    /// Answer: the windows the viewer may pick one of (the serve line's `windows`), one
+    /// `a=cmux-rd-window-offer:` line each. An older viewer ignores them.
+    pub windows: Vec<DocWindow>,
+}
+
+/// One window a viewer may pick: its id, its size in pixels and its title.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocWindow {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub title: String,
+}
+
+impl DocWindow {
+    /// `ID WxH TITLE`, the title percent-encoded (a line holds no CR, LF or `%` unescaped).
+    pub fn text(&self) -> String {
+        let mut title = String::with_capacity(self.title.len());
+        for c in self.title.chars() {
+            match c {
+                '%' | '\r' | '\n' => {
+                    let mut buf = [0u8; 4];
+                    for b in c.encode_utf8(&mut buf).bytes() {
+                        title.push_str(&format!("%{b:02X}"));
+                    }
+                }
+                c => title.push(c),
+            }
+        }
+        format!("{} {}x{} {}", self.id, self.width, self.height, title)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(3, ' ');
+        let id = parts.next()?.parse().ok()?;
+        let (w, h) = parts.next()?.split_once('x')?;
+        let raw = parts.next().unwrap_or("");
+        let mut bytes = Vec::with_capacity(raw.len());
+        let mut it = raw.bytes();
+        while let Some(b) = it.next() {
+            if b == b'%' {
+                let hi = it.next()?;
+                let lo = it.next()?;
+                let hex = [hi, lo];
+                bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            } else {
+                bytes.push(b);
+            }
+        }
+        Some(Self {
+            id,
+            width: w.parse().ok()?,
+            height: h.parse().ok()?,
+            title: String::from_utf8(bytes).ok()?,
+        })
+    }
 }
 
 impl RdDocument {
@@ -69,6 +130,10 @@ impl RdDocument {
         if let Some(c) = self.current_display {
             lines.push(format!("a=cmux-rd-current:{c}"));
         }
+        if let Some(w) = self.window {
+            lines.push(format!("a=cmux-rd-window:{w}"));
+        }
+        lines.extend(self.windows.iter().map(|w| format!("a=cmux-rd-window-offer:{}", w.text())));
         lines.join("\r\n") + "\r\n"
     }
 
@@ -103,6 +168,8 @@ impl RdDocument {
                 }
                 "cmux-rd-encode-profile" => doc.encode_profile = Some(value.to_owned()),
                 "cmux-rd-current" => doc.current_display = value.parse().ok(),
+                "cmux-rd-window" => doc.window = value.parse().ok().filter(|&id: &u32| id != 0),
+                "cmux-rd-window-offer" => doc.windows.extend(DocWindow::parse(value)),
                 "cmux-rd-displays" => {
                     doc.displays = value
                         .split(',')
@@ -236,93 +303,5 @@ pub fn is_relayed(kind: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-
-    #[test]
-    fn documents_round_trip_like_the_mac() {
-        let doc = RdDocument {
-            key: KEY.into(),
-            candidates: vec!["host 10.0.0.2:5000".into()],
-            display: Some(1),
-            max_width: Some(1920),
-            max_fps: Some(60),
-            max_kbps: Some(5_000),
-            cursor: Some(false),
-            encode_profile: Some("ultra".into()),
-            displays: vec![(2560, 1440)],
-            current_display: Some(0),
-            display_id: Some(17),
-            display_ids: vec![1, 17],
-        };
-        assert!(doc.text().contains("\r\na=cmux-rd-encode-profile:ultra\r\n"));
-        let text = doc.text();
-        assert!(text.contains("a=cmux-rd-display-id:17\r\n"));
-        assert!(text.contains("a=cmux-rd-display-ids:1,17\r\n"));
-        assert!(text.contains("a=cmux-rd-max-kbps:5000\r\n"));
-        assert!(text.contains("a=cmux-rd-cursor:0\r\n"));
-        assert!(text.starts_with("cmux.rd/1\r\na=fingerprint:cmux-rd-key 0011"));
-        assert_eq!(RdDocument::parse(&text), Some(doc));
-        assert_eq!(fingerprint_of(&text).as_deref(), Some(format!("cmux-rd-key {KEY}").as_str()));
-    }
-
-    #[test]
-    fn customize_wishes_round_trip_and_unset_ones_stay_out() {
-        let shown = RdDocument { key: KEY.into(), cursor: Some(true), ..RdDocument::default() };
-        assert!(shown.text().contains("a=cmux-rd-cursor:1\r\n"));
-        assert_eq!(RdDocument::parse(&shown.text()), Some(shown));
-        // Today's offer: no bitrate cap and no cursor line, so an older host reads the same.
-        let plain = RdDocument { key: KEY.into(), ..RdDocument::default() }.text();
-        assert!(!plain.contains("max-kbps") && !plain.contains("cmux-rd-cursor"));
-        // A value this side does not know is no wish, not a wrong one.
-        let odd = format!("{plain}a=cmux-rd-cursor:yes\r\na=cmux-rd-max-kbps:-3\r\n");
-        let parsed = RdDocument::parse(&odd).unwrap();
-        assert_eq!((parsed.cursor, parsed.max_kbps), (None, None));
-    }
-
-    #[test]
-    fn webrtc_offers_and_bad_keys_are_not_documents() {
-        assert!(RdDocument::parse("v=0\r\na=fingerprint:sha-256 AB:CD\r\n").is_none());
-        assert!(RdDocument::parse("cmux.rd/1\r\na=fingerprint:cmux-rd-key 1234\r\n").is_none());
-        assert!(RdDocument::parse("cmux.rd/1\r\n").is_none());
-    }
-
-    #[test]
-    fn ice_servers_keep_udp_relays_first_then_tcp_and_tls() {
-        let ice = json!([
-            {"urls": ["turns:turn.example:443?transport=tcp", "stun:stun.example",
-                      "turn:turn.example:443?transport=tcp", "turn:turn.example:3478?transport=udp",
-                      "turns:tls.example"],
-             "username": "u", "credential": "p"},
-            {"urls": "stun:stun.example:3478"},
-            {"urls": "turn:nocreds.example"}
-        ]);
-        let (stun, turn) = servers(&ice);
-        assert_eq!(stun, vec!["stun.example:3478"]);
-        let relay = |addr: &str, transport| Turn {
-            addr: addr.into(),
-            username: "u".into(),
-            password: "p".into(),
-            transport,
-        };
-        assert_eq!(
-            turn,
-            vec![
-                relay("turn.example:3478", TurnTransport::Udp),
-                relay("turn.example:443", TurnTransport::Tcp),
-                relay("turn.example:443", TurnTransport::Tls),
-                relay("tls.example:5349", TurnTransport::Tls),
-            ]
-        );
-        assert_eq!(udp_only(&turn), vec![relay("turn.example:3478", TurnTransport::Udp)]);
-        // A UDP relay serializes exactly as before; the others name their transport.
-        assert_eq!(
-            serde_json::to_value(&turn[0]).unwrap(),
-            json!({"addr": "turn.example:3478", "username": "u", "password": "p"})
-        );
-        assert_eq!(serde_json::to_value(&turn[2]).unwrap()["transport"], "tls");
-    }
-}
+#[path = "rd_doc_tests.rs"]
+mod tests;

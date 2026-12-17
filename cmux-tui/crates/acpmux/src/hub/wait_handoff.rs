@@ -2,7 +2,7 @@
 //! to the daemon and hibernates.
 //!
 //! An agent that waits on CI, a PR or a process starts a background shell in its harness
-//! (`sleep 600`, `tail --pid=P -f /dev/null`, `glaeda-gh wait ...`): that shell is in the chat's
+//! (`sleep 600`, `tail --pid=P -f /dev/null`, `cmux-gh wait ...`): that shell is in the chat's
 //! process table (`processes.rs`), and a running one kept the harness up for the whole wait
 //! (`idle.rs` `holds_work_below`), however long. A wait the daemon runs (`bg_tasks.rs`, notify)
 //! is what `adaptive-v1` already hibernates after `SHORT` (`residency.rs`): its end prompts the
@@ -28,7 +28,8 @@ pub(super) struct Handoff {
 
 /// Programs a handed-off wait may run besides the shell: the census lets a process under the
 /// harness whose argv names one of these by (`covers`), while the handoff is planned.
-const WAIT_PROGRAMS: &[&str] = &["sleep", "tail", "timeout", "glaeda-gh", "acpmux", "gh"];
+const WAIT_PROGRAMS: &[&str] =
+    &["sleep", "tail", "timeout", "cmux-gh", "glaeda-gh", "acpmux", "gh"];
 /// Commands that only print or set nothing, allowed around a wait (`sleep 60; echo done`).
 const HARMLESS: &[&str] = &["echo", "printf", "true", ":", "date"];
 /// What a wait's output may be piped through.
@@ -201,7 +202,7 @@ fn simple(words: &mut [String], elapsed_ms: u64) -> Option<bool> {
             rest.iter().any(|w| w.starts_with("--pid="))
                 && rest.iter().any(|w| w == "-f" || w == "-F" || w == "--follow")
         }
-        "glaeda-gh" => rest.first().is_some_and(|w| w == "wait"),
+        "cmux-gh" | "glaeda-gh" => rest.first().is_some_and(|w| w == "wait"),
         "acpmux" => rest.first().is_some_and(|w| w == "pr-wait" || w == "run-wait"),
         "gh" => match &*rest {
             [run, watch, ..] if run == "run" && watch == "watch" => true,
@@ -223,7 +224,7 @@ fn quote(word: &str) -> String {
 }
 
 /// `command`, a harness background shell that ran `elapsed_ms`, as the daemon would run the rest
-/// of it: exactly one wait (`sleep`, `tail --pid=P -f`, `glaeda-gh wait`, `acpmux pr-wait` or
+/// of it: exactly one wait (`sleep`, `tail --pid=P -f`, `cmux-gh wait`, `acpmux pr-wait` or
 /// `run-wait`, `gh run watch`, `gh pr checks --watch`, each maybe under `timeout`), with only
 /// harmless commands around it and filters after it. `None` for anything else, or a wait about to
 /// end on its own.
@@ -273,7 +274,7 @@ pub(super) fn plan(command: &str, elapsed_ms: u64) -> Option<String> {
 }
 
 /// Whether `args`, a process under an idle harness that is none of its own, can be part of a
-/// planned wait: a shell, or a program a wait runs (`python3 /x/glaeda-gh wait` by its script).
+/// planned wait: a shell, or a program a wait runs (`python3 /x/cmux-gh wait` by its script).
 pub(super) fn covers(args: &str) -> bool {
     let mut words = args.split_whitespace();
     let Some(first) = words.next() else { return false };
@@ -327,6 +328,7 @@ impl Hub {
                     None,
                     None,
                     crate::session_budget::TaskClass::Task,
+                    None,
                 )
                 .await
             {
@@ -343,6 +345,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "wait_handoff_tests.rs"]
 mod tests;

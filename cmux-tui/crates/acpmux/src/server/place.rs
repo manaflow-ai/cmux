@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
-/// `{"work": "agent"|"build", "harness": name, "offInteractive": bool, "outdatedOk": bool,
+/// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,
 /// "skip": [host]}` →
 /// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
@@ -29,10 +29,14 @@ mod hub_health;
 /// `outdated: true` with the `refresh` command that updates it.
 /// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
 /// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
-/// after the others (`refusing`). `harness` (a family or profile; the default harness when absent):
-/// a host that cannot sign that harness in for a start from another machine is left out, in
-/// `down` with why (`placement::signed_in`).
+/// after the others (`refusing`). `harness` (the request's, else its `model`'s or `preset`'s,
+/// else this daemon's default; `placed_harness`): a machine whose sign-in for it is broken
+/// (`placement::sign_in`), or that cannot sign a Claude start in from another machine
+/// (`placement::signed_in`), is not a candidate, in `down` with why.
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
+    if crate::placement::move_place::asked(params) {
+        return move_cloud(params).await;
+    }
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
         _ => Work::Agent,
@@ -47,9 +51,12 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let (candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     let registry = crate::placement::load_registry();
-    let mut candidates = skipped(candidates, params.get("skip"), &mut down);
-    let family = hub.admission_family(params.get("harness").and_then(Value::as_str)).await;
-    candidates = crate::placement::signed_in(candidates, &family, &mut down);
+    let candidates = skipped(candidates, params.get("skip"), &mut down);
+    let harness = placed_harness(hub, params).await;
+    let family = hub.admission_family(harness.as_deref()).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut down);
+    let mut candidates =
+        signed_out(candidates, harness.as_deref(), crate::store::now_ms(), &mut down);
     if off_interactive {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
@@ -57,6 +64,32 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
+}
+
+/// `_acpmux/place` with `"to": "cloud"`: a move to Cloud (`placement::move_place`), held by the
+/// same holds and placement hold as every placement, through the plan caps, and logged as an
+/// admission line (site `move-cloud`). With the caps on and no plan given, this machine's own
+/// Cloud credential reads the plan and machines when it has one.
+async fn move_cloud(params: &Value) -> Value {
+    use crate::placement::{move_place, tier_gate};
+    #[allow(unused_mut)]
+    let mut ask = move_place::Ask::of(params);
+    let caps_on = tier_gate::on();
+    #[cfg(unix)]
+    if caps_on && ask.plan.is_none() {
+        use tier_gate::Fleet as _;
+        let env = |k: &str| std::env::var(k).ok();
+        if let Ok(cloud) = crate::placement::sub_fork::CloudMachines::from_env(env) {
+            if let Ok((plan, list)) = cloud.read().await {
+                ask.plan = Some(plan);
+                ask.machines = Some(list);
+            }
+        }
+    }
+    let registry = crate::placement::load_registry();
+    let held = |name: &str| crate::placement::held(registry.as_ref(), name);
+    let verdict = move_place::decide(&ask, held, caps_on);
+    crate::shadow_admission::with_shadow("move-cloud", verdict, &[])
 }
 
 /// `candidates` without the ones `skip` names (`place`), each in `down` with why.
@@ -72,6 +105,50 @@ fn skipped(
     let (kept, out) =
         leave_out(candidates, |name| skip.contains(&crate::placement::canonical(name)));
     down.extend(out.into_iter().map(|n| (n, "its remote chain refused this start".to_owned())));
+    kept
+}
+
+/// `dispatch --host auto`'s pick for `brief` (`pick`), for the harness `params` names
+/// (`placed_harness`).
+pub(super) async fn pick_for(hub: &Hub, brief: &str, params: &Value) -> Value {
+    let harness = placed_harness(hub, params).await;
+    pick(hub, brief_work(brief), harness.as_deref()).await
+}
+
+/// The harness a placement is for: the request's `harness`, else the one its `model`
+/// (`HARNESS/MODEL`) names, else its `preset`'s, else this daemon's default harness.
+pub(super) async fn placed_harness(hub: &Hub, params: &Value) -> Option<String> {
+    let given = |k: &str| params.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+    if let Some(h) = given("harness") {
+        return Some(h.to_owned());
+    }
+    if let Some(m) = given("model") {
+        return Some(m.split_once('/').map_or(m, |(h, _)| h).to_owned());
+    }
+    let cfg = hub.config.read().await;
+    if let Some(p) = given("preset") {
+        return cfg.presets.get(p).map(|p| p.harness.clone());
+    }
+    cfg.default_harness.clone()
+}
+
+/// `candidates` without the ones whose sign-in for `harness` is broken (`placement::sign_in`),
+/// each in `down` with why. A peer's reading is aged by how long ago its link took it.
+fn signed_out(
+    candidates: Vec<Candidate>,
+    harness: Option<&str>,
+    now: u64,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    let Some(harness) = harness else { return candidates };
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        let since = c.health_at.map_or(0, |at| now.saturating_sub(at));
+        match crate::placement::sign_in::broken(&c.health, harness, since) {
+            Some(why) => down.push((c.name, why)),
+            None => kept.push(c),
+        }
+    }
     kept
 }
 
@@ -127,21 +204,24 @@ async fn this_machine(hub: &Hub) -> Candidate {
 }
 
 /// `dispatch --host auto`'s pick (and the host a dispatch on a busy machine suggests): this
-/// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`.
-/// `harness`: as `place`'s, a host that cannot sign it in is left out.
+/// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`, without the
+/// ones that cannot sign `harness` in (`placement::signed_in`, `signed_out`).
 pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value {
     let registry = crate::placement::load_registry();
     hub_health::refresh(hub).await;
     let (candidates, _) = candidates(hub).await;
-    let family = hub.admission_family(harness).await;
-    let candidates = crate::placement::signed_in(candidates, &family, &mut Vec::new());
     // A brief goes to its host's daemon over a direct link (`requests.rs` `dispatch_brief`):
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
+    let mut down = Vec::new();
+    let family = hub.admission_family(harness).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut down);
+    let candidates = signed_out(candidates, harness, crate::store::now_ms(), &mut down);
     let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     // The shadow judges only the hosts the pick weighs, not the ones `dispatch_hosts` leaves out.
     let (weighed, _) = dispatch_hosts(candidates.clone(), registry.as_ref(), work);
     let verdict = dispatch_place(candidates, &demoted, registry.as_ref(), work);
+    let verdict = crate::placement::with_down(verdict, &down);
     crate::shadow_admission::with_shadow("pick", verdict, &weighed)
 }
 
@@ -244,6 +324,7 @@ fn split_peers_with(
     let failures = crate::placement::reach::Failures::load();
     let now = crate::store::now_ms();
     let peer = |row: &Value| Candidate::peer_at(row, now, &failures);
+    let registry = crate::placement::load_registry();
     for row in rows {
         if outdated_ok && crate::placement::only_outdated(&row) {
             if let Some(c) = peer(&row) {
@@ -256,6 +337,13 @@ fn split_peers_with(
             None => peers.extend(peer(&row)),
             Some(why) => {
                 if let Some(name) = row.get("name").and_then(Value::as_str) {
+                    // A hands-off or held machine says so first: "not connected" alone reads as a
+                    // fault to fix, and hides the hold that refuses it when it is up
+                    // (`placement::registry_held`: `agent_sessions: false`, a hold, a reservation).
+                    let why = match crate::placement::registry_held(registry.as_ref(), name) {
+                        Some(held) => format!("{held} ({why})"),
+                        None => why,
+                    };
                     down.push((name.to_owned(), why));
                 }
             }
@@ -420,6 +508,12 @@ pub(super) async fn place_chat(params: &Value) -> Value {
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
 }
 
+/// Compatibility helper for callers that still pass the removed Labs gate.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn auto_targets_gated(params: &Value, _labs: bool) -> Value {
+    params.clone()
+}
+
 /// `reply` with fork placement's `fork` (`fork_place.rs`) when `cloud.autoCloud` is on: a chat
 /// started from a chat on a forkable Cloud machine (`parent`) goes to a fork of that machine
 /// under `key`; otherwise `fork` says why it keeps `placement` (the warm path). Off, the reply is
@@ -488,18 +582,19 @@ fn chat_target(target: &Value) -> Option<Room> {
     Some(Room { place, headroom })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "place_chat_tests.rs"]
 mod place_chat_tests;
 
-/// `dispatch --host auto`: the placement engine's pick for the brief, `None` for this machine,
+/// `dispatch --host auto`: the placement engine's pick for the brief and the harness `params`
+/// names (`pick_for`), `None` for this machine,
 /// or why no host has room.
 pub(super) async fn auto_host(
     hub: &Hub,
     brief: &str,
-    harness: Option<&str>,
+    params: &Value,
 ) -> Result<Option<String>, String> {
-    let v = pick(hub, brief_work(brief), harness).await;
+    let v = pick_for(hub, brief, params).await;
     let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
     match v.get("pick").and_then(Value::as_str) {
         Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
@@ -508,7 +603,7 @@ pub(super) async fn auto_host(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "place_tests.rs"]
 mod tests;
 

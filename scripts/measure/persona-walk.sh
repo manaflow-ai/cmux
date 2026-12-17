@@ -57,7 +57,7 @@ log="$out/log.txt"
 note() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$log"; }
 now_ms() { python3 -c 'import time;print(int(time.time()*1000))'; }
 # macOS has no timeout(1): perl's alarm bounds a command the same way.
-to() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+to() { local s=$1; shift; perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$s" "$@"; }
 # The cmux CLI on a fleet PATH is a dev shim; use the CLI inside an app bundle.
 app_cli() { local c; for c in "$1/Contents/Resources/bin/cmux" "$1/Contents/MacOS/cmux-cli"; do [ -x "$c" ] && { echo "$c"; return; }; done; }
 pack() { tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null; }
@@ -114,7 +114,10 @@ memory() { # memory LABEL PID: the app's physical footprint (what Force Quit sho
     ps -axo pid=,ppid=,rss=,command= | grep "/persona-walk\.[A-Za-z0-9]\{6\}/" | grep -v grep | cut -c1-220; } >>"$log" 2>&1
   printf '{"label":"%s","footprint":"%s"}\n' "$1" "$(footprint "$2" 2>/dev/null | grep -i "footprint" | head -1 | tr -s ' ' | tr -d '"')" >>"$out/memory.jsonl"; }
 CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
-cua() { HOME=$(eval echo "~$(id -un)") to 30 env -u CFFIXED_USER_HOME "$CUA" call "$@"; }
+# A display worker's screen is virtual and nobody sits at it, which is the case cua-driver's own consent refusal names:
+# CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1 lets it capture anyway (the alert shows on a screen no one watches), so no
+# person has to click Allow there. It reaches a daemon this call starts; a daemon already running keeps its own env.
+cua() { HOME=$(eval echo "~$(id -un)") to 30 env -u CFFIXED_USER_HOME CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1 "$CUA" call "$@"; }
 # Without its Accessibility or Screen Recording grant cua answers permissions_pending and does nothing: the run is
 # blind (no shot, no input), so it ends red (exit 3) instead of timing keystrokes that never arrived.
 blind=0
@@ -122,8 +125,14 @@ blind=0
 # its STUCK lines would read as the app's; schedule with --label cua-driver-granted, and end red here otherwise.
 [ "$mode" = probe ] || [ -x "$CUA" ] || { note "BLIND: no cua-driver at $CUA on this host (schedule with --label cua-driver-granted); no timing here is valid"; exit 3; }
 pending() { grep -q 'permissions_pending' "$@" 2>/dev/null; }
+# A worker whose console never answered macOS's capture prompt for CuaDriver gets direct_capture_consent_required on
+# every shot while input still works: the run is not blind, but each shot is empty, so say so once per shot instead of
+# a bare rc=1 (11-30: five empty shots on one worker read as a walk with pictures).
+shots_blind=0
 shot() { cua get_desktop_state "{\"screenshot_out_file\":\"$PWD/$out/shots/$1.png\"}" >"$out/state-$1.json" 2>&1; note "shot $1 rc=$?"
-  if pending "$out/state-$1.json"; then blind=1; note "BLIND shot $1: cua-driver permissions_pending (no Accessibility or Screen Recording grant)"; fi; }
+  if pending "$out/state-$1.json"; then blind=1; note "BLIND shot $1: cua-driver permissions_pending (no Accessibility or Screen Recording grant)"
+  elif grep -q 'direct_capture_consent_required' "$out/state-$1.json" 2>/dev/null; then shots_blind=1
+    note "NO PICTURE shot $1: this worker never gave CuaDriver screen-capture consent (its running cua-driver daemon lacks CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1); input still works"; fi; }
 step() { # step NAME START_MS: one timed step in timings.json
   printf '{"step":"%s","ms":%s}\n' "$1" "$(( $(now_ms) - $2 ))" >>"$out/timings.jsonl"; note "step $1 $(( $(now_ms) - $2 )) ms"; }
 sleep_s() { python3 -c "import time;time.sleep($1)"; }
@@ -187,10 +196,26 @@ p0() {
   shot 02-after-5s
   memory after-5s "$pid"
   main_window first
+  # A fresh person's first window can be the intro walk (Make cmux Yours): a casual person presses Skip and then types.
+  # Its outcomes log says it is open (last row "ending":"started"); one Skip ends it (OnboardingModel.skipStep).
+  # Before this the walk typed into the intro on screen 0, so every shell step after read STUCK (11-30).
+  local intro="$work/home/Library/Application Support/com.cmuxterm.app.nightly/intro-walk/outcomes.jsonl"
+  intro_open() { [ -s "$intro" ] && tail -1 "$intro" | grep -q '"ending":"started"'; }
+  if intro_open; then
+    t=$(now_ms); note "intro walk open ($(tail -1 "$intro" | grep -o '"screen":[0-9]*')): pressing Skip"
+    HOME=$(eval echo "~$(id -un)") to 60 env -u CFFIXED_USER_HOME python3 scripts/measure/persona-walk-cua-session.py \
+      "$CUA" press-label "$pid" "${wid:-0}" Skip >>"$log" 2>&1 || note "STUCK intro: no Skip button the driver could press"
+    for _ in $(seq 1 20); do intro_open || break; sleep_s 0.25; done
+    if intro_open; then note "STUCK intro: still open 5 s after Skip"; else step intro_skip "$t"; fi
+    shot 02b-after-intro; main_window after-intro
+  fi
   # P0 task 1: a person types their first command into whatever the app shows.
   t=$(now_ms)
   typeln "echo persona-ok" && { sleep_s 1; step first_command "$t"; }
   shot 03-first-command
+  # The intro still open here (Skip missed it, or it opened late): the typed line reached no shell and no chat.
+  if intro_open; then
+    note "STUCK first_command: the intro walk was still open ($(tail -1 "$intro" | grep -o '"screen":[0-9]*')); the typed line reached no shell or chat"; fi
   [ -n "$cli" ] && to 30 "$cli" computer-use status >"$out/cu-status.txt" 2>&1
   # The Chief's answer to the first message: a failed turn is a stuck point (the person reached no value).
   # The failure lands a few seconds after the send: look for up to 20 s.
@@ -238,6 +263,7 @@ p0_casual() { # P0 tasks 1-2 (and 4's paste and Find), mouse-free but default se
   # Task 5's first half: Settings opens.
   t=$(now_ms); keys cmd "," && { sleep_s 2; step settings_open "$t"; }; shot 07-settings
   keys cmd w; sleep_s 0.5; main_window after-settings
+  [ "$shots_blind" = 1 ] && note "NO PICTURES: every shot above is empty (capture consent); read STUCK and step lines only"
   memory after-casual "$pid"
   return 0
 }

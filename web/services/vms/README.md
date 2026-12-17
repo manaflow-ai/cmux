@@ -811,7 +811,7 @@ Provisioning is mandatory: a coderouter outage fails the create with
 `vm_model_plane_unavailable` (503, retryable), refunds the create credit, marks the row failed
 with `model_plane_unavailable` (same-key retries reach provisioning again), and creates no
 provider machine. There is no coderouter plan or entitlement gate on the model plane: access to
-coderouter and Subrouter is team membership only, so every member of the billing team gets a
+coderouter and model pool gateway is team membership only, so every member of the billing team gets a
 token. Rows written by the retired gate still carry `model_plane_entitlement` and stay
 retryable. Tokens never rotate; `destroyVm`, account deletion,
 the status reconcile cron, and every create rollback revoke them best-effort.

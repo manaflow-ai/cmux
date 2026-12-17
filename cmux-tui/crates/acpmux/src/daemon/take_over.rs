@@ -3,11 +3,31 @@ use super::*;
 /// A systemd-owned daemon stays active while a previous daemon hands over this home.
 /// This keeps `RestartPreventExitStatus=75` as a guard for detached starts without
 /// making the supervised unit inactive during the ordinary handover window.
+///
+/// Only the unit's own main process is the unit's daemon, not every process in its cgroup. The
+/// unit runs with `KillMode=process`, so whatever the daemon spawned outlives each restart in
+/// that cgroup, and a `daemon run` any of them starts on demand (a CLI that dialed during a
+/// restart's gap) inherited the cgroup. Read as the unit's, such a start never yielded and asked
+/// the unit's real daemon to hand over, and systemd then restarted the unit, which asked again:
+/// one update was three daemons in 12 s on a lane VM, 2026-11-30 21:35:43Z-21:35:56Z (229 chats
+/// mid-turn at each), and on cosmic-gray three daemons ran at once, two started in the same
+/// second each taking over from the others (Leo, ask-ef274e60dd). systemd names the pid it
+/// started in `SYSTEMD_EXEC_PID` (systemd 248+); a child inherits the variable with its parent's
+/// pid in it, so only the main process matches its own pid. Older systemd sets none: the cgroup
+/// alone decides there, as before.
 #[cfg(target_os = "linux")]
 pub(super) fn managed_by_acpmux_unit() -> bool {
-    std::fs::read_to_string("/proc/self/cgroup")
-        .ok()
-        .is_some_and(|cgroup| cgroup.lines().any(|line| line.ends_with("/acpmux.service")))
+    std::fs::read_to_string("/proc/self/cgroup").ok().is_some_and(|cgroup| {
+        is_unit_main(&cgroup, std::env::var("SYSTEMD_EXEC_PID").ok().as_deref(), std::process::id())
+    })
+}
+
+/// Whether a process with this `/proc/self/cgroup` text, `SYSTEMD_EXEC_PID` and pid is
+/// `acpmux.service`'s main process ([`managed_by_acpmux_unit`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_unit_main(cgroup: &str, exec_pid: Option<&str>, pid: u32) -> bool {
+    cgroup.lines().any(|line| line.ends_with("/acpmux.service"))
+        && exec_pid.is_none_or(|exec| exec.trim().parse::<u32>().is_ok_and(|exec| exec == pid))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -32,7 +52,7 @@ pub(super) fn managed_by_acpmux_unit() -> bool {
 fn launchd_job(xpc_service_name: Option<&str>) -> bool {
     cfg!(target_os = "macos")
         && xpc_service_name.is_some_and(|label| {
-            label == crate::cli::daemon_service::LAUNCHD_LABEL
+            label == crate::daemon_service::LAUNCHD_LABEL
                 || label
                     .strip_prefix(login_placement::LABEL_PREFIX)
                     .is_some_and(|hash| !hash.is_empty())
@@ -78,7 +98,20 @@ pub(super) async fn acquire_daemon_lock(
     // successor of the same update (`daemon/take_over_yield.rs`). A unit's daemon never yields:
     // it must own the home, or the unit is left failed while a detached daemon serves it.
     let yields_since = (!unit).then(crate::store::now_ms);
+    // A take-over start that is not the owner in this long gives up (`handover::gives_up_after`);
+    // a unit's start keeps its home's place, as the service manager expects.
+    let gives_up_at =
+        (!unit).then(|| tokio::time::Instant::now() + super::handover::gives_up_after());
     let stands_by = !unit && launchd_standby::this_start_stands_by(take_over);
+    // The build a standby runs: once an update replaces it, the standby exits instead of standing
+    // by on (or later taking the home with) the old build (`launchd_standby::Build`).
+    let standby_build = stands_by.then(launchd_standby::Build::now).flatten();
+    let superseded = || {
+        standby_build
+            .as_ref()
+            .and_then(launchd_standby::Build::superseded)
+            .map(launchd_standby::SupersededStandby)
+    };
     #[cfg(unix)]
     let bounds = hung_holder::Bounds::current();
     #[cfg(not(unix))]
@@ -98,9 +131,15 @@ pub(super) async fn acquire_daemon_lock(
                 // respawn loop on a home the app's daemon serves. Stand by until it is free.
                 tracing::info!("{error} launchd started this daemon: standing by until it ends");
                 while lock_has_live_holder(path) {
+                    if let Some(old) = superseded() {
+                        return Err(old.into());
+                    }
                     tokio::time::sleep(launchd_standby::STANDBY_LOOK).await;
                 }
                 tokio::time::sleep(launchd_standby::STANDBY_GRACE).await;
+                if let Some(old) = superseded() {
+                    return Err(old.into());
+                }
             }
             Err(error) if waits && error.downcast_ref::<LockHeld>().is_some() => {
                 #[cfg(unix)]
@@ -118,6 +157,14 @@ pub(super) async fn acquire_daemon_lock(
                     // never asks the holder (the app's daemon keeps serving): it waits.
                     wait_for_lock_release(path.to_owned()).await;
                     continue;
+                }
+                #[cfg(unix)]
+                let holds_socket = listener_handover::holds_received_unix();
+                #[cfg(not(unix))]
+                let holds_socket = false;
+                if gives_up(gives_up_at, tokio::time::Instant::now(), holds_socket) {
+                    tracing::warn!("{error}; no hand-over in time: this take-over start gives up");
+                    return Err(error);
                 }
                 #[cfg(unix)]
                 let holder = live_holder_pid(path);
@@ -162,6 +209,24 @@ pub(super) async fn acquire_daemon_lock(
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Whether a take-over start waiting for the lock gives up now (`gives_up_at`: its bound, `None`
+/// for a unit's start, which never does). Never while it holds the main socket's listener the
+/// stopping holder handed it (`holds_socket`): that holder no longer accepts on it, so a start
+/// that gave up and exited took the socket's only listen queue with it, and once the holder
+/// ended nothing answered `acpmux.sock` (connects refused, chat create failed) until something
+/// started another daemon (cmux#85724). Such a start waits for the holder to exit, however long
+/// its stop takes on a loaded host. This start no longer replaces a holder that answered its ask
+/// (`replace_hung` only judges one that did not), so a holder hung in its stop is ended by its
+/// own stop watchdog; one that never ends (stopped by a signal, an older build without that
+/// watchdog) keeps this start waiting, where giving up left the socket with no listener at all.
+fn gives_up(
+    gives_up_at: Option<tokio::time::Instant>,
+    now: tokio::time::Instant,
+    holds_socket: bool,
+) -> bool {
+    !holds_socket && gives_up_at.is_some_and(|at| now >= at)
 }
 
 /// Replaces the hung holder `pid` as the home's one standing waiter (`hung_holder::stand`): when
@@ -246,12 +311,16 @@ async fn take_over_holder(
     // (`daemon/listener_handover.rs`). A daemon from before this ignores the key and stops.
     #[cfg(unix)]
     let side = listener_handover::Side::open(&home());
-    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut params = serde_json::json!({"reason": "handover: another daemon of this home starts"});
+    if let (Some(pid), Some(map)) = (pid, params.as_object_mut()) {
+        map.insert("expectedPid".to_owned(), serde_json::json!(pid));
+    }
     #[cfg(unix)]
     if let (Some(side), Some(map)) = (&side, params.as_object_mut()) {
         map.insert(listener_handover::PARAM.to_owned(), serde_json::json!(side.path()));
         map.insert(listener_handover::PARAM_CONNS.to_owned(), serde_json::json!(true));
+        map.insert(listener_handover::PARAM_INIT.to_owned(), serde_json::json!(true));
+        map.insert(listener_handover::PARAM_PROMPTS.to_owned(), serde_json::json!(true));
     }
     let answer = client.request(crate::rpc::method::MUX_SHUTDOWN, params).await;
     #[cfg(unix)]
@@ -270,6 +339,26 @@ async fn take_over_holder(
     Ok(Some(pid))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "take_over_launchd_job_tests.rs"]
 mod launchd_job_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod gives_up_tests {
+    use super::gives_up;
+    use std::time::Duration;
+
+    /// cmux#85724: a take-over start that holds the handed main-socket listener never gives up on
+    /// the wall clock; one that holds nothing still does at its bound, and a unit's never.
+    #[test]
+    fn a_start_holding_the_handed_socket_never_gives_up() {
+        let now = tokio::time::Instant::now();
+        let past = Some(now - Duration::from_secs(1));
+        let ahead = Some(now + Duration::from_secs(60));
+        assert!(gives_up(past, now, false), "past its bound with nothing handed: gives up");
+        assert!(!gives_up(ahead, now, false), "within its bound: waits");
+        assert!(!gives_up(None, now, false), "a unit's start never gives up");
+        assert!(!gives_up(past, now, true), "holding the handed socket: waits on");
+        assert!(!gives_up(past, now + Duration::from_secs(3600), true));
+    }
+}

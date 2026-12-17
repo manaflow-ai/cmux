@@ -31,6 +31,7 @@ mod window;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cmux_chat_index::{
@@ -73,6 +74,10 @@ pub struct ChatService {
     /// What was said in each chat, for a window's search by it (`text.rs`); filled by the thread
     /// [`Self::start`] starts.
     text: text::ChatText,
+    /// Serializes `chat-index/v1.json` disk writes so saves run off `state` without racing.
+    save_lock: Mutex<()>,
+    /// Structural changes waiting to be written to `chat-index/v1.json` after [`TEXT_SETTLE`].
+    cache_dirty: AtomicBool,
 }
 
 struct State {
@@ -120,14 +125,17 @@ impl ChatService {
             changes,
             watching: Mutex::new((0, HashMap::new())),
             text,
+            save_lock: Mutex::new(()),
+            cache_dirty: AtomicBool::new(false),
         });
         // Watch first: a file written during the scan is applied after it.
         service.rewatch();
-        let mut state = lock(&service.state);
-        state.index.rescan_all();
-        service.save(&state.index);
-        state.index.take_structural_change();
-        drop(state);
+        {
+            let mut state = lock(&service.state);
+            state.index.rescan_all();
+            state.index.take_structural_change();
+        }
+        service.save_current();
         service.start_text();
         service
     }
@@ -145,23 +153,56 @@ impl ChatService {
                 if let Some(service) = service.upgrade() {
                     service.text.load();
                 }
+                let mut batch: Option<TextBatch> = None;
                 loop {
                     let Some(live) = service.upgrade() else { return };
-                    live.index_text();
+                    match batch.take() {
+                        Some(batch) => {
+                            live.flush_pending_save();
+                            live.index_text_changes(batch);
+                        }
+                        None => live.index_text(),
+                    }
                     drop(live);
+                    let mut next = TextBatch::default();
                     match changes.blocking_recv() {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Ok(changed) => next.add(&changed),
+                        Err(broadcast::error::RecvError::Lagged(_)) => next.lagged = true,
                         Err(broadcast::error::RecvError::Closed) => return,
                     }
                     std::thread::sleep(TEXT_SETTLE);
-                    while matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
-                    ) {}
+                    loop {
+                        match changes.try_recv() {
+                            Ok(changed) => next.add(&changed),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => next.lagged = true,
+                            Err(_) => break,
+                        }
+                    }
+                    batch = Some(next);
                 }
             });
         if let Err(error) = started {
             tracing::warn!(%error, "chat text: thread not started");
+        }
+    }
+
+    /// The text thread after a batch of index changes: only the chats it names are read
+    /// (`ChatText::follow_changes`), not every chat on the machine. A lost change, chats off, or a
+    /// batch the text cannot take alone runs the whole pass.
+    fn index_text_changes(&self, batch: TextBatch) {
+        if batch.lagged || !self.enabled() {
+            return self.index_text();
+        }
+        let (mut upserted, mut removed) = (Vec::new(), Vec::new());
+        for (key, chat) in batch.chats {
+            match chat {
+                Some(chat) => upserted.push(chat),
+                None => removed.push(key),
+            }
+        }
+        let read = |entry: &cmux_chat_index::ChatEntry| transcript_turns(entry).ok();
+        if !self.text.follow_changes(&upserted, &removed, &read) {
+            self.index_text();
         }
     }
 
@@ -462,10 +503,11 @@ impl ChatService {
         state.settings_refused = settings_refused;
         state.watch_errors = errors;
         let old = std::mem::replace(&mut state.watcher, watcher);
-        self.save(&state.index);
         state.index.take_structural_change();
+        self.cache_dirty.store(false, Ordering::Release);
         self.publish(&mut state, changes);
         drop(state);
+        self.save_current();
         // Stopping a watcher may wait for its event thread: never under the lock.
         drop(old);
     }
@@ -495,10 +537,20 @@ impl ChatService {
         changes.extend(state.index.paths_changed(paths));
         // The cache keeps read offsets with their counts, so a restart is
         // correct from any saved state; save only when the chat set changed.
-        if state.index.take_structural_change() {
-            self.save(&state.index);
+        // Coalesce burst structural saves off the state lock (flushed by the
+        // background text/save thread after TEXT_SETTLE and on Drop), so disk
+        // fsync never blocks concurrent chat list/window/search readers.
+        let dirty = state.index.take_structural_change();
+        let has_changes = !changes.is_empty();
+        if dirty && has_changes {
+            // Set dirty before publish so the woken background thread always sees it.
+            self.cache_dirty.store(true, Ordering::Release);
         }
         self.publish(&mut state, changes);
+        drop(state);
+        if dirty && !has_changes {
+            self.save_current();
+        }
     }
 
     /// Marks `conn` watching. Returns the generation of a new forwarding
@@ -545,11 +597,26 @@ impl ChatService {
         let _ = self.changes.send(Arc::new(numbered));
     }
 
-    fn save(&self, index: &ChatIndex) {
+    /// Flushes a coalesced structural save off the `state` lock if dirty.
+    pub(crate) fn flush_pending_save(&self) {
+        if self.cache_dirty.swap(false, Ordering::AcqRel) {
+            self.save_current();
+        }
+    }
+
+    /// Serializes the current index under a brief `state` lock, releases `state`, and writes
+    /// `chat-index/v1.json` under `save_lock` so disk I/O and fsync never block `state` readers
+    /// and concurrent saves always write strictly monotonic snapshots.
+    fn save_current(&self) {
+        let _guard = lock(&self.save_lock);
         let path = cache_path(&self.sources);
         // Not under a lost home (`config::mark_home_lost`): it may be another daemon's now.
         let saved = crate::config::refuse_lost_home(&path).and_then(|()| {
-            index.save_with(&path, &crate::home_fs::write_index_file).map_err(anyhow::Error::from)
+            let bytes = {
+                let state = lock(&self.state);
+                state.index.serialize_cache().map_err(anyhow::Error::from)?
+            };
+            crate::home_fs::write_index_file(&path, &bytes).map_err(anyhow::Error::from)
         });
         if let Err(e) = saved {
             tracing::warn!("chat index cache: {e}");
@@ -571,6 +638,12 @@ impl ChatService {
     }
 }
 
+impl Drop for ChatService {
+    fn drop(&mut self) {
+        self.flush_pending_save();
+    }
+}
+
 fn recorded_roots_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-roots.json")
 }
@@ -581,6 +654,29 @@ fn cache_path(sources: &ChatSources) -> PathBuf {
 
 fn text_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-index/text-v2.bin")
+}
+
+/// The index changes one text pass takes: each chat's last change by key (None: removed), and
+/// whether changes were lost (the pass then reads every chat).
+#[derive(Default)]
+struct TextBatch {
+    chats: HashMap<String, Option<IndexedChat>>,
+    lagged: bool,
+}
+
+impl TextBatch {
+    fn add(&mut self, changes: &[SeqChange]) {
+        for numbered in changes {
+            match &numbered.change {
+                ChatChange::Upsert { chat } => {
+                    self.chats.insert(key_text(&chat.entry.key()), Some((**chat).clone()));
+                }
+                ChatChange::Removed { key } => {
+                    self.chats.insert(key_text(key), None);
+                }
+            }
+        }
+    }
 }
 
 /// The text thread reads changed chats this long after a change, so a chat being written is read
@@ -702,16 +798,16 @@ pub fn change_value(numbered: &SeqChange) -> Value {
 }
 
 // What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 
 // What one appended transcript line costs the chats page's text, god chat and small (manual;
 // it reads Linux's `/proc/self/io`).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
 #[path = "follow_bench.rs"]
 mod follow_bench;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "parse_key_tests.rs"]
 mod parse_key_tests;

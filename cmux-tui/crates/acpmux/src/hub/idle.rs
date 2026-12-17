@@ -48,6 +48,11 @@
 //! session has a live child, and ends with the hub (its weak reference) or
 //! for good once shutdown starts (`stop_idle_reaper`).
 
+/// How long a session's harness may sit unused (no turn, nothing queued, no
+/// question waiting, no activity) before it hibernates: it exits and the
+/// session resumes on its next prompt (this file).
+pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 use super::*;
 use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
@@ -420,8 +425,13 @@ impl Hub {
                 hub.settle_stalled_turns(stalled);
             }
             hub.stop_idle_children().await;
-            hub.evict_idle_chats();
-            hub.evict_over_cap();
+            // Eviction waits on each chat's store flush barrier (`meta_barrier`) and packs rows
+            // synchronously: run off the async runtime workers so `idle-reaper` never stalls RPCs.
+            let _ = tokio::task::spawn_blocking(move || {
+                hub.evict_idle_chats();
+                hub.evict_over_cap();
+            })
+            .await;
         }
     }
 
@@ -950,7 +960,7 @@ fn on_loopback(listen: &str) -> bool {
         || listen.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.

@@ -1,4 +1,105 @@
 use super::*;
+use crate::store::{EventRecord, MemoryStore, SessionMeta, Store};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+/// A journaled store's refusal while its writer is behind (`AppendError::Backlog`).
+const BEHIND: &str = "the event journal: the journal writer is behind (a slow or failing disk)";
+
+/// A store whose writer is behind until someone waits for it, as a journaled store on a slow
+/// disk refuses appends (`AppendError::Backlog`) until its queue drains.
+#[derive(Default)]
+struct Behind {
+    inner: MemoryStore,
+    behind: AtomicBool,
+    /// The seq of the last record refused: its retry is taken.
+    refused_at: AtomicU64,
+    refused: AtomicUsize,
+    waits: AtomicUsize,
+}
+
+impl Store for Behind {
+    fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
+        self.inner.list()
+    }
+    fn load(&self, id: &str) -> anyhow::Result<Option<SessionMeta>> {
+        self.inner.load(id)
+    }
+    fn save(&self, meta: &SessionMeta) -> anyhow::Result<()> {
+        self.inner.save(meta)
+    }
+    fn append(&self, id: &str, record: &EventRecord) -> anyhow::Result<()> {
+        // Every eighth record finds the writer behind, once.
+        let seq = record.seq;
+        if seq.is_multiple_of(8) && self.refused_at.swap(seq, Ordering::SeqCst) != seq {
+            self.behind.store(true, Ordering::SeqCst);
+            self.refused.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.behind.load(Ordering::SeqCst) {
+            anyhow::bail!("{BEHIND}");
+        }
+        self.inner.append(id, record)
+    }
+    fn events(&self, id: &str, after: u64, limit: usize) -> anyhow::Result<Vec<EventRecord>> {
+        self.inner.events(id, after, limit)
+    }
+    fn delete(&self, id: &str) -> anyhow::Result<()> {
+        self.inner.delete(id)
+    }
+    fn wait_durable(&self, _timeout: std::time::Duration) -> anyhow::Result<bool> {
+        self.waits.fetch_add(1, Ordering::SeqCst);
+        self.behind.store(false, Ordering::SeqCst);
+        Ok(true)
+    }
+}
+
+/// A store whose writer falls behind mid-chat: the fixture waits for it and writes every record
+/// (the quality report's `v2_pr03b_catchup_ack` panicked in this setup, run 48114730775).
+#[test]
+fn a_chat_is_written_whole_through_a_store_whose_writer_falls_behind() {
+    let store = Behind::default();
+    let meta = session_meta("god", "god", "/tmp", &agent_session_id(0), 0, AT);
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let (_, last) = append_log(&store, "god", 64, 64 << 10).unwrap();
+    assert_eq!(last, 64);
+    let seqs: Vec<u64> =
+        store.events("god", 0, usize::MAX).unwrap().iter().map(|r| r.seq).collect();
+    assert_eq!(seqs, (1..=64).collect::<Vec<_>>());
+    assert_eq!(store.refused.load(Ordering::SeqCst), 8);
+    assert_eq!(store.waits.load(Ordering::SeqCst), 8);
+}
+
+/// A writer that stays behind past the wait is an error that names both, not a hang.
+#[test]
+fn a_writer_still_behind_after_the_wait_is_an_error() {
+    struct Stuck(MemoryStore);
+    impl Store for Stuck {
+        fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
+            self.0.list()
+        }
+        fn load(&self, id: &str) -> anyhow::Result<Option<SessionMeta>> {
+            self.0.load(id)
+        }
+        fn save(&self, meta: &SessionMeta) -> anyhow::Result<()> {
+            self.0.save(meta)
+        }
+        fn append(&self, _id: &str, _record: &EventRecord) -> anyhow::Result<()> {
+            anyhow::bail!("{BEHIND}")
+        }
+        fn events(&self, id: &str, after: u64, limit: usize) -> anyhow::Result<Vec<EventRecord>> {
+            self.0.events(id, after, limit)
+        }
+        fn delete(&self, id: &str) -> anyhow::Result<()> {
+            self.0.delete(id)
+        }
+        fn wait_durable(&self, _timeout: std::time::Duration) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+    }
+    let error = append_log(&Stuck(MemoryStore::default()), "god", 4, 4 << 10).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("journal writer is behind"), "{text}");
+    assert!(text.contains("still behind after"), "{text}");
+}
 
 #[test]
 fn a_peer_row_has_exactly_its_keys() {

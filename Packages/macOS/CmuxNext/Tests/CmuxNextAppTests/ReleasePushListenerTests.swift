@@ -413,8 +413,8 @@ import CmuxNextWakeupsTestSupport
         // The opt-in off leaves it running (the pushed build's check then asks first).
         s.configure(downloads: false)
         #expect(!s.sockets[1].closed && s.updater.releasePush.task != nil, "the opt-in off closed the push")
-        // The app quits: the socket closes.
-        s.updater.stopReleasePush()
+        // A decided quit closes the socket before AppKit's termination callback.
+        #expect(s.updater.prepareForQuit() == .proceed)
         #expect(s.sockets[1].closed && s.updater.releasePush.task == nil && !s.updater.releasePushRetry.isScheduled)
     }
 
@@ -427,7 +427,7 @@ import CmuxNextWakeupsTestSupport
         defer { s.updater.stopReleasePush() }
         try #require(await eventually { s.sockets.count == 1 }, "the push waited for the automatic-install opt-in")
         var downloads = 0
-        s.updater.acceptAvailable = { downloads += 1 }
+        s.updater.acceptAvailable = { _ in downloads += 1; return false }
         s.feed.publish(200)
         s.sockets[0].deliver(Self.frame(200))
         try #require(await eventually { s.fake.checks == 1 }, "the pushed build started no check")

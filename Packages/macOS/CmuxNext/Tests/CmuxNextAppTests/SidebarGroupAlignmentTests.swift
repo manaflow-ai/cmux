@@ -47,7 +47,9 @@ import Testing
         let memberGutters = Set(members.compactMap { gutter(rows, .workspace(WorkspaceID($0))) })
         #expect(memberGutters == [0], "every member at the ungrouped rows' edge: \(memberGutters)")
         let lines = lineX(rows)
-        #expect(Set(groups.compactMap { lines[$0] }) == [SidebarStyle.groupLineX(membersMinX: 0) + SidebarStyle.groupRailInset], "one line x: \(lines)")
+        // The rail's lane is left of the rows' pill edge, never off the list (`SidebarGroupLine.railX`): these rows start at 0.
+        let railX = SidebarGroupLine.railX(CGRect(x: 0, y: 0, width: 200, height: 1))
+        #expect(Set(groups.compactMap { lines[$0] }) == [railX], "one line x: \(lines)")
         #expect(groups.allSatisfy { lines[$0] != nil })
     }
 

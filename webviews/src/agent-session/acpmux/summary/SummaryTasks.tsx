@@ -8,13 +8,14 @@
 // A row opens the command's terminal beside the chat (processTerminal.ts). A command that starts
 // while the card is drawn drops in at the top (ui/presence.ts `useArrivals`); the ones the card is
 // drawn with are simply there.
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { useArrivals } from "../../../ui/presence";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
+import { OpenBackgroundTasks } from "../backgroundTasks/openBackgroundTasks";
 import { openProcessTerminal } from "../processTerminal";
-import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands } from "../session-info/processes";
+import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands, stopId } from "../session-info/processes";
 import { StopButton } from "../session-info/TasksSection";
 import { COMMAND_STATE } from "../session-info/tasksSectionModel";
 import { RunningElapsed, SummaryTaskClock } from "./SummaryTaskClock";
@@ -35,6 +36,7 @@ export function SummaryTasks({
   onOpenInPane?: () => void;
 }) {
   const t = useT();
+  const openTasks = useContext(OpenBackgroundTasks);
   const { running, finished } = useMemo(() => splitCommands(commands), [commands]);
   const { arrived, played } = useArrivals(commands.map(arrivalKey), commands.map(arrivalKey));
   if (commands.length === 0) return null;
@@ -59,10 +61,14 @@ export function SummaryTasks({
         <button
           type="button"
           className="acpmux-summary-row acpmux-summary-link"
-          disabled={!toolCallId}
+          disabled={!toolCallId && !(openTasks && (command.processId || command.id))}
           onClick={() => {
-            if (!toolCallId) return;
             onFollow?.();
+            if (openTasks && (toolCallId || command.processId || command.id)) {
+              openTasks({ toolCallId, processId: command.processId, id: command.id });
+              return;
+            }
+            if (!toolCallId) return;
             void openProcessTerminal(toolCallId);
           }}
         >
@@ -79,9 +85,7 @@ export function SummaryTasks({
             )}
           </span>
         </button>
-        {live && command.processId && onStop && (
-          <StopButton id={command.processId} name={command.command} stop={onStop} />
-        )}
+        {live && stopId(command) && onStop && <StopButton id={stopId(command)!} name={command.command} stop={onStop} />}
       </li>
     );
   };

@@ -343,7 +343,7 @@ fn is_turn_start(kind: Option<&str>, event: Option<&str>) -> bool {
 /// A line the person sent: a user message that is not a tool result, a
 /// compaction summary, a meta line, a subagent's or one Claude Code wrote
 /// itself (a task notification, another session's message).
-fn is_prompt(record: &Value) -> bool {
+pub(super) fn is_prompt(record: &Value) -> bool {
     let flag = |key: &str| record.get(key).and_then(Value::as_bool).unwrap_or(false);
     if record.get("type").and_then(Value::as_str) != Some("user")
         || flag("isMeta")
@@ -368,6 +368,6 @@ fn written_ms(record: &Value) -> Option<u64> {
     cmux_chat_index::parse_rfc3339_ms(at).and_then(|ms| u64::try_from(ms).ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fork_at_streamed_reply_tests.rs"]
 mod streamed_reply_tests;

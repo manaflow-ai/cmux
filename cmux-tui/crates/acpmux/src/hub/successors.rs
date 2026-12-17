@@ -304,7 +304,8 @@ impl Hub {
         Ok(json!({"sessionId": session.id, "address": address, "released": true}))
     }
 
-    /// `acpmux role ls`: every role and successor entry the sessions here hold.
+    /// `acpmux role ls`: every role and successor entry the sessions here hold, and the roles
+    /// sessions on this person's other machines hold, from the hub book.
     pub fn roles_list(&self) -> Value {
         let sessions: Vec<Arc<Session>> = self
             .sessions
@@ -331,13 +332,17 @@ impl Hub {
             })
             .collect();
         rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        json!({"sessions": rows})
+        // A role held on another machine is held: `mesh` lists those holders, and `meshRead`
+        // false or `meshError` says the list is not known, never that no one holds a role.
+        // `meshHosts`: the machines whose roles `mesh` covers.
+        let (mesh, read, hosts, error) = self.mesh_role_holders();
+        json!({"sessions": rows, "mesh": mesh, "meshRead": read, "meshHosts": hosts, "meshError": error})
     }
 }
 
 #[path = "start_roles.rs"]
 mod start_roles;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "successors_tests.rs"]
 mod tests;

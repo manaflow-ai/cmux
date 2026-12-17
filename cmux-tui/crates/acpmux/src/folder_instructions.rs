@@ -1,7 +1,7 @@
 //! The cross-harness fallback for a folder's agent instructions.
 //!
 //! Each harness reads its own instruction file from the session folder: Claude
-//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`. A folder set up for one
+//! `CLAUDE.md`, Codex `AGENTS.md`, Gemini `GEMINI.md`, Antigravity `GEMINI.md` and `AGENTS.md`. A folder set up for one
 //! harness is opened with another all the time (a Codex repository in a Claude
 //! chat), and that agent then never sees what the folder says about itself
 //! (Leo, 2026-11-05: "you should be able to see all that and then be able to do
@@ -58,9 +58,13 @@ const CANDIDATES: &[&str] =
 /// not listed reads none, so any candidate is carried to it.
 fn native(family: &str) -> &'static [&'static str] {
     match family {
-        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+        // Claude Code reads CLAUDE.md and falls back to AGENTS.md when no CLAUDE.md exists
+        // (Project instructions = claude-md-or-agents-md).
+        "claude" => &["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"],
         "codex" => &["AGENTS.md", "AGENTS.override.md"],
         "gemini" => &["GEMINI.md"],
+        // Antigravity (`agy`) natively discovers both GEMINI.md and AGENTS.md walking up to the repo root.
+        "antigravity" => &["GEMINI.md", "AGENTS.md"],
         // opencode reads AGENTS.md, and CLAUDE.md when there is none.
         "opencode" => &["AGENTS.md", "CLAUDE.md"],
         _ => &[],
@@ -667,6 +671,6 @@ pub fn part(family: &str, cwd: &Path) -> Option<ContextPart> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "folder_instructions_tests.rs"]
 mod tests;

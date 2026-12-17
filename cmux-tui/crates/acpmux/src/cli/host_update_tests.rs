@@ -108,6 +108,12 @@ fn only_the_daemons_own_turns_and_permission_prompts_make_it_busy() {
         {"name": "long-idle", "status": "ready", "turn": null, "createdAt": 1, "updatedAt": 1},
     ]});
     assert_eq!(busy_sessions(&older.to_string(), None), Some(vec!["just-made".into()]));
+    // A chat being moved is busy: a restart would cut its transfer.
+    let moving = json!({"sessions": [
+        {"name": "moving", "status": "idle", "turn": null, "starting": false, "moving": true},
+        {"name": "staying", "status": "idle", "turn": null, "starting": false, "moving": false},
+    ]});
+    assert_eq!(busy_sessions(&moving.to_string(), None), Some(vec!["moving".into()]));
     assert_eq!(busy_sessions(r#"{"sessions": []}"#, None), Some(vec![]));
     assert_eq!(busy_sessions("", None), None, "unreadable is not idle");
     assert_eq!(

@@ -1,5 +1,6 @@
 import type { Translate } from "../i18n";
 import { messagePreview } from "../conversation/incomingMessage";
+import { promptPreview } from "../conversation/nextStepAsk";
 import type { QuestionReply } from "../question/model";
 import type { AskContext } from "./context";
 import type { NeedsYouAnswer, NeedsYouItem } from "./model";
@@ -60,8 +61,9 @@ export type NeedsYouActions = {
 /// The ask's line, shared by the web list and native descriptors: its own text, else what its
 /// kind says (a permission asks to allow, anything else for an answer).
 export function askText(item: NeedsYouItem, t: Translate): string {
-  // A guest's held prompt reads as its text, as a question reads as its prompt.
-  if (item.kind === "held" && item.promptId) return messagePreview(item.ask);
+  // A guest's held prompt reads as its text, as a question reads as its prompt; an answer to an ask
+  // as the answer, not its quote of the ask (conversation/nextStepAsk.ts).
+  if (item.kind === "held" && item.promptId) return messagePreview(promptPreview(item.ask));
   if (item.kind === "held") return t("needsYou.held", { n: item.held ?? 1, peer: item.ask });
   return item.ask || t(item.kind === "approval" ? "needsYou.waitingPermission" : "needsYou.waiting");
 }
@@ -83,8 +85,8 @@ export function sideQuestionPrompt(item: NeedsYouItem, question: string): string
   return lines.join("\n");
 }
 
-/// A permission's answer's letter, as the permission card's (permissions/prompt.ts
-/// PERMISSION_LETTERS): y allows once, n denies. A question's choices and a held pair's Resume
+/// A permission's answer's letter in the needs-you list: y allows once, n denies (the permission
+/// card itself takes no letters since Unified C2). A question's choices and a held pair's Resume
 /// have none; the list offers no lasting allow, so it has no a.
 export function answerKey(item: NeedsYouItem, choice: NeedsYouAnswer): "y" | "n" | undefined {
   if (!item.permissionId || item.question || item.kind === "held") return undefined;

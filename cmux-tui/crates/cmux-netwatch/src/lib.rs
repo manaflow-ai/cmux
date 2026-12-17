@@ -471,12 +471,15 @@ mod imp {
                 _ => Read::Failed,
             };
         }
+        let Some((pipe, sockets)) = polls.split_first() else {
+            return Read::Failed;
+        };
         // Nothing is ever written to the pipe: any event on it is the write end closing.
-        if polls[0].revents != 0 {
+        if pipe.revents != 0 {
             return Read::Ended;
         }
-        let Some(ready) = polls[1..].iter().find(|poll| poll.revents & libc::POLLIN != 0) else {
-            return if polls[1..].iter().all(|poll| poll.revents == 0) {
+        let Some(ready) = sockets.iter().find(|poll| poll.revents & libc::POLLIN != 0) else {
+            return if sockets.iter().all(|poll| poll.revents == 0) {
                 Read::Quiet
             } else {
                 Read::Failed

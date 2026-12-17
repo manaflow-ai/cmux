@@ -42,7 +42,7 @@ import Testing
         let installs = Installs()
         h.updater.preflightOverride = { nil }
         h.updater.installStaged = { installs.count += 1 }
-        h.updater.acceptAvailable = { installs.downloads += 1 }
+        h.updater.acceptAvailable = { _ in installs.downloads += 1; return false }
         return (h, installs)
     }
 
@@ -169,7 +169,12 @@ import Testing
     /// good build is fetched instead.
     @Test func aClickNeverInstallsAPulledStagedBuild() async throws {
         let (h, installs) = Self.make(newer: false, pulled: ["300"])
+        // Sparkle's installer becomes available after the list is read.
+        let cancel = h.updater.cancelStaged
+        h.updater.cancelStaged = { false }
         await Self.readAhead(h)
+        try #require(h.updater.pulledWatch.isPulled("300"))
+        h.updater.cancelStaged = cancel
         var sheets = 0
         h.updater.presentUpdateUI = { sheets += 1 }
         h.updater.installClicked()

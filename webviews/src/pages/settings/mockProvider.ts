@@ -6,6 +6,7 @@
 //
 // `createMockClient` connects a page client to it over the protocol's in-memory transport
 // pair, so the page's calls cross the real envelope (call/ok/err/sub/ev).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { runMockAgentKeys } from "./mockAgentKeys";
 import { mockAutocloudState, runMockAutocloud } from "./mockAutocloud";
 import { mockHubState, runMockHub } from "./mockHub";
@@ -13,10 +14,13 @@ import { mockTokensState, runMockTokens } from "./mockTokens";
 import { mockConnectionsState, runMockConnections } from "./mockConnections";
 import { mockModels, runMockModels } from "./mockModels";
 import { mockAllotments, runMockAllotment } from "./mockAllotments";
+import { mockBilling } from "./mockBilling";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
-import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
+import { MockCloudEnvironments } from "./mockCloudEnvironments";
+import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../shared/signIn/accountSignIn";
+import { dedupeGitHubConnections } from "./components/githubIdentities";
 import { MockAccountSignIn } from "../shared/signIn/mockSignIn";
 import { mockContextMenus, setMockMenuLayout } from "./mockMenus";
 import { recentAfterPick } from "./fontPickerModel";
@@ -37,8 +41,6 @@ import {
   type AccountsState,
   type DevicesJoinState,
   type DevicesRelay,
-  type CloudEnvironmentsRun,
-  type CloudEnvironmentsState,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -77,6 +79,7 @@ import {
   type AgentMcpState,
   type AllotmentSet,
   type AllotmentView,
+  type BillingSummary,
   type AgentSkillsRun,
   type AgentSkillsState,
   type AgentHooksRun,
@@ -103,6 +106,15 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type ModelsAccessResult,
+  type VaultRun,
+  type VaultRunReply,
+  type VaultState,
+  type CloudEnvironmentCall,
+  type CloudEnvironmentsRun,
+  type CloudEnvironmentsState,
+  type GitHubConnectionState,
+  type GitHubIdentity,
+  type WebKitRuleSite,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -250,7 +262,10 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
-    detail: "s…@e…",
+    name: "Sam Okafor",
+    detail: "sam@example.com",
+    avatar: null,
+    initials: "SO",
     status: "Signed in",
     statusKind: "success",
     busy: false,
@@ -260,7 +275,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signedOut: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signed out",
     statusKind: "quiet",
     busy: false,
@@ -271,7 +289,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signingIn: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signing in…",
     statusKind: "neutral",
     busy: true,
@@ -280,6 +301,108 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
     error: null,
   },
 };
+
+/**
+ * What the app does to the GitHub card's state (GitHubConnections+Identities.swift): the App's installations
+ * and gh's logins joined into one row per identity (github.com and the login, any case), gh's first. A state
+ * a test gave its own `identities` (or none of GitHub) is left as it is.
+ */
+export function withGitHubIdentities(state: AccountsState): AccountsState {
+  const github = state.github;
+  if (!github || github.identities) return state;
+  const order: string[] = [];
+  const rows = new Map<string, GitHubIdentity>();
+  const key = (login: string) => (login.trim() ? `github.com/${login.trim().toLowerCase()}` : null);
+  const cli = (state.signInAccounts ?? [])
+    .flatMap((raw) => parseAccountRow(raw) ?? [])
+    .filter((row) => row.family === "github");
+  for (const row of cli) {
+    const id = key(row.name);
+    if (!id) continue;
+    if (!rows.has(id)) {
+      order.push(id);
+      rows.set(id, { id, login: row.name, default: false, cli: null, app: null });
+    }
+    const entry = rows.get(id)!;
+    if (!entry.cli || (!entry.cli.signedIn && row.signedIn)) entry.cli = row;
+  }
+  // The host lists each installation once (GitHubConnections.visibleConnections); so does this mock.
+  for (const app of dedupeGitHubConnections(github.connections)) {
+    const id = key(app.account);
+    if (!id) continue;
+    if (!rows.has(id)) {
+      order.push(id);
+      rows.set(id, { id, login: app.account, default: false, cli: null, app: null });
+    }
+    const entry = rows.get(id)!;
+    if (!entry.app || (!entry.app.active && app.active)) entry.app = app;
+  }
+  const identities = order.map((id) => {
+    const entry = rows.get(id)!;
+    return { ...entry, default: Boolean(entry.cli?.default && entry.cli.signedIn) };
+  });
+  return { ...state, github: { ...github, identities } };
+}
+
+/** The GitHub card's states for the dev page (`?mock&github=NAME`) and the gallery. */
+export const mockGitHub = (() => {
+  const base: GitHubConnectionState = {
+    title: "GitHub",
+    detail: "Connected",
+    busy: false,
+    connect: "Connect GitHub",
+    disconnect: "Disconnect",
+    reconfigure: "Reconfigure",
+    confirm: "Disconnect GitHub? Agents will lose access through this connection.",
+    cancel: "Cancel",
+    refresh: "Refresh",
+    canConnect: true,
+    connections: [],
+    signIn: null,
+  };
+  const app = (id: string, account: string) => ({
+    id,
+    account,
+    status: "Connected",
+    permissions: [],
+    canDisconnect: true,
+    canReconfigure: true,
+    active: true,
+  });
+  const gh = (login: string, extra: Partial<AccountRowWire> = {}): AccountRowWire => ({
+    id: `github:${login}`,
+    family: "github",
+    name: login,
+    signedIn: true,
+    default: false,
+    builtin: false,
+    ...extra,
+  });
+  return {
+    /** The App installed for a login gh also has, a second gh login, and an org with the App only. */
+    merged: {
+      github: { ...base, connections: [app("conn-1", "OctoCat"), app("conn-2", "octo-org")] },
+      signInAccounts: [gh("octocat", { default: true }), gh("octo-work")],
+    },
+    cliOnly: {
+      github: { ...base, canConnect: true },
+      signInAccounts: [gh("octocat", { default: true }), gh("octo-work", { signedIn: false })],
+    },
+    appOnly: { github: { ...base, connections: [app("conn-1", "octocat")], canConnect: false }, signInAccounts: [] },
+    empty: { github: { ...base, detail: "Connect the cmux GitHub App." }, signInAccounts: [] },
+  } satisfies Record<string, Pick<AccountsState, "github" | "signInAccounts">>;
+})();
+
+/** Switch Account in progress as the app serves it: the signed-in account's identity, busy, the sign-in buttons. */
+export function mockCmuxSwitching(signedIn: AccountsCmux): AccountsCmux {
+  return {
+    ...mockCmuxAccount.signingIn,
+    name: signedIn.name,
+    detail: signedIn.detail,
+    avatar: signedIn.avatar,
+    initials: signedIn.initials,
+  };
+}
 
 /** Settings > Extensions: one app as `apps.settings.list` answers it, with the person's changes. */
 export type MockExtensionApp = {
@@ -306,13 +429,14 @@ export type MockExtensionApp = {
   stored: Record<string, unknown>;
 };
 
-/** A project of the mock session host: its repository's recipe files and the saved override. */
+/** A project of the mock session host: its repository's recipe files, optional git repo metadata, and saved override. */
 export type MockWorktreeProject = {
   path: string;
   name: string;
   repository: WorktreeRecipe;
   saved?: WorktreeRecipe;
   files: string[];
+  repo?: { root: string; top: string; name: string; branch?: string; github?: string };
 };
 
 /** One change in the mock's durable settings history (cmux-config `HistoryEntry`). */
@@ -350,6 +474,8 @@ export class MockSettingsProvider {
   private readonly chatFolders: ListRow["folders"];
   private actionRan: boolean;
   private readonly failing: Partial<Record<string, string>>;
+  /** Ops a test answers itself (`override`), in place of the mock's own handler. */
+  private readonly overrides = new Map<string, (params: Params) => unknown>();
   private readonly refusals: NonNullable<MockOptions["refusals"]>;
   private readonly values = new Map<string, unknown>();
   private readonly managed: Map<string, { value: unknown } & ManagedInfo>;
@@ -360,8 +486,13 @@ export class MockSettingsProvider {
   private connected: boolean;
   private museumArt: MuseumArtResult[];
   readonly workspaceBackgrounds = new Map<string, WorkspaceBackground>();
+  /** Whether the person approves this Mac's Delete Account dialog (tests); and whether the account was deleted. */
+  accountDeleteApproves = true;
+  accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
+  /** Holds every `cmux.settings.tokens.run` until it settles (a host that never answers the list). */
+  holdTokens: Promise<void> | null = null;
 
   /** Every catalog action the page ran, with its arguments, in order (tests). */
   readonly actionsRun: Array<{ action: string; args: Params }> = [];
@@ -397,6 +528,8 @@ export class MockSettingsProvider {
     this.tryOn = options.tryOn ?? null;
     this.previousBuild = options.previousBuild ?? null;
     this.previousBuildRefusal = options.previousBuildRefusal ?? null;
+    // The app reads these from the browser.siteEngines rules the router uses; the mock from the row's value or default.
+    this.host = { ...this.host, browser_webkit_sites: mockWebKitSites(this.values.get("browser.siteEngines")) };
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
@@ -596,10 +729,6 @@ export class MockSettingsProvider {
         const menus = this.host.context_menus;
         if (menus)
           this.setHost({ ...this.host, context_menus: { ...menus, show_customize_item: params.show === true } });
-        return {};
-      },
-      "cmux.settings.voice_input.set": (params) => {
-        if (this.host.voice_input) this.setHost({ ...this.host, voice_input: { on: params.on === true } });
         return {};
       },
       // Agents > Chiefs (ChiefsCard): the host's page relay to the Chief owner and harness center.
@@ -886,6 +1015,15 @@ export class MockSettingsProvider {
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
+      "cmux.settings.account.delete": (params) => {
+        // The app's own check: only the typed word, then its dialog (the mock answers it with `accountDeleteApproves`).
+        if ((params as { confirmation?: string }).confirmation !== "DELETE") {
+          throw new ProtocolError("cmux.account.delete.unconfirmed", "type DELETE to confirm");
+        }
+        if (!this.accountDeleteApproves) throw new ProtocolError("cmux.page.cancelled", "cancelled");
+        this.accountDeleted = true;
+        return { deleted: true };
+      },
       "cmux.settings.customize.checklist": (params) => ({
         checklist: mockChecklist(this.values, (params as { has?: ChecklistFact[] }).has ?? []),
       }),
@@ -898,6 +1036,10 @@ export class MockSettingsProvider {
         this.revokeShare(String((params as { share_id?: unknown }).share_id ?? "")),
       "cmux.settings.environments.state": () => this.environments,
       "cmux.settings.environments.run": (params) => this.runEnvironments(params as unknown as CloudEnvironmentsRun),
+      "cmux.settings.vault.state": () => this.vault,
+      "cmux.settings.vault.run": (params) => this.runVault(params as unknown as VaultRun),
+      "cmux.settings.cloud_environment": (params) =>
+        this.cloudEnvironments.run(params as unknown as CloudEnvironmentCall),
       // Settings > Extensions: the daemon's apps.settings.list / apps.settings.set.
       "cmux.settings.extensions.list": () => {
         if (this.extensionsUnsupported)
@@ -906,16 +1048,54 @@ export class MockSettingsProvider {
       },
       "cmux.settings.extensions.set": (params) =>
         this.setExtensionSettings(params as { app: string; values: Record<string, unknown> }),
-      // Settings > Agents > Worktree Setup: the session host's ops through the page relay.
-      "cmux.settings.worktree.list": () => ({
-        projects: this.worktreeProjects.map((project) => ({
-          path: project.path,
-          name: project.name,
-          state: "present",
-          overlay: project.saved ? { worktree: project.saved } : {},
-        })),
-        sources: [],
-      }),
+      // Settings > Agents > Worktree Setup & Environments: the session host's ops through the page relay.
+      "cmux.settings.worktree.list": () => {
+        const repos: Record<string, { root: string; top: string; name: string; branch?: string; github?: string }> = {};
+        for (const project of this.worktreeProjects) {
+          if (project.repo) repos[project.path] = project.repo;
+        }
+        return {
+          projects: this.worktreeProjects.map((project) => ({
+            path: project.path,
+            name: project.name,
+            state: "present",
+            overlay: project.saved ? { worktree: project.saved } : {},
+          })),
+          ...(Object.keys(repos).length > 0 ? { repos } : {}),
+          sources: [],
+        };
+      },
+      "cmux.settings.worktree.icon": (params) => {
+        const { path, repo } = (params ?? {}) as { path?: string; repo?: string };
+        if (path && this.worktreeIcons.has(path)) return this.worktreeIcons.get(path)!;
+        if (repo && this.worktreeIcons.has(repo)) return this.worktreeIcons.get(repo)!;
+        const owner = repo?.split("/")[0]?.toLowerCase();
+        if (owner && this.worktreeIcons.has(`owner:${owner}`)) return this.worktreeIcons.get(`owner:${owner}`)!;
+        return {};
+      },
+      "cmux.settings.worktree.pick_folder": () => {
+        if (!this.pickedWorktreeFolder) return {};
+        const picked = this.pickedWorktreeFolder;
+        return {
+          path: picked.path,
+          name: picked.name,
+          ...(picked.repo ? { repo: picked.repo } : {}),
+        };
+      },
+      "cmux.settings.worktree.github_repos": (params) => {
+        const query =
+          typeof (params as { query?: unknown })?.query === "string"
+            ? (params as { query: string }).query.trim().toLowerCase()
+            : "";
+        const filtered = query
+          ? this.worktreeGitHubRepos.filter((repo) => repo.full_name.toLowerCase().includes(query))
+          : this.worktreeGitHubRepos;
+        return {
+          repos: filtered,
+          truncated: false,
+          connected: this.worktreeGitHubConnected,
+        };
+      },
       "cmux.settings.worktree.save": (params) => {
         const { path, worktree } = params as { path: string; worktree: WorktreeRecipe | null };
         this.worktreeProjects = this.worktreeProjects.map((project) => {
@@ -929,10 +1109,40 @@ export class MockSettingsProvider {
         this.worktreeReadHold
           ? this.worktreeReadHold.then(() => this.readWorktree(params as { path: string }))
           : this.readWorktree(params as { path: string }),
+      "cmux.settings.billing.summary": () => {
+        if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
+        return this.billing;
+      },
+      "cmux.settings.cloud.inference.get": () => {
+        if (!this.inference)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        return this.inference;
+      },
+      "cmux.settings.cloud.inference.set": (params) => {
+        const r = this.inference?.retention;
+        if (!this.inference || !r)
+          throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
+        if (this.inferenceRefuses) throw new ProtocolError("cmux.settings.failed", "the backend refused");
+        const { change } = params as { change: string };
+        const next = { ...r };
+        if (change === "agree") next.consented_at = 1;
+        if (change === "revoke") next.consented_at = null;
+        if (change === "team:on") next.team_enabled = true;
+        if (change === "team:off") next.team_enabled = false;
+        next.active = next.consented_at !== null && (!next.team_required || next.team_enabled);
+        this.inference = { ...this.inference, tier: next.active ? "retained" : "zdr", retention: next };
+        return this.inference;
+      },
       "cmux.settings.cloud.allotment.get": () => {
         if (!this.allotment) throw new ProtocolError("cmux.settings.unavailable", "this host has no Compute part");
         return this.allotment;
       },
+      "cmux.settings.cloud.plan.get": () => ({
+        plan_id: "next_pro",
+        max_cpu: 8,
+        memory_options_mb: [4096, 8192, 16384, 32768],
+        locked_memory_options_mb: [],
+      }),
       "cmux.settings.cloud.allotment.set": (params) => {
         const run = params as AllotmentSet;
         this.allotmentRuns.push(run);
@@ -986,7 +1196,9 @@ export class MockSettingsProvider {
         }
         if (
           (run.action === "signIn" || run.action === "check" || run.action === "autoUpdate") &&
-          !this.harnesses.harnesses.some((h) => h.id === run.id)
+          !this.harnesses.harnesses.some((h) => h.id === run.id) &&
+          // Like the host: Antigravity's sign-in installs agy first when it isn't here.
+          !(run.action === "signIn" && run.id === "antigravity")
         ) {
           throw new ProtocolError("cmux.settings.invalid", "id must be a listed harness");
         }
@@ -1197,7 +1409,8 @@ export class MockSettingsProvider {
         return {};
       },
       "cmux.settings.tokens.state": () => this.tokens,
-      "cmux.settings.tokens.run": (params) => {
+      "cmux.settings.tokens.run": async (params) => {
+        if (this.holdTokens) await this.holdTokens;
         const run = params as DeveloperTokensRun;
         if (run.action !== "refresh") this.tokensRuns.push(run);
         const { state, created } = runMockTokens(this.tokens, run);
@@ -1305,16 +1518,24 @@ export class MockSettingsProvider {
       "cmux.settings.harnesses.run",
       "cmux.settings.models.state",
       "cmux.settings.models.run",
+      "cmux.settings.billing.summary",
+      "cmux.settings.cloud.inference.get",
+      "cmux.settings.cloud.inference.set",
       "cmux.settings.cloud.allotment.get",
       "cmux.settings.cloud.allotment.set",
+      "cmux.settings.cloud.plan.get",
       "cmux.settings.devices.state",
       "cmux.settings.devices.run",
       "cmux.settings.environments.state",
       "cmux.settings.environments.run",
+      "cmux.settings.vault.state",
+      "cmux.settings.vault.run",
+      "cmux.settings.cloud_environment",
       "cmux.settings.customize.run",
       "cmux.settings.shares.list",
       "cmux.settings.customize.library",
       "cmux.settings.looks",
+      "cmux.settings.account.delete",
       "cmux.settings.customize.checklist",
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
@@ -1395,7 +1616,7 @@ export class MockSettingsProvider {
         }
         const failure = this.failing[op];
         if (failure) throw new ProtocolError(failure, `${op} failed`);
-        return handler((params ?? {}) as Params);
+        return (this.overrides.get(op) ?? handler)((params ?? {}) as Params);
       });
     }
     provide("cmux.settings.changed", (ctx) => this.track(this.changed, ctx));
@@ -1417,6 +1638,13 @@ export class MockSettingsProvider {
     provide("cmux.settings.channels.switch.changed", (ctx) => this.track(this.switchChanged, ctx));
   }
 
+  /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
+   * host without the part (the switch off, signed out, or a failed read). */
+  billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
+  inference: InferenceTiers | null = null;
+  inferenceRefuses = false;
+
   /** Settings > Team > Compute as the backend serves it (mockAllotments.ts); null is a host without it. */
   allotment: AllotmentView | null = structuredClone(mockAllotments.proposalUp);
   /** Compute gestures the page sent, in order. */
@@ -1435,6 +1663,11 @@ export class MockSettingsProvider {
   private readonly modelsChanged = new Set<EventSourceContext>();
 
   /** Replaces Settings > Models and tells the page, like the app's acpmux change push. */
+  /** Answers `op` with `handler` from now on, in place of the mock's own (a host that answers differently). */
+  override(op: string, handler: (params: Params) => unknown): void {
+    this.overrides.set(op, handler);
+  }
+
   setModels(models: ModelsState): void {
     this.models = models;
     for (const ctx of this.modelsChanged) ctx.emit(models);
@@ -1718,6 +1951,17 @@ export class MockSettingsProvider {
 
   /** While set, `cmux.settings.worktree.read` answers only once it resolves (a slow host). */
   worktreeReadHold: Promise<void> | null = null;
+  /** Optional icons keyed by folder path, `owner/repo`, or `owner:<login>` for `cmux.settings.worktree.icon`. */
+  worktreeIcons = new Map<string, { src?: string; glyph?: string }>();
+  /** Optional folder returned by `cmux.settings.worktree.pick_folder` in tests. */
+  pickedWorktreeFolder: {
+    path: string;
+    name: string;
+    repo?: { root: string; top: string; name: string; branch?: string; github?: string };
+  } | null = null;
+  /** Connected GitHub repos returned by `cmux.settings.worktree.github_repos` in tests. */
+  worktreeGitHubRepos: Array<{ full_name: string; private: boolean; default_branch?: string }> = [];
+  worktreeGitHubConnected = false;
   /** Settings > Agents > Worktree Setup: the session host's projects and each one's recipe files. */
   worktreeProjects: MockWorktreeProject[] = [
     {
@@ -1762,6 +2006,73 @@ export class MockSettingsProvider {
     if (verb === "logout") return (this.tailnet = { state: "stopped" });
     this.tailnet = { state: "needs_login", browse_to_url: "https://login.tailscale.com/a/1a2b3c4d5e" };
     return { state: "starting" };
+  }
+
+  /** Settings > Cloud > Environment as the daemon's `vault-env` answers it (values never come back). */
+  vault: VaultState = {
+    available: true,
+    unsupported: false,
+    entries: [
+      { name: "NODE_ENV", revision: 2, updatedAt: Date.UTC(2026, 10, 20, 9, 30), delivery: "env", allowedHosts: [] },
+      {
+        name: "GITHUB_TOKEN",
+        revision: 4,
+        updatedAt: Date.UTC(2026, 10, 26, 16, 5),
+        delivery: "proxy",
+        allowedHosts: ["api.github.com", "*.githubusercontent.com"],
+      },
+      {
+        name: "STRIPE_SECRET_KEY",
+        revision: 1,
+        updatedAt: Date.UTC(2026, 10, 27, 11, 0),
+        delivery: "proxy",
+        allowedHosts: [],
+      },
+    ],
+    grants: [
+      {
+        kind: "joined",
+        id: "mac-studio",
+        expiresAt: Date.UTC(2026, 11, 3, 12, 0),
+        grantedAt: Date.UTC(2026, 10, 26, 12, 0),
+      },
+      {
+        kind: "cloud",
+        id: "vm_7f3a",
+        entries: ["GITHUB_TOKEN"],
+        expiresAt: 0,
+        grantedAt: Date.UTC(2026, 10, 25, 8, 0),
+      },
+    ],
+  };
+  /** Every vault write the page sent, in order (tests). Values are kept here only because this is a mock. */
+  vaultRuns: VaultRun[] = [];
+
+  private runVault(run: VaultRun): VaultRunReply {
+    this.vaultRuns.push(run);
+    const { name } = run.params;
+    const entries = this.vault.entries;
+    const at = entries.findIndex((entry) => entry.name === name);
+    const keyShaped = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i.test(
+      name,
+    );
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) throw new ProtocolError("vault.invalid_name", "invalid name");
+    if (run.action === "rm") {
+      this.vault = { ...this.vault, entries: entries.filter((entry) => entry.name !== name) };
+      return { result: { name, revision: (entries[at]?.revision ?? 0) + 1 } };
+    }
+    const delivery = run.params.delivery ?? entries[at]?.delivery ?? "proxy";
+    if (delivery === "env" && keyShaped)
+      throw new ProtocolError("vault.key_shaped_variable", "a key-shaped name must be a secret");
+    const allowedHosts = run.params.allowedHosts ?? entries[at]?.allowedHosts ?? [];
+    const revision = (entries[at]?.revision ?? 0) + 1;
+    const entry = { name, revision, updatedAt: Date.now(), delivery, allowedHosts };
+    this.vault = {
+      ...this.vault,
+      entries: at < 0 ? [...entries, entry] : entries.map((old, i) => (i === at ? entry : old)),
+    };
+    const warning = delivery === "proxy" && allowedHosts.length === 0 ? "no allowed hosts" : undefined;
+    return { result: { name, revision, ...(warning ? { warning } : {}) } };
   }
 
   /** Settings > Accounts > Cloud Environments as the app's model serves it. */
@@ -1862,6 +2173,9 @@ export class MockSettingsProvider {
         return {};
     }
   }
+
+  /** Settings > Cloud > Cloud Environments: the account's environments as the platform answers them. */
+  cloudEnvironments = new MockCloudEnvironments();
 
   /** What the app's devices model does to the state (enough for the page and the gallery). A
    * relay's secret is never part of the state: only `hasSecret` says this Mac holds one. */
@@ -2566,8 +2880,6 @@ export class MockSettingsProvider {
       ],
       activity: [{ time: "2026-10-22T07:12:00Z", what: "Added", subject: "mini-7" }],
     },
-    // A DEV build: the home.voiceInput tunable exists, on as Leo set it.
-    voice_input: { on: true },
     context_menus: mockContextMenus(),
     browser_profiles: [
       { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },
@@ -2579,8 +2891,8 @@ export class MockSettingsProvider {
       { name: "orange", swatch: "#B07A45", fill: "#E0C3A3" },
     ],
     theme: {
-      levels: ["room", "workspace", "terminal"],
-      current: { room: null, workspace: "Dracula", terminal: null },
+      levels: ["room", "workspace"],
+      current: { room: null, workspace: "Dracula" },
       config: { ...mockThemeColors.find((theme) => theme.name === "Apple System Colors")!, name: "" },
     },
     terminal: { ghostty_config: "~/.config/ghostty/config", shell_integration: "zsh" },
@@ -2684,6 +2996,10 @@ export class MockSettingsProvider {
 
   /** The Accounts part with the Teams part while signed in, unless a test set `teamList` itself. */
   private accountsState(): AccountsState {
+    return withGitHubIdentities(this.accountsStateWithTeams());
+  }
+
+  private accountsStateWithTeams(): AccountsState {
     if (this.accounts.teamList !== undefined || !this.accounts.teams) return this.accounts;
     return { ...this.accounts, teamList: this.teams.state() };
   }
@@ -2738,10 +3054,17 @@ export class MockSettingsProvider {
       }
     } else if (run.action.startsWith("agentKey") && this.accounts.agentKeys) {
       this.accounts = { ...this.accounts, agentKeys: runMockAgentKeys(this.accounts.agentKeys, run) };
-    } else if (run.action === "cmux.signOut" || run.action === "cmux.cancelSignIn") {
+    } else if (run.action === "cmux.signOut") {
       this.accounts = { ...this.accounts, cmux: mockCmuxAccount.signedOut };
+    } else if (run.action === "cmux.cancelSignIn") {
+      // Cancel keeps the account as it was: still signed in after a cancelled Switch Account.
+      const switching = Boolean(this.accounts.cmux.name || this.accounts.cmux.detail);
+      this.accounts = { ...this.accounts, cmux: switching ? mockCmuxAccount.signedIn : mockCmuxAccount.signedOut };
     } else if (run.action === "cmux.signIn") {
       this.accounts = { ...this.accounts, cmux: mockCmuxAccount.signingIn };
+    } else if (run.action === "cmux.switchAccount") {
+      // As the app serves it: the old account stays signed in (name, email, picture) while the browser waits.
+      this.accounts = { ...this.accounts, cmux: mockCmuxSwitching(this.accounts.cmux) };
     }
     for (const ctx of this.accountsChanged) ctx.emit(this.accountsState());
     return error ? { error } : {};
@@ -2886,7 +3209,13 @@ export class MockSettingsProvider {
   }
 
   private list(section: string | undefined): ListRow[] {
-    return schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key));
+    // The app's host lists every setting it knows, page-hidden ones too (SettingsController+PageRows.swift), so a
+    // page-hidden key the file sets reaches the page.
+    const hidden = [...this.values.keys()].filter((key) => hostRowsByKey.has(key) && !rowsByKey.has(key));
+    return [
+      ...schema.rows.filter((row) => !section || row.section === section).map((row) => this.row(row.key)),
+      ...hidden.filter((key) => !section || hostRowsByKey.get(key)!.section === section).map((key) => this.row(key)),
+    ];
   }
 
   private snapshot(): SnapshotResult {
@@ -2909,7 +3238,7 @@ export class MockSettingsProvider {
   }
 
   private row(key: string): ListRow {
-    const row = rowsByKey.get(key)!;
+    const row = hostRowsByKey.get(key)!;
     const managed = this.managed.get(key);
     return {
       key,
@@ -3483,4 +3812,18 @@ export function mockArchived(): ArchivedState {
  * of the change it recorded, which `cmux.settings.restore` takes. Plain writes carry none. */
 function recorded(result: MutationResult): HistoryMutationResult {
   return { ...result, history_revision: result.revision };
+}
+
+/** The host's `browser_webkit_sites` for a browser.siteEngines value: its WebKit sites, the row's
+ * defaults (unset: all of them) labeled built-in, built-in first (BrowserSiteEngines.webKitSites). */
+export function mockWebKitSites(value: unknown): WebKitRuleSite[] {
+  const defaults = (rowsByKey.get("browser.siteEngines")?.default ?? {}) as Record<string, string>;
+  const rules = (value && typeof value === "object" && !Array.isArray(value) ? value : defaults) as Record<
+    string,
+    string
+  >;
+  return Object.keys(rules)
+    .filter((site) => rules[site] === "webkit")
+    .map((site) => ({ site, built_in: defaults[site] === "webkit" }))
+    .sort((a, b) => Number(b.built_in) - Number(a.built_in) || (a.site < b.site ? -1 : a.site > b.site ? 1 : 0));
 }

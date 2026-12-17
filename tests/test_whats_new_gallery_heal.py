@@ -4,6 +4,13 @@ failed to parse from the base's fix-forward (whats-new-gallery.py heal). 2026-11
 b2f1339a had VirtualTranscript.tsx declaring layoutGeometry twice (#51044, fixed by #61071 106 commits later), so
 setup-card-classic-import shipped with no before."""
 import json, os, subprocess, sys, tempfile, unittest
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "scripts", "cmux-next", "media", "whats-new-gallery.py")
@@ -55,6 +62,30 @@ class HealTests(unittest.TestCase):
                 out = subprocess.run([sys.executable, SCRIPT, "heal", "--at", repo, "--parent", parent, "--head", head,
                                       "--log", clean], capture_output=True, text=True)
                 self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+
+    def test_plan_distinguishes_new_highlights_from_the_shallow_boundary(self):
+        from pathlib import Path
+        spec = _git_fixture_importlib.spec_from_file_location("whats_new_gallery", SCRIPT)
+        gallery = _git_fixture_importlib.module_from_spec(spec)
+        spec.loader.exec_module(gallery)
+        with tempfile.TemporaryDirectory() as repo:
+            git(repo, "init", "-q")
+            gallery.ROOT = Path(repo)
+            note = "category: improved\ngallery: pane.row/selected\n\nA highlight.\n"
+            folder = gallery.notes.HIGHLIGHTS
+            commit(repo, {f"{folder}/old.md": note}, "existing highlight")
+            boundary = commit(repo, {"README": "unrelated"}, "shallow boundary")
+            head = commit(repo, {f"{folder}/fresh.md": note}, "new highlight")
+            (gallery.ROOT / ".git/shallow").write_text(boundary + "\n")
+            self.assertEqual(git(repo, "rev-parse", "--is-shallow-repository"), "true")
+            try:
+                rows = gallery.plan(days=7, everything=True)
+            except subprocess.CalledProcessError as error:
+                self.fail(f"planning must not resolve a shallow boundary's parent: {error}")
+            self.assertEqual(sorted((row["id"], row["role"]) for row in rows),
+                             [("fresh", "after"), ("fresh", "before")])
+            before = next(row for row in rows if row["role"] == "before")
+            self.assertEqual((before["commit"], before["parent"]), (head, boundary))
 
     def test_the_parent_loop_heals_its_build_at_most_twice(self):
         text = open(WORKFLOW).read()

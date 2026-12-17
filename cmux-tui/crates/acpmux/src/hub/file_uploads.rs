@@ -47,16 +47,8 @@ pub const LEGACY_MAX_BYTES: usize = 10 << 20;
 /// The largest decoded chunk. Its base64 form stays below one MiB on the wire.
 pub const CHUNK_BYTES: usize = 512 << 10;
 
-fn root() -> PathBuf {
-    crate::config::home().join("uploads")
-}
-
-/// The folder of session `id`'s uploads; none for an id that is not a plain name.
-pub(crate) fn session_dir(id: &str) -> Option<PathBuf> {
-    let plain =
-        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    plain.then(|| root().join(id))
-}
+pub(crate) use crate::hub_parts::upload_session_dir as session_dir;
+use crate::hub_parts::uploads_root as root;
 
 /// Whether `file`, opened at `path` below the resolved folder `dir` and with more than one name,
 /// is one of that chat's uploads whose other names are the store's (`store`): `dir` is a chat's
@@ -1191,6 +1183,6 @@ pub fn peer_unsupported(peer: &crate::peer::Peer) -> RpcError {
     .with_data(json!({"reason": "filePut.unsupported"}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "file_uploads_tests.rs"]
 mod tests;

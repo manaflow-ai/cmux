@@ -196,6 +196,61 @@ export type ResumeDeps = {
 /** Why a cell or arm took fewer samples than asked. */
 export type ResumeStop = { pause_s: number; arm?: AnyArm; after: number; reason: string };
 
+/**
+ * A matrix machine the provider never gave: its create answered `cloud.provider.unavailable` (the VM API's 503,
+ * createPastDeadline or createSendUncertain) or the platform settled it `cloud.machine.create_overdue` after such
+ * refusals. Staging runs 46299098184 (both attempts) and 46410851052 lost every machine of the held shard this way, so
+ * the `platform (held)` row was empty and read like a product failure. Such a create is asked again (createWithProviderRetry).
+ */
+export const PROVIDER_LOST = /cloud\.provider\.unavailable|cloud\.machine\.create_overdue/;
+/** The waits between a lost create and the next ask: 30 s, 1, 2 and 4 min (about 7.5 min in all). */
+export const CREATE_RETRY_BACKOFF_MS = [30_000, 60_000, 120_000, 240_000];
+/** One lost create: which ask (from 1), the machine it made (if any), the provider's answer, and the wait before the next. */
+export type CreateRetry = { attempt: number; machine: string | null; error: string; waited_ms: number };
+/** The provider never gave a machine in the time the matrix had: `retries` names every lost ask. */
+export class CreateLost extends Error {
+  constructor(message: string, readonly retries: CreateRetry[]) { super(message); }
+}
+
+/**
+ * Asks `attempt(n)` (n from 0; it makes a machine and waits for it to run) again after each provider loss
+ * (PROVIDER_LOST), waiting CREATE_RETRY_BACKOFF_MS between asks, and never starts an ask whose wait ends past
+ * `latestStartAt` (the shard's --resume-deadline less the time one sample needs). Any other error is the product's
+ * and is thrown at once. `machineOf` names the machine a lost ask made, for the record.
+ */
+export async function createWithProviderRetry<T>(
+  attempt: (n: number) => Promise<T>,
+  opts: { backoffMs?: number[]; latestStartAt?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (l: string) => void; machineOf?: (e: unknown) => string | null } = {},
+): Promise<{ value: T; retries: CreateRetry[] }> {
+  const backoff = opts.backoffMs ?? CREATE_RETRY_BACKOFF_MS;
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const retries: CreateRetry[] = [];
+  for (let n = 0; ; n++) {
+    try {
+      return { value: await attempt(n), retries };
+    } catch (e) {
+      const error = String((e as Error)?.message ?? e).slice(0, 400);
+      if (!PROVIDER_LOST.test(error)) throw e;
+      const wait = backoff[n];
+      const late = wait === undefined || (opts.latestStartAt !== undefined && now() + wait > opts.latestStartAt);
+      retries.push({ attempt: n + 1, machine: opts.machineOf?.(e) ?? null, error, waited_ms: late ? 0 : wait });
+      if (late) throw new CreateLost(`create lost to the provider after ${n + 1} ask(s): ${error}`, retries);
+      opts.log?.(`resume matrix: create ${n + 1} lost to the provider (${error.slice(0, 160)}); asking again in ${Math.round(wait / 1000)} s`);
+      await sleep(wait);
+    }
+  }
+}
+
+/** Per resume-matrix.json: machines asked, the ones the provider never gave, and the lost asks that were retried. */
+export function createLosses(runs: { create_retries?: CreateRetry[]; create_lost?: boolean }[]): { machines: number; lost: number; retried: number } {
+  return {
+    machines: runs.length,
+    lost: runs.filter((r) => r.create_lost).length,
+    retried: runs.reduce((a, r) => a + (r.create_retries?.length ?? 0), 0),
+  };
+}
+
 /** Default K for ResumeDeps.failStreak. */
 export const FAIL_STREAK = 3;
 
@@ -773,7 +828,7 @@ export function largestPhase(samples: ResumeSample[]): string {
  * The table: one row per pause length and arm, p50 / p95 seconds per point, n, and the gap the stop condition judges:
  * the arm's first-byte p95 less the direct arm's answered p95 (our whole path over the provider's own resume).
  */
-export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { machine?: string })[] = [], providers: string[] = []): string {
+export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { machine?: string })[] = [], providers: string[] = [], creates?: { machines: number; lost: number; retried: number }): string {
   const cells = resumeCells(samples);
   const get = (pause_s: number, arm: AnyArm, point: ResumePoint) => cells.find((c) => c.pause_s === pause_s && c.arm === arm && c.point === point);
   const lines = [
@@ -812,7 +867,9 @@ export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { m
   for (const x of samples) if (x.turn) turns.set(`${x.pause_s} s ${x.arm}: ${x.turn.slice(0, 200)}`, (turns.get(`${x.pause_s} s ${x.arm}: ${x.turn.slice(0, 200)}`) ?? 0) + 1);
   const turnLines = [...turns].map(([t, c]) => `- ${t} (${c}x)`);
   const fill = [...new Set(samples.map((x) => x.fill_mib).filter((x): x is number => typeof x === "number"))];
-  const head = `${providers.length ? `Provider: ${[...new Set(providers)].join(", ")}. ` : ""}${fill.length ? `Resident through each pause: ${fill.join(", ")} MiB (--resume-fill). ` : ""}`;
+  // A row the provider emptied reads as that, not as the product failing (createWithProviderRetry).
+  const lostLine = creates && (creates.lost || creates.retried) ? `Creates lost to the provider: ${creates.lost} of ${creates.machines} machines never ran (${creates.retried} lost ask(s) in all, each asked again after a wait). ` : "";
+  const head = `${providers.length ? `Provider: ${[...new Set(providers)].join(", ")}. ` : ""}${fill.length ? `Resident through each pause: ${fill.join(", ")} MiB (--resume-fill). ` : ""}${lostLine}`;
   return `${head ? `${head}\n\n` : ""}${lines.join("\n")}${extra}${turnLines.length ? `\n\nTurns that did not complete:\n\n${turnLines.join("\n")}` : ""}\n\nArms marked (extra) are not the app's path: reattach redials and reattaches the chat before it sends, resume calls POST /v1/machines/{id}/resume for its Server-Timing. product-suspect: a failure the harness does not cause (agent_session.not_attached, a lost Claude login), counted apart until it is judged. largest server phase: the resume answer's largest Server-Timing phase other than total, the most common one, with its p50 and how many answers sent a split; none sent: the answers had no Server-Timing header.\n\nrestored: samples whose agent processes were the same before the pause and after the wake and whose turn completed, of those read. Causes: infra (the model gateway refused the turn, not counted in a fail streak), pause (did not land or hold), unavailable, wake (the resume call), attach (the client's new dial did not attach the chat), reply, turn, read.\n\nSeconds from the wake's event. answered: the resume call's answer (send: none). running: the guest's first tick after the pause. registered: the relay registration line. first byte: the agent reply's first record on the client. page-in: with --resume-fill, the guest's walk over its held memory after the reply (cold pages load on first touch; about 0.85 s per GiB in hq#17877). n counts samples; a point's p50/p95 uses the samples that reached it.\n`;
 }
 
@@ -825,7 +882,7 @@ if (import.meta.main && process.argv[2] === "aggregate") {
   // A held client (no park on the pausing frame) is its own row: `platform (held)`, `platform (held+gate)`.
   const samples: ResumeSample[] = runs.flatMap((j) => (Array.isArray(j) ? j : j.samples ?? [])).map(clientArm);
   const stops: ResumeStop[] = runs.flatMap((j) => (Array.isArray(j) ? [] : (j.stops ?? []).map((x: ResumeStop) => ({ ...x, machine: j.machine }))));
-  const table = resumeMarkdown(samples, stops, runs.flatMap((j) => (typeof j?.provider === "string" ? [j.provider] : [])));
+  const table = resumeMarkdown(samples, stops, runs.flatMap((j) => (typeof j?.provider === "string" ? [j.provider] : [])), createLosses(runs.filter((j) => !Array.isArray(j))));
   if (md) writeFileSync(md, table);
   console.log(table);
 }

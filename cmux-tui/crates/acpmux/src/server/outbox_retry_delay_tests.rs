@@ -32,8 +32,8 @@ pub(super) fn delivery(created_at: u64, projection: bool) -> Delivery {
 }
 
 /// A message to a machine that stays down keeps being tried after the schedule runs out,
-/// for a day, each wait twice the one before; a projection intent keeps the bounded
-/// schedule.
+/// for a day, each wait twice the one before up to [`RETRY_TAIL_CAP_SECS`]; a projection
+/// intent keeps the bounded schedule.
 #[test]
 fn a_message_keeps_trying_for_a_day_after_the_schedule_runs_out() {
     let d = delivery(1_000, false);
@@ -43,7 +43,12 @@ fn a_message_keeps_trying_for_a_day_after_the_schedule_runs_out() {
     }
     let last = RETRY_DELAYS_SECS.last().copied().unwrap();
     assert_eq!(retry_delay(&mut delays, &mut tail, &d, 2_000), Some(2 * last), "doubled");
-    assert_eq!(retry_delay(&mut delays, &mut tail, &d, 1_000 + RETRY_FOR_MS - 1), Some(4 * last));
+    assert_eq!(RETRY_TAIL_CAP_SECS, 2 * last, "the cap is the first doubled wait");
+    assert_eq!(
+        retry_delay(&mut delays, &mut tail, &d, 1_000 + RETRY_FOR_MS - 1),
+        Some(RETRY_TAIL_CAP_SECS),
+        "capped, not doubled again"
+    );
     assert_eq!(
         retry_delay(&mut delays, &mut tail, &d, 1_000 + RETRY_FOR_MS),
         None,
@@ -58,11 +63,11 @@ fn a_message_keeps_trying_for_a_day_after_the_schedule_runs_out() {
 }
 
 /// A message whose target never answers, tried for its whole day on the schedule (each wait
-/// slept in full, `retry_sleep` cutting the last at the day's end), costs about log2 of its
-/// day in attempts: 9 on the schedule and 7 doubled after it, not one every 15 minutes
-/// (about 100) as before.
+/// slept in full, `retry_sleep` cutting the last at the day's end), costs about one attempt per
+/// [`RETRY_TAIL_CAP_SECS`] of its day: 10 on the schedule and about 47 capped after it, not one
+/// every 15 minutes (about 100) as before the doubling tail.
 #[test]
-fn a_never_answered_message_costs_a_logarithmic_number_of_attempts_in_its_day() {
+fn a_never_answered_message_costs_one_attempt_per_capped_wait_in_its_day() {
     let d = delivery(0, false);
     let (mut delays, mut tail, mut now, mut attempts) = (RETRY_DELAYS_SECS.iter(), 0, 0, 0);
     while !expired(&d, now) {
@@ -70,8 +75,42 @@ fn a_never_answered_message_costs_a_logarithmic_number_of_attempts_in_its_day() 
         let Some(secs) = retry_delay(&mut delays, &mut tail, &d, now) else { break };
         now += retry_sleep(&d, secs, now).as_millis() as u64;
     }
-    assert!(attempts <= 17, "{attempts} attempts in a day");
+    let capped = (RETRY_FOR_MS / 1000 / RETRY_TAIL_CAP_SECS) as usize;
+    assert!(attempts <= RETRY_DELAYS_SECS.len() + 1 + capped, "{attempts} attempts in a day");
     assert!(attempts >= RETRY_DELAYS_SECS.len(), "the schedule still runs: {attempts}");
+}
+
+/// When the first attempt after `outage_end_ms` lands for a message handed over at
+/// `created_at`, every attempt before it failing (the hub answering 503 mesh.unavailable, the
+/// link down) and no gate or peer wake ending a wait: the outbox's own schedule alone.
+fn first_attempt_after(created_at: u64, outage_end_ms: u64) -> u64 {
+    let d = delivery(created_at, false);
+    let (mut delays, mut tail, mut now) = (RETRY_DELAYS_SECS.iter(), 0, created_at);
+    while now < outage_end_ms {
+        let Some(secs) = retry_delay(&mut delays, &mut tail, &d, now) else { return u64::MAX };
+        now += retry_sleep(&d, secs, now).as_millis() as u64;
+    }
+    now
+}
+
+/// The replayed fleet-host outage (2026-11-28 20:56Z to 2026-11-29 02:12Z, notices held 27 to
+/// 329 minutes): messages handed over each minute of a five and a half hour outage are all tried
+/// again within [`RETRY_TAIL_CAP_SECS`] of its end. Before the cap the doubling tail (1, 2, 4 h)
+/// left some of them up to 240 minutes past the end of that outage (480 past a ten hour one),
+/// as that host showed with its 329 minute wait.
+#[test]
+fn a_message_queued_in_an_outage_is_tried_within_the_cap_of_its_end() {
+    let minute = 60_000;
+    for outage_min in [60, 330, 600, 1_200] {
+        let end = outage_min * minute;
+        let worst =
+            (0..outage_min).map(|at| first_attempt_after(at * minute, end) - end).max().unwrap();
+        assert!(
+            worst <= RETRY_TAIL_CAP_SECS * 1000,
+            "{outage_min} min outage: tried {} min after its end",
+            worst / minute
+        );
+    }
 }
 
 /// A message's wait stops at the end of its day; a projection intent's wait is never cut,

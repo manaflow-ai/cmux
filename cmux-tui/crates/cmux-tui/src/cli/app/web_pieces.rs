@@ -282,7 +282,8 @@ pub(super) fn apply(
     if let (Some(last), Some(input)) = (&state.last, input.as_object_mut()) {
         input.insert("last".to_owned(), last.clone());
     }
-    let mut reply = cmux_web_pieces::evaluate_with(&input, keys);
+    let ratchet = dir.join("pq-ratchet.json");
+    let mut reply = cmux_web_pieces::evaluate_with_ratchet(&input, keys, Some(&ratchet));
     report_only(&command.channel, &mut reply);
     let taken = reply.get("taken").and_then(Value::as_bool).unwrap_or(false);
     if taken {

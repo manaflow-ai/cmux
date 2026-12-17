@@ -11,9 +11,15 @@
 //! Off the append path. The store calls a hook from the append that took a log segment past a
 //! multiple of 4 MiB (two divisions on every append, the hook once per 4 MiB): it only puts the
 //! chat's id in [`Hub::pack_grown`] and wakes the worker ([`Hub::pack_as_it_grows_worker`]). The
-//! worker takes the set and, on a thread of its own at the lowest CPU priority (its zstd workers
-//! inherit it), packs one chat after another. No append waits for it, and no lock an append
-//! takes is held while it encodes: it holds only the chat's [`PackTurn`], which only packs take.
+//! worker takes the set and, on a thread of its own at the lowest CPU priority, packs one chat
+//! after another, every chunk encoded on that thread ([`pack::with_encode_workers`]). No append
+//! waits for it, and no lock an append takes is held while it encodes: it holds only the chat's
+//! [`PackTurn`], which only packs take.
+//!
+//! One thread, not one a core: a thread a pack spawns starts at the process's priority, not the
+//! lowered one, so the seals' zstd level-19 workers ran a core each at normal priority, and an
+//! idle NIGHTLY daemon sat at 100-180% CPU sealing chats that agents were writing to
+//! (cmux#85724). A move's export, which a person waits for, still encodes on every core.
 //!
 //! What a seal packs is the lines an export packs ([`Hub::write_lines`]): records through the
 //! chat's last stored seq, after [`Hub::display_logged`]. The first seal of a chat in a daemon's
@@ -31,6 +37,11 @@
 //! cold archive (`store/cold.rs`) or cold segments; the pack is a second copy, about a twelfth
 //! of the log's size, in the chat's folder, and goes with it.
 //!
+//! Each seal also encodes the open tail, and the next names new chunks in its place, so after a
+//! seal the store removes every chunk no manifest names that is older than [`sweep_grace`]
+//! ([`pack::Store::sweep_unnamed`]). Before that, a chat's pack kept every tail it ever sealed,
+//! and a long chat's `history-pack` held about twice what its manifest named.
+//!
 //! `ACPMUX_PACK_AS_IT_GROWS=0` turns it off (nothing is installed; a pack is then made only at
 //! a move, as before).
 //!
@@ -46,6 +57,13 @@ fn enabled() -> bool {
         std::env::var("ACPMUX_PACK_AS_IT_GROWS").ok().as_deref().map(str::trim),
         Some("0" | "false" | "off")
     )
+}
+
+/// How old a chunk no manifest names must be before a seal removes it: a move's export or a
+/// peer that read the manifest before this seal may still ask for a tail it named. Zero under
+/// test, so a test sees the store right after a seal.
+fn sweep_grace() -> std::time::Duration {
+    if test_sizes() { std::time::Duration::ZERO } else { std::time::Duration::from_secs(3600) }
 }
 
 /// What one seal of a chat did.
@@ -91,7 +109,7 @@ impl Hub {
                 let spawned =
                     std::thread::Builder::new().name("acpmux-pack-grow".into()).spawn(move || {
                         lower_this_thread();
-                        hub.pack_round(ids);
+                        pack::with_encode_workers(1, || hub.pack_round(ids));
                         let _ = done.send(());
                     });
                 match spawned {
@@ -185,6 +203,17 @@ impl Hub {
         }
         let sealed = sealed?;
         self.trust_pack(id, &store, stamp, &sealed.manifest);
+        // The tails earlier seals encoded and this manifest no longer names (module docs).
+        match store.sweep_unnamed(std::time::SystemTime::now() - sweep_grace()) {
+            Ok(swept) if swept.chunks > 0 => tracing::debug!(
+                session = %id,
+                "chat pack: {} unnamed chunks removed ({} bytes)",
+                swept.chunks,
+                swept.bytes
+            ),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(session = %id, "chat pack not swept: {error}"),
+        }
         Ok(Some(sealed))
     }
 
@@ -223,7 +252,7 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_as_it_grows_tests.rs"]
 mod tests;
 

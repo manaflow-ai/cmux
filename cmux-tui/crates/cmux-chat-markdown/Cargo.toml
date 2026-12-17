@@ -10,6 +10,10 @@ description = "The chat transcript's markdown parser (CommonMark blocks and inli
 [lints]
 workspace = true
 
+[features]
+# The pre-#84256 parser as a differential oracle (`reference`), for the fuzz crate.
+reference = []
+
 [dependencies]
 unicode-general-category = "1.1"
 unicode-normalization = { workspace = true }
@@ -18,3 +22,8 @@ unicode-segmentation = { workspace = true }
 [dev-dependencies]
 # The parity corpus (tests/parity/corpus.json).
 serde_json = { workspace = true }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "parse"
+harness = false

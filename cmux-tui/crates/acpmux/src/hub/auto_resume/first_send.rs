@@ -77,7 +77,7 @@ impl Hub {
         let by = RetryBy {
             control: cut.control,
             trust_gate: cut.trust_gate,
-            full_access_device: None,
+            full_access_device: cut.device.map(str::to_owned),
             from: cut.from.map(str::to_owned),
             person: false,
         };
@@ -125,6 +125,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "first_send_tests.rs"]
 mod tests;

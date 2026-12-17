@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 PROBE = HERE / "look-page-probe.js"
@@ -41,6 +42,8 @@ PROBE_NAME = "__look_probe.js"
 PANE = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
 ROUTE = re.compile(r"^/agent-pane/__look_probe/(console|dom)$")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32,}")
+# The most page file requests a look keeps (a settings page asks for about 60 files on a load).
+MAX_ASKED = 20000
 CHUNK_TEXT = re.compile(r"[A-Za-z0-9_-]+")
 # Parts of one message at most (6000 characters each), and messages held open at once: a page that never sends a
 # message's last part holds no more than this.
@@ -95,6 +98,10 @@ class Sink:
         self.parts: dict[str, dict] = {}
         self.taken: list[tuple[float, Path]] = []
         self.counts = {"console": 0, "dom": 0, "requests": 0, "dropped": 0}
+        # Every path the copy asked this server for, with when: web-dev.json names it as the copy's `server`, so a
+        # page the copy loads asks it first (PageSchemeHandler.reply) and takes the overlay's file on its 404. A
+        # look reads them to prove the overlay is what its after shots show (hot-verify.py swap_proof).
+        self.asked: list[tuple[float, str]] = []
         self.server = None
         self.thread = None
 
@@ -117,6 +124,8 @@ class Sink:
             def do_GET(self):
                 url = urllib.parse.urlsplit(self.path)
                 found = ROUTE.match(url.path)
+                if not found:
+                    sink.ask(url.path)
                 if found:
                     # Before the answer: the probe sends its next chunk once this one is answered, and a look
                     # reads the files once the page has been answered.
@@ -155,6 +164,16 @@ class Sink:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+
+    def ask(self, path: str) -> None:
+        with self.lock:
+            if len(self.asked) < MAX_ASKED:
+                self.asked.append((time.time(), path[:300]))
+
+    def asked_since(self, when: float) -> list[str]:
+        """The paths the copy asked for at or after WHEN (time.time()), in order."""
+        with self.lock:
+            return [path for at, path in self.asked if at >= when]
 
     def part(self, kind: str, query: str) -> None:
         """One chunk of a probe message (QUERY: id, i, n and d, a piece of the message's base64url); the whole

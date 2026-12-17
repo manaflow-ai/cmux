@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::hub::no_session::NO_SESSION_PREFIX;
-use crate::hub::outbox::{Delivery, RETRY_DELAYS_SECS, RETRY_FOR_MS, State};
+use crate::hub::outbox::{Delivery, RETRY_DELAYS_SECS, RETRY_FOR_MS, RETRY_TAIL_CAP_SECS, State};
 
 /// What an attempt that did not deliver leaves the delivery as.
 #[derive(Debug, PartialEq)]
@@ -134,6 +134,10 @@ pub(super) async fn queue(
     // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
     let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
+    // One text from a script to the whole fleet is refused before any of it leaves.
+    if !hop_in {
+        super::script_fanout::check(hub, conn, &request, &target)?;
+    }
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
     // validation before posting them.
@@ -599,17 +603,17 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     {
         return reply;
     }
-    let status = outbox_status(hub, id, params).await?;
-    match hub.outbox.get(id) {
-        Some(delivery) if delivery.settled() => {
-            Ok(relayed_status(hub, conn, &delivery, status).await)
-        }
-        _ => Ok(status),
-    }
+    let (status, settled) = outbox_status(hub, id, params).await?;
+    if settled { Ok(relayed_status(hub, conn, status).await) } else { Ok(status) }
 }
 
 /// `_acpmux/send_status` of an outbox delivery `id`, waiting up to `waitMs` for it to settle.
-async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value, RpcError> {
+/// Return the receipt and its settled flag from one observation of the book.
+async fn outbox_status(
+    hub: &Arc<Hub>,
+    id: &str,
+    params: &Value,
+) -> Result<(Value, bool), RpcError> {
     let wait = params.get("waitMs").and_then(Value::as_u64).unwrap_or(0).min(MAX_STATUS_WAIT_MS);
     // `firstAttempt`: also end once an attempt failed and the delivery waits for its retry (a
     // peer that is down), while its attempt is a hub probe (`hub_waiting`), or while no attempt
@@ -621,16 +625,25 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     loop {
         let changed = hub.outbox.changed.notified();
-        let delivery = hub.outbox.get(id).ok_or_else(|| {
-            RpcError::invalid_params(format!("no delivery {id}"))
-                .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
-        })?;
-        let retrying = first
-            && (delivery.state == State::Queued
-                && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
-                || hub_waiting(&delivery));
-        if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
-            return Ok(delivery.status());
+        // Unrelated outbox changes may wake this waiter. Inspect the record by reference and
+        // build the compact receipt only when we have an answer, never copy a full delivery.
+        let reply = hub
+            .outbox
+            .with_delivery(id, |delivery| {
+                let settled = delivery.settled();
+                let retrying = first
+                    && (delivery.state == State::Queued
+                        && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
+                        || hub_waiting(delivery));
+                (settled || retrying || tokio::time::Instant::now() >= deadline)
+                    .then(|| (delivery.status(), settled))
+            })
+            .ok_or_else(|| {
+                RpcError::invalid_params(format!("no delivery {id}"))
+                    .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
+            })?;
+        if let Some(reply) = reply {
+            return Ok(reply);
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
@@ -646,34 +659,28 @@ fn hub_waiting(delivery: &Delivery) -> bool {
     !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
 
-/// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`
-/// when the hub does not answer.
-async fn relayed_status(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    delivery: &Delivery,
-    own: Value,
-) -> Value {
-    let relayed = delivery.accepted.as_ref().and_then(|a| a.get("relayDeliveryId"));
+/// The local receipt, or, once the mesh relay took it, the hub's message's receipt.
+/// Use the same local snapshot for the relay metadata and fallback.
+async fn relayed_status(hub: &Arc<Hub>, conn: &Arc<Conn>, own: Value) -> Value {
+    let relayed = own.pointer("/accepted/relayDeliveryId");
     let (Some(relay), Some(mesh)) = (relayed.and_then(Value::as_str), hub.mesh.get()) else {
         return own;
     };
     match super::mesh_send::status(hub, conn, &mesh, relay).await {
         Ok(mut status) => {
             // What `acpmux send` reads of an acceptance: whether it steered, and the session.
-            if let (Some(accepted), Some(kept)) = (
-                status.get_mut("accepted").and_then(Value::as_object_mut),
-                delivery.accepted.as_ref(),
-            ) {
+            if let (Some(accepted), Some(kept)) =
+                (status.get_mut("accepted").and_then(Value::as_object_mut), own.get("accepted"))
+            {
                 for key in ["steer", "sessionId"] {
                     if let Some(v) = kept.get(key).filter(|v| !v.is_null()) {
                         accepted.insert(key.into(), v.clone());
                     }
                 }
             }
-            status.set("deliveryId", json!(delivery.id));
+            status.set("deliveryId", own.get("deliveryId").cloned().unwrap_or(Value::Null));
             status.set("relayDeliveryId", json!(relay));
-            status.set("target", json!(delivery.target));
+            status.set("target", own.get("target").cloned().unwrap_or(Value::Null));
             status
         }
         Err(_) => own,
@@ -1373,10 +1380,11 @@ fn expired(delivery: &Delivery, now: u64) -> bool {
 }
 
 /// The wait before the next attempt of `delivery`: the next of [`RETRY_DELAYS_SECS`], then
-/// twice the wait before (`tail`, the last one used) until [`RETRY_FOR_MS`] after the message was
-/// handed over: a message whose target never answers costs about log2 of its day in attempts,
-/// not one every 15 minutes (`retry_sleep` cuts the last wait at the end of its day). A
-/// projection intent keeps the bounded schedule alone. None: it fails.
+/// twice the wait before (`tail`, the last one used), never more than [`RETRY_TAIL_CAP_SECS`],
+/// until [`RETRY_FOR_MS`] after the message was handed over: a message whose target never
+/// answers costs about one attempt per half hour of its day, and one queued in an outage is
+/// tried again within half an hour of its end (`retry_sleep` cuts the last wait at the end of
+/// its day). A projection intent keeps the bounded schedule alone. None: it fails.
 fn retry_delay(
     delays: &mut std::slice::Iter<'_, u64>,
     tail: &mut u64,
@@ -1392,7 +1400,7 @@ fn retry_delay(
         return None;
     }
     let last = RETRY_DELAYS_SECS.last().copied().unwrap_or(1);
-    *tail = (*tail).max(last).saturating_mul(2);
+    *tail = (*tail).max(last).saturating_mul(2).min(RETRY_TAIL_CAP_SECS.max(last));
     Some(*tail)
 }
 
@@ -1856,41 +1864,41 @@ fn handed_away(d: &Delivery) -> bool {
     d.state == State::Delivered && d.accepted.as_ref().is_some_and(|a| a.get("handedTo").is_some())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_book_follow_tests.rs"]
 mod book_follow_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_no_session_next_tests.rs"]
 mod no_session_next_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_retry_delay_tests.rs"]
 mod retry_delay_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_redeliver_tests.rs"]
 mod redeliver_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_forward_projection_tests.rs"]
 mod forward_projection_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_relay_tests.rs"]
 mod relay_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_hub_queue_tests.rs"]
 mod hub_queue_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_direct_tests.rs"]
 mod direct_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "lost_message_tests.rs"]
 mod lost_message_tests;

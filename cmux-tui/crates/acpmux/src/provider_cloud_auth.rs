@@ -90,7 +90,7 @@ impl Provider {
     }
 
     /// The agent has its own sign-in in `store` ([`Provider::store`]).
-    fn signed_in(self, inputs: &Inputs<'_>, store: &std::path::Path) -> bool {
+    fn signed_in(self, _inputs: &Inputs<'_>, store: &std::path::Path) -> bool {
         match self {
             Provider::Gemini => {
                 crate::agent_login::signed_in_at(crate::agent_login::Agent::Gemini, store)
@@ -101,7 +101,7 @@ impl Provider {
             // The ACP server's token, or the `agy` CLI's (`harness_health/agent_files.rs`).
             Provider::Antigravity => [
                 store.join("antigravity-acp/acp_token.json"),
-                inputs.home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+                store.join("antigravity-cli/antigravity-oauth-token"),
             ]
             .iter()
             .any(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() > 0)),
@@ -515,6 +515,6 @@ pub fn launches_itself(provider: Provider, argv: &[String]) -> bool {
         .is_some_and(|name| name == provider.program())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "provider_cloud_auth_tests.rs"]
 mod tests;

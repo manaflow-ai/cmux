@@ -48,6 +48,12 @@ mod bench;
 mod bench_rx;
 #[cfg(target_os = "linux")]
 mod browser;
+// `__browser-capture`: web pages' screen capture in cmux, under the Screen Sharing helper's grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub mod browser_capture;
+// Location for web pages in cmux, in the same worker, under the helper's Location Services grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+mod browser_location;
 #[cfg(target_os = "linux")]
 mod capture;
 mod capture_backend;
@@ -170,6 +176,13 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// mode to hand to the engine's macOS desktop (`src/mac/cu_host.rs`).
 #[cfg(all(target_os = "macos", feature = "computer-use"))]
 pub use mac::cu_host::computer_use_host_services;
+
+/// This Mac's windows an app pane may show, front to back, for `cmux app-pane list` (cmux-tui
+/// cli/app_pane.rs): ScreenCaptureKit's shareable windows the viewer's own picker offers.
+#[cfg(target_os = "macos")]
+pub fn app_pane_windows() -> Result<Vec<cmux_rd_proto::app_pane::OfferedWindow>, String> {
+    mac::window::app_pane_windows().map_err(|e| e.to_string())
+}
 
 /// Runs one `cmux-rd` subcommand (`args[0]`) with its options. Returns the process exit
 /// code: 0 on success, 1 when the command failed, 2 for a usage error.
@@ -316,6 +329,12 @@ pub fn run_cli(args: &[String]) -> i32 {
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
     }
+    // Web pages' screen capture for the cmux app that started this helper: its stdin and stdout are
+    // the app's control socket, so nothing else may print there.
+    #[cfg(all(target_os = "macos", feature = "browser-capture"))]
+    if cmd == browser_capture::MODE {
+        return browser_capture::run(&args[1..]);
+    }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");
         return 0;
@@ -421,57 +440,5 @@ pub fn run_cli(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn help_prints_usage_and_succeeds() {
-        for flag in ["-h", "--help", "help"] {
-            assert_eq!(run_cli(&[flag.to_string()]), 0, "{flag}");
-        }
-    }
-
-    #[test]
-    fn a_typo_is_an_unknown_command_with_usage() {
-        let msg = unknown_command("bnech");
-        assert!(msg.starts_with("unknown command bnech"), "{msg}");
-        assert!(msg.contains(USAGE), "{msg}");
-    }
-
-    #[test]
-    fn a_left_out_command_says_it_is_not_in_this_build() {
-        let msg = unknown_command("bench");
-        assert!(msg.starts_with("not in this build"), "{msg}");
-        if !cfg!(feature = "bench") {
-            assert!(msg.contains("--features bench"), "{msg}");
-        }
-        assert!(unknown_command("windows-host").starts_with("not in this build"));
-    }
-
-    #[test]
-    fn bench_usage_names_every_option() {
-        let src = include_str!("bench.rs");
-        let mut seen = 0;
-        for call in ["opts.get(\"", "opts.num_or(\"", "opts.str_or(\""] {
-            for (i, _) in src.match_indices(call) {
-                let rest = &src[i + call.len()..];
-                let key = &rest[..rest.find('"').unwrap()];
-                seen += 1;
-                assert!(
-                    BENCH_USAGE.contains(&format!("[--{key} ")) || BENCH_USAGE.contains(&format!(" --{key} ")),
-                    "bench.rs reads --{key}, but `cmux-rd bench --help` (BENCH_USAGE) does not name it"
-                );
-            }
-        }
-        assert!(seen > 20, "found only {seen} option reads in bench.rs");
-        assert!(BENCH_USAGE.contains("[--marker-scale N/D"));
-    }
-
-    #[test]
-    fn every_usage_command_is_known() {
-        let list = USAGE.trim_start_matches("usage: cmux-rd ").split(' ').next().unwrap();
-        for cmd in list.split('|') {
-            assert!(KNOWN_COMMANDS.contains(&cmd), "{cmd}");
-        }
-    }
-}
+#[path = "cli_tests.rs"]
+mod cli_tests;

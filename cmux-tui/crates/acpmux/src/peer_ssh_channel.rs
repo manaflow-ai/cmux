@@ -154,7 +154,16 @@ impl tokio::io::AsyncWrite for Watched {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
-        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+        let polled = std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
+        // The master closed the stream before its first byte and the first write saw it first
+        // (the WebSocket upgrade is written before anything is read): the same refused forward,
+        // not a bare broken pipe that leaves the listener record unread.
+        if let std::task::Poll::Ready(Err(_)) = &polled
+            && let Some(seen) = self.seen.take()
+        {
+            seen.send_replace(Some(Some(ssh_errors::FORWARD_REFUSED)));
+        }
+        polled
     }
 
     fn poll_flush(
@@ -320,6 +329,6 @@ impl Peer {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "peer_ssh_channel_tests.rs"]
 mod tests;

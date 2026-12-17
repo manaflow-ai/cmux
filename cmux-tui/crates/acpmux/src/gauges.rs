@@ -106,6 +106,8 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "hookProviders": hook_providers().status(),
+            "hookOwned": hook_owned().status(),
             "promptLegs": prompt_legs().status(),
         })
     }
@@ -172,6 +174,9 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
+    /// each one is counted here, and the log tells them once a minute.
+    pub snapshot_bound_evictions: AtomicU64,
     /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
     /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
     /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
@@ -264,6 +269,7 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
             "stages": self.stages.status(),
         })
     }
@@ -410,7 +416,7 @@ pub const LATENCY_RING: usize = 1024;
 /// a sample is one `fetch_add` and one store (no lock, no allocation) and `daemon status` reads
 /// it while samples land. A read racing a store may see that one slot's old or new value.
 ///
-/// Leo, 2026-11-19: "a couple thousand f***ing sessions across VMs talking to [the hub machine]": these
+/// Leo, 2026-11-19: "a couple thousand sessions across VMs talking to [the hub machine]": these
 /// rings say whether opening a chat and fanning a chat's change out stay flat as sessions and
 /// connections grow (`gauges.attach`, `gauges.fanout`).
 pub struct Latencies {
@@ -497,6 +503,42 @@ impl HookAnswers {
             fields.insert("misses".into(), json!(self.misses()));
         }
         status
+    }
+}
+
+/// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
+/// providers (`hook_providers.rs`): each answer's wall time, and `misses`, the calls whose
+/// provider could not be reached, answered late or answered with an error.
+pub fn hook_providers() -> &'static HookAnswers {
+    static PROVIDERS: OnceLock<HookAnswers> = OnceLock::new();
+    PROVIDERS.get_or_init(HookAnswers::default)
+}
+
+/// `gauges.hookOwned`: the Claude Code launches that left hook entries a provider owns out of
+/// their user settings (`hook_owned_settings.rs`), and how many entries.
+pub fn hook_owned() -> &'static HookOwned {
+    static OWNED: OnceLock<HookOwned> = OnceLock::new();
+    OWNED.get_or_init(HookOwned::default)
+}
+
+#[derive(Default)]
+pub struct HookOwned {
+    launches: AtomicU64,
+    entries: AtomicU64,
+}
+
+impl HookOwned {
+    /// A launch that left `entries` owned hook entries out of its user settings.
+    pub fn left_out(&self, entries: usize) {
+        self.launches.fetch_add(1, Ordering::Relaxed);
+        self.entries.fetch_add(entries as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "launches": self.launches.load(Ordering::Relaxed),
+            "entries": self.entries.load(Ordering::Relaxed),
+        })
     }
 }
 
@@ -670,7 +712,7 @@ impl FanoutClock {
 pub const CANARY_PERIOD: Duration = Duration::from_millis(10);
 
 /// The longest the canary sleeps while the runtime is quiet: an idle daemon pays 0.25 wakes a
-/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant fucking idle
+/// second for it, not the 100 a fixed 10 ms period cost (ask-66b237e9ad, "brilliant idle
 /// resource usage"). A block that starts while it sleeps this long still shows: the wake comes
 /// late by the block's length, and the next one is back at [`CANARY_PERIOD`].
 pub const CANARY_IDLE_PERIOD: Duration = Duration::from_secs(4);
@@ -715,34 +757,33 @@ pub fn canary_late(late: Duration, host_overloaded: bool) -> Duration {
     if host_overloaded { Duration::ZERO } else { late }
 }
 
-/// Whether a 1-minute load average of `load` is at or over `cores`: more runnable threads than
-/// cores, so timers wake late for everyone. An unreadable load is no overload.
-pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
-    load.is_some_and(|load| load >= cores as f64)
+/// CPU busy percent (user plus system, iowait not counted) from which this host counts as
+/// overloaded: timers wake late for everyone. The budget's own limit (`cmux-host-budget`); no
+/// tool decides on a load average (Leo, 2026-12-12: "nobody cares what \"load\" means").
+pub const OVERLOAD_CPU_PCT: f64 = 90.0;
+
+/// Whether `cpu_busy_pct` is at or over [`OVERLOAD_CPU_PCT`]. An unread CPU is no overload.
+pub fn overloaded(cpu_busy_pct: Option<f64>) -> bool {
+    cpu_busy_pct.is_some_and(|busy| busy >= OVERLOAD_CPU_PCT)
 }
 
-/// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
-#[cfg(not(unix))]
-fn host_overloaded() -> bool {
-    false
+/// How far a bound or a wait stretches at `cpu_busy_pct`: 1 up to [`OVERLOAD_CPU_PCT`], then
+/// linearly to `max` at 100. An unread CPU does not stretch it.
+pub fn cpu_stretch(cpu_busy_pct: Option<f64>, max: f64) -> f64 {
+    let Some(busy) = cpu_busy_pct.filter(|b| b.is_finite()) else { return 1.0 };
+    let past = ((busy - OVERLOAD_CPU_PCT) / (100.0 - OVERLOAD_CPU_PCT)).clamp(0.0, 1.0);
+    1.0 + past * (max - 1.0)
 }
 
-/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
-/// to the root on Linux (a file open per level), too dear for a check a timer runs.
-#[cfg(unix)]
-fn host_cores() -> usize {
-    static CORES: OnceLock<usize> = OnceLock::new();
-    *CORES
-        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+/// This host's CPU busy percent now, from the process's one meter (`cmux-host-budget`; cached for
+/// its sample interval, so a timer may ask). None before its second sample.
+pub(crate) fn host_cpu_busy_pct() -> Option<f64> {
+    crate::host_pressure::Meter::shared().last()?.cpu_busy_pct
 }
 
-/// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
-#[cfg(unix)]
-fn host_overloaded() -> bool {
-    let mut load = [0f64; 1];
-    // SAFETY: `load` holds the one sample asked for.
-    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    overloaded(got.then_some(load[0]), host_cores())
+/// This host now: its CPUs at or over [`OVERLOAD_CPU_PCT`].
+pub(crate) fn host_overloaded() -> bool {
+    overloaded(host_cpu_busy_pct())
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.
@@ -920,7 +961,9 @@ async fn canary_from(
 /// Why not a wake with no timer at all, from tokio's `on_thread_unpark` hook: that wake is put in
 /// the waking worker's own LIFO slot, which no other worker takes, so a task that blocks that
 /// worker also holds the canary and its lag is never seen; and every other wake would cost the
-/// canary one more. The 4 s look stays, off the runtime: 0.25 thread wakes a second, no worker.
+/// canary one more. The 4 s look stays, off the runtime and only while a worker is awake: with
+/// every worker parked it sleeps until the runtime's unpark hook ([`runtime_unparked`]) says one
+/// woke, so an idle daemon's watch wakes no thread at all.
 struct IdleWatch {
     state: Mutex<WatchState>,
     changed: std::sync::Condvar,
@@ -944,6 +987,7 @@ impl Drop for IdleWatchGuard {
     fn drop(&mut self) {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner).stopped = true;
         self.0.changed.notify_all();
+        wake_resting_watch();
     }
 }
 
@@ -1011,24 +1055,72 @@ impl IdleWatch {
                     u64::try_from(CANARY_IDLE_PERIOD.as_millis()).unwrap_or(u64::MAX),
                     Ordering::Relaxed,
                 );
+                // Every worker asleep: none runs a task that could block it, so there is nothing
+                // to look at until one wakes. The look every `every` woke an idle daemon 0.25
+                // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
+                // unpark, then looks `every` later as before.
+                drop(state);
+                Self::rest(metrics);
+                last_busy = busy();
+                state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
         }
     }
+
+    /// Sleeps while every worker of the runtime is parked, until one unparks (at most
+    /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
+    fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
+        if !WATCH_HOOKED.load(Ordering::Relaxed) {
+            return;
+        }
+        let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Set before the look: an unpark after it ends the sleep.
+        WATCH_RESTING.store(true, Ordering::SeqCst);
+        if workers_running(metrics) {
+            WATCH_RESTING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let _turn = WATCH_REST
+            .1
+            .wait_timeout_while(turn, WATCH_REST_BOUND, |_| WATCH_RESTING.load(Ordering::SeqCst))
+            .unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
+/// worker that unparks ends the sleep ([`runtime_unparked`]).
+static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
+static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+/// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
+const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
+
+/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
+/// a resting canary watch looks again. One atomic load per unpark otherwise.
+pub(crate) fn runtime_unparked() {
+    if !WATCH_HOOKED.load(Ordering::Relaxed) {
+        WATCH_HOOKED.store(true, Ordering::Relaxed);
+    }
+    if WATCH_RESTING.load(Ordering::SeqCst) {
+        let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+        WATCH_RESTING.store(false, Ordering::SeqCst);
+        WATCH_REST.1.notify_all();
+    }
+}
+
+/// Ends a resting watch's sleep (its canary is gone).
+fn wake_resting_watch() {
+    let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
+    WATCH_RESTING.store(false, Ordering::SeqCst);
+    WATCH_REST.1.notify_all();
 }
 
 /// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a
 /// worker, from 0 for a worker that starts awake, so an even count is a worker awake.
 fn workers_running(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
     (0..metrics.num_workers()).any(|w| metrics.worker_park_unpark_count(w).is_multiple_of(2))
-}
-
-/// `gauges` in `_acpmux/status`: [`Gauges::status`] with each connection's queue.
-pub fn daemon_status() -> Value {
-    let mut status = global().status();
-    if let Some(fields) = status.as_object_mut() {
-        fields.insert("queues".into(), crate::server::queue_gauge::status());
-    }
-    status
 }
 
 /// This process's resident bytes now and at its peak, null where unknown, and what the
@@ -1169,6 +1261,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "gauges_tests.rs"]
 mod tests;

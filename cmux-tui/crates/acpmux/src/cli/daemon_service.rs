@@ -30,7 +30,7 @@
 //! the same command goes in this user's `HKCU\...\Run` key ([`RUN_KEY`]), which also starts it at
 //! logon. `install` does not start the daemon; the join line starts it right after.
 
-use crate::cli::hosts;
+use crate::hosts;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -122,7 +122,7 @@ pub(crate) struct Report {
 }
 
 impl Report {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "manager": self.manager,
             "path": self.path.display().to_string(),
@@ -133,7 +133,7 @@ impl Report {
         })
     }
 
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let what = match self.manager {
             "launchd" => format!("the {LAUNCHD_LABEL} LaunchAgent"),
             "task" => format!("the {TASK_NAME} logon task"),
@@ -484,11 +484,11 @@ fn update_timer(m: &dyn Machine) -> Option<String> {
     if existing.is_none() || unit_plan(existing.as_deref()) == UnitFile::Foreign {
         return None;
     }
-    let script = crate::cli::host_enroll::guarded_install_script();
+    let script = crate::host_enroll::guarded_install_script();
     let Some((_, out, _)) = m.run("sh", &["-c", &script], TIMER_WAIT) else {
         return Some("installing acpmux-update.timer did not finish in time".to_owned());
     };
-    let found = crate::cli::host_enroll::parse_update_probe(&out);
+    let found = crate::host_enroll::parse_update_probe(&out);
     if found.foreign {
         return Some(
             "an acpmux-update unit or drop-in acpmux did not write is here, so it is left alone and acpmux-update.timer is not installed"
@@ -516,10 +516,10 @@ fn update_timer(m: &dyn Machine) -> Option<String> {
     if let Some(why) = hosts::take_auto_update_off(&out).1 {
         return Some(why);
     }
-    let probe = crate::cli::host_enroll::update_probe_script();
+    let probe = crate::host_enroll::update_probe_script();
     let after = m
         .run("sh", &["-c", &probe], TIMER_WAIT)
-        .map(|(_, out, _)| crate::cli::host_enroll::parse_update_probe(&out));
+        .map(|(_, out, _)| crate::host_enroll::parse_update_probe(&out));
     match after {
         Some(after) if after.off => None,
         Some(after) if after.checked && after.timer => None,
@@ -753,6 +753,34 @@ fn install_systemd(m: &dyn Machine) -> Result<Report> {
     }
 }
 
+/// `daemon restart` on Linux, before it stops anything: a daemon that runs while no
+/// `acpmux.service` exists was started some other way (a detached start, a sync tool's or an
+/// update unit's restart), so it lives in its starter's cgroup and under that unit's memory limit,
+/// and every in-place restart keeps it there. When the unit is absent (no file, and the user
+/// manager says `not-found`), this home is the default one and a daemon answers, the restart
+/// installs the unit instead: the install hands the daemon over into it, keeping its agents.
+/// A masked unit is someone's decision to keep the daemon unsupervised there, so it is left as
+/// it is, as is a unit the manager knows from anywhere else. None when the restart goes on as
+/// before; Some with the install's result when the install was the restart.
+pub(crate) fn adopt_into_unit(m: &dyn Machine, default_home: bool) -> Option<Result<Report>> {
+    if !m.linux() || !default_home || unit_path(&m.home()).symlink_metadata().is_ok() {
+        return None;
+    }
+    let (_, out, err) =
+        m.run("systemctl", &["--user", "is-enabled", SYSTEMD_SERVICE], CALL_WAIT)?;
+    if !unit_absent(&out, &err) || !m.daemon_running() {
+        return None;
+    }
+    Some(install(m))
+}
+
+/// Whether `systemctl --user is-enabled` says the unit does not exist: `not-found` on current
+/// systemd, a "No such file" error on older ones. Masked, disabled or any other answer is a unit.
+fn unit_absent(out: &str, err: &str) -> bool {
+    let word = out.trim();
+    word == "not-found" || (word.is_empty() && err.contains("No such file"))
+}
+
 pub(crate) fn uninstall(m: &dyn Machine) -> Result<Report> {
     if m.windows() {
         return uninstall_task(m);
@@ -913,13 +941,13 @@ pub(crate) fn run(action: ServiceAction, json_out: bool) -> Result<()> {
         ServiceAction::Status => status(&Here),
     };
     if json_out {
-        crate::cli::output::print_json(&report.json());
+        crate::output::print_json(&report.json());
     } else {
         println!("{}", report.line());
     }
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "daemon_service_tests.rs"]
 mod tests;

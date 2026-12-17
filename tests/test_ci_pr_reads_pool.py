@@ -40,6 +40,9 @@ POOL_FILES = ("scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/
 REVIEWED = {
     ("backend.yml", "deploy-dashboard-staging", "Dashboard inputs changed since its last deploy"):
         "push only (exits at once on any other event), and a refused read deploys",
+    ("backend.yml", "vitest-affected-shadow", "Select, then compare with the full run"):
+        "shadow mode (#73341): the job is continue-on-error and its reads of this run's own jobs and logs only "
+        "feed a comparison report, so a refused read is never a red",
     ("backend-migrations.yml", "plan", "Changed files and head migrations"):
         "pull_request_target runs main's copy (left to main, above); its merge_group trigger has started no run (0, 2026-11-29)",
     ("backend-migrations.yml", "apply-staging", "Consume the apply label"):
@@ -48,6 +51,12 @@ REVIEWED = {
         "tag pushes only (the job's if: github.ref_type == 'tag')",
     ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run in this workflow's runs"):
         "push only (the step's if); a failed runs list plans the lab and exits 0",
+    ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run"):
+        "push only (the step's if); a failed runs list plans the lab and exits 0",
+    ("cmux-next-degenerate-lab.yml", "plan", "Carry tonight's result"):
+        "runs only after a push-only lookup hit (steps.done / steps.done-api are push-only), never on a pull request",
+    ("pr-router.yml", "ios-fast-status", "Post the verdict"):
+        "the red-fast-gate name read (#69558) ends `2>/dev/null || true`: a refusal names the gate 'unnamed', never a red",
     ("classic-api-guard.yml", "classic-api", "Check the changed paths against classic's auto-deploys"):
         "reads the merge ref with git first; the files API is a fallback, and into feat-cmux-next it only warns",
     ("cloud-journey-pr.yml", "journey", "Does this pull request time a folder chat's repo seed?"):

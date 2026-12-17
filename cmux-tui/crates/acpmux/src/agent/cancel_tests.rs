@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 use serde_json::json;
 
@@ -59,7 +60,7 @@ async fn an_answer_between_the_cancel_and_the_cleanup_is_dropped_as_late() {
 async fn a_cancelled_request_within_forgets_its_entry_and_tells_the_agent() {
     let hold = std::env::temp_dir().join(format!("amx-within-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&hold).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: HarnessProfile = serde_json::from_value(json!({
         "argv": ["python3", fake],
         "env": {"FAKE_SET_MODE_HOLD": hold.display().to_string()},
@@ -98,4 +99,20 @@ async fn a_cancelled_request_within_forgets_its_entry_and_tells_the_agent() {
     assert_eq!(cancels.len(), 1, "{cancels:?}");
     agent.kill().await;
     let _ = std::fs::remove_dir_all(&hold);
+}
+
+/// A prompt's answer nobody waits for (its turn was settled `outcome_unknown`) goes to the
+/// claimer of one; other unwaited answers are still kept by id.
+#[tokio::test]
+async fn an_unwaited_prompt_answer_reaches_its_claimer() {
+    let pending = pending();
+    let (tx, rx) = oneshot::channel();
+    let mut p = pending.lock().await;
+    p.orphans.claim(tx);
+    p.orphans.push(&Value::from(1), Ok(json!({"other": true})));
+    assert_eq!(p.orphans.len(), 1, "no stopReason: kept by id");
+    p.orphans.push(&Value::from(2), Ok(json!({"stopReason": "end_turn"})));
+    assert_eq!(p.orphans.len(), 1, "the claimed answer is not kept too");
+    drop(p);
+    assert_eq!(rx.await.unwrap()["stopReason"], "end_turn");
 }

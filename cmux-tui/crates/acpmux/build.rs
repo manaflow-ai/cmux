@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod app_asset_paths;
 
 /// What every production pane holds; a build missing one embeds nothing broken.
-const REQUIRED: [&str; 8] = [
+const REQUIRED: [&str; 9] = [
     "index.html",
     "pane.js",
     "pane.css",
@@ -18,6 +18,7 @@ const REQUIRED: [&str; 8] = [
     "highlight-worker.js",
     "image-worker.js",
     "chat-snapshot.js",
+    "nt-boot.js",
     "locales/loader.js",
 ];
 
@@ -46,7 +47,16 @@ fn browser_assets() -> Result<()> {
     }
     generated.push_str("];\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("browser_app_assets.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("browser_app_assets.rs"), generated.as_bytes())
+}
+
+/// Writes `content` to `path` only when the file is missing or its bytes differ,
+/// preserving mtime so Cargo does not recompile the crate after an identical regeneration.
+fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
+    if std::fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
 }
 
 /// Every file of the pane at `root`, as (path under `/app/`, file). Each must be one the
@@ -90,14 +100,48 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
-/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): a module for each
-/// `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by name, and `dispatch`,
-/// which runs the one whose `METHOD` is the request's method.
+/// The shards of the lib's own `#[cfg(test)]` modules, by top-level module: `hub`, `server`,
+/// `cli` and `rest`. One rustc compiled all of them with the lib (about 305k test lines on 650k)
+/// and peaked past a 16 GiB runner before codegen. `ACPMUX_TEST_SHARD=hub,cli` compiles only
+/// those shards' test modules, so each `cargo test -p acpmux --lib` holds the lib and one part;
+/// unset, every shard compiles, as before. Only acpmux rebuilds when it changes.
+fn test_shards() {
+    const SHARDS: [&str; 4] = ["hub", "server", "cli", "rest"];
+    println!("cargo:rerun-if-env-changed=ACPMUX_TEST_SHARD");
+    let chosen = std::env::var("ACPMUX_TEST_SHARD").ok().filter(|value| !value.trim().is_empty());
+    for shard in SHARDS {
+        println!("cargo::rustc-check-cfg=cfg(acpmux_tests_{shard})");
+    }
+    println!("cargo::rustc-check-cfg=cfg(acpmux_test_shard)");
+    let Some(chosen) = chosen else {
+        for shard in SHARDS {
+            println!("cargo:rustc-cfg=acpmux_tests_{shard}");
+        }
+        return;
+    };
+    println!("cargo:rustc-cfg=acpmux_test_shard");
+    for name in chosen.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        assert!(
+            name == "none" || SHARDS.contains(&name),
+            "ACPMUX_TEST_SHARD names {name:?}; the shards are {SHARDS:?} (or none)"
+        );
+        if name != "none" {
+            println!("cargo:rustc-cfg=acpmux_tests_{name}");
+        }
+    }
+}
+
+/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): `dispatch`, which runs the
+/// method module (each `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by
+/// name, declared in `mod.rs`) whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
-    let folder = std::fs::canonicalize("src/server/methods")?;
-    println!("cargo:rerun-if-changed={}", folder.display());
+    let folder = Path::new("src/server/methods");
+    // Package-relative paths: this script reads only the directory listing and `mod.rs`,
+    // never individual method bodies, so editing a method file does not rerun build.rs.
+    println!("cargo:rerun-if-changed=src/server/methods");
+    println!("cargo:rerun-if-changed=src/server/methods/mod.rs");
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(&folder)? {
+    for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return Err(Error::other(format!("non-UTF-8 name in {}", folder.display())));
@@ -107,18 +151,27 @@ fn methods_dispatch() -> Result<()> {
             && stem != "mod"
             && !stem.ends_with("_tests")
         {
-            println!("cargo:rerun-if-changed={}", path.display());
             names.push((stem.to_owned(), path));
         }
     }
     names.sort();
-    let mut generated = String::new();
-    for (name, path) in &names {
-        let path = path
-            .to_str()
-            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?;
-        let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
+    // `mod.rs` declares each method module itself: a `mod` here would resolve under OUT_DIR, and
+    // an absolute `#[path]` put the checkout's path in the generated source, so the compile cache
+    // keyed acpmux per checkout and a new worktree rebuilt it whole. A method file missing there
+    // fails the build here, so adding a file still registers it.
+    let declared = std::fs::read_to_string(folder.join("mod.rs"))?;
+    let missing: Vec<_> = names
+        .iter()
+        .filter(|(name, _)| !declared.contains(&format!("pub(crate) mod {name};")))
+        .map(|(name, _)| format!("pub(crate) mod {name};"))
+        .collect();
+    if !missing.is_empty() {
+        return Err(Error::other(format!(
+            "src/server/methods/mod.rs lacks {}: add it beside the other method modules",
+            missing.join(" ")
+        )));
     }
+    let mut generated = String::new();
     generated.push_str(concat!(
         "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
         "pub(super) async fn dispatch(\n",
@@ -137,7 +190,7 @@ fn methods_dispatch() -> Result<()> {
     }
     generated.push_str("        _ => None,\n    }\n}\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("server_methods.rs"), generated.as_bytes())
 }
 
 fn main() {
@@ -145,6 +198,7 @@ fn main() {
     if let Err(error) = browser_assets() {
         panic!("embedding the production browser pane: {error}");
     }
+    test_shards();
     if let Err(error) = methods_dispatch() {
         panic!("registering the request methods in src/server/methods: {error}");
     }

@@ -24,7 +24,7 @@ pub(super) const NAME: &str = "settings_ask";
 /// What every chat with the tool is told.
 /// The tool's description carries the targets; this only says to use it.
 pub(super) const STEER: &str = "To get a GitHub connection or any setting from the person, call \
-settings_ask (a card or a link opens that one control) instead of sending them to Settings.";
+settings_ask (a card or link opens that control) instead of sending them to Settings.";
 /// The longest `why` the card draws.
 const MAX_WHY: usize = 160;
 
@@ -185,6 +185,6 @@ pub(super) fn call(args: &Value) -> Value {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_settings_ask_tests.rs"]
 mod tests;

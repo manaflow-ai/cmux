@@ -250,7 +250,7 @@ def ensure_group():
 # ---------------------------------------------------------------- verbs
 
 
-# Claude goes through subrouter2 (`sr2 claude`) unless the caller names a
+# Claude goes through the account gateway (`sr2 claude`) unless the caller names a
 # launcher: CMUX_TERMINAL_AGENTS_CLAUDE="claude" (or any argv) overrides it.
 def claude_launcher():
     override = os.environ.get("CMUX_TERMINAL_AGENTS_CLAUDE", "").split()

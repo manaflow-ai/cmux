@@ -68,6 +68,12 @@ extension UpdaterService {
     /// or when the download finishes. `willRelaunch` records keep sessions.
     public func installClicked() {
         if relaunchIntoInstalledBuild() { return }
+        // The simulated relaunch takes the click only where this build can relaunch itself; an
+        // updater with no relaunch hook (tests, a build without the helper) installs the staged update.
+        if case .ready = debugIndicatorPhase, controller?.stagedUpdate == nil, stagedBuild()?.isEmpty ?? true,
+           simulateUpdateRelaunch() {
+            return
+        }
         syncFlowPhase()
         updateClicks += 1
         log.append("restart to update clicked (\(flow.phase))")
@@ -93,6 +99,13 @@ extension UpdaterService {
     /// Sparkle installs (or the cancel below removes) the staged copy they run from as the app exits.
     @discardableResult
     public func prepareForQuit() -> UpdateQuitAction {
+        // Close the release push as soon as the quit is decided. This lifecycle boundary stays
+        // in Swift because the updater owns the AppKit quit coordinator and release-push handle.
+        // AppKit calls
+        // `applicationWillTerminate` later, after the quit steps and any bounded
+        // rollback keep, so waiting for that callback leaves the socket and its
+        // reconnect timer alive during the rest of the shutdown.
+        stopReleasePush()
         stopPrewarm(" for the quit")
         syncFlowPhase()
         if case .downloading(let transfer) = flow.phase,
@@ -173,7 +186,7 @@ extension UpdaterService {
             stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
-            acceptAvailable()
+            _ = acceptAvailable(true)
         case .quit:
             break
         }
@@ -394,7 +407,7 @@ extension UpdaterService {
         // were off downloads now instead of waiting for a click (the driver's own state decides; a
         // no-op when none waits). On the build the person picked it keeps waiting for their click (#36419),
         // unless the organization requires it.
-        if resumed && (required || !runsPickedBuild) { acceptAvailable() }
+        if resumed && (required || !runsPickedBuild) { _ = acceptAvailable(false) }
     }
 
     /// Follows the link's Low Data Mode and cost (path events, no polling). Until the first path

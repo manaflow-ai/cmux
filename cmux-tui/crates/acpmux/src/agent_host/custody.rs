@@ -235,19 +235,22 @@ impl Ring {
         }
         let mut buf = vec![0u8; max.min(64 << 10)];
         let n = read_pipe(pipe, &mut buf)?;
-        self.append(&buf[..n], at)
+        let Some(slice) = buf.get(..n) else {
+            return Err(std::io::Error::other("pipe read exceeded buffer length"));
+        };
+        self.append(slice, at)
     }
 
     fn append(&self, buf: &[u8], at: u64) -> std::io::Result<usize> {
         let n = buf.len();
         let mut done = 0;
-        while done < n {
+        while let Some(rem) = buf.get(done..n).filter(|s| !s.is_empty()) {
             // SAFETY: the filled part of `buf`.
             let w = unsafe {
                 libc::pwrite(
                     self.fd.as_raw_fd(),
-                    buf[done..n].as_ptr().cast(),
-                    n - done,
+                    rem.as_ptr().cast(),
+                    rem.len(),
                     (at + done as u64) as libc::off_t,
                 )
             };
@@ -451,8 +454,8 @@ fn write_sync_frame<T: Serialize>(
     // The connection's description is nonblocking (tokio owns it): a full socket is retried.
     let mut done = 0;
     let mut tries = 0;
-    while done < buf.len() {
-        match stream.write(&buf[done..]) {
+    while let Some(rem) = buf.get(done..).filter(|s| !s.is_empty()) {
+        match stream.write(rem) {
             Ok(n) => done += n,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && tries < 200 => {
                 tries += 1;
@@ -495,8 +498,7 @@ impl Custody {
         if let Some(fd) = &self.pidfd {
             return !pidfd_exited(fd);
         }
-        // SAFETY: signal 0 only checks existence.
-        let exists = unsafe { libc::kill(pid as i32, 0) } == 0;
+        let exists = cmux_process::pid::running(pid);
         exists && (self.harness_start.is_none() || start_time(pid) == self.harness_start)
     }
 }
@@ -609,6 +611,6 @@ pub(crate) fn inherited(
     Ok((stdin, stdout, stderr, Ring::from_fd(ring), pidfd))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "custody_ring_tests.rs"]
 mod ring_tests;

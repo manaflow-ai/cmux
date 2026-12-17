@@ -1,5 +1,5 @@
 // The Cloud page draws its last known machines in the first frame and keeps them on screen through a
-// link drop (Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+// link drop (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster / whatever it takes"): a kept list before the owner answers, the
 // owner's list in its place once it does, and a drop that says one line above the list only once it
 // lasts, then comes back on its own.

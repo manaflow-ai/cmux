@@ -16,15 +16,21 @@ import json
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FIX = os.path.join(ROOT, "tests", "fixtures", "nightly-speed")
-spec = importlib.util.spec_from_file_location("nightly_speed", os.path.join(ROOT, "scripts", "ci", "nightly_speed.py"))
-ns = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ns)
+SCRIPTS = os.path.join(ROOT, "scripts", "ci")
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+import nightly_speed as ns  # noqa: E402
+# The synthetic records here were written against the first budget (30 min); they keep it so each one stays on the
+# side of the line it was written for. ShippedBudget checks the value nightly_speed.py ships (15 min).
+SHIPPED_BUDGET_MIN = ns.BUDGET_MIN
+ns.BUDGET_MIN = 30.0
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _gspec = importlib.util.spec_from_file_location("git_fixture_env", os.path.join(ROOT, "tests", "git_fixture_env.py"))
 git_fixture_env = importlib.util.module_from_spec(_gspec)
@@ -114,6 +120,10 @@ class FakeGh:
 
 
 class Record(unittest.TestCase):
+    def test_nightly_speed_uses_the_canonical_module(self):
+        self.assertIs(ns, sys.modules["nightly_speed"])
+        self.assertEqual(os.path.realpath(ns.__file__), os.path.realpath(os.path.join(SCRIPTS, "nightly_speed.py")))
+
     def test_fixture_stages_match_the_measurement(self):
         r = fixture_record()
         self.assertEqual(r["build"], "4318547490101")
@@ -540,7 +550,9 @@ class OneJob(unittest.TestCase):
         self.assertEqual(r["push_to_feed"], 20.67)
         self.assertEqual(r["stages"], {"a_push_wait": 0.5, "b_pre_build": 1.5, "j_one_job": 18.67, "c1_compile": 8.0,
                                        "g1_notarize": 9.0, "step:Sign the app": 0.5,
-                                       f"step:{ns.FEED_STEP}": 1.0, "job:decide": 0.33, "job:nightly": 19.0})
+                                       f"step:{ns.FEED_STEP}": 1.0, "job:decide": 0.33, "job:nightly": 19.0,
+                                       # created-to-start waits (cmux-infra#8243): decide 10 s, nightly 1 min.
+                                       "queue:decide": 0.17, "queue:nightly": 1.0})
         self.assertEqual(r["runners"], {"build": "cmux15", "publish": "cmux15"})
         self.assertEqual(r["hosts"]["cmux15"][:3], [2, 1.17, 0.1])
         # Judged like any record: the budget, and its stages against their own trailing medians.
@@ -683,6 +695,12 @@ class OneJob(unittest.TestCase):
 
 
 BASE = {"promote": 2.0, "c_build": 15.0, "g_sign": 20.0, "tiny": 0.07}
+
+
+class ShippedBudget(unittest.TestCase):
+    def test_the_budget_is_fifteen_minutes(self):
+        # Leo, 2026-12-13: the nightly target is 15 minutes, merge to feed.
+        self.assertEqual(SHIPPED_BUDGET_MIN, 15.0)
 
 
 class Check(unittest.TestCase):

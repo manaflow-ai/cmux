@@ -24,11 +24,15 @@ use super::guest::{
 use super::*;
 use cmux_json::JsonSet as _;
 
+#[path = "acpmux_mcp_move.rs"]
+pub(crate) mod move_chat;
+
 pub(super) const MACHINES: &str = "machines";
 pub(super) const NEW: &str = "new";
 pub(super) const FORK: &str = "fork";
 pub(super) const MACHINE_START: &str = "machine_start";
-pub(super) const TOOLS: &[&str] = &[MACHINES, NEW, FORK, MACHINE_START];
+pub(super) const MOVE_CHAT: &str = move_chat::NAME;
+pub(super) const TOOLS: &[&str] = &[MACHINES, NEW, FORK, MACHINE_START, MOVE_CHAT];
 /// How long a start may take before the tool refuses it as giving no session id: under Codex's
 /// 60 s MCP tool timeout. The command goes on.
 const CLI_WAIT: Duration = Duration::from_secs(50);
@@ -84,6 +88,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "required": ["chat"]
             }
         }),
+        move_chat::tool(),
     ]
 }
 
@@ -93,6 +98,7 @@ pub(super) async fn call(daemon: &Arc<Client>, name: &str, args: &Value) -> Valu
         NEW => new(args).await,
         FORK => fork(daemon, args).await,
         MACHINE_START => machine_start(args).await,
+        MOVE_CHAT => move_chat::call(args).await,
         other => error_result(format!("unknown start tool {other}")),
     }
 }
@@ -331,6 +337,6 @@ async fn run_cli(
     run_bounded_telling(command, "acpmux", argv, stdin, wait, late).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_start_tests.rs"]
 mod tests;

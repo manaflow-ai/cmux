@@ -57,6 +57,6 @@ pub(crate) fn end_own_scope() {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn end_own_scope() {}
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "scope_kill_tests.rs"]
 mod tests;

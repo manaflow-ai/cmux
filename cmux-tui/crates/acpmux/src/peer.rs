@@ -27,7 +27,7 @@ mod carried;
 mod carriers;
 #[path = "peer_dual.rs"]
 mod dual;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
 pub(crate) use carriers::paired_install;
@@ -43,6 +43,8 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
@@ -79,42 +81,42 @@ pub(crate) use runtime_io::{
     ATTACH_RETRY_AFTER, attach_failure_class, lends_over, page_max_seq, refuses_attach, replayable,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_features_tests.rs"]
 mod features_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_state_tests.rs"]
 mod state_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_prompt_tests.rs"]
 mod prompt_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_restart_tests.rs"]
 mod restart_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_handshake_tests.rs"]
 mod handshake_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_hub_behind_tests.rs"]
 mod hub_behind_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_quality_tests.rs"]
 mod link_quality_tests;
 #[path = "peer_liveness.rs"]
 pub mod liveness;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_liveness_tests.rs"]
 mod liveness_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_abi_range_tests.rs"]
 mod peer_abi_range_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_quiet_ping_tests.rs"]
 mod quiet_ping_tests;
 
@@ -213,7 +215,7 @@ pub enum PeerNotice {
         gone: Vec<String>,
     },
     SessionChanged {
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     },
@@ -415,6 +417,9 @@ pub struct Peer {
     carried: Arc<StdMutex<carried::Carriers>>,
     /// The link ended to switch paths; its bound requests go again on the next link.
     switched: AtomicBool,
+    /// The link ended with its daemon restarting (Close 1012): its reads that may run again go
+    /// on the next link (`peer_dual::rerun_on_restart`).
+    restarted: AtomicBool,
     /// This peer's own part of each dual id, and the frames copied so far.
     dual_nonce: String,
     dual_frames: AtomicU64,
@@ -553,10 +558,17 @@ pub struct Peer {
     /// read: an `ssh://` peer without its own port forwards there (`tunnel_target`). None: no
     /// record, or none read yet; the tunnel forwards to [`SSH_PEER_PORT`].
     remote_listen: StdMutex<Option<SocketAddr>>,
+    /// A forward to the port the URL names was refused and the machine's record named another:
+    /// the tunnel forwards to the record from then on (`tunnel_target`).
+    url_port_refused: AtomicBool,
     /// The last connect attempt ran past a `LinkTimings` deadline: every path's dial past
     /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
     /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
     link_timed_out: AtomicBool,
+    /// The last link ended because its silence budget ran out: it was answering, then the
+    /// network went away. A new outage of a live peer, not a link that crash-loops after its
+    /// handshake, however soon after it opened (`Peer::link_ending`).
+    silence_ended: AtomicBool,
     /// From the WebSocket opening until `stale_token` cleared it: callers'
     /// requests and notifications are refused, so none goes out on a link
     /// that is dropped to reconnect as a peer, or waits to go out on the next.
@@ -1036,52 +1048,7 @@ fn write_late(budget: Duration, wake_probe: Option<tokio::time::Instant>) -> Str
     }
 }
 
-/// The default WebSocket port of an `ssh://` peer.
-pub const SSH_PEER_PORT: u16 = 47811;
-
-/// An `ssh://` peer's ssh destination (`[user@]host`) and remote port.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SshTarget {
-    pub destination: String,
-    pub port: u16,
-}
-
-/// Parse and check `ssh://[user@]host[:port]`. Every part reaches an ssh or
-/// scp argv, and a peer URL can come from any WebSocket token holder
-/// (`_acpmux/peer_add`), so a part that ssh could read as an option or that
-/// carries anything but a name is refused: an empty user or host, one that
-/// starts with `-` (`-oProxyCommand=...`, `-F...`), whitespace or a control
-/// character, an `@` in the host, and a port that is not a plain number in
-/// 1..=65535. The reason never quotes the value (it may hold a secret).
-pub fn ssh_target(url: &str) -> Result<SshTarget, &'static str> {
-    let rest = url.strip_prefix("ssh://").ok_or("not an ssh:// url")?;
-    let rest = rest.strip_suffix('/').unwrap_or(rest);
-    let (user, hostport) = match rest.split_once('@') {
-        Some((user, hostport)) => (Some(user), hostport),
-        None => (None, rest),
-    };
-    let bracketed = hostport.starts_with('[') && hostport.ends_with(']');
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((host, port)) if !bracketed => {
-            let plain = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
-            let port = port.parse::<u16>().ok().filter(|p| plain && *p > 0);
-            (host, port.ok_or("the port is not a plain number")?)
-        }
-        _ => (hostport, SSH_PEER_PORT),
-    };
-    check_ssh_part(host, "host")?;
-    if host.contains('@') {
-        return Err("the host has an @");
-    }
-    let destination = match user {
-        Some(user) => {
-            check_ssh_part(user, "user")?;
-            format!("{user}@{host}")
-        }
-        None => host.to_owned(),
-    };
-    Ok(SshTarget { destination, port })
-}
+pub use crate::hub_parts::ssh::{SSH_PEER_PORT, SshTarget, ssh_target};
 
 /// A peer's canonical endpoint (hq plans/cmux-next/acpmux-one-daemon.md):
 /// `ssh://HOST`, the ssh config's user and the machine's one daemon on
@@ -1092,38 +1059,6 @@ pub fn canonical_endpoint(url: &str) -> Option<String> {
     let t = ssh_target(url).ok()?;
     let host = t.destination.rsplit_once('@').map_or(t.destination.as_str(), |(_, h)| h);
     (t.destination != host || t.port != SSH_PEER_PORT).then(|| format!("ssh://{host}"))
-}
-
-fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
-    let host = what == "host";
-    if part.is_empty() {
-        return Err(if host { "the host is empty" } else { "the user is empty" });
-    }
-    if part.starts_with('-') {
-        return Err(if host {
-            "the host starts with - (an ssh option)"
-        } else {
-            "the user starts with - (an ssh option)"
-        });
-    }
-    // Names only: a user's ssh_config may put %h or %r into a shell command
-    // (ProxyCommand, Match exec), and scp reads `/` and `:` itself.
-    let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
-    let plain = if let Some(inner) = part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
-        // A bracketed IPv6 address (scp strips the brackets).
-        host && !inner.is_empty()
-            && inner.bytes().all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.' | b'%'))
-    } else {
-        part.bytes().all(name)
-    };
-    if !plain {
-        return Err(if host {
-            "the host is not a plain name or [IPv6] address"
-        } else {
-            "the user is not a plain name"
-        });
-    }
-    Ok(())
 }
 
 /// `ssh ... -W 127.0.0.1:PORT -- DESTINATION`: the `--` ends ssh's options,
@@ -1230,11 +1165,19 @@ pub fn remote_listener_text(bytes: &[u8]) -> Option<SocketAddr> {
     (addr.ip().is_loopback() && addr.port() != 0).then_some(addr)
 }
 
-/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one, else the
-/// address the machine's daemon recorded when the peer read it, else [`SSH_PEER_PORT`].
-pub fn tunnel_target(url_port: u16, recorded: Option<SocketAddr>) -> SocketAddr {
+/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one and that
+/// port was not refused, else the address the machine's daemon recorded when the peer read it,
+/// else the URL's port ([`SSH_PEER_PORT`] when it names none). `url_port_refused`: a forward to
+/// the URL's own port found nothing listening and the record named another port
+/// (`Peer::reread_listener`), so a port pinned by hand (`ssh://box:49254`) follows the daemon
+/// when it starts on another one.
+pub fn tunnel_target(
+    url_port: u16,
+    recorded: Option<SocketAddr>,
+    url_port_refused: bool,
+) -> SocketAddr {
     match recorded {
-        Some(recorded) if url_port == SSH_PEER_PORT => recorded,
+        Some(recorded) if url_port == SSH_PEER_PORT || url_port_refused => recorded,
         _ => SocketAddr::from(([127, 0, 0, 1], url_port)),
     }
 }
@@ -1363,27 +1306,27 @@ pub fn lift_query_token(url: &str) -> (String, Option<String>) {
     (out, token)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_attach_tests.rs"]
 mod attach_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_remote_config_tests.rs"]
 mod remote_config_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_briefs_tests.rs"]
 mod briefs_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_link_epoch_tests.rs"]
 mod link_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_frame_epoch_tests.rs"]
 mod frame_epoch_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;
 

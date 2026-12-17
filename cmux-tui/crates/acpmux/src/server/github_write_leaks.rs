@@ -40,7 +40,7 @@ const MAX_LIST: u64 = 256 * 1024;
 
 /// The private repos in the list [`PRIVATE_REPOS_ENV`] names, lowercased; None when no list is
 /// named. A list that is named but cannot be read or parsed is empty, so every repo is public.
-pub(super) fn private_list() -> Option<Vec<String>> {
+pub(crate) fn private_list() -> Option<Vec<String>> {
     let path = std::env::var_os(PRIVATE_REPOS_ENV)?;
     Some(read_list(std::path::Path::new(&path)))
 }
@@ -61,10 +61,9 @@ pub(super) fn read_list(path: &std::path::Path) -> Vec<String> {
 
 /// The OWNER/REPO a call writes to: `--repo`/`-R`, a `gh api repos/OWNER/REPO/...` path, else the
 /// checkout's `origin` (see `github_write_pr_target::repo_of`). None when unknown.
-pub(super) fn named_repo(args: &[String]) -> Option<String> {
+pub(crate) fn named_repo(args: &[String]) -> Option<String> {
     let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
+    while let Some(a) = args.get(i).map(String::as_str) {
         if a == "--" {
             break;
         }
@@ -78,7 +77,7 @@ pub(super) fn named_repo(args: &[String]) -> Option<String> {
         i += 1;
     }
     if args.first().map(String::as_str) == Some("api") {
-        for a in &args[1..] {
+        for a in args.get(1..).unwrap_or_default() {
             let p = a.strip_prefix("https://api.github.com").unwrap_or(a);
             let p = p.trim_start_matches('/');
             if let Some(rest) = p.strip_prefix("repos/") {
@@ -98,7 +97,7 @@ pub(super) fn named_repo(args: &[String]) -> Option<String> {
 }
 
 /// Whether the repo counts private: by the daemon's list when it has one, else the caller's word.
-pub(super) fn is_private(caller_says: bool, repo: Option<&str>, list: Option<&[String]>) -> bool {
+pub(crate) fn is_private(caller_says: bool, repo: Option<&str>, list: Option<&[String]>) -> bool {
     match list {
         Some(list) => repo.is_some_and(|r| list.iter().any(|p| p.eq_ignore_ascii_case(r))),
         None => caller_says,
@@ -107,7 +106,7 @@ pub(super) fn is_private(caller_says: bool, repo: Option<&str>, list: Option<&[S
 
 /// What the check reads from a call: whether the repo is private and the words it may not name.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Guard {
+pub(crate) struct Guard {
     pub private: bool,
     pub words: Vec<String>,
 }
@@ -190,7 +189,7 @@ pub fn leaks(text: &str, words: &[String], sessions: &[String]) -> Vec<String> {
 
 /// The value of FLAG at `args[i]`: `--flag=v` or `-fv` in the word, else the next word.
 fn value_at<'a>(args: &'a [String], i: usize, long: &str, short: &str) -> Option<(&'a str, usize)> {
-    let word = args[i].as_str();
+    let word = args.get(i)?.as_str();
     if word == long || word == short {
         return args.get(i + 1).map(|v| (v.as_str(), 2));
     }
@@ -227,7 +226,7 @@ pub(super) fn texts(args: &[String]) -> Vec<Text> {
         i = 1;
     }
     while i < args.len() {
-        if args[i] == "--" {
+        if args.get(i).map(String::as_str) == Some("--") {
             break;
         }
         if posts {
@@ -310,7 +309,7 @@ fn refused(what: &[String]) -> RpcError {
 }
 
 /// The refusal for a write whose public text leaks, or Ok when it is clean or the repo is private.
-pub(super) fn check(
+pub(crate) fn check(
     args: &[String],
     cwd: Option<&str>,
     guard: &Guard,
@@ -340,6 +339,6 @@ pub(super) fn check(
     if found.is_empty() { Ok(()) } else { Err(refused(&found)) }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_leaks_tests.rs"]
 mod tests;

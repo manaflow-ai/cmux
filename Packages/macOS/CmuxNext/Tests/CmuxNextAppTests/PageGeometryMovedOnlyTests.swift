@@ -10,7 +10,7 @@ import Testing
 /// and 1 moved that was 8 builds per frame (count probe, fleet job 72743a2b85f7bb70df891cc3). A motion frame's request
 /// (`browserPagesGeometryOnlyKey`) now works out the geometry of the pages whose rect, window, scale, hidden state or
 /// occluders changed: 1 build for 1 moved page.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PageGeometryMovedOnlyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PageGeometryMovedOnlyTests {
     /// The app's window shape: a window that names its native occluders (divider lines).
     final class OccludingWindow: NSWindow, BrowserWindowOcclusionProviding {
         var occluders: [CGRect] = []
@@ -110,8 +110,12 @@ import Testing
         print("HPA-COUNT case=cef-geometry-hidden-workspace pages=8 shown=2 placement_keys=\(keys) posts=\(frame.posts)")
         #expect(keys == 2, "2 pages show, \(keys) worked out their placement")
         #expect(frame.posts == 1)
+        // Shown again, each page posts once: at its reveal (`viewDidUnhide` flushes the geometry it skipped while
+        // hidden, cmux#75150), so the next motion frame has nothing left to post.
+        let beforeReveal = CEFHostView.trackerStats.geometryPosts
         parked.isHidden = false
-        #expect(pages.motionFrame().posts == 6, "the workspace's pages did not come back when it showed")
+        let revealed = pages.motionFrame().posts + CEFHostView.trackerStats.geometryPosts - beforeReveal
+        #expect(revealed == 6, "the workspace's pages did not come back when it showed")
     }
 
     /// A page hidden in place (its tab parked) posts its hide once, as before.

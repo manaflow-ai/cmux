@@ -137,6 +137,6 @@ pub fn line(r: &Refusal, now_ms: u64) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "start_refusals_tests.rs"]
 mod tests;

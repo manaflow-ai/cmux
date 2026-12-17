@@ -199,7 +199,7 @@ impl Hub {
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
             // takes it, so a message either sees the close or is answered by it.
             if session.read_meta(|m| m.status) == SessionStatus::Closed {
-                return Err(super::super::queue::closing_error());
+                return Err(super::super::queue::closed_error(session));
             }
             // A chat being moved to another daemon (`transfer_out.rs`) takes no message: its
             // record would be written after the bundle's log was read and stay behind on the
@@ -366,7 +366,7 @@ impl Hub {
             accepted.set("resent", json!(true));
         }
         if held {
-            accepted.set(crate::cli::output::HELD_IN_INBOX, json!(true));
+            accepted.set(crate::rpc::HELD_IN_INBOX, json!(true));
         }
         // When the receiver is woken for it at the latest (module docs, "Deadlines"):
         // `acpmux send` and `send --status` print it.
@@ -386,7 +386,7 @@ impl Hub {
                     Ok(answer) => {
                         answer.clone().unwrap_or_else(|| Err(RpcError::internal("no answer")))
                     }
-                    Err(_) => Err(super::super::queue::closing_error()),
+                    Err(_) => Err(super::super::queue::closed_error(session)),
                 },
                 // Its connection ended or it cancelled (`server/prompt_cancel.rs`): nobody reads
                 // the answer, and the notice's reply goes where an unread one goes.
@@ -531,8 +531,8 @@ impl Hub {
     /// behind its turn that is not held aside (between a turn's end and the next one's start no
     /// turn runs), or one that took the turn lock and has not shown its turn yet, a message this daemon's outbox has not delivered to it yet, or its inbox's
     /// ([`turn_coming`]). A wait for its turn's end does not answer with the idle state from
-    /// before (`server/wait.rs`).
-    pub(crate) fn work_coming(&self, id: &str) -> bool {
+    /// before (`server/wait.rs`). Public so a test's settle check reads the same rule.
+    pub fn work_coming(&self, id: &str) -> bool {
         let Ok(session) = self.resolve(id) else { return false };
         if session.id != id {
             return false;
@@ -604,10 +604,12 @@ impl Hub {
                             // turn, at once (`cancel.rs` module docs).
                             let stopping =
                                 super::super::cancel::is_stopping(session, &turn.turn_id);
-                            if stopping {
+                            let probing = session.rate_hold.limited();
+                            if stopping || probing {
                                 inbox.due_now = true;
                             }
                             if stopping
+                                || probing
                                 || !steers
                                 || turn
                                     .prompt_id
@@ -797,7 +799,7 @@ impl Hub {
 fn delivered(prompt_id: &str, held: bool) -> Value {
     let mut mux = json!({"promptId": prompt_id, "inbox": true, "status": "delivered"});
     if held {
-        mux.set(crate::cli::output::HELD_IN_INBOX, json!(true));
+        mux.set(crate::rpc::HELD_IN_INBOX, json!(true));
     }
     json!({"stopReason": Value::Null, "_meta": {"acpmux": mux}})
 }

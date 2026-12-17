@@ -120,11 +120,11 @@ impl UpdateCaller {
 
     /// Shell that writes this record on the host: owner-only, beside and renamed.
     pub(crate) fn stamp_script(&self) -> String {
-        let file = format!("{}/{CALLER_FILE}", crate::cli::hosts::REMOTE_HOME);
+        let file = format!("{}/{CALLER_FILE}", crate::hosts::REMOTE_HOME);
         let body = crate::run_elsewhere::shell_quote(&self.json().to_string());
         format!(
             "(mkdir -p {} && umask 077 && printf '%s\\n' {body} > {file}.$$ && mv -f {file}.$$ {file})",
-            crate::cli::hosts::REMOTE_HOME
+            crate::hosts::REMOTE_HOME
         )
     }
 
@@ -225,6 +225,6 @@ pub(crate) fn record(
     line
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_caller_tests.rs"]
 mod tests;

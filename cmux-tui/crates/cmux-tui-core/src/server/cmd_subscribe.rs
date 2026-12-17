@@ -15,10 +15,21 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
 use crate::panic_free::JsonFields;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
+
+#[path = "sidebar_doc_follow.rs"]
+mod sidebar_doc_follow;
+use sidebar_doc_follow::Follower as SidebarDocFollower;
+pub(crate) use sidebar_doc_follow::SIDEBAR_DOC_DELTAS_CAPABILITY;
+
+#[path = "personal_follow.rs"]
+mod personal_follow;
+use personal_follow::Follower as PersonalFollower;
+pub(crate) use personal_follow::PERSONAL_DELTAS_CAPABILITY;
 
 pub(super) fn subscribe_activity(
     mux: &Arc<Mux>,
@@ -127,6 +138,18 @@ pub(super) fn subscribe_command(
         } else {
             Vec::new()
         };
+    // Read after the subscription exists, as the replay above: a `sidebar.get` the client reads
+    // from here on is this document or a later one (server/sidebar_doc_follow.rs).
+    let mut sidebar_doc = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, SIDEBAR_DOC_DELTAS_CAPABILITY))
+    .then(|| SidebarDocFollower::start(mux));
+    // Read after the subscription exists, as the document above: a `list-personal` the client
+    // reads from here on is this state or a later one (server/personal_follow.rs).
+    let mut personal_rows = (surface.is_none()
+        && page_events.is_none()
+        && mux.control_clients().supports_capability(client, PERSONAL_DELTAS_CAPABILITY))
+    .then(|| PersonalFollower::start(mux, client));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
     std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
@@ -177,6 +200,17 @@ pub(super) fn subscribe_command(
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             };
+            // The sidebar document's rows written since this subscription was last told go
+            // first, through the same incognito filter as the event (`sidebar-doc-deltas-v1`).
+            if let Some(follower) = sidebar_doc.as_mut()
+                && SidebarDocFollower::triggers(&event)
+                && let Some(mut changed) = follower.changed(&event_mux)
+                && !incognito.hides(&event_mux, client, &event, &mut changed)
+                && let Err(error) = writer.send_stream_backpressured(&changed, &outbound_stream)
+            {
+                transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
+                break;
+            }
             let mut value = match &event {
                 // The client applies none (SWITCH FRAMES SF-5); attach streams still carry it.
                 MuxEvent::ScrollChanged { .. } if scroll_on_attach => continue,
@@ -368,6 +402,14 @@ pub(super) fn subscribe_command(
                 {
                     continue;
                 }
+                // With the rows that changed since this subscription was last told, for a
+                // subscriber that follows them (`personal-deltas-v1`).
+                MuxEvent::PersonalChanged { personal_revision } if personal_rows.is_some() => {
+                    match personal_rows.as_mut() {
+                        Some(follower) => follower.changed(&event_mux, *personal_revision),
+                        None => subscribed_event_json(&event),
+                    }
+                }
                 MuxEvent::PairingRequested(challenge) => json!({
                     "event": "pairing-requested",
                     "request": challenge.id,
@@ -435,6 +477,7 @@ pub(super) fn subscribe_command(
                 MuxEvent::ComputerUseActivity(_)
                 | MuxEvent::ComputerUsePreview(_)
                 | MuxEvent::SwapDone(_)
+                | MuxEvent::AgentResumeOffer(_)
                     if !trusted_pairing_client || page_events.is_some() =>
                 {
                     continue;
@@ -443,6 +486,8 @@ pub(super) fn subscribe_command(
                 MuxEvent::ChatsChanged { .. } => continue,
                 // Apps hear it as `github.changed`; no subscribe event carries it.
                 MuxEvent::GitHubChanged { .. } => continue,
+                // Apps hear it as `window_record.changed`; the app that wrote it reads its own.
+                MuxEvent::WindowRecordsChanged => continue,
                 _ => subscribed_event_json(&event),
             };
             if incognito.hides(&event_mux, client, &event, &mut value) {
@@ -534,10 +579,14 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         | MuxEvent::TasksChanged(payload)
         | MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => {
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => {
             return payload.get("event").and_then(Value::as_str);
         }
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             return None;
         }
     })
@@ -822,9 +871,13 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         MuxEvent::TasksChanged(payload) => payload.as_ref().clone(),
         MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => payload.as_ref().clone(),
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => payload.as_ref().clone(),
         // The subscribe loop never sends a chat change (apps hear it as `chat.changed`).
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             json!({"event": "empty"})
         }
     }

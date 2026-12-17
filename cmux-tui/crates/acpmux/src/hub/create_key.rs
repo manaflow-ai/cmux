@@ -17,7 +17,7 @@
 use super::*;
 
 /// The `_meta.acpmux` field.
-pub(crate) const FIELD: &str = "createKey";
+pub(crate) const FIELD: &str = crate::protocol::CREATE_KEY_FIELD;
 
 /// Listed at initialize: this daemon keeps create keys, so a create sent again with one never
 /// makes a second session. A CLI resends an unnamed create only to a daemon that lists it, and
@@ -59,12 +59,12 @@ impl Hub {
     /// store's index first, since the earlier daemon's session is in it.
     pub(crate) async fn created_with_key(&self, key: &str) -> Option<Arc<Session>> {
         self.wait_store().await;
-        self.rehydrate_where(|m| m.create_key.as_deref() == Some(key));
+        self.rehydrate_by_create_key(key);
         let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         made_in(&sessions, key).filter(|s| !s.purged.load(Ordering::SeqCst))
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "create_key_tests.rs"]
 mod tests;

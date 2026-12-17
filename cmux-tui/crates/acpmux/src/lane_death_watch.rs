@@ -1,7 +1,7 @@
 //! Lane death watch: a session on a peer that died tells the session that started it, once.
 //!
 //! Leo: "well we just need to move over to using our stuff. start feeling more nih syndrome
-//! because we genuinley have good-ass shit." The fleet found dead lanes with a Python pass every
+//! because we genuinley have good stuff." The fleet found dead lanes with a Python pass every
 //! five minutes on one host (leo-workspace `tools/lane_deaths.py`), which read every host's
 //! session list, decided which lanes were dead and sent their coordinator a line. Over the week
 //! to 2026-11-26 it saw 23 deaths a median 63 minutes after they happened. Each daemon already
@@ -61,6 +61,51 @@ pub const KIND: &str = "lane_death";
 pub const UNREACHABLE_WHY: &str =
     "this daemon has not heard from its machine (the machine or the route to it is down)";
 
+/// Why an `unreachable` row's machine reads overloaded, not dead: its last health reading
+/// (`health` and `healthAt` of its peer or hub row) had the 1-minute load at or past its cores.
+/// 2026-11-30, 19:45Z-23:08Z: five lane VMs at load 92-147 on 32 cores stopped answering
+/// heartbeats in time, and their lanes were told "has not heard from its machine": a machine that
+/// is starved, not down, and whose fix is to shed work, not to start it again. `None` when the
+/// reading is missing or not past its cores, so the notice keeps [`UNREACHABLE_WHY`].
+pub fn overloaded_why(health: &Value, health_at_ms: Option<u64>) -> Option<String> {
+    let cpus = health.get("cpus").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+    // The 1-minute load: the first of the load averages, or a lone number.
+    let load = health.get("load")?;
+    let load = load.get(0).and_then(Value::as_f64).or_else(|| load.as_f64())?;
+    if load < cpus {
+        return None;
+    }
+    let at = health_at_ms
+        .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+        .map_or("an unknown time".to_owned(), |t| t.format("%H:%MZ").to_string());
+    Some(format!("its machine is overloaded (load {load:.0}/{cpus:.0} at {at}), not answering"))
+}
+
+/// The start of a host-wide no-progress death, when a fresh health reading proves that active
+/// turns have made no progress for at least `grace_ms`. Missing progress is unknown, never dead.
+pub fn no_progress_since(
+    health: &Value,
+    health_at_ms: u64,
+    now_ms: u64,
+    health_fresh_ms: u64,
+    grace_ms: u64,
+) -> Option<u64> {
+    if health_at_ms > now_ms
+        || now_ms - health_at_ms >= health_fresh_ms
+        || health
+            .get("progressSessions")
+            .and_then(Value::as_u64)
+            .is_none_or(|sessions| sessions == 0)
+        || health.get("progressAgeMs").and_then(Value::as_u64).is_none_or(|age| age < grace_ms)
+        || overloaded_why(health, Some(health_at_ms)).is_some()
+    {
+        return None;
+    }
+    let age = health["progressAgeMs"].as_u64()?;
+    let since = health_at_ms.saturating_sub(age);
+    (since > 0 && now_ms.saturating_sub(since) >= grace_ms).then_some(since)
+}
+
 /// The tags that name who started a session, first found wins: the coordinator's parent tag,
 /// the spawner, the lane's report target (`hub/lane_reports.rs`).
 const PARENT_TAGS: [&str; 3] = ["mux.parent", "spawnedBy", "lane.reportsTo"];
@@ -78,6 +123,24 @@ pub struct Dead {
 fn ms(v: &Value) -> Option<u64> {
     let n = v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))?;
     (n > 0).then_some(if n < 100_000_000_000 { n * 1000 } else { n })
+}
+
+pub(crate) fn stalled_turn_since(row: &Value) -> Option<u64> {
+    if row["status"] != "running"
+        || row["state"] == "stopping"
+        || !row["waitingOn"].is_null()
+        || !row["stuckSince"].is_null()
+        || !row["stuckReason"].is_null()
+        || row["pendingPermissions"].as_u64().is_some_and(|count| count > 0)
+        || row["stale"] == true
+        || !row["turn.wchan"].is_null()
+        || !row["turn"]["wchan"].is_null()
+    {
+        return None;
+    }
+    let started = ms(&row["turn"]["startedAt"])?;
+    let stalled = ms(&row["turn"]["stalledSince"])?;
+    (stalled >= started).then_some(stalled)
 }
 
 /// Whether `row` (a session summary) reads dead at `now_ms`, and why.
@@ -143,12 +206,20 @@ pub struct Notice {
     pub route: Route,
     /// Its deaths within [`WINDOW_MS`], this one included.
     pub deaths: u32,
+    /// Its machine's last reading was overloaded ([`overloaded_why`]): said instead of
+    /// `dead.why`. Set by the caller, which holds the machine's health.
+    pub overloaded: Option<String>,
 }
 
 impl Notice {
     /// The prompt id: the same for every try of this death.
     pub fn prompt_id(&self) -> String {
         format!("lane-death-{}-{}", self.key, self.dead.since_ms)
+    }
+
+    /// What the starter is told it died of: overloaded when its machine read so, else `dead.why`.
+    pub fn why(&self) -> &str {
+        self.overloaded.as_deref().unwrap_or(self.dead.why)
     }
 
     /// The line the starter reads.
@@ -162,7 +233,7 @@ impl Notice {
         format!(
             "[lane death] `{at}`, which you started, died: {}{ago}. Its work is yours until it \
 is back. Recovery's next step: {}",
-            self.dead.why,
+            self.why(),
             step_line(&self.route, &at),
         )
     }
@@ -309,18 +380,34 @@ impl Watch {
 
     /// One pass over `rows` (`(key, host, summary)`): a notice for each row that reads dead,
     /// names a starter `is_local` accepts and was not told for this death. A row that reads
-    /// alive or is gone is forgotten, so its next death is told again. A host `idle_closed`
-    /// names (its link closed because nothing used it) is not down: its rows read
-    /// `unreachable` until the next use dials it, so they are not a dead machine.
+    /// alive or is gone is forgotten, so its next death is told again.
+    ///
+    /// An `unreachable` row is only this daemon's direct link gone quiet, so its machine reads
+    /// down only once every other route is silent too: a host `answers_elsewhere` names (its
+    /// link closed because nothing used it, or the mesh hub heard its heartbeat lately) is not
+    /// down, nor is one another row of this pass reads alive (a peer daemon that still hears
+    /// it). 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not
+    /// heard from its machine") that `lane_failover` then found alive by another route.
     pub fn pass<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (&'a str, &'a str, &'a Value)>,
         now_ms: u64,
         grace_ms: u64,
         mut is_local: impl FnMut(&str) -> bool,
-        mut idle_closed: impl FnMut(&str) -> bool,
+        mut answers_elsewhere: impl FnMut(&str) -> bool,
     ) -> Vec<Notice> {
         let rows: Vec<(&str, &str, &Value)> = rows.into_iter().collect();
+        // The peer-daemon route: a host any row of which reads other than `unreachable` answers.
+        let heard: std::collections::HashSet<&str> = rows
+            .iter()
+            .filter(|(_, _, row)| row["status"].as_str() != Some("unreachable"))
+            .map(|(_, host, _)| *host)
+            .collect();
+        let mut elsewhere: HashMap<&str, bool> = HashMap::new();
+        let mut answers = |host: &'a str| {
+            heard.contains(host)
+                || *elsewhere.entry(host).or_insert_with(|| answers_elsewhere(host))
+        };
         // The second, independent read: machines that fail together are one daemon's links, not
         // that many dead machines. Their rows are not told as deaths; the caller says so once
         // ([`Watch::outage_began`]) and the rows read alive again when the links return.
@@ -329,7 +416,7 @@ impl Watch {
         for (key, host, row) in &rows {
             held.insert(*host);
             if self.dead_now(key, row, now_ms, grace_ms).is_some_and(|d| d.host_down)
-                && !idle_closed(host)
+                && !answers(host)
             {
                 down.insert(*host);
             }
@@ -344,7 +431,7 @@ impl Watch {
         for (key, host, row) in rows {
             let Some(dead) = self.dead_now(key, row, now_ms, grace_ms) else { continue };
             open.insert(key.to_owned(), (dead.why, dead.since_ms));
-            if dead.host_down && (outage.is_some() || idle_closed(host)) {
+            if dead.host_down && (outage.is_some() || answers(host)) {
                 continue;
             }
             let Some(parent) = parent_of(row).filter(|p| is_local(p)) else { continue };
@@ -363,6 +450,7 @@ impl Watch {
                 dead,
                 route,
                 deaths,
+                overloaded: None,
             });
         }
         // What is still dead keeps its mark; a notice not yet sent is marked by `told`. A row
@@ -412,6 +500,6 @@ impl Watch {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "lane_death_watch_tests.rs"]
 mod tests;

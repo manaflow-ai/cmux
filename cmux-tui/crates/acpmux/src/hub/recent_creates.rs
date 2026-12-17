@@ -76,7 +76,11 @@ impl Hub {
         self.apply_peer_notice_rows(
             host,
             peer.generation,
-            crate::peer::PeerNotice::SessionChanged { session, kind: "created".into(), seq: 0 },
+            crate::peer::PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(session),
+                kind: "created".into(),
+                seq: 0,
+            },
         );
     }
 
@@ -87,6 +91,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "recent_creates_tests.rs"]
 mod tests;
