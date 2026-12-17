@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50033953669",
+  "recorded_at": "2026-12-17T10:52:43Z",
+  "reason": "cmux-tui d49dacd1eee4 changes the image's cmux-tui (pinned 7716d42bc282)",
+  "dry_run": false,
+  "cmux_tui": "d49dacd1eee4928736fc6011e21c61859fee802b",
+  "fixes": [
+    {
+      "sha": "d49dacd1eee4928736fc6011e21c61859fee802b",
+      "mergedAt": "2026-12-17T02:14:28-08:00",
+      "subject": "Keep holder replay silent and preserve terminal output at shutdown (#85937)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-17T10:52:43Z",
+    "snapshot_id": "sh-30fd3704636a48afaa9234b253718aca",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50033953669): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "43c20f0217b2d24faab0092b077a98b6c5f3e409",
+    "image": "cloud-native-auto-d49dacd1-50033953669-1",
+    "revision": "ci-50033953669-1",
+    "at": "2026-12-17T10:52:43Z"
+  },
+  "rolled_back": false
+}
