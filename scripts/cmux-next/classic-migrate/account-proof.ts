@@ -595,7 +595,9 @@ export const refusedOrigin = (origins: (string | null)[]): string | null => {
       return `not a URL: ${o}`
     }
     const host = url.hostname.toLowerCase()
-    const staging = /(^|[.-])(staging|dev|development)([.-]|$)/.test(host) || host.endsWith(".ts.net")
+    // The label is looked for left of the top-level domain: `.dev` is a domain, not a staging label.
+    const named = host.split(".").slice(0, -1).join(".")
+    const staging = /(^|[.-])(staging|dev|development)([.-]|$)/.test(named) || host.endsWith(".ts.net")
     const production = /(^|[.-])prod(uction)?([.-]|$)/.test(host)
     if (url.protocol !== "https:" || !staging || production)
       return `${host} is not a staging host (no staging or dev label); this proof makes accounts and machines and runs on staging only`
