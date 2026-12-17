@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 @testable import CmuxNextApp
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
@@ -263,6 +264,30 @@ struct ClassicMigrationTests {
         // The classic session file is never written; a copy is kept in the migration's folder.
         #expect(try Data(contentsOf: mac.session) == before)
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
+    }
+
+    /// The upgrade feedback of 2026-12-16 ("landed with empty workspaces, did not know Classic import exists"): the
+    /// first migration on a NEXT tree that already holds a workspace of the person's own (a New Tab page an earlier
+    /// launch left, an agent chat; the launch then passes no `firstWorkspace`) still asks, and imports. Before, it
+    /// recorded classic's save as a baseline without asking, every later launch read it `unchanged`, and only one
+    /// toast ever said classic's workspaces were left behind.
+    @Test func aFirstContactBesideAnExistingWorkspaceStillAsksAndImports() async throws {
+        let mac = try Mac()
+        var asked = 0
+        let tree = try await launch(mac, answer: .unanswered) { services in
+            // One workspace of the person's own, and a tree the migration never saw (no ledger).
+            _ = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: nil, newTabPage: true), into: services.windows.active?.state.id)
+            try FileManager.default.removeItem(at: mac.ledger)
+            let first = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic, firstWorkspace: nil) { _ in
+                asked += 1
+                return .accepted
+            }
+            #expect(first.decision != .skip("in_use_before") && first.opened.count >= Self.classicNames.count, "\(first)")
+            let again = try await Self.relaunch(services)
+            #expect(again.opened.isEmpty, "\(again)")
+        }
+        #expect(asked == 1, "the first migration beside an existing workspace never asked about classic's workspaces")
+        for name in Self.classicNames { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic

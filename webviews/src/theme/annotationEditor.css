@@ -18,3 +18,9 @@
   /* glass-opaque-allow: the Reduce Transparency / Liquid Glass off fill only (glass.css applies it under those settings) */
   --glass-opaque: var(--acpmux-composer-solid, var(--composer-material-solid, var(--glass-surface)));
 }
+/* Focused, its hairline steps to the composer's focused edge, the same one rule
+   (composerStates.css --acpmux-composer-edge-focus, which names this editor beside the composer): no
+   ring, no glow, as the composer. */
+.cv-annotation-layer .cv-annotation-editor.ui-surface:focus-within {
+  --ui-surface-stroke: var(--acpmux-composer-edge-focus, var(--acpmux-composer-edge, var(--surface-card-stroke)));
+}
