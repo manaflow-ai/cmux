@@ -26,9 +26,9 @@ use open::{OpenRequest, parse_open};
 #[cfg(test)]
 use open::{is_web_url, open_is_interactive, parse_open_with};
 use options::Options;
-use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot};
 #[cfg(test)]
 use page::takes_caller;
+use page::{SCREENSHOT_TIMEOUT, parse_page, save_screenshot};
 pub(super) use run::{
     action_run_params, insert_run_key, request_with_retry, request_with_retry_within,
     safe_to_resend,

@@ -107,7 +107,10 @@ mod tests {
     /// CMUX_AGENT_SESSION) still sends `caller.agent`.
     #[test]
     fn agent_without_cmux_location_still_claims_agent() {
-        assert_eq!(caller_with_agent(env(&[("CLAUDECODE", "1")])), Some(json!({"agent": "claude"})));
+        assert_eq!(
+            caller_with_agent(env(&[("CLAUDECODE", "1")])),
+            Some(json!({"agent": "claude"}))
+        );
         assert_eq!(
             caller_with_agent(env(&[("CMUX_TUI_TERMINAL_ID", "t1"), ("CLAUDECODE", "1")])),
             Some(json!({"terminal_id": "t1", "agent": "claude"}))
