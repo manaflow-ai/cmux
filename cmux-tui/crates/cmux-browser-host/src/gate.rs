@@ -511,9 +511,15 @@ impl Gate {
         method: &str,
         params: &Value,
     ) -> Option<(crate::automation_input::Typing, Option<crate::automation_input::Rect>)> {
-        use crate::automation_input::{Typing, is_agent_fill};
+        use crate::automation_input::{Typing, is_agent_fill, is_agent_select, selected_text};
         self.inputs.as_ref()?;
         let target = params.get("targetId").and_then(Value::as_str)?;
+        if method == "frame.evaluate" && is_agent_select(params) {
+            // A select's choice is no secret: the caption shows it, the cursor goes to the select
+            // (its handle is where a fill's is).
+            let typing = Typing { text: selected_text(params), replace: true, ..Typing::default() };
+            return Some((typing, self.measure_fill(params).rect));
+        }
         let fill = method == "frame.evaluate" && is_agent_fill(params);
         let raw = match method {
             "input.insertText" => params.get("text"),
