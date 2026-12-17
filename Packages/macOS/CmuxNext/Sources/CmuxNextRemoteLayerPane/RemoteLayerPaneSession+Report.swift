@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 extension RemoteLayerPaneSession {
     /// State for `remoteLayer.state` (tests, the report). Never an `error` key: a reply with one is a refusal
@@ -26,6 +27,20 @@ extension RemoteLayerPaneSession {
                 "sizes_sent": view.sizePacer.sent, "sizes_skipped": view.sizePacer.skipped, "live_pacing": view.sizePacer.pacesLiveResize,
                 "preview": previewing]
         return state.merging(resizing.report) { mine, _ in mine }
+            .merging(["context_held": firstPicture.held != 0, "first_picture_timeouts": firstPicture.timedOut]) { mine, _ in mine }
+    }
+
+    /// A launch that finished after its pane moved on: its socket closes, its process is killed and reaped.
+    nonisolated static func discard(_ handle: RemoteLayerHelperHandle, launcher: any RemoteLayerHelperLaunching) {
+        Darwin.close(handle.fd)
+        guard handle.pid > 0 else { return }
+        Darwin.kill(handle.pid, SIGKILL)
+        launcher.watchExit(of: handle.pid) { _ in }
+    }
+
+    /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
+    public func suspendForTesting(_ suspend: Bool) {
+        if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
     }
 
     /// Shows `build` in Preview, or ends Preview (nil).

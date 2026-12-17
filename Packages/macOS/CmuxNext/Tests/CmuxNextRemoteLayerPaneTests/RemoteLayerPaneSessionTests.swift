@@ -133,6 +133,8 @@ struct RemoteLayerPaneSessionTests {
         let helper = try #require(launcher.helpers.first)
         try await until { helper.messages.contains { $0.type == "hello" } }
         helper.send(.ready(.init(pid: 42, name: "Stand In")))
+        // As an SDK helper answers `hello`: it drew the pane's size, then names its context.
+        helper.send(.resized(.init(width: 480, height: 320)))
         helper.send(.context(.init(id: 77)))
         try await until { session.phase == .running }
         return (session, helper, window)
