@@ -1875,6 +1875,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 mirrorFull = nil
                 prunePage = nil
                 readerHoldSpent = false
+                readerHolding = false
                 pruneWitnesses = []
                 totalsLately = []
                 rebuildAwaitsReport = false
@@ -2088,6 +2089,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             stopOutputLink()
             return
         }
+        if !feedInFlight { readerHoldEnded() }
         if !catchUp, !pacer.canFeed(at: CACurrentMediaTime()) {
             armBurstWake()
             return
@@ -2185,11 +2187,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// the session is never paused for it (a channel left unread for seconds is closed by the
     /// link, and the reattach resets the mirror and lets go of the phone's size on the Mac).
     /// Past the limit the output goes, the rows with it, and the hold starts again once the
-    /// queue is empty. Following, a Jump to bottom's glide, a reset or a full-screen app end it.
+    /// queue is empty. Following, a reset or a full-screen app end it. A Jump to bottom from held
+    /// rows glides over the rows as they are (what waited would drop a page of them every other
+    /// frame of the glide) and the output goes on when it ends at the prompt.
     static let readerHoldLimit = 4 << 20
     /// The fewest and the most rows the mirror dropped at once, since its last reset.
     private var prunePage: (least: Int, most: Int)?
-    private var prunePageLeast: Int { prunePage?.least ?? 1024 }
+    /// (A count taken with a viewport request out can be a few rows: never less than 256.)
+    private var prunePageLeast: Int { max(256, prunePage?.least ?? 1024) }
+    /// Notes of a hold's start and end left for the probe's timeline (a reader who scrolls down
+    /// through held output starts and ends one per page of rows).
+    private var readerHoldNotes = 6
     /// The held output went over `readerHoldLimit`: it is fed until the queue is empty.
     private var readerHoldSpent = false
     /// Output waits for the reader (the display link is stopped; `readerHoldMayEnd` starts it).
@@ -2203,7 +2211,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A reader is above the end of a mirror that drops rows as it takes new ones, and the
     /// output waiting is still within what is held for them.
     private func guardsReader() -> Bool {
-        guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing, glide == nil,
+        guard mirrorIsFull, !readerHoldSpent, !model.isTUI, !scroll.isFollowing,
               !replayGate.isReplaying, rebuild == nil, document != nil, viewportTop >= 0 else { return false }
         if output.pendingBytes > Self.readerHoldLimit {
             readerHoldSpent = true
@@ -2217,22 +2225,32 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The reader's rows are among the next the mirror drops: what waits is not fed.
     private func holdsForReader() -> Bool {
-        guardsReader() && min(viewportTop, max(0, presentedTop)) < readerHoldRows
+        guardsReader() && (min(viewportTop, max(0, presentedTop)) < readerHoldRows || (readerHolding && glide != nil))
+    }
+
+    /// What waited for the reader is being fed.
+    private func readerHoldEnded() {
+        guard readerHolding else { return }
+        readerHolding = false
+        probeCount("reader-hold-ended")
+        guard readerHoldNotes > 0 else { return }
+        readerHoldNotes -= 1
+        probeNote("output held for the reader goes on (\(output.pendingBytes) bytes waited); \(probeTopRow)")
     }
 
     private func readerHoldBegan() {
         guard !readerHolding else { return }
         readerHolding = true
         probeCount("reader-hold")
+        guard readerHoldNotes > 0 else { return }
+        readerHoldNotes -= 1
         probeNote("output is held for a reader on the mirror's oldest rows (within \(readerHoldRows) of the first, \(scrollbar.total) rows); \(probeTopRow)")
     }
 
     /// The page moved, follows again or the mirror changed: output held for the reader goes on.
     private func readerHoldMayEnd() {
         guard readerHolding, !holdsForReader() else { return }
-        readerHolding = false
-        probeCount("reader-hold-ended")
-        probeNote("output held for the reader goes on (\(output.pendingBytes) bytes waited); \(probeTopRow)")
+        readerHoldEnded()
         scheduleOutput()
     }
 
@@ -4624,8 +4642,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // so the glide aims at the bottom without it.
         setScrollButton(visible: false)
         animator.start()
-        // Output held for a reader goes on under the glide: the page is on its way to the end.
-        readerHoldMayEnd()
         #if DEBUG
         sizingLog.notice("scroll: jump to bottom, glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(self.maxOffsetY), privacy: .public)")
         #endif
@@ -4656,6 +4672,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         glide = nil
         animator.cancel()
         if thenFollow { scroll.jumpToBottom() }
+        readerHoldMayEnd()
     }
 
 
