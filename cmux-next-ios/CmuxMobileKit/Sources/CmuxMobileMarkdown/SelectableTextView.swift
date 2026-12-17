@@ -79,7 +79,7 @@ public extension SelectableTextView {
         guard let top else { return }
         let controller = UIViewController()
         controller.view = makeTextView()
-        controller.title = String(localized: "Select text")
+        controller.title = String(localized: "mobile.markdown.selectText", defaultValue: "Select text", bundle: .module)
         let navigation = UINavigationController(rootViewController: controller)
         controller.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak navigation] _ in
             navigation?.dismiss(animated: true)

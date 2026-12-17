@@ -62,8 +62,15 @@ public struct CodeCard: View {
 
     private var moreLabel: String {
         let left = lineCount - shownLines
-        if shownLines == 0 { return lineCount <= Self.revealLines ? "Show all \(lineCount) lines" : "Show \(Self.revealLines) of \(lineCount.formatted()) lines" }
-        return left <= Self.revealLines ? "Show the last \(left) lines" : "Show \(Self.revealLines) more of \(left.formatted()) lines"
+        let step = Self.revealLines
+        if shownLines == 0 {
+            return lineCount <= step
+                ? String(localized: "mobile.markdown.showAllLines", defaultValue: "Show all \(lineCount) lines", bundle: .module)
+                : String(localized: "mobile.markdown.showSomeOf", defaultValue: "Show \(step) of \(lineCount.formatted()) lines", bundle: .module)
+        }
+        return left <= step
+            ? String(localized: "mobile.markdown.showLast", defaultValue: "Show the last \(left) lines", bundle: .module)
+            : String(localized: "mobile.markdown.showMoreOf", defaultValue: "Show \(step) more of \(left.formatted()) lines", bundle: .module)
     }
 
     public var body: some View {
@@ -136,7 +143,7 @@ public struct CodeCard: View {
                     .padding(-6)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(copied ? "Copied" : "Copy code")
+            .accessibilityLabel(copied ? Text(String(localized: "mobile.markdown.copied", defaultValue: "Copied", bundle: .module)) : Text(String(localized: "mobile.markdown.copyCode", defaultValue: "Copy code", bundle: .module)))
         }
         .foregroundStyle(.secondary)
         .padding(.leading, 16)
@@ -165,7 +172,7 @@ public struct CodeCard: View {
         // does: VoiceOver hears "Copied", and a second copy restarts the hold instead of the first
         // one's reset cutting it short.
         withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
-        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "mobile.markdown.copied", defaultValue: "Copied", bundle: .module))
         copiedReset?.cancel()
         copiedReset = Task {
             try? await Task.sleep(for: CopyMorph.hold)
