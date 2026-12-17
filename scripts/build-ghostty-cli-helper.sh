@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] --output <path>
+Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] [--cache-only] --output <path>
 
 Options:
   --universal      Build a universal macOS helper (arm64 + x86_64).
   --target <triple>
                    Build a single target, e.g. `aarch64-macos` or `x86_64-macos`.
   --output <path>  Destination path for the built helper.
+  --cache-only     Use the validated local cache, with exit 2 on a miss.
 
 Environment:
   CMUX_GHOSTTY_HELPER_CACHE_DIR
@@ -30,6 +31,7 @@ ZIG_REQUIRED="${ZIG_REQUIRED:-$(ghostty_minimum_zig_version "$REPO_ROOT")}"
 OUTPUT_PATH=""
 TARGET_TRIPLE=""
 UNIVERSAL="false"
+CACHE_ONLY="false"
 if [[ -n "${CMUX_GHOSTTY_HELPER_CACHE_DIR:-}" ]]; then
   CACHE_ROOT="$CMUX_GHOSTTY_HELPER_CACHE_DIR"
 elif [[ -n "${HOME:-}" ]]; then
@@ -172,12 +174,14 @@ select_zig_for_target() {
       echo "error: CMUX_ZIG is not executable: $CMUX_ZIG" >&2
       return 1
     fi
-    if ! zig_has_required_version "$CMUX_ZIG"; then
-      echo "error: CMUX_ZIG must be zig ${ZIG_REQUIRED}: $CMUX_ZIG" >&2
-      return 1
+    if zig_has_required_version "$CMUX_ZIG"; then
+      echo "$CMUX_ZIG"
+      return 0
     fi
-    echo "$CMUX_ZIG"
-    return 0
+    # CMUX_ZIG also names ghostty-next's pin for ghostty-vt-sys (media_pinned_zig.sh; the live code seed
+    # exports 0.17 for its cmux-tui client build), while this helper builds ghostty/ with its own series.
+    # Look for that series instead of failing the whole reload (seed job 150954081744).
+    echo "warning: CMUX_ZIG is zig $("$CMUX_ZIG" version 2>/dev/null || echo '?'), not ${ZIG_REQUIRED}: looking for zig ${ZIG_REQUIRED} on PATH" >&2
   fi
 
   local -a candidates=()
@@ -257,6 +261,10 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_PATH="${2:-}"
       shift 2
       ;;
+    --cache-only)
+      CACHE_ONLY="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -314,6 +322,7 @@ EOF
 # required. The stub is a Mach-O binary so architecture validation still checks
 # the bundle layout and slices instead of accepting a shell script placeholder.
 if [[ "${CMUX_SKIP_ZIG_BUILD:-}" == "1" ]]; then
+  [[ "$CACHE_ONLY" == "false" ]] || exit 2
   echo "Skipping zig CLI helper build (CMUX_SKIP_ZIG_BUILD=1)"
   mkdir -p "$(dirname "$OUTPUT_PATH")"
   STUB_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-ghostty-helper-stub.XXXXXX")"
@@ -336,6 +345,20 @@ fi
 if [[ ! -f "$GHOSTTY_DIR/build.zig" ]]; then
   echo "error: Ghostty submodule is missing at $GHOSTTY_DIR" >&2
   exit 1
+fi
+
+# On an upstream RC push the private seed is the only reusable release input.
+# A capable host builds both slices afresh on drift. Other nightlies, old hosts
+# and local builds retain the original helper cache and its contents.
+if [[ "$UNIVERSAL" == true && "$CACHE_ONLY" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && "${GITHUB_EVENT_NAME:-}" == push &&
+      "${GITHUB_REPOSITORY:-}" == manaflow-ai/cmux && "${GITHUB_REF:-}" == refs/heads/rc/* ]]; then
+  if python3 -I "$SCRIPT_DIR/cmux-next/release_ghostty_stage.py" nightly; then
+    chmod +x "$OUTPUT_PATH"
+    exit 0
+  elif [[ "$?" == 1 ]]; then
+    CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1
+  fi
 fi
 
 # Every Ghostty package comes from our mirror before Zig builds, under
@@ -363,6 +386,7 @@ prefetch_ghostty_packages() {
   echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
 }
 
+USED_CACHED_SLICE=false
 build_helper() {
   local prefix="$1"
   local target="${2:-}"
@@ -392,9 +416,11 @@ build_helper() {
     cache_dir="$CACHE_ROOT/$cache_key"
     if ghostty_cache_install_if_valid \
       "$cache_dir/ghostty" "$cache_dir/manifest" "$cache_metadata" "$prefix"; then
+      USED_CACHED_SLICE=true
       return 0
     fi
   fi
+  [[ "$CACHE_ONLY" == "false" ]] || return 2
 
   local args=(
     "$zig_bin"
@@ -473,3 +499,10 @@ else
 fi
 
 chmod +x "$OUTPUT_PATH"
+
+# A local cache manifest is not provenance for a stable release. Only the exact
+# fresh universal build may be attested by the RC job before its strip step.
+if [[ "$UNIVERSAL" == true && "$USED_CACHED_SLICE" == false && "$OUTPUT_PATH" == nightly-helper/ghostty &&
+      "${GITHUB_JOB:-}" == build-nightly-ghostty-cli-helper && -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "fresh_universal=true" >> "$GITHUB_OUTPUT"
+fi

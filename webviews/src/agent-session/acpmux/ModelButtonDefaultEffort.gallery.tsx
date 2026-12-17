@@ -5,7 +5,8 @@ import type { Play } from "../../gallery/play";
 import { ComposerPickers } from "./ComposerPickers";
 import { UpdateOfferContext, type UpdateOffer } from "./harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "./model";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
+import { buildPickerCatalog } from "./modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "./bundledModelCatalog";
 
 // Leo 2026-10-22 on a claude-sr2 chat: "this should just show the effort too right? and then the
 // effort tells you what you're already currrently on?" The chat ran the agent's default effort on
@@ -18,7 +19,7 @@ import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
 type Props = { effort: string; update?: boolean; alias?: boolean };
 
 // An agent CLI update on offer: the button once drew a dot between the model and its effort
-// ("Opus 5.5 • Medium"; Leo 2026-10-22: "BRO WTF NO WE FUCKING HATE THE DOT").
+// ("Opus 5.5 • Medium"; Leo 2026-10-22: "Bro no we hate the dot").
 const UPDATE: UpdateOffer = {
   harness: "claude-sr2",
   agent: "Claude Code",

@@ -9,10 +9,13 @@ GET / shows the form; POST /submit appends the fields to state["submissions"].
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>CU Eval Order Form</title>
@@ -32,7 +35,12 @@ DONE = """<!doctype html><html><head><meta charset="utf-8"><title>Order placed</
 <body style="font:16px system-ui;margin:2rem"><h1>Order placed</h1></body></html>"""
 
 
-def make_handler(state_path: str):
+def make_handler(state_path: str, confirmation: str | None = None):
+    lock = threading.Lock()
+    done = DONE
+    if confirmation is not None:
+        receipt = f'<p>Confirmation code: <strong>{html.escape(confirmation)}</strong></p>'
+        done = DONE.replace('</body>', receipt + '</body>')
     def write(state):
         tmp = state_path + ".tmp"
         with open(tmp, "w") as f:
@@ -64,11 +72,12 @@ def make_handler(state_path: str):
                 return self._send("not found", 404)
             n = int(self.headers.get("Content-Length") or 0)
             fields = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
-            with open(state_path) as f:
-                state = json.load(f)
-            state["submissions"].append(fields)
-            write(state)
-            self._send(DONE)
+            with lock:
+                with open(state_path) as f:
+                    state = json.load(f)
+                state["submissions"].append(fields)
+                write(state)
+            self._send(done)
 
     write({"submissions": []})
     return Handler
@@ -78,8 +87,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--state", required=True)
+    p.add_argument("--code", help="Optional synthetic receipt code, shown only after submission")
     a = p.parse_args()
-    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.state)).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.state, a.code)).serve_forever()
 
 
 if __name__ == "__main__":

@@ -89,6 +89,8 @@ struct Shared {
     attached: Mutex<std::collections::HashMap<String, usize>>,
     /// Sessions that call with no open attach, ended once idle ([`detached`]).
     detached: Mutex<detached::Detached>,
+    /// Wakes [`sweep_loop`] when a detached cursor becomes active; cleared on stop to end it.
+    sweep_wake: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// The worker's watch on its own executable (hot upgrade); None in cmux Remote.
     swap: Option<Arc<crate::replaced::Swap>>,
 }
@@ -99,6 +101,8 @@ pub struct Server {
     shared: Arc<Shared>,
     listener: Arc<transport::Listener>,
     accept: Option<std::thread::JoinHandle<()>>,
+    /// The idle sweep ([`sweep_loop`]): dropping `shared.sweep_wake` ends it at once.
+    sweep: Option<std::thread::JoinHandle<()>>,
     endpoint: String,
 }
 
@@ -133,6 +137,7 @@ fn serve_on(
         ));
     }
     let listener = Arc::new(listener);
+    let (sweep_tx, sweep_rx) = std::sync::mpsc::channel::<()>();
     let shared = Arc::new(Shared {
         engine,
         secret: secret.to_vec(),
@@ -141,6 +146,7 @@ fn serve_on(
         connections: Mutex::new(Vec::new()),
         attached: Mutex::new(std::collections::HashMap::new()),
         detached: Mutex::new(detached::Detached::default()),
+        sweep_wake: Mutex::new(Some(sweep_tx)),
         swap,
     });
     let accept = {
@@ -150,7 +156,14 @@ fn serve_on(
             .name("cmux-cu-accept".into())
             .spawn(move || accept_loop(&shared, &listener))?
     };
-    Ok(Server { shared, listener, accept: Some(accept), endpoint: endpoint.to_string() })
+    let sweep = {
+        let shared = Arc::downgrade(&shared);
+        std::thread::Builder::new()
+            .name("cmux-cu-idle".into())
+            .spawn(move || sweep_loop(&shared, &sweep_rx))
+            .ok()
+    };
+    Ok(Server { shared, listener, accept: Some(accept), sweep, endpoint: endpoint.to_string() })
 }
 
 impl Server {
@@ -169,6 +182,10 @@ impl Server {
         self.listener.wake();
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
+        }
+        drop(lock(&self.shared.sweep_wake).take());
+        if let Some(sweep) = self.sweep.take() {
+            let _ = sweep.join();
         }
         self.listener.remove();
         for connection in lock(&self.shared.connections).drain(..) {
@@ -340,27 +357,56 @@ impl Conn {
 /// and never misses a card's last state.
 #[derive(Default)]
 struct Outbox {
-    state: Mutex<(Vec<(String, Value)>, bool)>,
+    state: Mutex<OutboxState>,
     ready: std::sync::Condvar,
 }
 
+#[derive(Default)]
+struct OutboxState {
+    // Insertion order is preserved until the writer takes a batch.
+    lines: Vec<Value>,
+    slots: std::collections::HashMap<String, usize>,
+    closed: bool,
+}
+
+impl OutboxState {
+    fn take_lines(&mut self) -> Vec<Value> {
+        self.slots.clear();
+        std::mem::take(&mut self.lines)
+    }
+}
+
 impl Outbox {
+    #[cfg(all(test, unix))]
+    fn pending(&self) -> Vec<Value> {
+        lock(&self.state).lines.clone()
+    }
+
     fn push(&self, line: &Value) -> bool {
         let mut state = lock(&self.state);
-        if state.1 {
+        if state.closed {
             return false;
         }
-        let key = line.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
-        match state.0.iter_mut().find(|(k, _)| *k == key) {
-            Some(slot) => slot.1 = line.clone(),
-            None => state.0.push((key, line.clone())),
+        let key = line.get("session").and_then(Value::as_str).unwrap_or_default();
+        let index = state.slots.get(key).copied();
+        if let Some(slot) = index.and_then(|i| state.lines.get_mut(i)) {
+            *slot = line.clone();
+        } else {
+            let index = state.lines.len();
+            state.slots.insert(key.to_owned(), index);
+            state.lines.push(line.clone());
         }
         self.ready.notify_one();
         true
     }
 
     fn close(&self) {
-        lock(&self.state).1 = true;
+        {
+            let mut state = lock(&self.state);
+            state.closed = true;
+            state.slots.clear();
+            state.lines.clear();
+        }
         self.ready.notify_all();
     }
 
@@ -369,15 +415,15 @@ impl Outbox {
         loop {
             let lines = {
                 let mut state = lock(&self.state);
-                while state.0.is_empty() && !state.1 {
+                while state.lines.is_empty() && !state.closed {
                     state = self.ready.wait(state).unwrap_or_else(PoisonError::into_inner);
                 }
-                if state.1 {
+                if state.closed {
                     return;
                 }
-                std::mem::take(&mut state.0)
+                state.take_lines()
             };
-            for (_, line) in lines {
+            for line in lines {
                 let mut text = line.to_string();
                 text.push('\n');
                 let _guard = lock(writer);
@@ -395,10 +441,74 @@ impl Outbox {
 /// refreshed its session. A queued expiry rechecks its ticket and attachment
 /// while holding those same locks through cleanup.
 fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 'static) {
+    let wake_sweep = {
+        let attached = lock(&shared.attached);
+        let mut detached = lock(&shared.detached);
+        let was_active = detached.has_active_cursor();
+        let ended = detached
+            .touch(session, std::time::Instant::now(), |s| attached.get(s).is_some_and(|n| *n > 0));
+        submit_expiries(shared, ended);
+        shared.lanes.submit(session, run);
+        !was_active && detached.has_active_cursor()
+    };
+    if wake_sweep && let Some(tx) = lock(&shared.sweep_wake).as_ref() {
+        let _ = tx.send(());
+    }
+}
+
+/// Ends the detached sessions idle past their limit with no call coming (an
+/// app that quit mid-session sends none), every [`detached::SWEEP_EVERY`]
+/// until the server stops (its sender drops) or goes.
+fn sweep_loop(shared: &Weak<Shared>, wake: &std::sync::mpsc::Receiver<()>) {
+    loop {
+        let wait = shared
+            .upgrade()
+            .filter(|s| lock(&s.detached).has_active_cursor())
+            .map_or(detached::SWEEP_EVERY, |_| detached::CURSOR_SWEEP_EVERY);
+        match wake.recv_timeout(wait) {
+            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        let Some(shared) = shared.upgrade() else { return };
+        if shared.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        expire_detached(&shared, std::time::Instant::now());
+    }
+}
+
+/// The idle sweep at `now`, under the same locks as a call's admission.
+fn expire_detached(shared: &Arc<Shared>, now: std::time::Instant) {
     let attached = lock(&shared.attached);
     let mut detached = lock(&shared.detached);
-    let ended = detached
-        .touch(session, std::time::Instant::now(), |s| attached.get(s).is_some_and(|n| *n > 0));
+    let is_attached = |s: &str| attached.get(s).is_some_and(|n| *n > 0);
+    let ended = detached.expire(now, is_attached);
+    let idle_cursors = detached.idle_cursors(now, is_attached);
+    submit_expiries(shared, ended);
+    submit_cursor_idles(shared, idle_cursors);
+}
+
+/// Queues each detached cursor hide on its session's lane; hides only if no newer call or attach
+/// arrived first. Called with the lifecycle locks held.
+fn submit_cursor_idles(shared: &Arc<Shared>, sessions: Vec<(String, u64)>) {
+    for (session, ticket) in sessions {
+        let holder = Arc::clone(shared);
+        let idled = session.clone();
+        shared.lanes.submit(&session, move || {
+            let attached = lock(&holder.attached);
+            let mut detached = lock(&holder.detached);
+            if detached.take_cursor_idle(&idled, ticket)
+                && attached.get(&idled).is_none_or(|n| *n == 0)
+            {
+                holder.engine.idle(&idled, false);
+            }
+        });
+    }
+}
+
+/// Queues each expiry on its session's lane; it ends the session only if no
+/// later call or attach claimed it first. Called with the lifecycle locks held.
+fn submit_expiries(shared: &Arc<Shared>, ended: Vec<(String, u64)>) {
     for (session, ticket) in ended {
         let expiry = Arc::clone(shared);
         let ended = session.clone();
@@ -411,7 +521,6 @@ fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 
             }
         });
     }
-    shared.lanes.submit(session, run);
 }
 
 /// A call's context from its request. `origin` is the bridge's (the only
@@ -430,6 +539,12 @@ pub fn context(request: &Value) -> Result<CallContext, String> {
         call_id: text("call_id").map(str::to_string),
         origin,
         tag: text("tag").map(str::to_string),
+        scope: match request.get("scope") {
+            Some(scope) if !scope.is_null() => {
+                Some(serde_json::from_value(scope.clone()).map_err(|e| format!("bad scope: {e}"))?)
+            }
+            _ => None,
+        },
     })
 }
 
@@ -498,6 +613,9 @@ fn handle(
         }
         "session/idle" => {
             let prefix = request.get("prefix").and_then(Value::as_bool).unwrap_or(false);
+            if !prefix {
+                lock(&shared.detached).note_cursor_idle(&ctx.session);
+            }
             let (engine, stream, writer) =
                 (Arc::clone(&shared.engine), Arc::clone(stream), Arc::clone(writer));
             let session = ctx.session.clone();

@@ -48,6 +48,11 @@ enum CEFThumbnail {
 }
 
 extension CEFTab {
+    /// Chromium's `Page.captureScreenshot` JPEG-encodes on Chromium's UI thread (the app's main thread, ~20–35 ms),
+    /// stalling live tab switches, and in-tree hides can also leave a capturer open (`stay_awake`). Hover cards capture
+    /// on demand while shown (`TabContentCache.previewImage`), and window-resign / quit capture off the switch path.
+    public var picturesAtHide: Bool { false }
+
     public func snapshot() async throws -> CGImage { try await CEFThumbnail.start(self, CEFThumbnail.png, evenHidden: true).image() }
     public func thumbnail() async throws -> CGImage { try await beginThumbnail().image() }
     public func beginThumbnail() -> BrowserPictureRequest { CEFThumbnail.start(self, CEFThumbnail.params, evenHidden: false) }

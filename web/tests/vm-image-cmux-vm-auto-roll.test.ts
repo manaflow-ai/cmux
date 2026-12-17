@@ -540,6 +540,19 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ product: "failure", smokeRan: false })).outcome).toBe("rollback");
   });
 
+  test("a deployed roll whose smoke create got the provider's 503 before any VM existed is deployed and smoked again, within the bound", () => {
+    // cloud-native-auto-617b0a89-49370122806-1, 2026-12-14 (run 49372874033): the product create answered 503
+    // `vm-provider.recoverCreateVm (no response)` while journey-production booted the same image green, and the image
+    // was rolled back though nothing in production had failed to boot it.
+    for (let attempt = 1; attempt < ROLLBACK_DEPLOYS; attempt++)
+      expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt }))).toMatchObject({ outcome: "retry", nextAttempt: attempt + 1 });
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
+    // A create that failed any other way, or a deploy that failed, still rolls back.
+    expect(settle(roll({ product: "failure", bootImage: "" })).outcome).toBe("rollback");
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: false })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "failure", product: "failure", bootImage: "", createUnavailable: true })).outcome).toBe("rollback");
+  });
+
   test("a failed roll a newer roll sits above still rolls back; only an image gone from both lists is superseded", () => {
     const newer = entry("501").id;
     expect(settle(roll({ deploy: "cancelled", product: "", tipFirst: newer })).outcome).toBe("rollback");
@@ -677,7 +690,7 @@ describe("auto-roll workflows", () => {
     for (const job of ["platform-readiness", "plan", "promote", "report"]) {
       const runsOn = roll.jobs[job]!["runs-on"]!;
       expect(runsOn).not.toContain("vars.LINUX_RUNNER");
-      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}");
+      expect(runsOn).toBe("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}");
       // report holds a contents: write token, so it runs only on a one-job VM, never a pool whose member is a
       // persistent owned label (linux_8): #51925, tests/test_ci_ephemeral_pool_readers.py.
       expect(runsOn).not.toContain("RUNNER_POOLS");
@@ -810,6 +823,56 @@ describe("auto-roll scripts", () => {
       expect(out.stderr).toContain("GH013");
       expect(out.stderr).toContain("refused the push to feat-cmux-next by a repository rule");
       expect(out.stdout).not.toContain("moved under the push");
+    }), 60_000);
+
+  test("with PR_TOKEN, a ruleset refusal keeps the roll commit in one pull request and reports pr-opened", () =>
+    withDir(async (dir) => {
+      const src = path.join(dir, "src");
+      for (const file of ["images/cmux-vm/auto-roll.ts", "images/cmux-vm/auto-roll.json", "images/cmux-vm/fallback-image.json", "images/cmux-vm/inputs.lock.json", "images/cmux-vm/image-roll-push.sh", "workers/cmux-vm/wrangler.jsonc"]) {
+        mkdirSync(path.dirname(path.join(src, file)), { recursive: true });
+        copyFileSync(path.join(repoRoot, file), path.join(src, file));
+      }
+      await git(dir, "init", "-q", "--bare", "remote.git");
+      await git(dir, "init", "-q", "-b", "feat-cmux-next", src);
+      await git(src, "add", ".");
+      await git(src, "commit", "-q", "-m", "base");
+      await git(src, "remote", "add", "origin", path.join(dir, "remote.git"));
+      await git(src, "push", "-q", "origin", "feat-cmux-next");
+      // GitHub's refusal (ruleset 28526612, run 47233891789) for feat-cmux-next only; other branches take a push.
+      const hook = path.join(dir, "remote.git", "hooks", "pre-receive");
+      writeFileSync(hook, "#!/bin/sh\nwhile read old new ref; do\n  if [ \"$ref\" = refs/heads/feat-cmux-next ]; then\n    echo 'error: GH013: Repository rule violations found for refs/heads/feat-cmux-next.' >&2\n    echo '- Changes must be made through a pull request.' >&2\n    exit 1\n  fi\ndone\n", { mode: 0o755 });
+      // A gh stand-in: no open pull request yet; create answers its URL and logs its arguments.
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin);
+      const ghLog = path.join(dir, "gh.log");
+      writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$GH_TOKEN $*" >> '${ghLog}'\ncase "$1 $2" in\n  "pr list") exit 0 ;;\n  "pr create") echo https://github.com/manaflow-ai/cmux/pull/4242 ;;\nesac\n`, { mode: 0o755 });
+      const lock = readFileSync(path.join(src, "images/cmux-vm/inputs.lock.json"));
+      const temp = path.join(dir, "runner-temp");
+      mkdirSync(temp);
+      writeFileSync(path.join(temp, "candidate.json"), JSON.stringify({ ...candidate, lock_sha256: createHash("sha256").update(lock).digest("hex") }));
+      writeFileSync(path.join(temp, "message.txt"), "cmux-vm: image roll test\n");
+      const out = await runChild(
+        "bash",
+        ["images/cmux-vm/image-roll-push.sh", "roll", "--candidate", path.join(temp, "candidate.json"), "--revision", "ci-4242-2", "--run", "4242",
+          "--attempt", "2", "--message-file", path.join(temp, "message.txt")],
+        { cwd: src, env: { ...gitEnv, PATH: `${bin}:${process.env.PATH}`, TOKEN: "test", PR_TOKEN: "pr-test", RUNNER_TEMP: temp, GITHUB_OUTPUT: path.join(temp, "output"), GITHUB_REPOSITORY: "manaflow-ai/cmux" } },
+      );
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim().split("\n").at(-1)).toBe("pr-opened #4242 https://github.com/manaflow-ai/cmux/pull/4242");
+      expect(out.stdout).not.toContain("moved under the push");
+      const output = readFileSync(path.join(temp, "output"), "utf8");
+      expect(output).toContain("result=pr-opened");
+      expect(output).toContain("pr=https://github.com/manaflow-ai/cmux/pull/4242");
+      const sha = /^sha=(.+)$/m.exec(output)?.[1];
+      expect(sha).toMatch(/^[0-9a-f]{40}$/);
+      // The base is untouched; the roll commit sits on the proposal branch, one commit on top of it.
+      const remote = path.join(dir, "remote.git");
+      expect((await git(remote, "rev-parse", "refs/heads/image-roll/promote")).stdout.trim()).toBe(sha);
+      expect((await git(remote, "rev-parse", "refs/heads/image-roll/promote^")).stdout.trim()).toBe((await git(remote, "rev-parse", "refs/heads/feat-cmux-next")).stdout.trim());
+      const calls = readFileSync(ghLog, "utf8");
+      expect(calls).toContain("pr-test pr create --repo manaflow-ai/cmux --base feat-cmux-next --head image-roll/promote");
+      expect(calls).toContain("--label image-roll");
+      expect(calls).not.toMatch(/pr (review|merge)/);
     }), 60_000);
 
   test("platform mode pushes Wrangler first and leaves cmux with a lock-only commit", () =>
@@ -1265,6 +1328,24 @@ describe("auto-roll scripts", () => {
     expect(run).toContain('git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi');
     expect(run).not.toMatch(/--depth 1/);
   });
+
+  test("a failed bake smoke reaches the roll record and red issue", () => {
+    const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
+    type Step = { name?: string; run?: string; env?: Record<string, string> };
+    const roll = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-roll.yml", import.meta.url), "utf8")) as { jobs: { report: { steps: Step[] } } };
+    const record = roll.jobs.report.steps.find((step) => step.name === "Record the roll")!;
+    expect(record.env?.SMOKE_FAILURE).toBe("${{ needs.bake.outputs.smoke_failure }}");
+    expect(record.run).toContain('--arg smoke_failure "${SMOKE_FAILURE:-}"');
+    expect(record.run).toContain("smoke_failure: $smoke_failure");
+    expect(record.run).toContain("Smoke failure details:");
+
+    const bake = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8")) as {
+      on: { workflow_call: { outputs: Record<string, { value: string }> } };
+      jobs: { bake: { outputs: Record<string, string> } };
+    };
+    expect(bake.on.workflow_call.outputs.smoke_failure.value).toBe("${{ jobs.bake.outputs.smoke_failure }}");
+    expect(bake.jobs.bake.outputs.smoke_failure).toBe("${{ steps.smoke_failure.outputs.details }}");
+  });
 });
 
 // The roll calls cloud-vm-image-bake.yml as a reusable workflow; its Freestyle key and UI test login are
@@ -1279,13 +1360,16 @@ describe("auto-roll bake secrets", () => {
   const NAMES = ["FREESTYLE_API_KEY", "CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD"];
   // The private R2 copy of a kept image (#53777): optional, and the roll uploads its own copy, so it passes none.
   const R2 = ["CF_R2_ACCESS_KEY_ID", "CF_R2_SECRET_ACCESS_KEY", "CF_R2_ACCOUNT_ID"];
+  // The bake's relock-pr job opens the one lock pull request with the autofix App (#77654): the roll passes its
+  // id and key, a direct dispatch has none.
+  const APP = ["CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY"];
 
-  test("the bake declares the three secrets and the R2 ones, all optional, and the roll passes exactly the three", () => {
+  test("the bake declares the three secrets, the R2 ones and the App's, all optional, and the roll passes the three and the App's", () => {
     const call = load("cloud-vm-image-bake.yml").on.workflow_call;
-    expect(Object.keys(call.secrets).sort()).toEqual([...NAMES, ...R2].sort());
-    for (const name of [...NAMES, ...R2]) expect(call.secrets[name]).toEqual({ required: false });
+    expect(Object.keys(call.secrets).sort()).toEqual([...NAMES, ...R2, ...APP].sort());
+    for (const name of [...NAMES, ...R2, ...APP]) expect(call.secrets[name]).toEqual({ required: false });
     const bake = load("cloud-vm-image-roll.yml").jobs["bake"]!;
-    expect(bake.secrets).toEqual(Object.fromEntries(NAMES.map((n) => [n, `\${{ secrets.${n} }}`])));
+    expect(bake.secrets).toEqual(Object.fromEntries([...NAMES, ...APP].map((n) => [n, `\${{ secrets.${n} }}`])));
   });
 
   test("prod-copy still refuses when called: workflow_call has no dev_snapshot, and the input check rejects an empty one", async () => {

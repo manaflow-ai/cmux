@@ -39,23 +39,33 @@ final class SidebarUpdateCardView: NSView {
     var highlights: (any SidebarSurfaceIsland)? {
         didSet {
             // A new page closes the popup that held the old one.
+            pendingNotesShow = false
             cancelNotesClose()
             if notesAreShown { hoverCards()?.endOwned(Self.notesID) }
             oldValue?.onHeightChange = nil
             oldValue?.view.removeFromSuperview()
             highlights?.onAction = { [weak self] in self?.hideNotes() }
+            highlights?.onHeightChange = { [weak self] in self?.highlightsResized() }
             parkHighlights()
         }
     }
 
-    /// Makes ``highlights`` once a card shows: each is a web page, and two
-    /// per window built at launch with no update staged cost about 50 ms of
-    /// main thread before the first frame.
+    /// Makes ``highlights`` lazily on hover or open: each is a web page, and
+    /// building it eagerly at launch when a staged card shows blocks the first frame.
     var surfaces: (any SidebarUpdateSurfaces)? {
         didSet {
             highlights?.close()
-            highlights = card == nil ? nil : surfaces?.island(.ready)
+            highlights = (card != nil && (isHovered || notesAreShown || notesPinned)) ? surfaces?.island(.ready) : nil
         }
+    }
+
+    /// Materializes ``highlights`` on first hover or explicit open.
+    @discardableResult
+    func ensureHighlights() -> (any SidebarSurfaceIsland)? {
+        if let highlights { return highlights }
+        guard card != nil, let made = surfaces?.island(.ready) else { return nil }
+        highlights = made
+        return made
     }
 
     /// The highlights page waits in the card's view tree, transparent,
@@ -100,6 +110,8 @@ final class SidebarUpdateCardView: NSView {
     var notesCloseChecks = 0
     /// How many open checks ran (tests wait on it).
     var notesOpenChecks = 0
+    /// A hover open arrived before the lazy highlights page reported its height.
+    var pendingNotesShow = false
     /// The popup closed while the pointer was still on the card (Hide, an
     /// action, the app resigning active): moves over the card do not reopen it
     /// until the pointer leaves and comes back.
@@ -162,7 +174,6 @@ final class SidebarUpdateCardView: NSView {
             highlights = nil
             return
         }
-        if highlights == nil { highlights = surfaces?.island(.ready) }
         // The card just took the slot (the download's notice card turns into it in place, the
         // Restart button where the Download or Cancel button was): a click meant for the card it
         // replaced must not restart cmux (Leo 2026-11-04: "i only clicked the "download" button
@@ -358,7 +369,11 @@ final class SidebarUpdateCardView: NSView {
     /// the pointer went into it (to click a link), else it closes.
     private func setHovered(_ hovering: Bool) {
         isHovered = hovering
-        if hovering { return notesAreShown ? showNotes() : scheduleNotesOpen() }
+        if hovering {
+            _ = ensureHighlights()
+            return notesAreShown ? showNotes() : scheduleNotesOpen()
+        }
+        pendingNotesShow = false
         cancelNotesOpen()
         notesDismissedWhileHovered = false
         guard !pointerIsOverNotes() else { return }
@@ -368,10 +383,7 @@ final class SidebarUpdateCardView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let moveTracking { removeTrackingArea(moveTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        moveTracking = area
+        keepVisibleRectTrackingArea(&moveTracking, options: [.mouseMoved, .activeAlways])
     }
 
     /// Not passed up the responder chain: the sidebar has nothing to do with it.

@@ -29,6 +29,7 @@ pub(crate) const KEYED_KINDS: &[&str] = &[
     "dequeued",
     "inbox",
     "inbox_noticed",
+    "inbox_returned",
     "inbox_answered",
     "inbox_removed",
 ];
@@ -701,10 +702,13 @@ impl LocalStore {
                 return None;
             }
             // A line that does not read is skipped, as a scan skips it.
-            if let Ok(rec) = parse_record(&line)
-                && kinds.contains(&rec.kind.as_str())
-            {
-                records.push(rec);
+            let session_dir = self.dir(id);
+            match blob_offload::parse_record_hydrated(&session_dir, &line, None) {
+                blob_offload::ParsedLine::Ok(rec) if kinds.contains(&rec.kind.as_str()) => {
+                    records.push(rec);
+                }
+                blob_offload::ParsedLine::HydrateErr(_) => return None,
+                _ => {}
             }
         }
         Some(records)

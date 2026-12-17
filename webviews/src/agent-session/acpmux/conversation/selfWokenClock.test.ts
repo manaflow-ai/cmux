@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture text, not shipped UI.
 // The live line of a turn the agent started on its own (a background task's notice, a message
 // that woke it) times that turn, never the prompt's turn that ended hours of such turns ago (Leo,
-// 2026-10-29: "why the fuck are you still depicted as thinking for 11 hours?").
+// 2026-10-29: "why are you still depicted as thinking for 11 hours?").
 import { expect, test } from "bun:test";
 import type { AcpmuxRow } from "../model";
 import { turnView } from "./turns";

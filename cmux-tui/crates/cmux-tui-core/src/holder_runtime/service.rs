@@ -438,6 +438,10 @@ impl HolderService {
         // output replays and the holder's EXIT records its real status.
         let Some(custody) = entry.master else { return Ok(None) };
         let sink = HolderSink::new(entry.oldest);
+        // Every ring byte already present at reattach (`..entry.end`) was
+        // produced before this daemon attached; suppress terminal query
+        // replies, bells, and notifications while replaying it.
+        sink.set_replay_until(entry.end);
         if entry.oldest > 0 {
             // The ring's first byte may be inside an escape sequence or a
             // UTF-8 character the ring dropped the start of.
@@ -601,6 +605,14 @@ impl HolderService {
                 if let Err(error) = link.resume(terminal.chan, at, sink) {
                     eprintln!("cmux-tui: resume holder terminal {}: {error}", terminal.chan);
                 }
+                continue;
+            }
+            // Its shell died with the old holder (a reboot ends both): a new
+            // holder that is not its parent could only report an unobserved
+            // end, a process end that ends the tab. A host loss respawns it.
+            if shell_gone(terminal.pid) {
+                terminal.sink.forget_adoption();
+                terminal.sink.lose_shell_gone();
                 continue;
             }
             let adoption =
@@ -804,3 +816,10 @@ fn parse_hex(hex: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+/// Whether the shell `pid` is gone: no such process, or a zombie no new
+/// holder can adopt. A pid reused by another process reads as alive; the
+/// adoption then ends it as before (an unobserved end).
+pub(super) fn shell_gone(pid: i32) -> bool {
+    cmux_process::pid::gone(pid)
+}

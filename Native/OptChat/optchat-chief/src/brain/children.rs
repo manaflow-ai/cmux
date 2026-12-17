@@ -30,6 +30,7 @@ impl Brain {
             AgentEvent::Up(sessions) => {
                 self.agents_up = true;
                 self.reap_closed_compactor_sessions(&sessions);
+                self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
                 // Every saved pending request, even on a previously completed
                 // run, must still have its acpmux session after a reconnect.
@@ -41,6 +42,9 @@ impl Brain {
                     .filter(|s| {
                         s.peer.is_none()
                             && s.permission.is_some()
+                            // Its session is on another daemon of the home:
+                            // its request still waits there.
+                            && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
                             && !sessions
                                 .iter()
                                 .any(|session| Some(&session.session_id) == s.session_id.as_ref())
@@ -211,6 +215,54 @@ impl Brain {
         }
         (self.log)(&format!(
             "ended {} closed compactor session(s) a stopped host or an older acpmux left{}",
+            leftovers.len() - failed,
+            if failed > 0 {
+                format!(" ({failed} could not be ended)")
+            } else {
+                String::new()
+            }
+        ));
+    }
+
+    /// Ends this Chief's idle turn sessions that nothing holds: not the
+    /// running turn's, not the kept one, not an orphan waiting to be folded
+    /// and not one draining work moved to the background. They are what a
+    /// stopped host left: an update's handoff drops a kept session the next
+    /// host does not take up, and each one stayed listed for good. A lane
+    /// host, 2026-12-14: 27 of them sat idle, every one counted against its
+    /// session cap while new lanes were placed past it. A busy or closed
+    /// session, another Chief's and a compactor's are left alone.
+    fn reap_idle_turn_sessions(&self, sessions: &[SessionSummary]) {
+        let held: std::collections::BTreeSet<&str> = self
+            .state
+            .turn
+            .as_ref()
+            .and_then(|t| t.session_id.as_deref())
+            .into_iter()
+            .chain(self.state.kept_session.as_deref())
+            .chain(self.kept.as_ref().map(|k| k.kept.session.as_str()))
+            .chain(self.state.orphans.iter().map(|o| o.session.as_str()))
+            .chain(self.draining.iter().map(|d| d.session.as_str()))
+            .collect();
+        let leftovers: Vec<&SessionSummary> = sessions
+            .iter()
+            .filter(|s| {
+                s.status == SessionStatus::Idle
+                    && self.is_own_turn_session(s)
+                    && !held.contains(s.session_id.as_str())
+            })
+            .collect();
+        if leftovers.is_empty() {
+            return;
+        }
+        let mut failed = 0;
+        for s in &leftovers {
+            if self.agents.end_session(&s.session_id).is_err() {
+                failed += 1;
+            }
+        }
+        (self.log)(&format!(
+            "ended {} idle turn session(s) no turn holds, left by a stopped host{}",
             leftovers.len() - failed,
             if failed > 0 {
                 format!(" ({failed} could not be ended)")

@@ -47,7 +47,8 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     func view(_ visible: Bool) async throws
     /// The person's attention state and last on-screen sequence when supported by the owning
     /// daemon (`agent-session-attention-v1`). The default keeps older clients visible-only.
-    func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws
+    /// Answers acpmux's answer to `_acpmux/view` (`{lastReturn?, readThrough?}`) as JSON.
+    func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data
     /// The person's model, mode and option picks for the chat (`agent-session-settings-v1`):
     /// acpmux's `session/set_model`, `session/set_mode` and `session/set_config_option` on that
     /// machine, answered as acpmux answers them (a config option answers `{configOptions}`).
@@ -111,8 +112,9 @@ extension AgentSessionRemoteClient {
     /// A daemon without `agent-session-presence-v1` shows no one: typing and view go nowhere.
     public func typing(_ on: Bool) async throws {}
     public func view(_ visible: Bool) async throws {}
-    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data {
         try await view(visible)
+        return Data("{}".utf8)
     }
     /// A daemon without `agent-session-settings-v1` changes nothing: the pick says so.
     public func setModel(_ modelId: String) async throws -> Data { throw Self.settingsUnsupported }

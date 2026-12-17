@@ -10,6 +10,7 @@ import { AGENT_CONFIG_AGENTS, defaultScope, scopeLabel } from "../agentConfig";
 import { useStore } from "../context";
 import type { AgentConfigAgent, AgentConfigCurated, AgentConfigRun, AgentConfigState } from "../ops";
 import { t } from "../strings";
+import { useHeldValue } from "../heldValue";
 
 /** One agent's part: its settings once read, or why they are not shown. */
 type AgentRead =
@@ -46,6 +47,10 @@ function CuratedRow({
     setDraft(row.value ?? "");
   }
   const run = (change: Omit<AgentConfigRun, "agent">) => void onRun(change).then(setError);
+  // A pick shows at once; the CLI's write and the re-read come after (it snapped back before).
+  const [choice, holdChoice] = useHeldValue(row.value ?? "");
+  const pick = (value: string) =>
+    holdChoice(value, () => onRun({ verb: "set", key: row.key, value, scope }).then(setError));
   const set = (value: string) => run({ verb: "set", key: row.key, value, scope });
   const canUnset = row.value !== null && row.scope !== null && row.writableScopes.includes(row.scope);
   const listId = `${titleId}-choices`;
@@ -70,9 +75,9 @@ function CuratedRow({
               className="field"
               aria-labelledby={titleId}
               data-agent-value=""
-              value={row.value ?? ""}
+              value={choice}
               disabled={busy}
-              onChange={(event) => set(event.target.value)}
+              onChange={(event) => pick(event.target.value)}
             >
               {row.value === null && <option value="">{t("settingsWindow.agentConfig.default")}</option>}
               {row.choices.map((choice) => (
@@ -154,14 +159,14 @@ function AllSettings({ state }: { state: AgentConfigState }) {
     <>
       <button
         type="button"
-        className="more-options"
+        className="disclosure-row"
         aria-expanded={open}
         aria-controls={id}
         data-open={open ? "" : undefined}
         data-agent-action="all"
         onClick={() => setOpen(!open)}
       >
-        <span className="more-options-label">{t("settingsWindow.agentConfig.all", state.entries.length)}</span>
+        <span className="disclosure-row-label">{t("settingsWindow.agentConfig.all", state.entries.length)}</span>
       </button>
       {open && (
         <div className="rows" id={id} data-agent-entries="">

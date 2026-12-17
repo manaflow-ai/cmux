@@ -47,18 +47,14 @@ export function TransparencyThumbsEditor({ row, value, disabled, labelId }: Edit
   );
 }
 
-/** Action button for `appearance.themeFile`: opens the active theme file via host op. */
+/** Action button for `appearance.themeFile`: opens the Ghostty config file in cmux's editor. */
 export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
 
-  const openFile = async () => {
+  const openFile = () => {
     setBusy(true);
-    try {
-      await store.openThemeFile();
-    } finally {
-      setBusy(false);
-    }
+    return store.runAction("palette.openGhosttySettings").finally(() => setBusy(false));
   };
 
   return (
@@ -71,7 +67,7 @@ export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
       disabled={disabled || busy}
       onClick={() => void openFile()}
     >
-      Open theme file
+      Open Ghostty config
     </Button>
   );
 }

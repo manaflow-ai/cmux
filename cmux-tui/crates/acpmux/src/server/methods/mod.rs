@@ -14,4 +14,11 @@ use crate::rpc::RpcError;
 use serde_json::Value;
 use std::sync::Arc;
 
+// One line per method file; build.rs fails the build when a file has none.
+pub(crate) mod api;
+pub(crate) mod api_describe;
+pub(crate) mod api_llms;
+pub(crate) mod host_notice;
+pub(crate) mod vm_host;
+
 include!(concat!(env!("OUT_DIR"), "/server_methods.rs"));

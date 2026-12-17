@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import * as marked from "marked";
 import { currentChatMetrics, setChatDisplay } from "./chatDisplay";
 import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "./conversation/promptCollapse";
-import { layoutConversation, type AcpmuxRow } from "./model";
+import { layoutConversation, type AcpmuxRow, type PreparedRow } from "./model";
 
 const text = "Describe this synthetic onboarding fixture";
 const long = "A long ordinary prompt about a session and its next sensible step. ".repeat(8).trim();
@@ -17,6 +17,12 @@ const prompt = (value: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   ...extra,
 });
 const height = (row: AcpmuxRow, width: number) => layoutConversation([row], width).heights[0];
+/// Whether the row took the plain prompt path (literal spans, no Markdown): only it keeps a plainHeight.
+const tookPlainPath = (row: AcpmuxRow, width: number) => {
+  const cache = new Map<string, PreparedRow>();
+  layoutConversation([row], width, cache);
+  return cache.get(row.id)?.plainHeight !== undefined;
+};
 
 afterEach(() => setChatDisplay({}));
 
@@ -40,9 +46,13 @@ for (const [font, expected] of [
   [
     20,
     [
-      [85, FOLDED, 117.5],
-      [52.5, 345, 52.5],
-      [52.5, 182.5, 52.5],
+      // Since #75544 replaced pretext's glyph widths with the character-count estimate (model.ts
+      // textHeight), a character is wider at a larger font (FALLBACK_CHAR_WIDTH scaled by the line
+      // height), so at font 20 each prompt estimates a line or more past what pretext measured.
+      // TanStack Virtual measures the drawn row: only the first placement uses these.
+      [117.5, FOLDED, 150],
+      [85, 507.5, 85],
+      [52.5, 280, 52.5],
     ],
   ],
 ] as const) {
@@ -60,7 +70,7 @@ for (const [font, expected] of [
 test("a cold plain user prompt is placed without initializing the Markdown parser", () => {
   const lexer = spyOn(marked, "lexer");
   try {
-    for (const width of [320, 720, 1400]) height(prompt(text), width);
+    for (const width of [320, 720, 1400]) expect(tookPlainPath(prompt(text), width)).toBe(true);
     expect(lexer).not.toHaveBeenCalled();
   } finally {
     lexer.mockRestore();
@@ -70,6 +80,15 @@ test("a cold plain user prompt is placed without initializing the Markdown parse
 test("Markdown-looking, multiline, attachment and Chief paths retain their parser", () => {
   const lexer = spyOn(marked, "lexer");
   try {
+    // Markdown-looking text reaches marked.lexer. Plain text on a Chief or attachment row takes the
+    // Markdown path too, but since #84289 markdownBlocks reads a plain single paragraph without the
+    // lexer (the same tokens), so those rows prove their path by the plain prompt's cache entry they lack.
+    const plainText = [
+      prompt("A plain question", { from: "chief" }),
+      prompt(text, { images: [{ id: "image", mimeType: "image/png" }] }),
+      prompt(text, { retryAttachments: [{ id: "file", name: "note.txt", mimeType: "text/plain", size: 12 }] as never }),
+    ];
+    for (const row of plainText) expect(tookPlainPath(row, 720)).toBe(false);
     const rows = [
       prompt("> quoted passage"),
       prompt("---"),
@@ -80,13 +99,10 @@ test("Markdown-looking, multiline, attachment and Chief paths retain their parse
       prompt("First paragraph\n\nSecond paragraph"),
       prompt("A &amp; B"),
       prompt("A [link](https://example.com)"),
-      prompt("A plain question", { from: "chief" }),
-      prompt(text, { images: [{ id: "image", mimeType: "image/png" }] }),
-      prompt(text, { retryAttachments: [{ id: "file", name: "note.txt", mimeType: "text/plain", size: 12 }] as never }),
     ];
     for (const row of rows) {
       lexer.mockClear();
-      height(row, 720);
+      expect(tookPlainPath(row, 720)).toBe(false);
       expect(lexer).toHaveBeenCalled();
     }
   } finally {
@@ -121,7 +137,7 @@ test("plain height follows width and font changes without stale placement", () =
   expect(estimate(1400)).toBe(larger);
 });
 
-// Leo, 2026-11-22: "THE FUCSKING COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG". A
+// Leo, 2026-11-22: "The fucsking collapsing of the composer / it takes too long". A
 // prompt sent from a draft of thousands of lines is shut on its fold: its estimate is the fold's,
 // read from its head, never a lex and layout of every line in the send's own task.
 test("a long prompt shut on its fold lexes and measures only its head, at the fold's height", () => {

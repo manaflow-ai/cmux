@@ -1033,12 +1033,22 @@ const FAKE_CONCURRENT: &str = r#"
 import json, os, sys, threading, time
 lock = threading.Lock()
 delay = int(os.environ.get("FAKE_SLEEP_MS", "0")) / 1000
+# FAKE_TOGETHER=n: a tools/call is answered only once n of them are in flight at once; a
+# server that gets them one after another answers "one after another" (the wait ends then).
+together = int(os.environ.get("FAKE_TOGETHER", "0"))
+barrier = threading.Barrier(together, timeout=30) if together else None
 def say(m):
     with lock:
         print(json.dumps(m), flush=True)
-def answer(i):
+def answer(i, method):
     time.sleep(delay)
-    say({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": str(os.getpid())}]}})
+    text = str(os.getpid())
+    if barrier and method == "tools/call":
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            text = "one after another"
+    say({"jsonrpc": "2.0", "id": i, "result": {"content": [{"type": "text", "text": text}]}})
 for line in sys.stdin:
     m = json.loads(line)
     if "id" not in m:
@@ -1046,7 +1056,7 @@ for line in sys.stdin:
     if m.get("method") == "initialize":
         say({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}})
         continue
-    threading.Thread(target=answer, args=(m["id"],), daemon=True).start()
+    threading.Thread(target=answer, args=(m["id"], m.get("method")), daemon=True).start()
 "#;
 
 fn concurrent_launch(dir: &Path, sleep_ms: u64) -> Launch {
@@ -1056,6 +1066,13 @@ fn concurrent_launch(dir: &Path, sleep_ms: u64) -> Launch {
         env: vec![("FAKE_SLEEP_MS".into(), sleep_ms.to_string())],
         cwd: Some(dir.to_owned()),
     }
+}
+
+/// [`concurrent_launch`] whose server answers a tools/call only once `n` are in flight at once.
+fn together_launch(dir: &Path, n: u64) -> Launch {
+    let mut launch = concurrent_launch(dir, 0);
+    launch.env.push(("FAKE_TOGETHER".into(), n.to_string()));
+    launch
 }
 
 /// `body` POSTed to the chat's relay endpoint: its status and its JSON body (null if none).
@@ -1099,18 +1116,22 @@ async fn parallel_calls_to_one_chat_run_at_once_not_one_after_another() {
 async fn a_batch_is_answered_as_one_array_with_each_answer_by_its_id() {
     let home = tempfile::tempdir().unwrap();
     let g = gateway(home.path(), IDLE_STOP).await;
-    g.keep("chat-batch", concurrent_launch(home.path(), 200)).unwrap();
+    // Its three calls are answered only when all three are at the server at once: no clock.
+    g.keep("chat-batch", together_launch(home.path(), 3)).unwrap();
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "harness"}}});
     let batch = json!([init, call(2), {"jsonrpc": "2.0", "method": "notifications/initialized"}, call(3), call(4)]);
-    let started = Instant::now();
     let (status, answer) = post_raw(&g, "chat-batch", &batch.to_string()).await;
-    let took = started.elapsed();
     assert!(status.contains("200"), "{status}: {answer}");
     let answers = answer.as_array().expect("an array answers a batch");
     let ids: Vec<_> = answers.iter().map(|a| a["id"].clone()).collect();
     assert_eq!(ids, vec![json!(1), json!(2), json!(3), json!(4)], "no answer for the notification");
-    assert!(answers.iter().skip(1).all(|a| !text(a).is_empty()), "{answer}");
-    assert!(took < Duration::from_millis(550), "the batch's calls run at once: {took:?}");
+    for a in answers.iter().skip(1) {
+        let said = text(a);
+        assert!(
+            !said.is_empty() && said != "one after another",
+            "the batch's calls run at once: {answer}"
+        );
+    }
     let (status, answer) = post_raw(&g, "chat-batch", "[]").await;
     assert!(status.contains("400"), "an empty batch is invalid: {status}");
     assert_eq!(answer["error"]["code"], json!(-32600), "{answer}");
@@ -1469,4 +1490,36 @@ async fn a_chat_answered_from_kept_lists_starts_nothing_at_register() {
     assert!(g.register("chat-k2", launch(home.path())).is_some());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(g.server_pid("chat-k2").await, None, "a shared list starts nothing");
+}
+
+/// A chat's server never inherits the daemon's own cmux tool list, Chief engine or upstreams: a
+/// daemon restarted from a Chief turn's shell carried `CMUX_MCP_TOOLS`, and every chat on the
+/// machine then listed only the Chief's tools, no `cmux_exec` (2026-12-03). A chat's own value
+/// (a Chief turn's preset, in its launch) still reaches it; the daemon's other env still does.
+#[test]
+fn a_chats_server_never_inherits_the_daemons_tool_list() {
+    let daemon = [
+        ("PATH", "/usr/bin:/bin"),
+        ("CMUX_MCP_TOOLS", "agents_snapshot,render"),
+        ("CMUX_CHIEF_ENGINE", "/chief/engine.json"),
+        ("CMUX_MCP_UPSTREAMS", "[]"),
+        ("CMUX_AGENT_SESSION", "daemon-terminal"),
+    ]
+    .map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v)));
+    let get = |env: &[(std::ffi::OsString, std::ffi::OsString)], key: &str| {
+        let found: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+        assert!(found.len() <= 1, "{key} twice: {env:?}");
+        found.first().map(|(_, v)| v.to_string_lossy().into_owned())
+    };
+    let own = vec![("CMUX_AGENT_SESSION".to_owned(), "chat-1".to_owned())];
+    let env = server_env(daemon.clone(), &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_CHIEF_ENGINE"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_MCP_UPSTREAMS"), None, "{env:?}");
+    assert_eq!(get(&env, "PATH").as_deref(), Some("/usr/bin:/bin"));
+    assert_eq!(get(&env, "CMUX_AGENT_SESSION").as_deref(), Some("chat-1"));
+    // A Chief turn names its own list in its launch: that one, never the daemon's.
+    let own = vec![("CMUX_MCP_TOOLS".to_owned(), "workspace_list".to_owned())];
+    let env = server_env(daemon, &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
 }

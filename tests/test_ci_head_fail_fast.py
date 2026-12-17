@@ -11,6 +11,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 import head_fail_fast as hff  # noqa: E402
 
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -132,7 +133,7 @@ def _job(text, job):
 
 
 def _if(body):
-    return re.search(r"^    if: \$\{\{ (.*) \}\}$", body, re.M).group(1)
+    return gh_expressions.STRIPPED.fullmatch(re.search(r"^    if: (.*)$", body, re.M).group(1)).group(1)
 
 
 class CheapGateTests(unittest.TestCase):
@@ -142,6 +143,11 @@ class CheapGateTests(unittest.TestCase):
                     "pipeline")
     # An edit re-judges these with no new push (the size: and Classic API change: lines): never gated.
     ROUTER_UNGATED = ("size-budget", "classic-api-guard")
+    # #72470: a pull request does not run Swift package tests, so this job's `if` opens with this, the gate after it.
+    ROUTER_PR_OFF = {"swift-linux-packages": "github.event_name != 'pull_request' && "}
+    # The pr pipeline also waits for the Swift logic ratchet, a cheap check of its own that is red on about a quarter of
+    # the pull request runs that route it (Leo, 2026-12-15: "accelerate our checks to fail fast and loud").
+    ROUTER_NEEDS = {"pipeline": "needs: [route, fast-gates, swift-logic-ratchet]\n"}
     CARGO = ("(github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' "
              "|| needs.fast-tier-cargo.result == 'skipped')")
 
@@ -150,9 +156,10 @@ class CheapGateTests(unittest.TestCase):
             return fh.read()
 
     @staticmethod
-    def ev(cond, fast_gates, event="pull_request", fork=False, labels=(), switch=""):
+    def ev(cond, fast_gates, event="pull_request", fork=False, labels=(), switch="", ratchet="skipped"):
         """The gate prefix of COND (everything before the router's start-list test), evaluated."""
         gate = cond.split(" && contains(fromJSON(needs.route.outputs.start", 1)[0]
+        gate = gate.replace("needs.swift-logic-ratchet.result", repr(ratchet))
         gate = gate.replace("!cancelled()", "True").replace("needs.route.result", "'success'")
         gate = gate.replace("needs.fast-gates.result", repr(fast_gates)).replace("github.event_name", repr(event))
         gate = gate.replace("github.event.pull_request.head.repo.full_name != github.repository", repr(fork))
@@ -169,18 +176,41 @@ class CheapGateTests(unittest.TestCase):
         for job in self.ROUTER_GATED:
             with self.subTest(job=job):
                 body = _job(text, job)
-                self.assertIn("needs: [route, fast-gates]\n", body)
+                self.assertIn(self.ROUTER_NEEDS.get(job, "needs: [route, fast-gates]\n"), body)
                 self.assertIn("note-cheap-gate", body)
                 cond = _if(body)
-                self.assertTrue(cond.startswith("!cancelled() && needs.route.result == 'success' && "), cond)
+                self.assertTrue(cond.startswith(self.ROUTER_PR_OFF.get(job, "")
+                                                + "!cancelled() && needs.route.result == 'success' && "), cond)
                 # The router's own start-list test is kept, untouched.
                 self.assertIn("contains(fromJSON(needs.route.outputs.start || '[]'), ", cond)
+
+    def test_pipeline_waits_for_the_swift_logic_ratchet(self):
+        cond = _if(_job(self.read("pr-router.yml"), "pipeline"))
+        # A red ratchet keeps the pipeline off a pull request, as a red fast gate does.
+        self.assertFalse(self.ev(cond, "success", ratchet="failure"))
+        for result in ("success", "skipped", "cancelled", ""):
+            self.assertTrue(self.ev(cond, "success", ratchet=result), result)
+        # The fast gates' escapes open it too: a push, a fork, full-ci, the switch off.
+        self.assertTrue(self.ev(cond, "success", ratchet="failure", event="push"))
+        self.assertTrue(self.ev(cond, "success", ratchet="failure", fork=True))
+        self.assertTrue(self.ev(cond, "success", ratchet="failure", labels=("full-ci",)))
+        self.assertTrue(self.ev(cond, "success", ratchet="failure", switch="0"))
 
     def test_router_gate_cases(self):
         text = self.read("pr-router.yml")
         for job in self.ROUTER_GATED:
             cond = _if(_job(text, job))
             with self.subTest(job=job):
+                if job in self.ROUTER_PR_OFF:
+                    # Never on a pull request, whatever the fast gates said; another event keeps the gate's escape.
+                    for result in ("success", "skipped", "cancelled", "", "failure"):
+                        self.assertFalse(self.ev(cond, result), result)
+                    # No pull request escape re-opens it: a fork, full-ci, the switch off.
+                    self.assertFalse(self.ev(cond, "failure", fork=True))
+                    self.assertFalse(self.ev(cond, "failure", labels=("full-ci",)))
+                    self.assertFalse(self.ev(cond, "failure", switch="0"))
+                    self.assertTrue(self.ev(cond, "failure", event="push"))
+                    continue
                 self.assertFalse(self.ev(cond, "failure"))
                 for result in ("success", "skipped", "cancelled", ""):
                     self.assertTrue(self.ev(cond, result), result)
@@ -202,7 +232,7 @@ class CheapGateTests(unittest.TestCase):
     def test_cmux_next_release_compiles_wait_for_cargo(self):
         text = self.read("cmux-next.yml")
         # The Release compile and the compile verdict wait for the cargo tier (#58899). The two placement jobs start
-        # beside it (#56955, merged after #58899; Leo: "is this literally preventing shit from compiling and building
+        # beside it (#56955, merged after #58899; Leo: "is this literally preventing stuff from compiling and building
         # so we can find true reds or not"): they place the PR compile, which then reds beside the cargo tier.
         for job in ("macos-placement", "app-compile-placement"):
             with self.subTest(job=job):

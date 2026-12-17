@@ -90,32 +90,31 @@ nonisolated enum AcpmuxStatusClient {
         return forked
     }
 
-    /// `_acpmux/shutdown` to the daemon of `home`: it stops; agents under agent hosts keep
-    /// running for the next daemon. With `endAgents` (Quit Everything) they end, except the
-    /// agents of `keepSessions`. A daemon of another acpmux home on the socket belongs to
-    /// another app or tag and is never stopped: `.otherHome`.
-    /// `reason` names the trigger; the daemon logs it beside this app's executable, and the daily
-    /// count of the app's stops (leo-workspace tools/daemon_stops.py) sorts them by it. Required,
-    /// so no stop is added without saying why.
-    @concurrent static func shutdown(socketPath: String, home: URL, reason: String, endAgents: Bool = false,
-                                     keepSessions: [String] = [], deadline: Duration = .seconds(2)) async throws {
-        let running = try await status(socketPath: socketPath, deadline: deadline)
-        guard running.serves(home: home) else { throw Failure.otherHome(running.home ?? "") }
-        var params: [String: any Sendable] = endAgents ? ["endAgents": true, "keepSessions": keepSessions] : [:]
-        params["reason"] = "app: " + reason
-        _ = try await call(socketPath: socketPath, method: "_acpmux/shutdown", params: params, deadline: deadline)
+    /// Stop this home's daemon, keeping its agents unless `endAgents` (Quit Everything) asks
+    /// to end all but `keepSessions`. The daemon logs `reason` with the app's executable.
+    @concurrent static func shutdown(socketPath: String, home: URL, expectedPid: Int32? = nil, reason: String,
+                                     endAgents: Bool = false, keepSessions: [String] = [], deadline: Duration = .seconds(2)) async throws {
+        let options: [String: any Sendable] = endAgents ? ["endAgents": true, "keepSessions": keepSessions] : [:]
+        _ = try await requestShutdown(socketPath, home: home, expectedPid: expectedPid, reason: reason, options: options, deadline: deadline)
     }
 
-    /// `_acpmux/shutdown` with `swapIfReplaced` to the daemon of `home`, for one whose executable
-    /// an update replaced: an acpmux that has a build at its installed path swaps to it
-    /// make-before-break (`daemon/exe_swap.rs`) instead of stopping, and answers `swapping` (true
-    /// here): it serves until the new build takes the home, and serves on if it never does. One
-    /// from before the flag, or with no build to swap to, stops as ``shutdown`` asks (false).
-    @concurrent static func swapOrStop(socketPath: String, home: URL, reason: String,
+    /// True if the daemon serves until the installed build takes over. Older daemons stop instead.
+    @concurrent static func swapOrStop(socketPath: String, home: URL, expectedPid: Int32, reason: String,
                                        deadline: Duration = .seconds(2)) async throws -> Bool {
+        try await requestShutdown(socketPath, home: home, expectedPid: expectedPid, reason: reason,
+                                  options: ["swapIfReplaced": true], deadline: deadline)
+    }
+
+    private static func requestShutdown(_ socketPath: String, home: URL, expectedPid: Int32?, reason: String,
+                                        options: [String: any Sendable], deadline: Duration) async throws -> Bool {
         let running = try await status(socketPath: socketPath, deadline: deadline)
         guard running.serves(home: home) else { throw Failure.otherHome(running.home ?? "") }
-        let params: [String: any Sendable] = ["reason": "app: " + reason, "swapIfReplaced": true]
+        var params = options
+        params["reason"] = "app: " + reason
+        if let expectedPid {
+            guard running.pid == expectedPid else { throw Failure.rpc("the daemon targeted for shutdown changed") }
+            params["expectedPid"] = expectedPid
+        }
         let result = try await call(socketPath: socketPath, method: "_acpmux/shutdown", params: params, deadline: deadline)
         return result["swapping"] as? Bool == true
     }
@@ -433,9 +432,13 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
     /// The daemon's agent launch policy (`agentLaunch`, acpmux `launch_policy.rs`): `deny` when
     /// its environment turned launches off; nil from a daemon that does not report it.
     var agentLaunch: String?
+    /// The app launch the daemon follows (``OwnerApp``); nil for none, or from an older daemon.
+    var ownerApp: OwnerApp?
+    /// The daemon's macOS GUI login (`guiSession`, audit session id); nil for ssh or an older daemon.
+    var guiSession: UInt32?
 
     init(webURL: String? = nil, build: String? = nil, pid: Int32? = nil, capabilities: Set<String> = [], agentHosts: Bool = false, chatsOnDisk: Bool = false,
-         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil) {
+         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil, ownerApp: OwnerApp? = nil, guiSession: UInt32? = nil) {
         self.capabilities = capabilities
         self.webURL = webURL
         self.build = build
@@ -445,6 +448,8 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         self.chiefMuxHome = chiefMuxHome
         self.home = home
         self.agentLaunch = agentLaunch
+        self.ownerApp = ownerApp
+        self.guiSession = guiSession
     }
 
     init(_ result: [String: Any]) {
@@ -457,15 +462,8 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         chiefMuxHome = result["chiefMuxHome"] as? String
         home = result["home"] as? String
         agentLaunch = result["agentLaunch"] as? String
-    }
-
-    /// Whether the daemon runs from `home`. One of another home on this app's socket (an
-    /// inherited or mistyped `ACPMUX_SOCKET`) is another app's or tag's: never hand it off,
-    /// stop it or use it. A daemon that does not report its home is taken at its socket's word.
-    func serves(home expected: URL) -> Bool {
-        guard let home, !home.isEmpty else { return true }
-        func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
-        return canonical(URL(fileURLWithPath: home, isDirectory: true)) == canonical(expected)
+        ownerApp = OwnerApp(status: result)
+        guiSession = (result["guiSession"] as? NSNumber).map { UInt32(truncating: $0) }
     }
 
     /// The WebSocket endpoint; `.noWebSocket` when the listener failed to bind.

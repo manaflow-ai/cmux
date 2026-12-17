@@ -7,6 +7,20 @@ extension AgentPaneModel {
     func roots() -> [String] {
         var roots = (chosenFolder.map { [$0] } ?? []) + (workspaceRoots?() ?? [])
         if let handshakeCwd { roots.append(handshakeCwd) }
+        // The active pane-scoped session's daemon-reported folder is a root (never home, above home,
+        // or a sensitive credential/config folder unless explicitly granted via `addedRoots`), so
+        // switching harness or reading files in a spare-adopted or cross-worktree chat passes.
+        // Canonicalize first so APFS case variants (`~/library`), `..`, and symlinks cannot bypass
+        // `isSensitiveHomeFolder` or `isHomeOrAbove`.
+        // The canonical form was read off the main thread when the daemon named the folder
+        // (``AcpmuxPaneSessions/canonicalFolder(of:)``, https://github.com/manaflow-ai/cmux/issues/79960).
+        if let id = sessionId, transport.sessions.contains(id),
+           let canonical = transport.sessions.canonicalFolder(of: id),
+           !isHomeOrAbove(canonical),
+           !AgentPaneTransport.isSensitiveHomeFolder(canonical, home: transport.homeFolder),
+           !roots.contains(canonical) {
+            roots.append(canonical)
+        }
         // The store's start folder is where the chat runs, so it is a root (cx-9aps), while it
         // is still current (``AgentPaneStartFolders/current(of:)``).
         if let folder = startFolders.current(of: self), !roots.contains(folder) { roots.append(folder) }
@@ -75,7 +89,14 @@ extension AgentPaneModel {
     /// terminal made in the key's frame gets it too. Nil for agent-home (``folderForOtherTabs(_:)``).
     public var terminalFolder: String? {
         let session = sessionId.flatMap(transport.sessions.folder(of:))
-        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd)
+        let pageFolder = tabsNewTabFolder.flatMap { isHomeOrAbove($0) ? nil : $0 }
+        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd ?? pageFolder)
+    }
+
+    /// Whether the user explicitly picked an agent-home folder on this pane: stops window-level
+    /// folder inheritance from substituting another workspace's folder.
+    public var pickedAgentHome: Bool {
+        pickedFolder.map(isAgentHome) == true
     }
 
     /// Starts a `workspace.useFolder` pick or a folder choice: picks still in flight no longer count.
@@ -95,28 +116,40 @@ extension AgentPaneModel {
         // The reply to the person's click waits for it.
         let canonical = await Task.detached(priority: .userInitiated) { AcpmuxPathPolicy.canonical(cwd) }.value
         guard pick == pickSequence else { return reply }
-        let allowed = transport.roots() + transport.addedRoots
+        let allowed = transport.roots() + transport.addedRoots + Array(transport.confirmedStartFolders)
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
         return reply
     }
 
-    /// "Choose Folder…" (`workspace.chooseFolder`): the native sheet only after a real gesture (it
-    /// spends the gesture's grant credit), then the pick as the folder of this pane's new chats.
+    /// "Choose Folder…" (`workspace.chooseFolder`): macOS's native Open sheet is the user
+    /// confirmation, guarded against hidden background tabs and concurrent picker spam.
     func chooseFolder() async -> [String: Any] {
         guard let onChooseFolder else { return Self.unsupported("workspace.chooseFolder") }
-        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        if let shown = modalHost.isShownForModal, !shown() {
+            return AgentPaneReply.failure(code: "unavailable", message: "This pane is not visible.")
+        }
+        guard !modalHost.pickerInFlight else { return AgentPaneReply.success() }
+        modalHost.pickerInFlight = true
+        defer { modalHost.pickerInFlight = false }
         switch await onChooseFolder() {
         case .chosen(let folder):
-            chosenFolder = folder
-            pickedFolder = nil
-            _ = beginPick()
+            let pick = beginPick()
             let homeFolder = transport.homeFolder
             let (picked, home) = await Task.detached(priority: .userInitiated) {
                 (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
             }.value
-            if let picked, !AgentHome.isHomeOrAbove(picked, home: home) {
+            guard pick == pickSequence else { return AgentPaneReply.success() }
+            guard let picked else {
+                return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose an existing folder.")
+            }
+            // Normal project folders grant immediately from the native Open sheet; `~` and `/`
+            // return without widening `addedRoots` so `workspace.useFolder` shows the inline
+            // "Trust / Use this folder" confirmation first.
+            if !AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) {
+                chosenFolder = folder
+                pickedFolder = nil
                 await transport.grantPicked(picked)
             }
             return AgentPaneReply.success(["cwd": folder])
@@ -127,24 +160,41 @@ extension AgentPaneModel {
         }
     }
 
-    /// Choose Folder… for a chat whose folder is missing (cx-nn3e.1): the sheet only after a real
-    /// gesture; a resumable chat comes back as the adopt the page resumes in this pane.
+    /// Choose Folder… for a chat whose folder is missing (cx-nn3e.1): macOS's native folder sheet
+    /// is the user confirmation, guarded against hidden background tabs and concurrent picker spam.
     func chooseChatFolder() async -> [String: Any] {
         guard let needed = seed?.folderNeeded, onChooseChatFolder != nil || Self.chatFolderChooser != nil else {
             return Self.unsupported("chat.folder.choose")
         }
-        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        if let shown = modalHost.isShownForModal, !shown() {
+            return AgentPaneReply.failure(code: "unavailable", message: "This pane is not visible.")
+        }
+        guard !modalHost.pickerInFlight else { return AgentPaneReply.success() }
+        modalHost.pickerInFlight = true
+        defer { modalHost.pickerInFlight = false }
         let result: AgentPaneChatFolderResult
         if let onChooseChatFolder { result = await onChooseChatFolder(needed.chat) }
         else if let chooser = Self.chatFolderChooser { result = await chooser(self, needed.chat) }
         else { result = .cancelled }
         switch result {
         case .adopt(let adopt, let cwd):
-            seed?.folderNeeded = nil
             if let cwd {
+                let homeFolder = transport.homeFolder
+                let (picked, home) = await Task.detached(priority: .userInitiated) {
+                    (AcpmuxPathPolicy.canonical(cwd), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+                }.value
+                guard let picked else {
+                    return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose an existing folder.")
+                }
+                if AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) {
+                    transport.grantConfirmedStartFolder(picked, carryGesture: false)
+                }
+                seed?.folderNeeded = nil
                 handshakeCwd = cwd
                 pickedFolder = nil
                 _ = beginPick()
+            } else {
+                seed?.folderNeeded = nil
             }
             var value: [String: Any] = ["adopt": adopt.reply]
             if let cwd { value["cwd"] = cwd }
@@ -160,9 +210,12 @@ extension AgentPaneModel {
         }
     }
 
-    /// Whether `path` is the user's home folder (``AgentPaneTransport/homeFolder``) or above it.
+    /// Whether `path` is the user's home folder (``AgentPaneTransport/homeFolder``) or above it,
+    /// canonicalizing `homeFolder` so APFS case mismatches or symlinked home paths cannot bypass it.
     func isHomeOrAbove(_ path: String) -> Bool {
-        AgentHome.isHomeOrAbove(path, home: transport.homeFolder)
+        let canonicalHome = transport.homeFolder.flatMap(AcpmuxPathPolicy.stableCanonical)
+        if let canonicalHome, AgentHome.isHomeOrAbove(path, home: canonicalHome) { return true }
+        return AgentHome.isHomeOrAbove(path, home: transport.homeFolder)
     }
 
 }
@@ -182,7 +235,11 @@ nonisolated struct AgentPanePrimaryRoot: Equatable, Sendable {
     func resolve() -> String? {
         if answered { return candidates.first }
         let agentHome = agentHome ?? AgentHome.standard
-        return candidates.first { !AgentHome.isHomeOrAbove($0, home: home) && agentHome?.contains($0) != true }
+        let canonicalHome = home.flatMap(AcpmuxPathPolicy.stableCanonical)
+        return candidates.first { candidate in
+            if let canonicalHome, AgentHome.isHomeOrAbove(candidate, home: canonicalHome) { return false }
+            return !AgentHome.isHomeOrAbove(candidate, home: home) && agentHome?.contains(candidate) != true
+        }
     }
 }
 

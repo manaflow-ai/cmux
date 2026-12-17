@@ -82,7 +82,7 @@ fn codex_error(update: &Value) -> Option<(bool, Value)> {
 }
 
 /// Whether `meta` belongs to an Antigravity ACP session (`agy acp` / `agy_acp_server`).
-fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
+pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
     meta.family.as_deref() == Some("antigravity")
         || meta.harness.eq_ignore_ascii_case("antigravity")
         || meta
@@ -273,6 +273,15 @@ impl Hub {
         params: Option<&Value>,
     ) -> Option<String> {
         let update = params.and_then(|p| p.get("update"))?;
+        // A subagent's update (`<chat>/<child>`) is never the chat's own: its tool call does not cut
+        // the chat's reply, and its text is not the chat's (`crate::subagents::is_child_session`).
+        if params
+            .and_then(|p| p.get("sessionId"))
+            .and_then(Value::as_str)
+            .is_some_and(|sid| crate::subagents::is_child_session(&session.id, sid))
+        {
+            return None;
+        }
         let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
         // The first token or tool result: the person no longer waits on a silent turn
         // (`cpu_pressure.rs`).
@@ -327,6 +336,13 @@ impl Hub {
                     st.open_message = id.map(str::to_owned);
                 }
                 "session_info_update" => {
+                    // OpenCode retrying its provider: `_meta["opencode/retry"]` (`turn_retry.rs`).
+                    if let Some(retry) = update
+                        .pointer("/_meta/opencode~1retry")
+                        .and_then(|r| super::turn_retry::opencode_retry(r, crate::store::now_ms()))
+                    {
+                        retrying = Some(retry);
+                    }
                     if let Some((will_retry, err)) = codex_error(update) {
                         if will_retry {
                             retrying = Some(super::turn_retry::codex_retry(&err));
@@ -372,9 +388,11 @@ impl Hub {
                 }
             }
         }
-        // The model request failed and Codex tries again (`turn_retry.rs`).
+        // The model request failed and Codex or OpenCode tries again (`turn_retry.rs`).
         if let Some(retry) = retrying {
             self.end_capacity_retries(session, &retry);
+            // An OpenCode provider that never answered ends the turn (`turn_retry.rs`).
+            self.end_route_unanswered(session, &retry);
             self.turn_retrying(session, retry);
         }
         if let Some((old, new, notice)) = superseded {

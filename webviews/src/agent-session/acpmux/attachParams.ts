@@ -6,9 +6,9 @@ import type { AttachParams } from "./protocol/generated/types";
 /// attaches with it. Here, so the page's first classic script builds the attach with no React
 /// (chatSnapshot/earlyOpen.ts).
 export const BOOKMARKS_KIND = "bookmarks";
-/// The most bytes the attach that opens a chat reads (its `maxBytes`): a page of a remote session
-/// with large tool output stays small.
-export const OPEN_PAGE_BYTES = 128 * 1024;
+/// The most bytes the attach that opens a chat reads (its `maxBytes`): large enough to land complete
+/// recent turns on frame 1 while staying fast over loopback and remote links.
+export const OPEN_PAGE_BYTES = 256 * 1024;
 /// The slash commands are not transcript, so the pane asks for their updates by kind.
 export const COMMANDS_KIND = "available_commands_update";
 /// How much of the context window the session has used; not transcript, so attach asks for it by kind.

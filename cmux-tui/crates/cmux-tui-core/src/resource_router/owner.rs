@@ -411,6 +411,8 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudOwnerGithubCloneToken
         | ResourceOperation::CloudOwnerSlack
         | ResourceOperation::CloudOwnerSlackAwake
+        | ResourceOperation::CloudOwnerAccount
+        | ResourceOperation::CloudOwnerFlags
         | ResourceOperation::CloudOwnerTurnCheckpoint
         | ResourceOperation::CloudOwnerTurnRewind
         | ResourceOperation::CloudOwnerTurns
@@ -421,6 +423,7 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudMachineIo
         | ResourceOperation::CloudMachineChatAccess
         | ResourceOperation::CloudMachineShareChat
+        | ResourceOperation::CloudMachineChatSecrets
         | ResourceOperation::CloudMachineChiefStart
         | ResourceOperation::CloudMachineChiefResize
         | ResourceOperation::CloudMachineSetupDesktop

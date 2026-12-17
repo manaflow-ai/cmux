@@ -223,6 +223,37 @@ import PackageDescription
 // Screen.setAttributes inlines the SGR decode (sgr.Parser.next); same
 // attributes, raw_parse +5-8%. No C API change.
 //
+// Since dc2b97454..eec9bac44 (release/cmux-vt-1.0.1-cell-bg, fork PRs #99 and
+// #100): a resize's deferred prompt clear moves the cursor both ways and
+// bash's redraw=last clears every row readline repaints (#99); and the
+// screen digest (#100): ghostty_surface_screen_digest, an output function,
+// gives the active screen, its grid, the cursor and one hash per active row
+// with no colors or cursor style, the same values as the daemon's
+// ghostty_terminal_screen_digest, so the mirror's drift probe (T7) compares
+// its screen with the daemon's idle digest.
+//
+// Since eec9bac44..75b1fa096 (release/cmux-vt-1.0.1-cell-bg, fork PR #103):
+// a change of the row count keeps the end of a frame a program drew below
+// its cursor at the bottom (GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM,
+// 1029, default off; on for a MANUAL surface). Fewer rows never trim the
+// first blank row below the text under the cursor, and more rows pull the
+// running command's rows out of scrollback, never rows above the last shell
+// prompt row. An inline renderer that repaints only the visible rows then
+// finds every other row in scrollback once. A new C API option; no existing
+// function changes.
+//
+// Since 75b1fa096..ccec94a0c (release/cmux-vt-1.0.1-cell-bg, fork PRs #105 and
+// #106): overwriting a wrapped wide char clears the spacer head at the end
+// of the row above and marks that row dirty, so a render state no longer
+// keeps a stale SpacerHead cell there (#105, found by cmux's render
+// differential, #84380); and a change of the column count keeps each row of
+// the active area as one row, cut at a narrower width, once the program on
+// the primary screen answered a resize with a repaint from the top row
+// (#106, under the option of #103). A width step then no longer leaves one
+// more copy of the picture's top rows in scrollback under an inline renderer
+// that repaints only the visible rows. The first resize after the program
+// starts is not covered. No C API change.
+//
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
 // a7c40619a or 3e9dfca98 (apple-v6 without the lib prefix on the macOS
@@ -246,8 +277,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-dc2b974547c8c22b4a92365d3c47d87e19e8cdee-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "6d518c727b2d2395c733e1dd4a9b6e03cb81b941c9576e8f4803cd0bb566145e"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-ccec94a0c5e22d7c10802e7c83c386271a5b649d-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "ff264ddf1f10026e5c19c25af3ac9dbc099a0b46feb2b72e051a385a93ffbf72"
         ),
     ]
 )

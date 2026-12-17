@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "githubConnect.localLoginHint" : {
+      "comment" : "Agent pane: secondary hint on the Connect GitHub card when a repo is not covered by the App, clarifying local login is opt-in and never synced silently (conversation/GitHubConnectCard.tsx)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتم مشاركة تسجيل دخول GitHub على جهاز Mac تلقائياً. يمكنك أيضاً تفعيل وكيل تسجيل دخول محلي مقتصر على المستودع في الإعدادات > Cloud."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub prijava vašeg Maca se ne dijeli automatski. Također možete ručno uključiti lokalni proxy ograničen na repozitorij u Postavke > Cloud."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din Macs GitHub-login deles ikke automatisk. Du kan også tilvælge en repo-begrænset lokal login-proxy i Indstillinger > Cloud."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die GitHub-Anmeldung deines Mac wird nicht automatisch geteilt. Du kannst in Einstellungen > Cloud auch einen auf das Repository beschränkten lokalen Proxy aktivieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac's GitHub login isn't shared automatically. You can also opt in to a repo-scoped local proxy in Settings > Cloud."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión de GitHub de tu Mac no se comparte automáticamente. También puedes activar un proxy local limitado al repositorio en Ajustes > Cloud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion GitHub de votre Mac n'est pas partagée automatiquement. Vous pouvez aussi activer un proxy local limité au dépôt dans Réglages > Cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'accesso GitHub del tuo Mac non viene condiviso automaticamente. Puoi anche attivare un proxy locale limitato al repository in Impostazioni > Cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac の GitHub ログインは自動共有されません。設定 > Cloud からリポジトリ限定のローカルプロキシを有効にすることもできます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការចូល GitHub របស់ Mac អ្នកមិនត្រូវបានចែករំលែកដោយស្វ័យប្រវត្តិទេ។ អ្នកក៏អាចជ្រើសបើកប្រូកស៊ីមូលដ្ឋានកំណត់ត្រឹមឃ្លាំងកូដក្នុង ការកំណត់ > Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac의 GitHub 로그인은 자동으로 공유되지 않습니다. 설정 > Cloud에서 저장소 범위의 로컬 프록시를 직접 켤 수도 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac-ens GitHub-innlogging deles ikke automatisk. Du kan også velge en repo-begrenset lokal proxy i Innstillinger > Cloud."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie GitHub na Macu nie jest udostępniane automatycznie. Możesz też włączyć lokalne proxy ograniczone do repozytorium w Ustawienia > Cloud."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login do GitHub do seu Mac não é compartilhado automaticamente. Você também pode ativar um proxy local restrito ao repositório em Ajustes > Cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вход GitHub вашего Mac не передаётся автоматически. Вы также можете включить локальный прокси с доступом только к репозиторию в Настройках > Cloud."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ระบบจะไม่แชร์การเข้าสู่ระบบ GitHub บน Mac ของคุณโดยอัตโนมัติ คุณสามารถเลือกเปิดพร็อกซีในเครื่องแบบจำกัดเฉพาะรีโปซิทอรีได้ที่ การตั้งค่า > Cloud"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac'inizin GitHub oturumu otomatik olarak paylaşılmaz. Ayarlar > Cloud bölümünden depoya özel yerel proxy seçeneğini de etkinleştirebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхід GitHub вашого Mac не передається автоматично. Ви також можете ввімкнути локальний проксі з доступом лише до репозиторію в Налаштуваннях > Cloud."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng nhập GitHub trên máy Mac không được chia sẻ tự động. Bạn cũng có thể bật proxy cục bộ giới hạn theo kho lưu trữ trong Cài đặt > Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你 Mac 的 GitHub 登录不会自动共享。你也可以在“设置 > Cloud”中手动启用仅限当前仓库的本地代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你 Mac 的 GitHub 登入不會自動共享。你也可以在「設定 > Cloud」中手動啟用僅限此儲存庫的本機代理。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

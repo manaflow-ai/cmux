@@ -14,6 +14,9 @@
 #                The controller runs this script only at a feat-cmux-next commit, so a PR's head is named here.
 #   rounds=N     with head=: gamut runs per side (1 to 10, default 3), interleaved base, head, base, ...
 #                Each run's update path reports not run (no older build). Prints QG-AB <side> <path>-<state> {medians}.
+#   build_timeout=N  with head=: seconds each side's build may take (default 2400, or GAMUT_BUILD_TIMEOUT_S). A fleet
+#                step's env is closed (the controller allowlists each name), so this is how a step sizes it: a cold
+#                base build (acpmux from source, 28m55s) outgrew 2400s in fleet job a02b23984bdaf046e4f8b9a8.
 #   paths=, states=, many=, long_turns=, video=, fresh_rounds=   passed to the check (--paths, --states, --many,
 #                --long-turns, --video, --fresh-rounds); the startup paths: paths=fresh-install,cold-cache,loaded,after-run
 #   paths=sparkle-update   the update as a person gets it (CMUX-119): the feed's previous build stages the update with
@@ -25,13 +28,14 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 out="$PWD/.build/quit-gamut"
 rm -rf "$out" && mkdir -p "$out"
-build="" base="" headsha="" rounds=3 extra=()
+build="" base="" headsha="" rounds=3 extra=() build_timeout="${GAMUT_BUILD_TIMEOUT_S:-2400}"
 for arg in "$@"; do
   case "$arg" in
     build=*) build="${arg#build=}" ;;
     base=*) base="${arg#base=}" ;;
     head=*) headsha="${arg#head=}" ;;
     rounds=*) rounds="${arg#rounds=}" ;;
+    build_timeout=*) build_timeout="${arg#build_timeout=}" ;;
     paths=*) extra+=(--paths "${arg#paths=}") ;;
     states=*) extra+=(--states "${arg#states=}") ;;
     many=*) extra+=(--many "${arg#many=}") ;;
@@ -43,6 +47,7 @@ for arg in "$@"; do
   esac
 done
 [[ "$rounds" =~ ^([1-9]|10)$ ]] || { echo "rounds must be 1 to 10" >&2; exit 2; }
+[[ "$build_timeout" =~ ^[1-9][0-9]{0,4}$ ]] || { echo "build_timeout must be 1 to 99999 seconds" >&2; exit 2; }
 echo "GAMUT host $(hostname -s) chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion)"
 
 # ab: build base and head, run the gamut on each, rounds times, interleaved; print each side's medians.
@@ -50,16 +55,26 @@ ab() {
   local here want side i rc=0 sides=(base head)
   # The failed measurement 02407e5c47eac74b234e6611 never reached the build marker.
   # Name and bound fetches, preserving progress and a log instead of waiting silently for the controller.
+  # Fleet step 90a46598 (2026-12-16) fetched the head only from GitHub, at ~900 KiB/s, hit the 300 s cap and exited 3
+  # before any build, while the Mac's own mirror sat on local disk. So each commit tries fetch-commit.sh's remotes in
+  # its order (origin, the Mac's mirror, GitHub, the controller's git proxy), each fetch bounded on its own.
+  # The bound is 900 s, not 300: a fetch that still moves is slow, not dead (http.lowSpeedTime ends a dead one in 20 s).
+  source scripts/measure/fetch-commit.sh || exit 3
   fetch_commit() {
-    local sha="$1" rc depth=()
+    local sha="$1" rc=1 depth=() remote remotes=()
     local log="$out/fetch-${sha:0:12}.log"
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
-    echo "GAMUT fetch $sha start"
-    GIT_TERMINAL_PROMPT=0 "$out/timeout.sh" --kill-after=15 "${GAMUT_FETCH_TIMEOUT_S:-300}" \
-      git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --no-tags --recurse-submodules=no \
-      ${depth[@]+"${depth[@]}"} --progress https://github.com/manaflow-ai/cmux.git "$sha" 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
-    echo "GAMUT fetch $sha finished rc=$rc"
+    while IFS= read -r remote; do remotes+=("$remote"); done < <(measure_fetch_remotes "$PWD") # no mapfile: bash 3.2
+    : >"$log"
+    for remote in ${remotes[@]+"${remotes[@]}"}; do
+      echo "GAMUT fetch $sha from $remote start"
+      GIT_TERMINAL_PROMPT=0 "$out/timeout.sh" --kill-after=15 "${GAMUT_FETCH_TIMEOUT_S:-900}" \
+        git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --no-tags --recurse-submodules=no \
+        ${depth[@]+"${depth[@]}"} --progress "$remote" "$sha" 2>&1 | tee -a "$log"
+      rc=${PIPESTATUS[0]}
+      echo "GAMUT fetch $sha from $remote finished rc=$rc"
+      [[ $rc == 0 ]] && return 0
+    done
     return "$rc"
   }
   echo "GAMUT setup build helpers"
@@ -89,7 +104,7 @@ ab() {
     want="$base"; [[ "$side" == head ]] && want="$headsha"
     echo "GAMUT build $side $want"
     git -c advice.detachedHead=false checkout --quiet --detach "$want" || exit 3
-    "$out/timeout.sh" --kill-after=15 "${GAMUT_BUILD_TIMEOUT_S:-2400}" \
+    "$out/timeout.sh" --kill-after=15 "$build_timeout" \
       bash -c 'source "$1"; build_dmg "$2" "$3" "$4"' _ \
       "$out/nightly-fresh-launch-lib.sh" "$out" "$side" release
     rc=$?
@@ -139,8 +154,8 @@ curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-quit-gamut/1 -H
 picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml" ${build:+--build "$build"})" \
   || { echo "GAMUT no nightly build on the feed"; exit 3; }
 echo "$picked" | sed 's/^/GAMUT pick /'
-newest="$(sed -n 's/^build=//p' <<<"$picked")"
-dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+newest="$(sed -n 's/^build=//p' < <(printf '%s\n' "$picked"))"
+dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
 # The update rounds' older build: the newest Nightly-offered item below the measured one.
 older="$(python3 -c '
 import re, sys

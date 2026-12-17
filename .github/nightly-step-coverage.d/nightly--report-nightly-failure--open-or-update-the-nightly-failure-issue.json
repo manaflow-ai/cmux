@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "report-nightly-failure",
+  "step": "Open or update the nightly failure issue",
+  "nightly_only": "writes the nightly failure issue"
+}

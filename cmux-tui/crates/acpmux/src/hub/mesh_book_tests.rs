@@ -222,6 +222,7 @@ fn a_failed_heartbeat_without_a_reason_still_projects_failure() {
             updated_at: None,
             call_started_at: None,
             call_bound_ms: None,
+            roles: &[],
         },
     );
     assert_eq!(row["status"], "idle");
@@ -638,6 +639,126 @@ async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
     assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
 }
 
+#[tokio::test]
+async fn lane_death_watch_host_progress_tracks_only_known_running_turns() {
+    use crate::lane_death_watch::{GRACE_MS, stalled_turn_since};
+    use crate::server::{Origin, peer_status::host_health_with};
+    use std::sync::atomic::Ordering;
+
+    let hub = hub();
+    let insert = |id: &str| {
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+                "harness": "claude", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        )
+    };
+    let active = insert("active");
+    let now = crate::store::now_ms();
+    let old = now - 2 * GRACE_MS;
+    active.last_progress_at.store(old - 1, Ordering::SeqCst);
+    let mut turn = TurnInfo::prompted("cli", "go", "t1", "p1", Default::default());
+    turn.started_at = now;
+    *active.turn.lock().unwrap() = Some(turn);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), None);
+    active.turn.lock().unwrap().as_mut().unwrap().started_at = old;
+    active.last_model_at.store(now, Ordering::Relaxed);
+    assert_eq!(active.turn_progress_at(now), Some(now));
+    active.last_model_at.store(0, Ordering::Relaxed);
+    assert_eq!(stalled_turn_since(&hub.session_summary(&active)), Some(old));
+    let quiet = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(quiet["progressSessions"], 1);
+    assert!(quiet["progressAgeMs"].as_u64().unwrap() >= 2 * GRACE_MS);
+    let unknown = insert("unknown");
+    assert_eq!(unknown.turn_progress_at(now), None);
+    let mixed = host_health_with(&hub, Origin::Peer, None).await;
+    assert_eq!(mixed["progressSessions"], 2);
+    assert!(mixed.get("progressAgeMs").is_none());
+    hub.note_activity(
+        &active,
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "open", "status": "in_progress"}),
+    );
+    assert_eq!(active.turn_progress_at(now), None);
+}
+
+#[tokio::test]
+async fn lane_death_watch_requires_the_current_turn_to_have_stalled_at_sample_time() {
+    use crate::lane_death_watch::{GRACE_MS, dead_why};
+
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let sample = now - 1_000;
+    let old = sample - 2 * GRACE_MS;
+    let stalled = sample - GRACE_MS;
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|daemon| daemon.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"progressSessions": 2, "progressAgeMs": sample - old}));
+    daemon.health_at = Some(sample);
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+    let annotate = |row| {
+        let rows = hub.annotate_no_progress(vec![(B_ID.into(), "machine-b".into(), row)], now);
+        rows.into_iter().next().unwrap().2
+    };
+    let running = |start, since| json!({"status": "running", "turn": {"startedAt": start, "stalledSince": since}});
+    for (field, value) in [
+        ("pendingPermissions", json!(1)),
+        ("waitingOn", json!("question")),
+        ("state", json!("stopping")),
+        ("stale", json!(true)),
+        ("turn.wchan", json!({"startedAt": old})),
+    ] {
+        let mut row = running(old, stalled);
+        row[field] = value;
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let mut working = running(old, stalled);
+    working["turn"]["wchan"] = json!({"startedAt": old});
+    for row in [
+        json!({"status": "running", "turn": {"startedAt": now}}),
+        json!({"status": "running", "turn": {"startedAt": old}}),
+        json!({"status": "running", "via": "hub", "updatedAt": old}),
+        running(now, old),
+        running(0, old),
+        running(old, stalled + 1),
+        working,
+    ] {
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let explicit = json!({"status": "running", "stuckSince": old, "stuckReason": "explicit"});
+    assert_eq!(annotate(explicit.clone()), explicit);
+    let row = annotate(running(old, stalled));
+    assert_eq!(row["stuckReason"], "host_no_progress");
+    assert_eq!(dead_why(&row, now, GRACE_MS).unwrap().since_ms, stalled);
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"progressSessions": 2, "progressAgeMs": 1})),
+        now,
+    );
+    assert_eq!(annotate(running(old, stalled)), running(old, stalled));
+}
+
+#[tokio::test]
+async fn a_new_pushed_reading_wakes_health_consumers() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"cpus": 8}));
+    daemon.health_at = Some(now);
+
+    let waiter = tokio::spawn(async { crate::peer_health::changes().notified().await });
+    tokio::task::yield_now().await;
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("health change notification")
+        .expect("health waiter task");
+}
+
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than
 /// calling a listed machine unlisted (session-move-gcp, 2026-11-27 00:52Z: a move 3 s after a
 /// restart), and a later one answers from the read list at once.
@@ -745,7 +866,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
 
     // No relay: no read is coming, so the gate and resolve answer the miss at once.
     let began = tokio::time::Instant::now();
-    assert!(hub.mesh_book_machine_fresh("d-b").await.is_none());
+    assert!(hub.mesh_book_machine_settled("d-b").await.is_none());
     let err = hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect_err("unlisted");
     assert!(err.message.contains("not one of your machines"), "{}", err.message);
     assert_eq!(began.elapsed(), std::time::Duration::ZERO);
@@ -756,7 +877,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
     // A gate's miss asks for a heartbeat and admits the machine the next read lists.
     let gate = {
         let hub = hub.clone();
-        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-b").await })
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
     };
     let resolve = {
         let hub = hub.clone();
@@ -775,7 +896,7 @@ async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
     let began = tokio::time::Instant::now();
     let gate = {
         let hub = hub.clone();
-        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-z").await })
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-z").await })
     };
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
@@ -874,6 +995,128 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
+
+/// The first book read after a hub stall past the 30 s row TTL lists only the machines the hub
+/// heard from since: a live machine still in its heartbeat backoff is missing from it. Its gates
+/// wait for a read to list it again instead of refusing it (2026-12-01 04:48Z: two lane machines
+/// each "not listed" for the other), and admit only what a
+/// read lists: a machine never listed, or not back in time, is still refused.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_machine_a_read_after_a_hub_stall_drops_is_admitted_once_listed_again() {
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b").as_deref(), Some("machine-b"));
+
+    // The partial read: machine-b's row expired during the stall.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b"), None, "the bare lookup misses it");
+    assert!(hub.mesh_book_dropped_lately("d-b"));
+    assert!(hub.mesh_book_dropped_lately("machine-b"), "by host too");
+    assert!(!hub.mesh_book_dropped_lately("d-never"));
+
+    // Never listed: refused at once, with no wait.
+    let started = std::time::Instant::now();
+    assert_eq!(hub.mesh_book_machine_settled("d-never").await, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+    // Dropped a moment ago: the gate waits, and the next read listing it admits it.
+    let waiter = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
+    };
+    let resolve = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            hub.mesh_book_listed_within("machine-b", true, std::time::Duration::from_secs(5)).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(waiter.await.unwrap().as_deref(), Some("machine-b"));
+    assert_eq!(resolve.await.unwrap(), Some(("d-b".to_owned(), "machine-b".to_owned())));
+    assert!(!hub.mesh_book_dropped_lately("d-b"), "listed again, no longer dropped");
+
+    // Dropped and not back within the wait: refused.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    let gone =
+        hub.mesh_book_listed_within("d-b", false, std::time::Duration::from_millis(100)).await;
+    assert_eq!(gone, None);
+}
+
+/// The fresh read alone does not cover a hub stall past the row TTL: the read after this
+/// daemon's own heartbeat still lacks a machine sitting in its heartbeat backoff (2026-12-01
+/// 04:48Z). A gate asks for a fresh read, and for a machine a read dropped a moment ago keeps
+/// reading until its bound, inside the dialer's 10 s answer wait; a machine no read listed is
+/// refused right after the fresh read.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_dropped_machine_the_fresh_read_still_misses_is_waited_for_within_the_gate_bound() {
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let partial = || {
+        let mut partial = book();
+        partial.daemons.retain(|d| d.daemon_id != "d-b");
+        partial
+    };
+    hub.apply_mesh_book(partial(), "person-1", Some("d-a"));
+    assert!(hub.mesh_book_dropped_lately("d-b"));
+
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    beat.take_for_test();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The read after the heartbeat: machine-b is still in its backoff.
+    hub.apply_mesh_book(partial(), "person-1", Some("d-a"));
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(!gate.is_finished(), "a dropped machine is waited for past the fresh read's miss");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(gate.await.expect("join").as_deref(), Some("machine-b"));
+    assert!(began.elapsed() < super::mesh_book::GATE_RELIST_WAIT);
+
+    // Never listed: refused once the read after the heartbeat misses it, not at the bound.
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-z").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    beat.take_for_test();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert!(gate.await.expect("join").is_none());
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
+    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    let hub = hub();
+    for i in 0..300 {
+        let meta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": format!("s{i}"), "name": format!("chat-{i}"),
+            "harness": "fake", "cwd": "/work", "status": "idle", "createdAt": 1, "updatedAt": i + 1,
+        }))
+        .expect("meta");
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+        hub.update_live_session_index(&session);
+    }
+    assert_eq!(hub.mesh_rows().await.len(), crate::mesh::MAX_HEARTBEAT_SESSIONS);
+    let all = hub.mesh_rows_up_to(crate::mesh::heartbeat_session_limit(Some(1024))).await;
+    assert_eq!(all.len(), 300);
+    assert_eq!(all[0].session_id, "s299", "the most recently changed first");
 }
 
 /// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a
