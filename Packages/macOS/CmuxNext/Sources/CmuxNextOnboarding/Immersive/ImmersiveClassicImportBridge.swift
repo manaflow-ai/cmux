@@ -19,14 +19,6 @@ public extension ImmersiveClassicImportCapable {
     func requestAfterOnboarding(_ intent: ImmersiveExitIntent) {}
 }
 
-/// What the welcome screen's shortcuts out of onboarding ask the app to do once it closed.
-public enum ImmersiveExitIntent: String, Sendable, Equatable {
-    /// Import from Classic: the app's own cmux Classic import (its preview, the import, its toast).
-    case importClassic
-    /// Use as Terminal: Terminal First (`newTab.template` terminal) and a terminal tab in the window.
-    case terminal
-}
-
 /// Wire payload for `ImmersivePagePayload.classicImport`.
 nonisolated struct ImmersiveClassicImportPayload: Encodable, Equatable, Sendable {
     var phase: String

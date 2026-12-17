@@ -183,9 +183,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let answer = state.splashIntro.pageMounted(cues: params["cues"]?.arrayValue, sound: state.sound) { return answer }
         case "splashIntroShown": state.splashIntro.onShown?()
         case "splashTypingFinished": state.notifySplashTypingFinished()
-        case "splashCtaReady":
-            state.notifySplashGetStartedVisible()
-            state.probeClassicImportIfNeeded() // the daemon may not have been up when the walk opened
+        case "splashCtaReady": state.notifySplashGetStartedVisible(); state.probeClassicImportIfNeeded() // daemon may be up only now
         case "splashSettled": state.splashIntro.pageSettled(params); state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
@@ -195,8 +193,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             let visible = params["visible"]?.boolValue ?? true
             let animated = params["animated"]?.boolValue ?? true
             state.setSplashSidebarVisible(visible, animated: animated)
-        case "beginTourFromSplash":
-            state.beginTourFromSplash()
+        case "beginTourFromSplash": state.beginTourFromSplash()
         case "goTo":
             if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
@@ -205,12 +202,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
             }
-        case "advance":
-            state.advance(respectGate: true)
+        case "advance": state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
-        case "nudgeContinue":
-            state.triggerContinueNudge()
+        case "nudgeContinue": state.triggerContinueNudge()
         case "goBack":
             state.goBack()
         case "setBeat":
@@ -378,10 +373,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
         case "finish":
             state.finish(completed: params["completed"]?.boolValue ?? false)
-        case "leave":
-            if let raw = params["intent"]?.stringValue, let intent = ImmersiveExitIntent(rawValue: raw) {
-                state.leave(for: intent)
-            }
+        case "skipStep": ImmersiveWaysOut.skipStep(state)
+        case "leave": if let intent = params["intent"]?.stringValue.flatMap(ImmersiveExitIntent.init(rawValue:)) { ImmersiveWaysOut.leave(state, for: intent) }
         default:
             throw PageError.invalidParams("unknown immersive action: \(action)")
         }

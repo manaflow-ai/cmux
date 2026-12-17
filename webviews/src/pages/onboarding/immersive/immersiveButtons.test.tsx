@@ -175,6 +175,28 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await imp.done();
   });
 
+  test("top chrome: Skip step on every part after the welcome, none on the welcome or the last card", async () => {
+    // 1 Live Tour (its top HUD), 2 Agents, 3 Permissions, 4 Import, 5 Make Yours (the iPhone and Plans stages share it).
+    for (const [stageIndex, surface] of [
+      [1, "tourTop"],
+      [2, "overlay"],
+      [3, "overlay"],
+      [4, "overlay"],
+      [5, "overlay"],
+    ] as const) {
+      const { root, sent, done } = await mount(payload({ stageIndex, surface, beat: 2 }));
+      const skipStep = button(root, "imm-skip-btn", "Skip step");
+      expectRawLook(skipStep);
+      expectKeyboardActivation(skipStep);
+      await expectSends(sent, skipStep, "skipStep");
+      await expectSends(sent, button(root, "imm-skip-btn", "Skip"), "finish", { completed: false });
+      await done();
+    }
+    const welcome = await mount(payload({ stageIndex: 0, stage: "splash" }));
+    expect([...welcome.root.querySelectorAll("button")].some((el) => el.textContent?.trim() === "Skip step")).toBe(false);
+    await welcome.done();
+  });
+
   test("step dots", async () => {
     // Hidden on Splash and Live Tour; shown starting from Permissions / Computer Use
     const splash = await mount(payload({ stageIndex: 0 }));

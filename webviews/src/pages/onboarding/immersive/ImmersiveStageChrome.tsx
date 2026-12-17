@@ -169,6 +169,11 @@ export function RightChrome({
         )}
       </Button>
 
+      {state.stageIndex !== 0 && state.stageIndex !== 6 && (
+        <Button bare type="button" className="imm-skip-btn" onClick={() => send("skipStep")}>
+          {tr(strings, "onboarding.imm.button.skipStep", "Skip step")}
+        </Button>
+      )}
       {state.stageIndex !== 6 && (
         <Button bare type="button" className="imm-skip-btn" onClick={() => send("finish", { completed: false })}>
           {tr(strings, "onboarding.button.skip", "Skip")}

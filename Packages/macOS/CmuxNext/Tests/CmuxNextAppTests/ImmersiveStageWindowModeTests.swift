@@ -6,7 +6,8 @@ import Testing
 
 /// Onboarding is a normal, large window by default (people found the display-filling stage hard to leave and
 /// felt rushed): a titled window the person moves, resizes and switches away from, its stage laid out from the
-/// window's rect, and the welcome screen's ways out (Import from cmux Classic, Skip to Terminal) close the walk.
+/// window's rect, every part can be skipped, and the welcome screen's ways out (Import from cmux Classic, Skip to
+/// Terminal) close the walk.
 @MainActor
 @Suite struct ImmersiveStageWindowModeTests {
     @Test func windowIsTheDefaultAndFullScreenOnlyOnRequest() {
@@ -136,5 +137,32 @@ import Testing
         #expect(closed.isEmpty, "an unknown way out does nothing")
         #expect(ImmersiveExitIntent(rawValue: "importClassic") == .importClassic)
         #expect(ImmersiveExitIntent(rawValue: "terminal") == .terminal)
+    }
+
+    /// Every part of the walk can be skipped on its own: each Live Tour beat goes to the next beat, the last beat
+    /// and every later stage to the next stage, gate or no gate. Splash keeps Get Started and Skip.
+    @Test func skipStepMovesPastEachPartWithoutDoingIt() async throws {
+        func skipping(from stage: ImmersiveStage, beat: TourBeat = .chat) async throws -> ImmersiveOnboardingState {
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .agents), host: nil)
+            state.stage = stage
+            state.tourBeat = beat
+            state.onRequestClose = { _ in }
+            _ = try await ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+                .call("cmux.onboarding.immersive", params: ["action": "skipStep"], context: PageCallContext(page: "cmux.onboarding.immersive"))
+            return state
+        }
+        let beats: [TourBeat] = [.chat, .shortcuts, .browser, .jumpBack]
+        for (beat, next) in zip(beats, beats.dropFirst()) {
+            let state = try await skipping(from: .tour, beat: beat)
+            #expect(state.stage == .tour && state.tourBeat == next, "\(beat) skips to \(next)")
+        }
+        let lastBeat = try await skipping(from: .tour, beat: .jumpBack)
+        #expect(lastBeat.stage != .tour, "the last beat skips out of the Tour")
+        for stage in [ImmersiveStage.agents, .permissions, .importData, .personalize] {
+            let state = try await skipping(from: stage)
+            #expect(state.stage != stage, "\(stage) skips to the next stage")
+            #expect(ImmersiveStage.presentationOrder.firstIndex(of: state.stage)! > ImmersiveStage.presentationOrder.firstIndex(of: stage)!)
+        }
+        #expect(try await skipping(from: .splash).stage == .splash, "Splash has Get Started and Skip")
     }
 }

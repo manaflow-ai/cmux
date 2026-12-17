@@ -37,10 +37,6 @@ final class OnboardingService {
     private(set) var immersiveController: ImmersiveOnboardingController?
     private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
     private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
-    /// What the welcome screen asked for once onboarding closed (Import from Classic, Use as Terminal); nil: nothing.
-    var immersiveExitIntent: ImmersiveExitIntent?
-    /// The launch's post-restore task waits for the walk and runs ``immersiveExitIntent`` itself.
-    private var immersivePostRestoreRunsExitIntent = false
     /// Whether the launch's immersive onboarding already finished or was skipped during this process.
     private(set) var immersiveFinishedThisLaunch = false
     /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
@@ -271,11 +267,8 @@ final class OnboardingService {
         launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
-            immersivePostRestoreRunsExitIntent = true
             await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
-            immersivePostRestoreRunsExitIntent = false
-            // Import from Classic on the welcome screen runs the import in place of the launch's own ask.
-            if await runImmersiveExitIntent() != .importClassic { await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace) }
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
@@ -300,8 +293,6 @@ final class OnboardingService {
             if let conn = services.machines.local.connection { Task { _ = try? await conn.deleteProfile(space, moveTo: nil); windows.spaceInstances.assign(space, to: nil) } } else { windows.spaceInstances.assign(space, to: nil) } // task-owner: one-shot cleanup of temporary onboarding space on exit
         }
         let waiters = immersiveFinishWaiters; immersiveFinishWaiters.removeAll(); for waiter in waiters { waiter.resume() }
-        // A walk opened later (the palette) has no launch task waiting to run the welcome's choice: run it here.
-        if immersiveExitIntent != nil, !immersivePostRestoreRunsExitIntent { Task { _ = await runImmersiveExitIntent() } } // task-owner: one-shot welcome choice after a palette-opened walk
         _ = completed
     }
 }
