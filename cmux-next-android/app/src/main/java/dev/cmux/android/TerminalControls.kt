@@ -546,7 +546,10 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
     val density = LocalDensity.current.density
     val drag = remember(enabled, density) { TerminalJoystickDrag(density) }
     val held = drag.held
-    val emit by rememberUpdatedState(send)
+    // `send` is the current TerminalKeys arrow callback. Invoke it directly
+    // from the pointer reducer so a consumed parent event cannot replace the
+    // callback with a stale composition snapshot.
+    val emit = send
     val palette = LocalTerminalPalette.current
     LaunchedEffect(held, enabled) {
         val direction = held ?: return@LaunchedEffect
@@ -565,7 +568,7 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                 if (BuildConfig.DEBUG) this[TerminalJoystickProbe] = drag
                 if (!enabled) disabled()
                 customActions = listOf("left", "right", "up", "down").map { direction ->
-                    CustomAccessibilityAction("Move $direction") { if (enabled) emit(direction); enabled }
+                    CustomAccessibilityAction("Move $direction") { if (enabled) send(direction); enabled }
                 }
             }
             .pointerInput(enabled, drag) {
@@ -573,7 +576,11 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                 awaitEachGesture {
                     // Own this fixed control before any scroll recognizer can take
                     // a short flick. The thumb may travel outside its visual circle.
-                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    // A parent pager or WebView may already have observed this
+                    // pointer in its own pass. The joystick still owns the
+                    // fixed key-bar control, so accept the initiating down and
+                    // consume it here instead of waiting for an unconsumed one.
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     // Only the initiating finger drives this joystick. The reducer
                     // tracks one pointer, so a stable slot avoids narrowing a Long id.
                     val slot = 0
@@ -582,7 +589,6 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                     try {
                         while (true) {
                             val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                            if (change.isConsumed) break
                             // Preserve excursions that return inside the dead zone
                             // before Android delivers its next motion event.
                             for (sample in change.historical) {

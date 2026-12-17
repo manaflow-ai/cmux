@@ -127,7 +127,11 @@ internal class TerminalDisplay(
     }
 
     fun script(code: String) {
-        web?.evaluateJavascript(code, null)
+        val target = web ?: return
+        // Queue every command through WebView's Looper. Pointer input can be
+        // delivered from a Compose dispatcher while accessibility callbacks
+        // arrive on the UI thread. A single queue preserves ordering for both.
+        target.post { if (web === target) target.evaluateJavascript(code, null) }
     }
 
     suspend fun write(event: TerminalEvent.Bytes, source: TerminalPlace? = null) = withContext(Dispatchers.Main.immediate) {
