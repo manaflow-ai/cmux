@@ -3,7 +3,9 @@ import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextLayout
+import CmuxNextSettings
 import CmuxNextTabs
 import Foundation
 import Testing
@@ -74,6 +76,32 @@ struct NewTerminalTabFromALoneChatTests {
             #expect(terminal.pane === lone.pane.pane, "the terminal opened in another pane (\(via)): \(lone.describe())")
             #expect(lone.chatPane === lone.pane.pane, "the chat left its pane (docked, \(via)): \(lone.describe())")
             #expect(lone.panes.count == 1, "a pane opened beside the chat (\(via)): \(lone.describe())")
+        }
+    }
+
+    /// `layout.newPanePlacement: split`: New Terminal Tab from a chat hands the run to the split its placement picks, which
+    /// opens the New Tab page from a chat, a browser or the page unless the run asks for a terminal. New Terminal never
+    /// said so, so it opened the New Tab page (a text box with a location bar) instead of a terminal.
+    @Test func newTerminalTabWithSplitPlacementOpensATerminalNotTheNewTabPage() async throws {
+        try await PinnedPageTests.withApp { services, connection in
+            let directory = FileManager.default.temporaryDirectory.appending(path: "cn-split-placement-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let url = directory.appending(path: "cmux.json")
+            try Data(#"{"layout":{"newPanePlacement":"split"}}"#.utf8).write(to: url)
+            let settings = SettingsController(writer: TestSettingsWriter(), registry: services.registry, design: DesignSettings(), fileURL: url,
+                                              managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+            await settings.reload()
+            services.settings = settings
+            try #require(settings.snapshot.newPanePlacement == .split)
+            // Wide enough for the placement's split beside the chat.
+            try #require(services.windows.active?.window).setFrame(NSRect(x: 0, y: 0, width: 1500, height: 800), display: true)
+            let lone = try await Self.loneChat(services, connection, session: "chat-lone-split-placement")
+            let before = Set(lone.panes.flatMap(\.tabs).map(\.id))
+            @MainActor func added() -> [TabModel] { lone.panes.flatMap(\.tabs).filter { !before.contains($0.id) && !ProvisionalTab.isProvisional($0.id) } }
+            #expect(services.registry.perform("newSurface", invocation: ActionInvocation(origin: .user)))
+            try await PinnedPageTests.until({ !added().isEmpty }, report: { "New Terminal Tab opened nothing: \(lone.describe())" })
+            #expect(added().allSatisfy { $0.kind == .pty }, "New Terminal Tab opened \(added().map { "\($0.kind)" }), not a terminal: \(lone.describe())")
         }
     }
 

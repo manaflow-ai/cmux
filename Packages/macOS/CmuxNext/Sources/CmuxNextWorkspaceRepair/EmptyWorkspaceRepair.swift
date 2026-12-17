@@ -331,12 +331,19 @@ public final class EmptyWorkspaceRepair {
     /// Checks `workspace` after a store change. A populated workspace whose last tab closed is closed; a previously
     /// populated one whose host died is refilled. A new empty one gets its first tab (`createFirst`) when `opensFirstTab`
     /// (its window shows it on this Mac), else `WorkspaceContentController` shows its empty page; never after a failure.
+    /// One this app never saw with a pane is new only if the daemon lost no terminal of it: an old workspace whose
+    /// terminals did not survive an update or a restart (no launch snapshot to show them) gets a terminal back, not the
+    /// New Tab page.
     public func check(_ workspace: WorkspaceModel, opensFirstTab: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void) {
         guard let key = workspace.key, isLive(), !Self.isHome(workspace) else { return }
         guard !Self.hasPane(workspace) else { return notePopulated(key) }
         if let failed = failureEpochs[key], failed != epoch(), everPopulated.contains(key) { clearFailure(key) }
         guard states[key] == nil, !closeIfEmptied(key), failures[key] == nil, everPopulated.contains(key) || opensFirstTab else { return }
-        createTab(key, create: everPopulated.contains(key) ? create : createFirst ?? create, created: created)
+        guard !everPopulated.contains(key), let first = createFirst else { return createTab(key, create: create, created: created) }
+        createTab(key, create: { [cause, create] key in
+            if await cause(key) == .terminalLost { return try await create(key) }
+            return try await first(key)
+        }, created: created)
     }
 
     /// Creates the first tab after an explicit New action.
