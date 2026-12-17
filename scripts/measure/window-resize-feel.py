@@ -112,6 +112,8 @@ PROMPT = ("Transcript line @N@: the quick brown fox jumps over the lazy dog.\n\n
 
 
 CHAT_PANES = []
+CHAT_CWD = os.path.join(opts.out, "chat-work")
+os.makedirs(CHAT_CWD, exist_ok=True)
 
 
 def chat_pane(term):
@@ -136,8 +138,12 @@ def chat_pane(term):
     replies = []
 
     def new_chat():
-        reply = rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": "fake"}, timeout=60)
+        # A folder outside the pane's roots is refused ("This folder is outside the folders this pane may use"), which left
+        # every send_prompt failing (cmux#85851's first runs): start the chat in a folder of this run's own.
+        reply = rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": "fake", "cwd": CHAT_CWD}, timeout=60)
         replies.append(reply)
+        if isinstance(reply, dict) and reply.get("pending"):  # the folder's trust ask: allow it, as a person would
+            wait(lambda: rpc("debug.agent_pane", {"action": "click", "pane": pane, "selector": ".acpmux-trust-ask-action"}, timeout=10).get("clicked"), 10, 0.5)
         return isinstance(reply, dict) and "error" not in reply and reply
     chat = wait(new_chat, 90, 2)
     time.sleep(2)

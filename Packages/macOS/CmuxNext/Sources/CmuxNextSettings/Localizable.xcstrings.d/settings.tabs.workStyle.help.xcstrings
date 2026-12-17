@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.tabs.workStyle.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "اختر ما إذا كان ⌘N يفتح صفحة علامة تبويب جديدة مع محرر أم طرفية."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Odaberite da li ⌘N otvara stranicu nove kartice s uređivačem ili terminal."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vælg, om ⌘N åbner siden Ny fane med en editor eller en terminal."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wähle, ob ⌘N die Seite „Neuer Tab“ mit einem Eingabefeld oder ein Terminal öffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Elige si ⌘N abre una página Nueva pestaña con un redactor o una terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Choisissez si ⌘N ouvre une page Nouvel onglet avec une zone de saisie ou un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Scegli se ⌘N apre una pagina Nuova scheda con un compositore o un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "⌘N でコンポーザー付きの新規タブページを開くか、ターミナルを開くかを選びます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ជ្រើសរើសថាតើ ⌘N បើកទំព័រផ្ទាំងថ្មីដែលមានប្រអប់សរសេរ ឬទែមីណាល់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "⌘N으로 작성기가 있는 새 탭 페이지를 열지, 터미널을 열지 선택합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Velg om ⌘N åpner siden Ny fane med et skrivefelt eller en terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wybierz, czy ⌘N otwiera stronę Nowa karta z polem wiadomości, czy terminal."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Escolha se ⌘N abre uma página Nova aba com um compositor ou um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Выберите, что открывает ⌘N: страницу новой вкладки с полем ввода или терминал."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เลือกว่าจะให้ ⌘N เปิดหน้าแท็บใหม่ที่มีช่องเขียนหรือเปิดเทอร์มินัล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "⌘N’nin yazma alanı olan bir Yeni Sekme sayfası mı yoksa bir terminal mi açacağını seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Виберіть, що відкриває ⌘N: сторінку нової вкладки з полем введення чи термінал."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chọn ⌘N mở trang Thẻ mới có ô soạn thảo hay mở một terminal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "选择 ⌘N 打开带输入框的新标签页还是终端。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "選擇 ⌘N 要開啟附有輸入框的新分頁頁面，還是終端機。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -24099,6 +24099,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/remote.circuit": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/remote.pipe": {
       "/*untyped*": {
         "ty": "json",
@@ -40382,6 +40388,12 @@
       }
     },
     "response:_acpmux/reload_config": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/remote.circuit": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
