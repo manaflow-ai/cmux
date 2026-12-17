@@ -247,8 +247,10 @@ mod resolve_tests {
         let root = root("stale-override");
         let sibling = root.join("cmux-app-host");
         fs::write(&sibling, b"host").unwrap();
-        let resolved =
-            resolve_binary_from(Some(root.join("gone-app-host")), Some(root.join("cmux")));
+        let resolved = resolve_binary_from(
+            Some(root.join("gone-app-host")),
+            Some(root.join(PathBuf::from("cmux"))),
+        );
         assert_eq!(resolved, Some(sibling));
         let _ = fs::remove_dir_all(root);
     }
@@ -261,7 +263,10 @@ mod resolve_tests {
         fs::write(&sibling, b"sibling").unwrap();
         fs::write(&override_path, b"override").unwrap();
         assert_eq!(
-            resolve_binary_from(Some(override_path.clone()), Some(root.join("cmux"))),
+            resolve_binary_from(
+                Some(override_path.clone()),
+                Some(root.join(PathBuf::from("cmux")))
+            ),
             Some(override_path)
         );
         let _ = fs::remove_dir_all(root);
