@@ -40,7 +40,8 @@ fn the_list_is_the_one_the_host_offers_today() {
 
 #[test]
 fn mcp_schema_describes_how_to_discover_and_call_tools() {
-    let mcp = tool_list(false, &no_record)
+    let tools = tool_list(false, &no_record);
+    let mcp = tools
         .as_array()
         .unwrap()
         .iter()
