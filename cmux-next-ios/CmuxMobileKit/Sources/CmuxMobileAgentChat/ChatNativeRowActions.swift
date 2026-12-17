@@ -80,7 +80,7 @@ enum ChatNativeRowActions {
             actions.moreMenu = {
                 var items: [UIMenuElement] = [
                     UIAction(title: String(localized: "Copy as Markdown", bundle: .module), image: UIImage(systemName: "text.document")) { _ in UIPasteboard.general.string = turn.answerMarkdown },
-                    UIAction(title: String(localized: "Retry", bundle: .module), image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
+                    UIAction(title: PromptMenuText.retry, image: UIImage(systemName: "arrow.clockwise")) { _ in store.retry(turn) },
                 ]
                 // Retry with another model (`RetryModelChoice`), read when the menu opens.
                 if !store.retryModels.isEmpty {

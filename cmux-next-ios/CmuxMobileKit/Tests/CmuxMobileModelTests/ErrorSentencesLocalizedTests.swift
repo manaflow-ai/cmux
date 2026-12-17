@@ -6,7 +6,7 @@ import Testing
 /// offline, slow, and "Can't reach your Mac right now…") were English Strings in every language.
 /// They come from the Model catalog now; English is unchanged.
 @Suite struct ErrorSentencesLocalizedTests {
-    static let keys = ["generic", "offline", "slow", "interrupted", "cantReachMacMoment"].map { "mobile.error.\($0)" }
+    static let keys = ["generic", "offline", "slow", "cantReachMacMoment"].map { "mobile.error.\($0)" } + ["mobile.connection.interrupted"]
 
     @Test func englishIsUnchanged() {
         #expect(UserFacingError.generic == "Something went wrong. Try again.")

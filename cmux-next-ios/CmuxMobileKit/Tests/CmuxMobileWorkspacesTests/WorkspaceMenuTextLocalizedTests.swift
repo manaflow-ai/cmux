@@ -6,7 +6,7 @@ import Testing
 
 /// The Workspaces row and group menus handed English literals to UIKit, so they read English on every
 /// phone. Their titles come from the Workspaces and Model catalogs now; English is unchanged.
-@Suite struct WorkspaceMenuTextLocalizedTests {
+@MainActor @Suite struct WorkspaceMenuTextLocalizedTests {
     @Test func englishIsUnchanged() {
         #expect(WorkspaceMenuText.rename == "Rename")
         #expect(WorkspaceMenuText.closeWorkspace == "Close Workspace")

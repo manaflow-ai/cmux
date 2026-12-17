@@ -21,17 +21,22 @@ import UIKit
         }
     }
 
-    /// The German sentence, laid out with hyphenation on at the step's width: the plain address ends a
-    /// line inside a word (the bug), the joined one never does.
+    /// The German sentence, laid out with hyphenation on at every step width from 200 to 380 pt: the plain
+    /// address ends a line inside a word at some width (the bug, as "…@manaf-low.dev" on the phone), the
+    /// joined one at none.
     @Test func germanLayoutBreaksTheAddressOnlyAtItsOwnMarks() {
-        let plain = Self.lineEnds(Self.address)
+        let widths = stride(from: CGFloat(200), through: 380, by: 4)
+        let plain = widths.flatMap { Self.lineEnds(Self.address, width: $0) }
         #expect(plain.contains { !Self.breaks.contains($0) }, "the control lost its mid-word break: \(plain)")
-        let joined = Self.lineEnds(ConnectMacSteps.unhyphenated(Self.address))
-        #expect(joined.allSatisfy { Self.breaks.contains($0) }, "a line ends inside the address: \(joined)")
+        let joined = ConnectMacSteps.unhyphenated(Self.address)
+        for width in widths {
+            let ends = Self.lineEnds(joined, width: width)
+            #expect(ends.allSatisfy { Self.breaks.contains($0) }, "a line ends inside the address at \(width) pt: \(ends)")
+        }
     }
 
     /// The last visible character of each line but the last.
-    static func lineEnds(_ address: String) -> [Character] {
+    static func lineEnds(_ address: String, width: CGFloat) -> [Character] {
         let style = NSMutableParagraphStyle()
         style.hyphenationFactor = 1
         let text = "Melde dich in cmux auf deinem Mac als \(address) an."
@@ -41,7 +46,7 @@ import UIKit
             NSAttributedString.Key("NSLanguage"): "de",
         ])
         let layout = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
