@@ -17,47 +17,46 @@ import Foundation
 /// `pane`: a Mac whose pane has a grid of its own and shares it with the phone's claims as the
 /// daemon's sizing does, with a full-screen app redrawing at the grid (`MockMacPane`).
 ///
-/// `-cmux-mobile-mock-mac-detach "SECONDS:REASON[@BY][+HOLD];..."` (`answers`): that many seconds
-/// after the first session, the Mac's daemon detaches every attached terminal with `REASON` (a
-/// `detach_reason`: `network`, `host-shutdown`, `disconnected-by`, `superseded`; `none` for a
-/// stream end with no reason; `exit` for a stream end whose terminal exited; `closed` for one
-/// whose terminal is gone), naming `BY` as who did it, and stays unreachable for `HOLD` seconds
-/// (a daemon restarting), so what is typed meanwhile waits. The Mac's terminal echoes what it is
-/// sent, as a shell does. For the detach/reattach proof (`TerminalDetachReattachUITests`).
+/// `-cmux-mobile-mock-mac-detach on` (`answers`): the Mac's terminals have durable ids, its shell
+/// echoes what it is sent, and a line typed into one as `!detach REASON[@BY][+HOLD]` makes the
+/// Mac's daemon detach that terminal, as a real Mac decides to: `REASON` is a `detach_reason`
+/// (`network`, `host-shutdown`, `disconnected-by`, `superseded`), `none` (a stream end with no
+/// reason), `exit` (a stream end whose terminal exited) or `closed` (one whose terminal is gone);
+/// `BY` names who did it; the daemon stays unreachable for `HOLD` seconds (a restart), so what is
+/// typed meanwhile waits. The test says when, so nothing races a timer from launch. For the
+/// detach/reattach proof (`TerminalDetachReattachUITests`).
 @MainActor public final class MockMacTerminals {
     public enum Link: String, Sendable { case answers, silent, pane }
 
     private let daemon: Daemon
     private var surfaces: [String: Int] = [:]
-    /// The sessions handed out, for the detach script.
+    /// The sessions handed out, for the detach command.
     private var sessions: [WeakSession] = []
-    private var detachScript: [DetachStep] = []
-    private var detachScriptStarted = false
+    /// `-cmux-mobile-mock-mac-detach on`.
+    private var detaches = false
 
     private struct WeakSession { weak var session: DaemonTerminalSession? }
 
-    /// One step of `-cmux-mobile-mock-mac-detach`.
-    struct DetachStep: Equatable {
-        var at: Double
+    /// One `!detach REASON[@BY][+HOLD]` command typed into a terminal of the mock Mac.
+    struct DetachStep: Equatable, Sendable {
         var reason: String
         var by: String?
         var hold: Double
 
-        /// `SECONDS:REASON[@BY][+HOLD];...`, in time order.
-        static func parse(_ spec: String?) -> [DetachStep] {
-            (spec ?? "").split(separator: ";").compactMap { item in
-                let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
-                guard parts.count == 2, let at = Double(parts[0]) else { return nil }
-                var rest = parts[1]
-                var hold = 0.0
-                if let plus = rest.lastIndex(of: "+"), let seconds = Double(rest[rest.index(after: plus)...]) {
-                    hold = seconds
-                    rest = String(rest[..<plus])
-                }
-                let named = rest.split(separator: "@", maxSplits: 1).map(String.init)
-                guard let reason = named.first, !reason.isEmpty else { return nil }
-                return DetachStep(at: at, reason: reason, by: named.count == 2 ? named[1] : nil, hold: hold)
-            }.sorted { $0.at < $1.at }
+        static let prefix = "!detach "
+
+        /// The command in `typed` (a line the Mac's shell was sent), or nil.
+        static func parse(_ typed: String) -> DetachStep? {
+            guard let start = typed.range(of: prefix) else { return nil }
+            var rest = typed[start.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            var hold = 0.0
+            if let plus = rest.lastIndex(of: "+"), let seconds = Double(rest[rest.index(after: plus)...]) {
+                hold = seconds
+                rest = String(rest[..<plus])
+            }
+            let named = rest.split(separator: "@", maxSplits: 1).map(String.init)
+            guard let reason = named.first, !reason.isEmpty, !reason.contains(" ") else { return nil }
+            return DetachStep(reason: reason, by: named.count == 2 ? named[1] : nil, hold: hold)
         }
     }
     #if os(iOS)
@@ -66,8 +65,11 @@ import Foundation
 
     public init(link: Link) {
         daemon = Daemon(silent: link == .silent)
-        if link == .answers {
-            detachScript = DetachStep.parse(UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-detach"))
+        if link == .answers, UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-detach") == "on" {
+            detaches = true
+            daemon.onDetach = { surface, step in
+                Task { @MainActor [weak self] in self?.detach(step, surface: surface) }
+            }
         }
         #if os(iOS)
         pane = link == .pane ? MockMacPane() : nil
@@ -90,9 +92,9 @@ import Foundation
         }
         #endif
         let daemon = self.daemon
-        // With a detach script the terminal has a durable id, as a Mac's list gives it, so a
-        // reattach asks the Mac where it is (and whether it exited).
-        let terminalID = detachScript.isEmpty ? nil : "term_mock_\(surface)"
+        // Detaching, the terminal has a durable id, as a Mac's list gives it, so a reattach asks
+        // the Mac where it is (and whether it exited).
+        let terminalID = detaches ? "term_mock_\(surface)" : nil
         let session = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: programName, open: {
             await daemon.waitWhileHeld()
             let silent = daemon.isSilent
@@ -102,28 +104,11 @@ import Foundation
         session.macName = "Demo Mac"
         session.onLinkSuspect = { daemon.redial() }
         sessions.append(WeakSession(session: session))
-        startDetachScript()
         return session
     }
 
-    /// Runs `-cmux-mobile-mock-mac-detach` once, from the first session.
-    private func startDetachScript() {
-        guard !detachScript.isEmpty, !detachScriptStarted else { return }
-        detachScriptStarted = true
-        let steps = detachScript
-        Task { @MainActor [weak self] in
-            var elapsed = 0.0
-            for step in steps {
-                // The script's own timeline (a demo), not a synchronization wait.
-                try? await Task.sleep(for: .seconds(max(0, step.at - elapsed)))
-                elapsed = step.at
-                self?.detach(step)
-            }
-        }
-    }
-
-    /// The Mac's daemon detaches every attached terminal, as `step` says.
-    private func detach(_ step: DetachStep) {
+    /// The Mac's daemon detaches the terminal on `surface`, as `step` says.
+    private func detach(_ step: DetachStep, surface: Int) {
         var line: [String: Any] = ["event": "detached"]
         switch step.reason {
         case "none": break
@@ -133,8 +118,8 @@ import Foundation
         }
         if let by = step.by { line["by"] = ["device_name": by] }
         if step.hold > 0 { daemon.hold(for: step.hold) }
-        for case let session? in sessions.map(\.session) where session.isAttached {
-            line["surface"] = session.surface
+        line["surface"] = surface
+        for case let session? in sessions.map(\.session) where session.isAttached && session.surface == surface {
             session.handle(Daemon.line(line))
         }
     }
@@ -152,6 +137,12 @@ import Foundation
         private var heldUntil: Date?
 
         func setEnd(_ end: End) { lock.withLock { self.end = end } }
+
+        /// What each terminal was typed since its last Return.
+        private var typing: [Int: String] = [:]
+
+        /// Called with a `!detach` command a terminal was sent (set once, before any session).
+        var onDetach: (@Sendable (Int, DetachStep) -> Void)?
 
         /// Unreachable for `seconds` (a daemon restarting): channels opened meanwhile wait.
         func hold(for seconds: Double) { lock.withLock { heldUntil = Date().addingTimeInterval(seconds) } }
@@ -190,7 +181,20 @@ import Foundation
                 let bytes = (object["bytes"] as? String).flatMap { Data(base64Encoded: $0) }
                     ?? (object["text"] as? String).map { Data(($0 + ((object["submit"] as? Bool) == true ? "\r" : "")).utf8) }
                     ?? Data()
-                let echo = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "\r\n")
+                let typed = String(decoding: bytes, as: UTF8.self)
+                // A line of the shell's, as typed so far: a command can come in several sends.
+                let line: String? = lock.withLock {
+                    typing[surface, default: ""] += typed
+                    guard let buffered = typing[surface], buffered.contains("\r") else { return nil }
+                    typing[surface] = nil
+                    return buffered
+                }
+                if let line, let step = DetachStep.parse(line), let onDetach {
+                    // The Mac's own decision: answered, never echoed, then the detach.
+                    onDetach(surface, step)
+                    return [reply([:])]
+                }
+                let echo = typed.replacingOccurrences(of: "\r", with: "\r\n")
                 return [reply([:]), Self.line(["event": "output", "surface": surface, "data": Data(echo.utf8).base64EncodedString()])]
             }
             guard cmd == "attach-surface", let surface = object["surface"] as? Int else { return [reply([:])] }

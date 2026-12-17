@@ -333,17 +333,15 @@ import Testing
 }
 
 #if DEBUG
-/// The mock Mac's detach script (`-cmux-mobile-mock-mac-detach`), which the UI proof runs on.
+/// The mock Mac's detach command (`-cmux-mobile-mock-mac-detach on`), which the UI proof runs on.
 @MainActor @Suite struct MockMacDetachScriptTests {
-    @Test func theScriptParses() {
+    @Test func theCommandParses() {
         typealias Step = MockMacTerminals.DetachStep
-        #expect(Step.parse("12:network+7;3:disconnected-by@Tim's iPad;20:none") == [
-            Step(at: 3, reason: "disconnected-by", by: "Tim's iPad", hold: 0),
-            Step(at: 12, reason: "network", by: nil, hold: 7),
-            Step(at: 20, reason: "none", by: nil, hold: 0),
-        ])
-        #expect(Step.parse(nil).isEmpty)
-        #expect(Step.parse("x:network;5:").isEmpty)
+        #expect(Step.parse("!detach network+7\r") == Step(reason: "network", by: nil, hold: 7))
+        #expect(Step.parse("!detach disconnected-by@Tim's iPad") == Step(reason: "disconnected-by", by: "Tim's iPad", hold: 0))
+        #expect(Step.parse("!detach none") == Step(reason: "none", by: nil, hold: 0))
+        #expect(Step.parse("echo hi\r") == nil)
+        #expect(Step.parse("!detach \r") == nil)
     }
 }
 #endif

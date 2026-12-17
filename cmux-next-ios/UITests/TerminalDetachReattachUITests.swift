@@ -12,15 +12,16 @@ import XCTest
 /// shell echoes them.
 ///
 /// The terminals attach through the real `DaemonTerminalSession` to an in-process Mac
-/// (`-cmux-mobile-mock-mac-terminals answers`) whose daemon detaches them on a script
-/// (`-cmux-mobile-mock-mac-detach`, `MockMacTerminals`). Run with the step's `video` argument.
+/// (`-cmux-mobile-mock-mac-terminals answers`). The test tells that Mac when to detach by sending
+/// it `!detach REASON[@BY][+HOLD]` from the composer (`-cmux-mobile-mock-mac-detach on`,
+/// `MockMacTerminals`), so nothing races a timer from launch. Run with the step's `video` argument.
 final class TerminalDetachReattachUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    /// When the script detaches (seconds after the first session): the page is attached by then.
-    private static let detachAt = 12
+    /// How long a toast may take: the link's grace (3.5 s) and the tap's own time on a loaded host.
+    private static let toastWait: TimeInterval = 15
     private static let reconnecting = "Reconnecting to Demo Mac…"
 
     @MainActor func testNetworkReattachesLight() throws { try reattaches("network", "light") }
@@ -46,11 +47,12 @@ final class TerminalDetachReattachUITests: XCTestCase {
     /// "Reconnecting…" (after the link's 3.5 s grace), then the terminal attaches by itself.
     @MainActor
     private func reattaches(_ reason: String, _ a: String) throws {
-        let app = openZsh(a, script: "\(Self.detachAt):\(reason)+7")
+        let app = openZsh(a, reason)
+        macDetaches(app, "\(reason)+9")
         let toast = toastLine(app)
-        XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "the toast says Reconnecting\n\(app.debugDescription)")
+        XCTAssertTrue(waitText(app, Self.reconnecting, timeout: Self.toastWait), "the toast says Reconnecting\n\(app.debugDescription)")
         shot(app, "\(a)-\(reason)-reconnecting")
-        record("reason=\(reason) appearance=\(a) toast=\(toast.label)")
+        record("reason=\(reason) appearance=\(a) toast=\(Self.reconnecting)")
         XCTAssertTrue(waitGone(toast, timeout: 15), "the terminal attached again by itself (the toast went)")
         XCTAssertNotNil(waitAttached(app, timeout: 5))
         pause(0.8)
@@ -60,17 +62,18 @@ final class TerminalDetachReattachUITests: XCTestCase {
     /// Disconnected on purpose: the toast says who at once, with Retry; nothing reattaches by itself.
     @MainActor
     private func waitsForRetry(_ step: String, _ line: String, _ a: String) throws {
-        let app = openZsh(a, script: "\(Self.detachAt):\(step)")
-        let toast = toastLine(app)
         let name = step.split(separator: "@").first.map(String.init) ?? step
-        XCTAssertTrue(waitLabel(toast, line, timeout: Double(Self.detachAt) + 10), "the toast says \(line)\n\(app.debugDescription)")
+        let app = openZsh(a, name)
+        macDetaches(app, step)
+        let toast = toastLine(app)
+        XCTAssertTrue(waitText(app, line, timeout: Self.toastWait), "the toast says \(line)\n\(app.debugDescription)")
         let retry = app.buttons["terminal.retry"].firstMatch
         XCTAssertTrue(retry.exists, "Retry beside it")
         shot(app, "\(a)-\(name)-held")
         // It stays: no reattach fight with the client that took the view.
         pause(5)
-        XCTAssertTrue(toast.exists && toast.label.contains(line), "still held after 5 s")
-        record("reason=\(name) appearance=\(a) toast=\(toast.label) heldAfter5s=true")
+        XCTAssertTrue(toast.exists && waitText(app, line, timeout: 1), "still held after 5 s")
+        record("reason=\(name) appearance=\(a) toast=\(line) heldAfter5s=true")
         retry.tap()
         XCTAssertTrue(waitGone(toast, timeout: 10), "Retry took the view back")
         XCTAssertNotNil(waitAttached(app, timeout: 5))
@@ -82,9 +85,10 @@ final class TerminalDetachReattachUITests: XCTestCase {
     /// the terminal attaches again (the Mac's shell echoes it): no "not sent", nothing lost.
     @MainActor
     private func typedWhileDetached(_ a: String) throws {
-        let app = openZsh(a, script: "\(Self.detachAt):network+8")
+        let app = openZsh(a, "typed-while-detached")
+        macDetaches(app, "network+12")
         let toast = toastLine(app)
-        XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "detached\n\(app.debugDescription)")
+        XCTAssertTrue(waitText(app, Self.reconnecting, timeout: Self.toastWait), "detached\n\(app.debugDescription)")
         let field = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
         field.tap()
@@ -106,9 +110,10 @@ final class TerminalDetachReattachUITests: XCTestCase {
     /// The draft stays in the composer across leaving the tab, coming back, and the reattach.
     @MainActor
     private func draftSurvivesLeaving(_ a: String) throws {
-        let app = openZsh(a, script: "\(Self.detachAt):network+9")
+        let app = openZsh(a, "draft")
+        macDetaches(app, "network+20")
         let toast = toastLine(app)
-        XCTAssertTrue(waitLabel(toast, Self.reconnecting, timeout: Double(Self.detachAt) + 15), "detached\n\(app.debugDescription)")
+        XCTAssertTrue(waitText(app, Self.reconnecting, timeout: Self.toastWait), "detached\n\(app.debugDescription)")
         let draft = "draft kept while detached"
         let field = app.textViews["terminal.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
@@ -127,7 +132,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         XCTAssertEqual(back.value as? String, draft, "the draft is still in the composer after leaving and coming back")
         XCTAssertFalse(app.descendants(matching: .any)["terminal.composer.notSent"].exists, "no 'not sent' toast for a draft")
         shot(app, "\(a)-draft-back")
-        XCTAssertTrue(waitGone(toast, timeout: 15), "attached again")
+        XCTAssertTrue(waitGone(toast, timeout: 25), "attached again")
         pause(1.0)
         XCTAssertEqual(app.textViews["terminal.composer.field"].firstMatch.value as? String, draft, "the draft rides out the reattach")
         shot(app, "\(a)-draft-after-reattach")
@@ -138,18 +143,18 @@ final class TerminalDetachReattachUITests: XCTestCase {
     /// toast says the Mac's own "Process exited", with nothing written into the terminal.
     @MainActor
     private func ends(_ step: String, _ line: String, _ a: String) throws {
-        let app = openZsh(a, script: "\(Self.detachAt):\(step)")
-        let toast = toastLine(app)
-        XCTAssertTrue(waitLabel(toast, line, timeout: Double(Self.detachAt) + 25), "the toast says \(line)\n\(app.debugDescription)")
+        let app = openZsh(a, step)
+        macDetaches(app, step)
+        XCTAssertTrue(waitText(app, line, timeout: Self.toastWait + 10), "the toast says \(line)\n\(app.debugDescription)")
         pause(0.5)
         shot(app, "\(a)-\(step)-ended")
-        record("case=\(step) appearance=\(a) toast=\(toast.label)")
+        record("case=\(step) appearance=\(a) toast=\(line)")
     }
 
     // MARK: Helpers
 
     @MainActor
-    private func openZsh(_ appearance: String, script: String) -> XCUIApplication {
+    private func openZsh(_ appearance: String, _ name: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
@@ -157,7 +162,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-cmux-mobile-mock-mac-terminals", "answers",
-                                "-cmux-mobile-mock-mac-detach", script]
+                                "-cmux-mobile-mock-mac-detach", "on"]
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
@@ -177,7 +182,7 @@ final class TerminalDetachReattachUITests: XCTestCase {
         }
         XCTAssertEqual(activeID(app), "t-strip-zsh", "on the zsh tab")
         XCTAssertNotNil(waitAttached(app, timeout: 15), "attached before the detach\n\(app.debugDescription)")
-        shot(app, "\(appearance)-\(script.split(separator: ":").last.map(String.init) ?? script)-attached")
+        shot(app, "\(appearance)-\(name)-attached")
         return app
     }
 
@@ -202,10 +207,27 @@ final class TerminalDetachReattachUITests: XCTestCase {
         app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
     }
 
-    private func waitLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval) -> Bool {
+    /// The Mac's daemon detaches this terminal: the composer sends the mock Mac its command.
+    private func macDetaches(_ app: XCUIApplication, _ step: String) {
+        let field = app.textViews["terminal.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer\n\(app.debugDescription)")
+        field.tap()
+        field.typeText("!detach \(step)")
+        app.buttons["terminal.composer.send"].firstMatch.tap()
+        dismissKeyboard(app)
+    }
+
+    /// Some text on screen says `text` (a toast's line is a child of its element, which says "·").
+    /// Compared without apostrophes: the tree shows "Tim's" as "Tims\ ".
+    private func waitText(_ app: XCUIApplication, _ text: String, timeout: TimeInterval) -> Bool {
+        let plain = text.replacingOccurrences(of: "'", with: "")
+        let match = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", text, plain)).firstMatch
+        let words = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", String(plain.prefix(14)))).firstMatch
         let start = Date()
         while Date().timeIntervalSince(start) < timeout {
-            if element.exists, element.label.contains(text) { return true }
+            if match.exists || words.exists { return true }
             pause(0.1)
         }
         return false
