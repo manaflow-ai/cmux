@@ -81,6 +81,21 @@ has a written rule. The code already does this: `batch` reports the copies in ga
 gap 4 as needs-decision, and nothing is sent for them. Each gap opens only with its own rule, a change to
 `admission.ts` (and to the platform's admission for 1-3), and a test.
 
+### Blocker found by the staging run: a classic disk cannot bind on NEXT
+
+With the staging internal token, the copy works: the import snapshots the classic VM, CloudDO records it and creates a
+machine from it, and re-runs and rollback behave. The machine then never becomes usable. NEXT marks a machine running
+only after its guest's `cmux-host` service binds with the machine's bind token, and the classic image has no
+`cmux-host` (a tagged classic staging VM: Ubuntu 24.04, x86_64, six cmux units and the classic cmux tools, no
+`cmux-host` binary, `systemctl is-active cmux-host` inactive). The machine ends `cloud.machine.never_bound` after 300 s
+and its VM is removed. Every migrated machine would fail this way.
+
+The fix is in the platform, not here: a machine created from a `classic.migration_id` snapshot must get `cmux-host`
+(and its bind config) before the bind deadline, for example a first-boot install over the VM API's provider exec,
+or a classic boot path that starts from a NEXT image and attaches the classic disk as data. Until then `batch
+--execute` must not run for any real customer. The e2e harness reports this exactly (`machine failed:
+cloud.machine.never_bound`).
+
 ## 5. Cutover per account (production runbook, not run)
 
 1. `census --allow-production-read` (counts), then `batch --all-live` (dry run) for the wave.

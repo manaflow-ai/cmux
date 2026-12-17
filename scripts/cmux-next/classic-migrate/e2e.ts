@@ -357,6 +357,45 @@ const e2e = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): P
     return String(v?.stdout ?? "")
   }
 
+  const nextMachine = async (machine: string, team: string) => {
+    const r = await http("POST", `${cfg.nextApi}/v1/read`, { op: "cloud.machine.get", params: { machine }, team }, { authorization: `Bearer ${await nextToken(owner().email)}`, "x-cmux-team": team })
+    if (r.status !== 200) throw new Error(`NEXT cloud.machine.get: HTTP ${r.status} ${short(r.body?.error ?? r.body)}`)
+    const v = r.body?.value ?? r.body
+    const m = (v?.machine ?? v) as { status?: string; error?: { code?: string; message?: string } } | undefined
+    return { status: String(m?.status ?? "unknown"), error: m?.error ? `${m.error.code ?? ""} ${m.error.message ?? ""}`.trim() : "" }
+  }
+  const nextStart = async (machine: string, team: string) => {
+    const r = await http("POST", `${cfg.nextApi}/v1/ops`, { op: "cloud.machine.start", params: { machine }, team, idempotency_key: `${cfg.tag}-start-${machine}-${randomBytes(3).toString("hex")}` }, { authorization: `Bearer ${await nextToken(owner().email)}`, "x-cmux-team": team })
+    if (r.status !== 200 || r.body?.ok === false) throw new Error(`NEXT cloud.machine.start: HTTP ${r.status} ${short(r.body?.error ?? r.body)}`)
+  }
+  /**
+   * Waits for the migrated machine to answer exec. Each "not running" answer reads the machine: a failed create ends
+   * the wait with its error; a paused machine gets one person's start (what the customer would press), on the record.
+   */
+  const nextReady = async (machine: string, team: string, notes: string[]) => {
+    let started = false
+    let fatal: string | null = null
+    const seen: string[] = []
+    const got = await until(`manifest on ${machine}`, 10 * 60_000, 10_000, async () => {
+      if (fatal) return fatal as never
+      try {
+        return await nextExec(machine, team, manifestScript)
+      } catch (e) {
+        const m = await nextMachine(machine, team).catch((x: unknown) => ({ status: `unreadable (${message(x)})`, error: "" }))
+        if (seen.at(-1) !== m.status) seen.push(m.status)
+        if (m.status === "failed") fatal = `machine failed: ${m.error || "no error recorded"}`
+        else if (m.status === "paused" && !started) {
+          started = true
+          await nextStart(machine, team)
+          notes.push("came up paused; one person's start")
+        }
+        throw new Error(`${message(e)}; machine status ${seen.join(" -> ")}${m.error ? ` (${m.error})` : ""}`)
+      }
+    })
+    if (fatal) throw new Error(`${fatal}; machine status ${seen.join(" -> ")}`)
+    return got
+  }
+
   const makeVm = async (kind: "personal" | "team", scope: string, memoryMb: number) => {
     const intent = { kind, key: `${cfg.tag}-${state.tag}-${kind}`, scope, body: { provider: "freestyle", displayName: `${cfg.tag}-${state.tag}-${kind}`, memoryMb } }
     state.creates = [...(state.creates ?? []), intent]
@@ -528,13 +567,12 @@ const e2e = async (cfg: Config, state: E2eState, save: (s: E2eState) => void): P
           const machine = rows[0]?.machine
           if (!machine || rows[0]?.overall !== "done") throw new Error(`ledger ${short(rows)}`)
           const want = state.manifests[vm(kind === "user" ? "personal" : "team").id]!
-          const got = await until(`manifest on ${machine}`, 10 * 60_000, 10_000, async () => {
-            const out = await nextExec(machine, p.subject.next_team_id, manifestScript)
-            return sameManifest(out, want) ? out : (() => { throw new Error(`manifest differs: ${short(out)}`) })()
-          })
+          const notes: string[] = []
+          const got = await nextReady(machine, p.subject.next_team_id, notes)
+          if (!sameManifest(got, want)) throw new Error(`manifest differs: ${short(got)}`)
           const echo = await nextExec(machine, p.subject.next_team_id, "uname -s && echo runnable")
           if (!echo.includes("runnable")) throw new Error(`exec: ${short(echo)}`)
-          return `${machine} in ${p.subject.next_team_id}: manifest identical (${got.trim().split("\n").length} lines), exec runs`
+          return `${machine} in ${p.subject.next_team_id}: manifest identical (${got.trim().split("\n").length} lines), exec runs${notes.length ? ` (${notes.join("; ")})` : ""}`
         },
         migrated ? null : tokenBlocked ?? "migrate did not pass",
       )
