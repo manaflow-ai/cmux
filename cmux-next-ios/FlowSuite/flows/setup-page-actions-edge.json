@@ -1,0 +1,9 @@
+{
+  "id": "setup-page-actions-edge",
+  "title": "A setup page a few points taller than the screen scrolls its last line under the actions' soft edge; no line hides under a hard edge reading as a finished sentence",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": ["CmuxMobileOnboardingTests/SetupPageEdgeTests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift"
+  ]
+}

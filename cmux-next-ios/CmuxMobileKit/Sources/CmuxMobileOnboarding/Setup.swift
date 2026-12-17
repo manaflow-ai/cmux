@@ -354,6 +354,13 @@ public struct SetupFlow: View {
     return size.isAccessibilitySize ? 620 : 480
 }
 
+/// The least height of a setup page's content: the scroll view's height less the actions bar that
+/// rides over its bottom (`safeAreaBar`), never negative. Short content centers in what is left;
+/// taller content scrolls under the bar.
+func setupContentMinHeight(viewport: CGFloat, actions: CGFloat) -> CGFloat {
+    max(0, viewport - actions)
+}
+
 /// A setup page (design spec, section 8): a 40 pt symbol or the welcome's art,
 /// a `title` semibold title, the content, then the actions 24 pt above the
 /// account footer. The art, the title and the content rise in, in that order
@@ -364,8 +371,10 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
-    /// The scroll view's own height: the content's least height, so a short page centers in it.
+    /// The scroll view's own height and the actions bar's: the visible height between them is the
+    /// content's least height, so a short page centers in it (`setupContentMinHeight`).
     @State private var viewport: CGFloat = 0
+    @State private var actionsHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -395,13 +404,21 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 // .alignment)`) also centered content taller than the page, top anchors for the
                 // initial offset and size changes notwithstanding: at accessibility sizes the
                 // Notifications page opened 150 pt into its content, its art and title cut off.
-                .frame(minHeight: viewport, alignment: .center)
+                .frame(minHeight: setupContentMinHeight(viewport: viewport, actions: actionsHeight), alignment: .center)
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
-            VStack(spacing: 10) { actions() }
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+            // The actions ride a bar over the scroll view's bottom, not a row below it: content a few
+            // points taller than the page scrolls under them behind the soft edge, so a cut line shows
+            // as fading out. Below a hard edge a German detail lost its last line ("…geöffnet" without
+            // "ist") and read as a finished sentence.
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                VStack(spacing: 10) { actions() }
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionsHeight = $0 }
+            }
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
         }
         .padding(.horizontal, theme.metrics.sideMargin)
         // Keep the footer buttons with the setup text, even in a full-screen iPad window.
