@@ -19,11 +19,6 @@ import CmuxNextSettings
 ///   `command:` hook prints it; a `command:` target is refused here.
 /// - `origin`, `after`: as every CLI request.
 ///
-/// With `browser.agents.openSignedOut` on, a link an agent asks for (``BrowserAgentSignedOut``: its caller names
-/// an agent session or the agent it runs under, or its terminal runs one, or `callers` names an agent's program)
-/// opens in the Agents profile, signed in nowhere, through `openBrowser` (``openSignedOut``), never in the
-/// person's profile as their click would; the reply says `profile: agent`.
-///
 /// A sign-in or device-code page (`SignInPage`) that no rule matches opens in cmux whatever the
 /// default target, while `browser.openSignInPagesInCmux` is on (the default).
 ///
@@ -67,14 +62,8 @@ enum TerminalLinkOpenControl {
                 }
                 switch decision.target {
                 case .cmux:
-                    // An agent's link (`open URL` in its shell) under `browser.agents.openSignedOut`: the Agents
-                    // profile, never the person's signed-in one, whatever opened the URL.
-                    if let agent = BrowserAgentSignedOut(call), LinkRouter.shared.opensInCmux(url, explicit: explicit) {
-                        return try openSignedOut(url, agent: agent, call: call, terminal: terminal, terminalSource: terminalSource,
-                                                 background: background, router: router, reply: reply)
-                    }
-                    guard let opened = LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: try call.linkSourceTab(terminal: terminal, tab: terminalSource), explicit: explicit,
-                                                                          background: background) else {
+                    if let agent = BrowserAgentSignedOut(call), LinkRouter.shared.opensInCmux(url, explicit: explicit) { return try agent.openLink(url, call: call, terminal: terminal, terminalSource: terminalSource, background: background, router: router, reply: reply) }
+                    guard let opened = LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: try call.linkSourceTab(terminal: terminal, tab: terminalSource), explicit: explicit, background: background) else {
                         throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
                     }
                     reply["opened_in"] = .string(opened == .system ? "system" : "cmux")
@@ -93,44 +82,6 @@ enum TerminalLinkOpenControl {
                 return .value(.object(reply))
             },
         ]
-    }
-
-    /// Opens an agent's link in the Agents profile (`browser.agents.openSignedOut`): `openBrowser` with
-    /// `profile: agent`, through `action.run`, placed where the link would go. An agent chat's (its caller names
-    /// its session or a Chief turn, and no terminal) opens beside its chat; a terminal's beside that terminal, as
-    /// a Cmd-click there would; one that names neither, from the focused pane. A named terminal that no tab
-    /// shows opens nothing (`not_found`), as for every cmux link (#29224).
-    @MainActor
-    static func openSignedOut(_ url: URL, agent: BrowserAgentSignedOut, call: ControlCall, terminal: String?, terminalSource: String?,
-                              background: Bool, router: ControlRouter?, reply: [String: JSONValue]) throws -> ControlReply {
-        let source = try call.linkSourceTab(terminal: terminal, tab: terminalSource)
-        if terminal != nil, source == nil {
-            throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
-        }
-        guard let router else { throw ControlError(code: "unavailable", message: "browser.open_link: the control router is gone") }
-        var params: [String: JSONValue] = [
-            "action": "openBrowser", "args": .object(try agent.agentTabArguments(["url": .string(url.absoluteString)])),
-            "wait": true, "focus": false, "background": .bool(background),
-            "origin": .string(call.params["origin"]?.stringValue ?? "script"),
-        ]
-        if let terminal, let source {
-            // Beside the caller's terminal (TabLifecycle.newBrowser's terminal placement).
-            params["target"] = .string("tab:" + source)
-            params["caller"] = ["terminal_id": .string(terminal), "agent": .string(agent.agent)]
-        } else if let caller = call.params["caller"], source != nil {
-            // Beside the agent's chat (ControlRouter.placeBesideCaller).
-            params["caller"] = caller
-        }
-        var reply = reply
-        reply["opened_in"] = "cmux"
-        reply["profile"] = .string(BrowserAgentSignedOut.profileName)
-        let request = ControlRequest(id: call.request.id, method: "action.run", params: params)
-        return .followUp { [reply] in
-            switch await router.handle(request, connection: call.connection) {
-            case .success: return .object(reply)
-            case .failure(let error): throw error
-            }
-        }
     }
 
     /// Opens `url` with `app`: a plain open, or a launch with the profile arguments, which carry the URL.

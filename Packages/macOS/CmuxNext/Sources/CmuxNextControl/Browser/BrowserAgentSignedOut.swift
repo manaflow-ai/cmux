@@ -121,6 +121,47 @@ public struct BrowserAgentSignedOut: Sendable, Equatable {
         return ControlError(code: Self.refusalCode, message: message, data: .object(data)).notRun()
     }
 
+    /// `browser.open_link` for this agent (the `open`, `xdg-open` and `BROWSER` shims of its shell, `cmux open --link`):
+    /// the link opens in the Agents profile, never as the person's click in their signed-in profile:: `openBrowser` with
+    /// `profile: agent`, through `action.run`, placed where the link would go. An agent chat's (its caller names
+    /// its session or a Chief turn, and no terminal) opens beside its chat; a terminal's beside that terminal, as
+    /// a Cmd-click there would; one that names neither, from the focused pane. A named terminal that no tab
+    /// shows opens nothing (`not_found`), as for every cmux link (#29224).
+    ///
+    /// `terminal` and `terminalSource` are ``ControlCall/terminalTab(_:)``'s; `reply` the answer so far, which gets
+    /// `opened_in: cmux` and `profile: agent`. The App's `TerminalLinkOpenControl` calls it for a cmux target.
+    public func openLink(_ url: URL, call: ControlCall, terminal: String?, terminalSource: String?, background: Bool,
+                         router: ControlRouter?, reply: [String: JSONValue]) throws -> ControlReply {
+        let source = try call.linkSourceTab(terminal: terminal, tab: terminalSource)
+        if terminal != nil, source == nil {
+            throw ControlError(code: "not_found", message: "params.terminal_id names no open terminal; nothing was opened")
+        }
+        guard let router else { throw ControlError(code: "unavailable", message: "browser.open_link: the control router is gone") }
+        var params: [String: JSONValue] = [
+            "action": "openBrowser", "args": .object(try agentTabArguments(["url": .string(url.absoluteString)])),
+            "wait": true, "focus": false, "background": .bool(background),
+            "origin": .string(call.params["origin"]?.stringValue ?? "script"),
+        ]
+        if let terminal, let source {
+            // Beside the caller's terminal (TabLifecycle.newBrowser's terminal placement).
+            params["target"] = .string("tab:" + source)
+            params["caller"] = ["terminal_id": .string(terminal), "agent": .string(agent)]
+        } else if let caller = call.params["caller"], source != nil {
+            // Beside the agent's chat (ControlRouter.placeBesideCaller).
+            params["caller"] = caller
+        }
+        var reply = reply
+        reply["opened_in"] = "cmux"
+        reply["profile"] = .string(Self.profileName)
+        let request = ControlRequest(id: call.request.id, method: "action.run", params: params)
+        return .followUp { [reply] in
+            switch await router.handle(request, connection: call.connection) {
+            case .success: return .object(reply)
+            case .failure(let error): throw error
+            }
+        }
+    }
+
     /// `method` refusing an agent's page call on a tab of a person's profile while the setting is on. The tab
     /// is the one the call resolves to (``BrowserPageService/tab(_:)``); a call that names none the body reports.
     static func guarding(_ method: ControlMethod) -> ControlMethod {

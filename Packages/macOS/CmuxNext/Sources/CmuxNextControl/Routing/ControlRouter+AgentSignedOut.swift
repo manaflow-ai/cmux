@@ -49,7 +49,7 @@ extension ControlRouter {
         case "tab":
             return topology.tab(id: target.id).map(\.tab).flatMap { $0.kind == "browser" ? $0 : nil }
         case "pane":
-            let pane = topology.workspaces.lazy.flatMap(\.panes).first { $0.id == target.id || $0.handle == target.id }
+            let pane = topology.pane(id: target.id)?.pane
             let shown = pane.flatMap { pane in pane.tabs.first { $0.id == pane.selectedTabID } }
             return shown?.kind == "browser" ? shown : nil
         default:
