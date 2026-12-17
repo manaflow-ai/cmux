@@ -82,5 +82,5 @@ area clippy 'cmux-tui/.*\.rs$'
 # workspace is cmux-tui's: its Cargo.toml and Cargo.lock pin the phone crates' dependencies too.
 area iosffi 'cmux-next-ios/rust/(Cargo\.(toml|lock)|rust-toolchain\.toml|crates/)|cmux-tui/Cargo\.(toml|lock)$|cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/|scripts/ios-ffi-bindings\.sh'
 # The ObjC selector table's probe answers (base-autofix-repair.sh OBJC_PROBE_ANSWERS): the table itself.
-area objcprobe 'scripts/cmux-next/objc-selector-table\.json$' 
+area objcprobe 'scripts/cmux-next/objc-selector-table\.json$'
 area jobinputs '\.github/workflows/|scripts/ci/(fast-check-inputs|affected-jobs|job-inputs-always|pr_router)\.json$|scripts/ci/job_inputs\.py$'

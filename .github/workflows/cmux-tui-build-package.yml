@@ -532,15 +532,24 @@ jobs:
 
       # COLD_DARWIN_REROUTE's crowd half, read before this leg's restores: on a crowded owned host they ran 17 min
       # (Zig cache, cargo, workspace delta; two hit their step timeout) before the late check below spilled anyway
-      # (cmux-tui-artifacts run 49073368658, load 242.9 on 128 cores, 2026-12-13). The late check stays: load can rise.
+      # (cmux-tui-artifacts run 49073368658, 128 cores oversubscribed 1.9 times, 2026-12-13). The late check stays: CPU can rise.
       - name: Hand a crowded owned macOS leg to the warm route
         if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
         shell: bash
         env:
           CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
         run: |
-          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
-          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          # The host's CPU % busy (/proc/stat over 1 s; I/O wait counts idle), RAM, swap and disk, never a load
+          # average. Leo, 2026-12-16: "\"load \" is meaningless we cant keep doing load". CROWDED_LOAD is the busy
+          # share (0.5: crowded at 50% busy). CPU_BUSY and CORES only for tests/test_ci_tui_cold_darwin_reroute.py.
+          busy="${CPU_BUSY:-}"
+          if [[ -z "$busy" ]] && a="$(head -1 /proc/stat 2>/dev/null)" && sleep 1 && b="$(head -1 /proc/stat 2>/dev/null)"; then
+            busy="$(echo "$a $b" | awk '{t1=0; for(i=2;i<=9;i++) t1+=$i; t2=0; for(i=13;i<=20;i++) t2+=$i; printf "%.1f", (t2>t1) ? 100*(1-(($16+$17)-($5+$6))/(t2-t1)) : 0}')"
+          fi
+          ram="$(awk '/^MemAvailable:/ {printf "%.1f", $2/1048576}' /proc/meminfo 2>/dev/null)"
+          swap="$(awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {if (t != "") printf "%.1f", (t-f)/1048576}' /proc/meminfo 2>/dev/null)"
+          disk="$(df -Pk . 2>/dev/null | awk 'NR==2 {printf "%.0f", $4/1048576}')"
+          verdict="$(awk -v b="${busy:-0}" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" -v r="${ram:-?}" -v s="${swap:-?}" -v d="${disk:-?}" 'BEGIN { w = sprintf("CPU %.0f%% idle on %d cores (crowded at %.0f%% busy), RAM %s GB unused, swap %s GB used, disk %s GB free", 100 - b, c, 100 * t, r, s, d); print ((t + 0 > 0 && b + 0 >= 100 * t) ? "crowded: " : "room: ") w }')"
           echo "$verdict"
           if [[ "$verdict" == crowded* ]]; then
             echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict, before its restores; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
@@ -1597,25 +1606,32 @@ jobs:
 
       # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
       # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
-      # 42-54 min of cargo on packed owned slots (load 0.6-3.1 per core) against 6-7 min on the warm route (2026-12-09).
+      # 42-54 min of cargo on packed owned slots (CPU 60-100% busy) against 6-7 min on the warm route (2026-12-09).
       - name: Hand a cold owned macOS leg to the warm route
         if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
         shell: bash
         env:
           COLD: ${{ steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
-          # 1-minute load per core at or above which the owned host counts as crowded; 0 turns the spill off.
+          # The CPU busy share at or above which the owned host counts as crowded (0.5: 50% busy); 0 turns the spill off.
           CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
         run: |
           if [[ "$COLD" == true ]]; then
             echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
             exit 1
           fi
-          # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
-          # The load is the host's, so it is divided by the host's cores (nproc --all), never by this unit's pinned
-          # CPUs: plain nproc read 6 on a 128-core host and spilled at host load 3 (run 49017385773: "load 301.9 on 6
-          # cores (50.31 per core)", 2026-12-12). Detector: test_ci_tui_cold_darwin_reroute, test_a_pinned_unit_*.
-          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
-          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          # CORES is the host's (nproc --all), never this unit's pinned CPUs: plain nproc read 6 on a 128-core host
+          # (run 49017385773, 2026-12-12). Detector: test_ci_tui_cold_darwin_reroute, test_a_pinned_unit_*.
+          # The host's CPU % busy (/proc/stat over 1 s; I/O wait counts idle), RAM, swap and disk, never a load
+          # average. Leo, 2026-12-16: "\"load \" is meaningless we cant keep doing load". CROWDED_LOAD is the busy
+          # share (0.5: crowded at 50% busy). CPU_BUSY and CORES only for tests/test_ci_tui_cold_darwin_reroute.py.
+          busy="${CPU_BUSY:-}"
+          if [[ -z "$busy" ]] && a="$(head -1 /proc/stat 2>/dev/null)" && sleep 1 && b="$(head -1 /proc/stat 2>/dev/null)"; then
+            busy="$(echo "$a $b" | awk '{t1=0; for(i=2;i<=9;i++) t1+=$i; t2=0; for(i=13;i<=20;i++) t2+=$i; printf "%.1f", (t2>t1) ? 100*(1-(($16+$17)-($5+$6))/(t2-t1)) : 0}')"
+          fi
+          ram="$(awk '/^MemAvailable:/ {printf "%.1f", $2/1048576}' /proc/meminfo 2>/dev/null)"
+          swap="$(awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {if (t != "") printf "%.1f", (t-f)/1048576}' /proc/meminfo 2>/dev/null)"
+          disk="$(df -Pk . 2>/dev/null | awk 'NR==2 {printf "%.0f", $4/1048576}')"
+          verdict="$(awk -v b="${busy:-0}" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" -v r="${ram:-?}" -v s="${swap:-?}" -v d="${disk:-?}" 'BEGIN { w = sprintf("CPU %.0f%% idle on %d cores (crowded at %.0f%% busy), RAM %s GB unused, swap %s GB used, disk %s GB free", 100 - b, c, 100 * t, r, s, d); print ((t + 0 > 0 && b + 0 >= 100 * t) ? "crowded: " : "room: ") w }')"
           echo "$verdict"
           if [[ "$verdict" == crowded* ]]; then
             echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
